@@ -2,13 +2,18 @@
 import copy
 import csv
 import hashlib
+import io
+import json
 import threading
 import time
 from collections import Counter
 
 import numpy as np
 import pytest
+import tifffile
 from bundles import work_of
+from cytellect_analysis.common_statistics_contracts import RegionComparisonRequestV3
+from cytellect_analysis.experiment_comparison_result import compare_source
 from cytellect_analysis.experiment_comparison_text import (
     acquisition_sentences,
     brightness_sentences,
@@ -30,6 +35,8 @@ from open_files import answers_close_files  # noqa: F401
 from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
+from test_import_worker import bench  # noqa: F401 (a fixture)
+from test_imports import lab  # noqa: F401 (a fixture)
 from test_region_comparison_api import comparison_request, reviewed_units
 
 SELECTION = {**comparison_request()["selection"], "metric": "mean"}
@@ -162,6 +169,55 @@ def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_fact
     # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.
     live(own, design=design, results=images("nothing", fids), status=404)
     assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)
+
+
+def test_a_comparison_saved_before_the_type_of_the_planes_was_recorded_is_exported_as_it_was(bench):  # noqa: F811
+    """Stacks of fractions with 32 and with 64 bits were said to differ, and the saved figure has no p value: an export finds the same.
+    The images are read by the import, so that their files, planes and records are those that such an image has."""
+    from cytellect_analysis.common_statistics import comparison_source
+    from cytellect_analysis.older_results import BRIGHTNESS, as_before
+
+    client, store, wid, chosen = bench.client, bench.store, bench.wid, []
+    settings = client.app.state.settings
+    for place, value in enumerate((200, 230, 185, 260, 280, 235)):
+        planes = np.full((5, 12, 12), .01, np.float32 if place < 3 else np.float64)
+        planes[:, 4:6, 4:6] = (10 + value) / 1000
+        file = io.BytesIO()
+        tifffile.imwrite(file, planes, ome=True, metadata={"axes": "ZYX"})
+        chosen.append((f"{place}.ome.tif", file.getvalue()))
+    assert bench.read(bench.choose(chosen)["id"])["state"] == "done"
+    rows = [row for _, row in sorted(bench.fields().items())]
+    fids, [marker] = [row["id"] for row in rows], {channel["channel_id"] for row in rows for channel in row["image_info"]["channels"]}
+    assert [row["image_info"]["plane_types"][marker] for row in rows] == ["float32"] * 3 + ["float64"] * 3
+    design = layout(fids, "AAABBB", "123123")
+    with store.transaction() as conn:
+        for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items():
+            info = {name: value for name, value in store.one(fields, id=fid)["image_info"].items() if name != "plane_types"}  # read by an earlier version
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info, metadata=place.model_dump(mode="json")))
+
+    def queued(url, body):
+        response = client.post(f"/v1/{url}", headers=HEADERS, json=body)
+        assert response.status_code == 202, response.text
+        assert process_one(store, settings)
+        return response.json()
+    result = queued(f"workspaces/{wid}/region-analyses", {"field_ids": fids, "backgrounds": {}, "measurement": {"version": "1.1.0", "mode": "raw_intensity"},
+                    "recipe": {"region_set_id": "objects", "label": "Drawn regions", "source": "manual"}})["revision_id"]
+    for fid in fids:
+        result = queued(f"revisions/{result}/region-edits", {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[4, 4], [6, 4], [6, 6], [4, 6]]})["revision_id"]
+    selection = {**SELECTION, "channel_id": marker}
+    answer = live((client, client.app, settings, wid, result, fids), measure(selection=selection, p_from=3), design=design)["comparisons"][0]
+    assert answer["p_value"]["shown"]
+    assert client.post(f"/v1/revisions/{result}/review", headers=HEADERS, json={}).status_code == 200
+    job = queued(f"revisions/{result}/common-statistics", answer["spec"])["job_id"]
+    path = store.files.get(store.one(jobs, id=job)["result_dir"], "result.json")
+    saved, row = read_json(path), store.one(revisions, id=result)
+    report, request = read_json(store.files.get(row["result_dir"], "measurements.json")), RegionComparisonRequestV3.model_validate(saved["spec"])
+    with as_before(BRIGHTNESS):
+        before = compare_source(comparison_source(report, {**row["config"], "review_record": row["review_record"]}, request), request)
+    assert before["p_value"]["reason"] == "storage_differs" and saved["p_value"]["shown"]
+    path.write_text(json.dumps({**saved, **{key: value for key, value in before.items() if key in saved}}), encoding="utf-8")
+    done = store.one(jobs, id=queued(f"revisions/{result}/export?include_raw=false", None)["job_id"])
+    assert done["state"] == "succeeded", done["error"]
 
 
 def recorded(app, name, rid, fids, metadata, exposures):
@@ -434,6 +490,17 @@ def test_a_control_without_the_first_antibody_is_named_by_its_group(experiment):
     assert own["spec"]["conditions"] == ["B"] == [row["condition"] for row in own["counts"]] and own["spec"]["control"] is None
     assert {row["found_from"] for row in own["positive"]["units"]} == {"control"} and [row["condition"] for row in light["counts"]] == ["A", "B"]
     assert live(experiment, measure(selection={**judged, "positivity": {**judged["positivity"], "negative_control": "nobody"}}))["comparisons"][0]["reason"] == "positive_nuclei_not_divided"
+
+
+@pytest.mark.parametrize("region", [1, None])
+def test_a_control_with_nuclei_and_no_others_leaves_the_other_measures_their_answers(experiment, region):
+    """Every nucleus of the compared group, or its images, were taken out: that one figure has no values, and the others are there."""
+    fids = experiment[-1]
+    left = measured_anew(experiment, fids, "raw_intensity", "1.1.0", exclusions=[{"field_id": fid, "region_id": region, "reason": "Debris"} for fid in fids[2:]])
+    judged = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "negative_control": "A"}}
+    own, moved, light = live(experiment, measure(selection=judged), measure(selection={**judged, "positivity": {**judged["positivity"], "shift": 0}}),
+                             measure(selection={**SELECTION, "metric": "mean"}), results=images(left, fids))["comparisons"]
+    assert own == moved == "no_valid_selected_measurements" and [row["value"] for row in light["units"]] == [12, 14]
 
 
 def test_two_answers_that_ask_at_once_get_the_same_record():

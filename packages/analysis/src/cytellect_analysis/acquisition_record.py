@@ -354,11 +354,20 @@ def number_type(dtype: str, bits: int | None = None) -> str:
     return "fractions" if dtype.startswith("float") else dtype
 
 
+def plane_type(info: Mapping[str, Any] | None, channel_id: str) -> str | None:
+    """The same for a colour as its file holds it, whatever its planes were added or widened to. None where it was not recorded."""
+    recorded = ((info or {}).get("plane_types") or {}).get(channel_id)
+    bits = ((info or {}).get("recorded_bits") or {}).get(channel_id)
+    return None if recorded is None else number_type(recorded, bits if recorded.startswith("u") else None)
+
+
 def image_type(dtype: str, info: Mapping[str, Any] | None, channel_id: str) -> str:
     """The same for a colour of a field. The bits of a sum along Z are those of the planes that were added, not its own."""
     if not types_of_images():
         return dtype
-    return number_type(dtype, None if not info or summed(info) else (info.get("recorded_bits") or {}).get(channel_id))
+    if not info or summed(info):
+        return number_type(dtype)
+    return plane_type(info, channel_id) or number_type(dtype, (info.get("recorded_bits") or {}).get(channel_id))
 
 
 def own_type(field: Mapping[str, Any], channel_id: str | None) -> str | None:

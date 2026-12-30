@@ -54,6 +54,8 @@ def nuclei_of(decision: BrightnessDecision, selected: Sequence[Mapping[str, Any]
     """``selected``: the nuclei that are compared, with their measured and their compared brightness, and those of the ``control``
     without the first antibody. ``conditions``: the groups in the order of the figure, with the control."""
     of = {row["field_id"]: (row["condition"], row["experimental_unit"], None if row["pair"] else row["condition"]) for row in selected}
+    if all(group == control for group, *_ in of.values()):  # the control alone says nothing of the groups that are compared
+        raise ValueError("no_valid_selected_measurements")
     images = sorted(of)
     held: dict[tuple[str, str], set[str]] = defaultdict(set)
     for group, name, alone in of.values():

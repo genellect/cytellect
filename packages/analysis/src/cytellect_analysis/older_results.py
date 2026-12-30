@@ -16,7 +16,9 @@ MEANS_OF_ONE_SCALE = 3
 # A comparison 3.0.0 decides for all its images together how their brightness is compared (brightness.py), and names the values that were
 # taken with other settings.
 BRIGHTNESS = 4
-TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS)
+# The type of the planes behind a sum along Z is the recorded one, and not the first that has sums of this type.
+PLANES = 5
+TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS, PLANES)
 _TIME: ContextVar[int] = ContextVar("time_of_the_result", default=TIMES[-1])
 
 
@@ -34,6 +36,10 @@ def means_of_one_scale() -> bool:
 
 def brightness_decided() -> bool:
     return _TIME.get() >= BRIGHTNESS
+
+
+def planes_recorded() -> bool:
+    return _TIME.get() >= PLANES
 
 
 @contextmanager

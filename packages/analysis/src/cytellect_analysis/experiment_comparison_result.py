@@ -318,7 +318,7 @@ def _taken(source: Source, sources, selected, request, decision: BrightnessDecis
     if nuclei is not None and channel is not None:
         # Every experiment has a limit of its own, found from all its images.
         limits = {fid: int(unit) for fid, unit in zip(nuclei.images, nuclei.unit, strict=True)}
-        types = {field["field_id"]: brightnesses.stored_as(field, channel) for field in sources if field["field_id"] in limits}
+        types = brightnesses.stored_as([field for field in sources if field["field_id"] in limits], channel)
     return record, Taken(images, ways, recorded, raw=metric in BRIGHTNESS, exposures=exposures, threshold_types=types, limits=limits,
                          one_threshold=types is not None or not (gate or {}).get("value_types_differ"))
 
