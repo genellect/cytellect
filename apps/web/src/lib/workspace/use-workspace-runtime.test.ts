@@ -357,6 +357,21 @@ describe("functional workspace runtime",()=>{
     expect(cancelWorkspaceRun).toHaveBeenCalledWith("w","registration");expect(saveChannelAssignments).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot().error).toBe("");
   });
+  it("ends a run when it was stopped before the service had made it",async()=>{
+    for(const start of ["detectNuclei","run"] as const){
+      const {runtime,adapter,recipe}=fixture(false);
+      const step={field_id:"f1",target:"nuclei" as const,revision_id:null,job_id:"job1",recipe,error:null};
+      const run:import("./api-adapter").WorkspaceRun={id:"late",workspace_id:"w",spec_version:1,target:"nuclei",state:"running",created:1,updated:1,steps:[{...step,state:"running"}]};
+      let made:()=>void=()=>undefined,cancel:()=>void=()=>undefined;const making=new Promise<void>(resolve=>{made=resolve;}),cancelled=new Promise<void>(resolve=>{cancel=resolve;});
+      const cancelWorkspaceRun=vi.fn(async()=>{cancel();return run;}),startWorkspaceRun=vi.fn(async()=>{await making;return run;});
+      Object.assign(adapter,{cancelWorkspaceRun,startWorkspaceRun,currentRun:vi.fn(async()=>undefined),
+        waitWorkspaceRun:vi.fn(async()=>{await cancelled;return {...run,state:"cancelled",steps:[{...step,state:"cancelled"}]};})});
+      await runtime.load("w");const going=(start==="run"?runtime.run("nuclei"):runtime.detectNuclei(["f1"])).catch(()=>undefined);
+      await vi.waitFor(()=>expect(startWorkspaceRun).toHaveBeenCalled());
+      runtime.stop();expect(cancelWorkspaceRun).not.toHaveBeenCalled();made();await going;
+      expect(cancelWorkspaceRun).toHaveBeenCalledExactlyOnceWith("w","late");expect(runtime.getSnapshot().busy).toBe(false);
+    }
+  });
   it("no longer offers nuclei detected under other stains than the saved ones (#337)",async()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,spec_current:false,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};

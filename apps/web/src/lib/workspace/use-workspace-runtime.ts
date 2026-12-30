@@ -400,7 +400,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A message to the AI does not wait for it (#347): what is sent (the text, the saved settings, the adopted results, the
   // images and their design) is read without the candidates being detected. Everything else waits for the answer, because
   // an answer made for other adopted results or stains could not be applied any more.
-  let detectionRunning=false,stops=0,asking:Promise<unknown>|null=null;
+  let detectionRunning=false,stops=0,pressedBefore=0,asking:Promise<unknown>|null=null;
   // Both save the conditions, and a run is bound to the version it starts from: a message sent while the detection is
   // still starting is sent once its run exists.
   let detectionStart:Promise<void>|null=null,detectionStarted:()=>void=()=>undefined;
@@ -462,7 +462,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(settingUp&&way!=="setup"){while(settingUp)await settingUp.run.catch(()=>undefined);if(state.data?.workspaceId!==place)throw new Error(SWITCHED);}
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
-    publish({busy:true,error:errorAt(way),operation});
+    pressedBefore=stops;publish({busy:true,error:errorAt(way),operation});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
@@ -931,7 +931,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,stains:state.assignments.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,record:adoptionRecord(id),signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    detectionStarted();if(state.startingDetection)publish({startingDetection:false});activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    detectionStarted();if(state.startingDetection)publish({startingDetection:false});activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();
+    // 実行を中止 can be pressed before the service has made the run, which it could not end then.
+    if(stops!==pressedBefore)void adapter.cancelWorkspaceRun(workspace(),created.id).catch(error=>publish({error:message(error)}));
+    publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,new Map(created.steps.map(step=>[step.field_id,adoptionRecord(step.field_id)])));reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{reader.offer(value);publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},
