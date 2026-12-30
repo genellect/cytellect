@@ -3,6 +3,7 @@
 import json
 import sys
 import threading
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -69,9 +70,14 @@ def check(server, monkeypatch, capsys):
     return run
 
 
+def first(request, screen=(200, SCREEN), out=(302, "", {"Location": "/login/?next=%2F"})):
+    """`/`: the screen for whoever has a session, or the mark of one, and the way to the sign-in for everyone else."""
+    return screen if request.headers.get("Cookie") == "__Host-cytellect-here=" + "0" * 64 else out
+
+
 def site(**changes):
     """The answers of an entry whose screens and API work."""
-    return {"/login/": (200, SCREEN), "/_next/static/chunks/main-1.js": (200, "script"), "/version.json": (200, {"commit": COMMIT}),
+    return {"/": first, "/login/": (200, SCREEN), "/_next/static/chunks/main-1.js": (200, "script"), "/version.json": (200, {"commit": COMMIT}),
             "/v1/ready": (200, {"status": "ready", "version": OTHER, "schema": "0016"}),
             **changes}
 
@@ -80,16 +86,22 @@ def test_a_site_that_works_passes(server, check):
     """The API may have another version than the screens: they change one after the other."""
     server.answers = site()
     assert check("page") is None
-    assert [path for _, path, _ in server.asked] == ["/login/", "/_next/static/chunks/main-1.js", "/version.json", "/v1/ready"]
+    assert [path for _, path, _ in server.asked] == ["/", "/_next/static/chunks/main-1.js", "/", "/login/", "/version.json", "/v1/ready"]
     assert {headers["User-Agent"] for _, _, headers in server.asked} == {"Cytellect-check/1"}
     assert not any("Cloudflare-Workers-Version-Overrides" in headers for _, _, headers in server.asked)
     assert check("page", "--commit", COMMIT) is None
 
 
 @pytest.mark.parametrize(("path", "answer", "code"), [
-    ("/login/", (500, "error"), "screen_500"),
-    ("/login/", (302, "", {"Location": "/elsewhere"}), "screen_302"),
-    ("/login/", (200, "<!DOCTYPE html>"), "screen_without_script"),
+    # A release without its first screen, for those who come without a session and for those with one.
+    ("/", (404, "none"), "screen_404"),
+    ("/", (500, "error"), "screen_500"),
+    ("/", partial(first, out=(404, "none")), "signed_out_404"),
+    ("/", partial(first, out=(302, "", {"Location": "/elsewhere"})), "signed_out_302"),
+    ("/", partial(first, screen=(302, "", {"Location": "/login/?next=%2F"})), "screen_302"),
+    ("/", partial(first, screen=(200, "<!DOCTYPE html>")), "screen_without_script"),
+    ("/login/", (500, "error"), "login_500"),
+    ("/login/", (200, "<!DOCTYPE html>"), "login_without_script"),
     ("/_next/static/chunks/main-1.js", (404, "none"), "script_404"),
     ("/version.json", (404, "none"), "version_404"),
     ("/version.json", (200, {"commit": OTHER}), "version_differs"),
@@ -106,6 +118,12 @@ def test_what_does_not_work_is_named(server, check, path, answer, code):
     assert check("page", "--commit", COMMIT) == code
 
 
+def test_an_entry_from_before_the_way_to_the_sign_in_passes(server, check):
+    """A release can put it back: it gives the screen to everyone."""
+    server.answers = site(**{"/": (200, SCREEN)})
+    assert check("page", "--commit", COMMIT) is None
+
+
 def test_the_version_is_compared_only_when_it_is_given(server, check):
     server.answers = site(**{"/version.json": (200, {"commit": OTHER})})
     assert check("page") is None and check("page", "--commit", COMMIT) == "version_differs"
@@ -116,15 +134,18 @@ def test_a_version_that_nobody_gets_yet_is_asked_by_its_number(server, check):
     new = site()
 
     def by_version(path):
-        return lambda request: new.get(path) if f'cytellect-app-staging="{VERSION}"' in request.headers.get(
-            "Cloudflare-Workers-Version-Overrides", "") else (200, {"commit": OTHER})
+        def answer(request):
+            if f'cytellect-app-staging="{VERSION}"' not in request.headers.get("Cloudflare-Workers-Version-Overrides", ""):
+                return 200, {"commit": OTHER}
+            return found(request) if callable(found := new.get(path)) else found
+        return answer
 
     server.answers = {path: by_version(path) for path in new}
     assert check("page", "--commit", COMMIT) == "screen_without_script"
     server.asked.clear()
     assert check("page", "--commit", COMMIT, "--worker-version", VERSION) is None
     assert {headers["Cloudflare-Workers-Version-Overrides"] for _, _, headers in server.asked} == {
-        f'cytellect-app-staging="{VERSION}", cytellect-app="{VERSION}"'} and len(server.asked) == 4
+        f'cytellect-app-staging="{VERSION}", cytellect-app="{VERSION}"'} and len(server.asked) == 6
 
 
 # As services/app-worker/src/route.ts refuses what nobody may ask for while the entry is open, whether its API answers or not.

@@ -5,8 +5,8 @@ import {byTime, searched, type Analysis, type Progress} from "@/lib/analyses";
 import {openedFor, personal} from "@/lib/web-session";
 import AnalysisCard, {Kept} from "./AnalysisCard";
 import type {Dropped} from "./dropped";
-import {FirstAnalysis, NewAnalysisMenu} from "./NewAnalysis";
-import {AccountLink, Bar, Problem, Silence, Unread} from "./Parts";
+import {FirstAnalysis, NewAnalysisMenu, useFiles} from "./NewAnalysis";
+import {AccountLink, Bar, Problem, Unread} from "./Parts";
 import styles from "./entry.module.css";
 
 /** What was searched and how far the list was moved, for 「戻る」 and a reload. The entry of the browser's history has a number alone: the words
@@ -32,54 +32,75 @@ function useListPlace(stands: boolean) {
   useLayoutEffect(() => {latest.current = {search, keep: () => keepPlace({search, top: window.scrollY})};});
   // The list stands as high as it will be before any figure has come.
   useLayoutEffect(() => {
-    if (!stands) return;
     window.history.scrollRestoration = "manual";
+    return () => {window.history.scrollRestoration = "auto";};
+  }, []);
+  useLayoutEffect(() => {
+    if (!stands) return;
     const place = placeNow();
-    if (place.search === latest.current.search) window.scrollTo(0, place.top); else latest.current.keep();
+    // Whoever has typed or moved meanwhile stays where they are.
+    if (place.search !== latest.current.search) latest.current.keep(); else if (place.top && !window.scrollY) window.scrollTo(0, place.top);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const moved = () => {clearTimeout(timer); timer = setTimeout(() => latest.current.keep(), 100);};
     const leaves = () => {clearTimeout(timer); latest.current.keep();};
     window.addEventListener("scroll", moved, {passive: true}); document.addEventListener("click", leaves, true);
-    return () => {clearTimeout(timer); window.removeEventListener("scroll", moved); document.removeEventListener("click", leaves, true); window.history.scrollRestoration = "auto";};
+    return () => {clearTimeout(timer); window.removeEventListener("scroll", moved); document.removeEventListener("click", leaves, true);};
   }, [stands]);
   return [search, (text: string) => {setSearch(text); window.scrollTo(0, 0); keepPlace({search: text, top: 0});}] as const;
 }
 
 const NO_WORK: ReadonlyMap<string, Progress | null> = new Map();
 interface Props {
-  /** null: not known yet. The frame stands, and can be used. */ analyses: Analysis[] | null; error?: string; onRetry?: () => void;
+  /** null: not known yet. The frame stands, and can be used. */ analyses: Analysis[] | null; error?: string; failures?: string; onRetry?: () => void;
   /** The analyses that this page still works on, with their images on the way. */ working?: ReadonlyMap<string, Progress | null>;
   dropped: Dropped; onFiles: (files: File[]) => void;
 }
-export default function HomeScreen({analyses, error, onRetry, working = NO_WORK, dropped: {over, problem}, onFiles}: Props) {
+/** What waits says nothing on the screen, until the service has not answered for some seconds: it may have to start. */
+const SILENT_MS = 5000;
+export default function HomeScreen({analyses, error, failures, onRetry, working = NO_WORK, dropped: {over, problem}, onFiles}: Props) {
   const [search, setSearch] = useListPlace(!!analyses), [asksNew] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("new"));
+  // Whoever asks for a new analysis inside another one finds the menu open.
+  const [open, setOpen] = useState(asksNew), [choose, inputs] = useFiles(onFiles);
   // What the cards have read stays while the list is there, also of those that a search leaves out.
   const [kept] = useState(() => new Kept());
   useEffect(() => {
     kept.open();
     return () => kept.close();
   }, [kept]);
+  // What was typed before the scripts came is on the screen, and React does not know it.
+  const field = useRef<HTMLInputElement>(null), type = useRef(setSearch);
+  useLayoutEffect(() => {if (field.current?.value) type.current(field.current.value);}, []);
   // Another tab has looked at an analysis: its figure is no longer new.
   const [, look] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {window.addEventListener("storage", look); return () => window.removeEventListener("storage", look);}, []);
   useEffect(() => {if (asksNew) window.history.replaceState(window.history.state, "", "/workspace/");}, [asksNew]);
-  const found = searched(analyses ?? [], search), any = !analyses || analyses.length > 0;
+  const waits = !analyses, [long, setLong] = useState(false);
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => setLong(true), SILENT_MS);
+    return () => clearTimeout(timer);
+  }, [waits]);
+  // Without an analysis the bar has nothing to look for and no menu, unless that is open: it goes when it is closed. Who was there goes on in the page.
+  const found = searched(analyses ?? [], search), none = analyses?.length === 0, tools = !none || open, [inBar, setInBar] = useState(false);
+  const status = waits ? long ? "サービスに接続中…" : "読み込み中…" : search.trim() || long ? found.length || !search.trim() ? `${found.length} 件` : "一致する解析：なし" : "";
   return <div className={styles.page} data-over={over || undefined}>
-    <Bar middle={any && <label className={styles.find}>
+    <Bar middle={tools ? <label className={styles.find} onFocus={() => setInBar(true)} onBlur={() => setInBar(false)}>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-      <input type="search" aria-label="解析を検索" placeholder="解析を検索" value={search} onChange={event => setSearch(event.target.value)}/></label>}>
-      {any && <NewAnalysisMenu opened={asksNew} onFiles={onFiles}/>}<AccountLink from="/"/></Bar>
+      <input ref={field} type="search" aria-label="解析を検索" placeholder="解析を検索" value={search} onChange={event => setSearch(event.target.value)}/></label> : <span className={styles.find}/>}>
+      {tools && <span className={styles.open} onFocus={() => setInBar(true)} onBlur={() => setInBar(false)}><NewAnalysisMenu choose={choose} open={open} setOpen={setOpen}/></span>}<AccountLink from="/"/></Bar>
+    {inputs}
     <main className={styles.home}>
       <Problem text={problem}/>
-      {any ? <>
+      {none ? <FirstAnalysis choose={choose} focused={inBar && !tools}/> : <>
         <h1 className={styles.unseen}>解析</h1>
-        {analyses ? <p role="status" className={found.length ? styles.unseen : styles.none}>{search.trim() && (found.length ? `${found.length} 件` : "一致する解析：なし")}</p>
-          : error ? <div className={styles.sheet}><Unread error={error} onRetry={onRetry}/></div> : <><Silence/><Places/></>}
+        {error && waits ? <div className={styles.sheet}><Unread error={error} failures={failures} onRetry={onRetry}/></div>
+          : <p role="status" className={waits && long ? styles.silence : waits || found.length ? styles.unseen : styles.none}>{status}</p>}
+        {waits && !error && <Places/>}
         {byTime(found).map(({heading, analyses}) => <section key={heading} aria-label={heading}>
           <h2>{heading}</h2>
           <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis} kept={kept} working={working.get(analysis.id)}/></li>)}</ul>
         </section>)}
-      </> : <FirstAnalysis onFiles={onFiles}/>}
+      </>}
     </main>
   </div>;
 }

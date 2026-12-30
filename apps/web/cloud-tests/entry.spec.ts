@@ -502,10 +502,12 @@ test("the analysis screen that cannot be fetched keeps the images, and opens wit
   await expect(start(page)).toBeVisible();
   await drop(page);
   await expect(page.getByText("サーバーに接続できません。")).toBeVisible();
-  await page.getByRole("button", { name: "再接続" }).click();
+  const again = page.getByRole("button", { name: "再接続" });
+  await again.click();
+  await expect(again).not.toHaveAttribute("aria-disabled");
   await expect(page.getByText("サーバーに接続できません。")).toBeVisible();
   cut = false;
-  await page.getByRole("button", { name: "再接続" }).click();
+  await again.click();
   await expect(added(page)).toBeVisible();
 });
 

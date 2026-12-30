@@ -48,12 +48,19 @@ export function onSessionChange(listener: (heard: Heard) => void): () => void {
 /** Whom this browser last opened a screen for, if they have not signed out since. */
 export function lastOpened(): string | null {try {return window.localStorage.getItem(MARK);} catch {return null;}}
 
+const arrivals = new Set<() => void>();
+/** Once the service has said whose tab this is. */
+export const arrival = () => new Promise<void>(done => {if (opened) done(); else arrivals.add(done);});
+/** The tab waits to hear again whose it is: what is asked meanwhile is asked for whoever is there. */
+export function unknown() {opened = "";}
 /** This tab is `who`'s from here on. */
 export function openFor(who: string) {
   for (const storage of storages()) try {
     if (storage.getItem(MARK) !== who) {clear(storage); storage.setItem(MARK, who);}
   } catch {}
   opened = who;
+  for (const done of arrivals) done();
+  arrivals.clear();
   listen(); tell({who});
 }
 /** Nobody is signed in any more, in any tab. */

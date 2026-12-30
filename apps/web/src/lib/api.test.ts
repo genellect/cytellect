@@ -43,6 +43,8 @@ describe("the Web service build",()=>{
   vi.resetModules();vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE","cloud");vi.stubEnv("NEXT_PUBLIC_API_ORIGIN","https://api.example.test");
   vi.stubEnv("CYTELLECT_SITE_URL","https://site.example.test");vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL","site.example.test");
   vi.stubGlobal("window",{location:{hostname:"app.example.test"}});
+  // Somebody is signed in: what is asked before that waits for them (api-early.test.ts).
+  (await import("./web-session")).openFor("p.l");
   return import("./api");
  };
  afterEach(()=>{vi.unstubAllEnvs();vi.resetModules();});

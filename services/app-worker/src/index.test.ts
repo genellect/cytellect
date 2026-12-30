@@ -269,6 +269,13 @@ describe("a file of the screens", () => {
 });
 
 describe("a request to the API", () => {
+  it("is answered with the account that it is about, whatever the API says of one", async () => {
+    const t = await entry({ relay: { identity: async (value) => ({ statement: `h.${btoa(JSON.stringify({ sub: value === A ? "p" : "q", lab: "l" }))}.s`, expires_at: in5Minutes() }) },
+      api: () => Response.json([], { headers: { "x-cytellect-account": "of the API" } }) });
+    expect((await t.as(A, "/v1/workspaces")).headers.get("x-cytellect-account")).toBe("p.l");
+    expect((await t.as(B, "/v1/workspaces")).headers.get("x-cytellect-account")).toBe("q.l");
+  });
+
   it("carries the statement of its own session: two people on one address in turn (TN-04)", async () => {
     const shared = { headers: { "cache-control": "public, max-age=600" } };
     const t = await entry({ api: (sent) => Response.json({ who: sent.headers.get("x-cytellect-identity") }, shared) });

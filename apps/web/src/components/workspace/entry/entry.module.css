@@ -22,7 +22,7 @@
 .brand{display:flex;flex:none;align-items:center;gap:10px;min-height:44px;color:#1a1f26;font:700 20px/1.5 Inter,"Noto Sans JP",sans-serif;letter-spacing:-.5px;white-space:nowrap}
 .brand>a{color:inherit;line-height:44px;text-decoration:none}
 .brand i{padding:0 6px;border:1px solid #dcb566;border-radius:4px;color:#6b4708;font-size:11px;font-weight:600;font-style:normal;line-height:18px;letter-spacing:0}
-.find{position:relative;display:flex;align-items:center;color:#596270}
+.find{position:relative;display:flex;align-items:center;min-height:40px;color:#596270}
 .find svg{position:absolute;left:13px;pointer-events:none}
 .find input{width:100%;height:40px;padding:0 11px 0 39px;border:1px solid transparent;border-radius:8px;background:#f1f3f6;color:var(--ink);font:inherit}
 .page .find input:focus{outline:2px solid var(--blue);outline-offset:-1px;background:#fff}
@@ -89,7 +89,9 @@
 .places small i{width:64%;height:10px}
 .places small{align-items:center}
 .home{position:relative}
-.silence{position:absolute;top:6px;color:var(--quiet);font-size:13px;line-height:20px}
+/* In the place of the first heading. */
+.silence{position:absolute;color:var(--quiet);line-height:24px}
+.silence+.places h2 i{visibility:hidden}
 .home>.sheet{display:grid;justify-items:start;gap:14px;max-width:480px;padding:20px}
 
 /* The bundled Japanese typeface holds the characters of the screens. A name can have others, and is set in one face as a whole. */
@@ -163,6 +165,7 @@
   .bar>:is(.brand,.right){height:56px}
   .right{grid-column:2;gap:7px}
   .find{order:3;grid-column:1/-1;margin-bottom:12px}
+  .find{min-height:44px}
   .find input{height:44px}
   .page .new>.main{min-height:44px}
   .menu{right:-50px;width:min(312px,calc(100vw - 32px))}

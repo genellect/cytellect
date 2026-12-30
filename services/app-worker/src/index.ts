@@ -260,12 +260,14 @@ function accountOf(statement: string): string | null {
  * being replaced, the fault is the service's: only the relay says that a session has ended. The statement is dropped, and the
  * request sent once more with a new one. The API asks who it is before it does anything, so nothing is done twice.
  * A tab that was opened for one person or laboratory says so. Once somebody else is signed in, in another tab, it gets nothing
- * and changes nothing: its work would end up in the wrong laboratory.
+ * and changes nothing: its work would end up in the wrong laboratory. Each answer names the account that it is about, so that a page
+ * that asked before it knew who is there can tell whose answer it has.
  */
 async function forwardAs(value: string, request: Request, path: string, relay: Relay, target: Api, ctx: Context): Promise<Response> {
   /** Null when the API has refused the statement. */
   const send = async (said: Said): Promise<Response | null> => {
-    const answer = await forward(request, path, { "x-cytellect-identity": said.statement }, target, ctx);
+    const answer = await forward(request, path, { "x-cytellect-identity": said.statement }, target, ctx), account = accountOf(said.statement);
+    if (account) answer.headers.set("x-cytellect-account", account);
     if (answer.status !== 401) return answer;
     await answer.body?.cancel();
     // A newer one that another request has fetched meanwhile stays.

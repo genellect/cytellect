@@ -1,7 +1,8 @@
 /** The list of the analyses with answers put in for the service: every time of the year, everything that can be under way, and a laboratory
  * of years. The figures stand in for those of the product. */
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { answers, drop, expectAccessible, signIn, start, SUZUKI, YAMADA } from "./screens";
+import { answers, drop, expectAccessible, signIn, signOut, start, SUZUKI, YAMADA } from "./screens";
 
 interface Given { title: string; used: number; groups?: string[]; images?: number; figure?: number; step?: string; /** Of the figure. */ status?: number }
 const FIGURE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 165"><rect width="300" height="165" fill="#ccc"/></svg>';
@@ -12,13 +13,15 @@ test.use({ timezoneId: "Asia/Tokyo" });
  * were asked for, one entry for each request; `figures`: the number of figures. */
 async function answer(page: Page, given: Given[]) {
   const asked = { cards: [] as string[][], figures: 0 };
+  // The entry names the person of each answer.
+  const { user, lab } = await (await page.request.get("/v1/auth/web/me")).json(), headers = { "X-Cytellect-Account": `${user}.${lab.id}` };
   await page.route("**/v1/workspaces", route => route.request().method() === "GET"
-    ? route.fulfill({ json: given.map(({ title, used }, id) => ({ id: `w${id}`, title, created: 1, updated: used, deleted: false })) }) : route.continue());
+    ? route.fulfill({ headers, json: given.map(({ title, used }, id) => ({ id: `w${id}`, title, created: 1, updated: used, deleted: false })) }) : route.continue());
   await page.route("**/v1/workspace-cards?*", route => {
     const query = new URL(route.request().url()).searchParams, newest = Number(query.get("newest"));
     const ids = newest ? given.map(({ used }, id) => ({ used, id })).sort((a, b) => b.used - a.used).slice(0, newest).map(({ id }) => `w${id}`) : query.getAll("ids");
     asked.cards.push(ids);
-    return route.fulfill({ json: ids.filter(id => given[Number(id.slice(1))].title !== "gone from the service").map(id => {
+    return route.fulfill({ headers, json: ids.filter(id => given[Number(id.slice(1))].title !== "gone from the service").map(id => {
       const { groups = [], images = 3, figure, step } = given[Number(id.slice(1))], places = Array.from({ length: images }, (_, image) => image);
       return { id, groups: groups.slice(0, images), runs: groups.length && 1, animals: false, images, receiving: false,
         jobs: [...(figure ? [{ id: `j${id.slice(1)}`, kind: "statistics", state: "succeeded", created: figure }] : []), ...(step ? [{ id: "a", kind: "analysis", state: "running", created: 1 }] : [])],
@@ -288,4 +291,150 @@ test("without a session the sign-in opens before any script of the list, and a s
   await page.waitForLoadState("networkidle");
   expect(asked.filter(one => /_next\/static|\/fonts\//.test(one))).toEqual([]);
   expect(asked).toContain("200 /v1/workspaces");
+});
+
+test("a list that came before it was known who is there is never shown to somebody else, also when theirs does not come", async ({ page, context }) => {
+  await page.goto("/login/");
+  await signIn(page, YAMADA, "/account/");
+  await expect(page.getByText("山田研究室")).toBeVisible();
+  // The list of the service itself, with an analysis of this laboratory in it.
+  await page.evaluate(() => fetch("/v1/workspaces", { method: "POST", headers: { "Content-Type": "application/json", "X-Cytellect-Request": "1" }, body: JSON.stringify({ title: "of Yamada" }) }));
+  const other = await context.newPage(), shown = () => other.evaluate(() => document.body.innerText.includes("of Yamada"));
+  await other.addInitScript(() => { delete (window as { BroadcastChannel?: unknown }).BroadcastChannel; });
+  await other.route("**/v1/auth/web/me", route => route.abort());
+  const list = other.waitForResponse("**/v1/workspaces");
+  await other.goto("/");
+  expect((await list).status()).toBe(200);
+  await expect(other.getByText("サーバーに接続できません。")).toBeVisible();
+  expect(await shown()).toBe(false);
+  // Somebody else signs in beside it, without a sign-out.
+  await page.bringToFront();
+  await page.goto("/v1/auth/web/google/start?next=%2Faccount%2F");
+  await page.getByRole("link", { name: SUZUKI }).click();
+  await expect(page.getByText("鈴木研究室")).toBeVisible();
+  await other.bringToFront();
+  await other.unroute("**/v1/auth/web/me");
+  await other.route("**/v1/workspaces", route => route.fulfill({ status: 503, json: { detail: "busy_try_again" } }));
+  await other.getByRole("button", { name: "再接続" }).click();
+  await expect(other.getByRole("link", { name: `アカウント ${SUZUKI}` })).toBeVisible();
+  await expect(other.getByRole("button", { name: "再接続" })).toBeVisible();
+  expect(await shown()).toBe(false);
+  await other.unroute("**/v1/workspaces");
+  await other.getByRole("button", { name: "再接続" }).click();
+  await expect(start(other)).toBeVisible();
+  await expect(other.getByRole("button", { name: "再接続" })).toHaveCount(0);
+  expect(await shown()).toBe(false);
+  // The same after 「戻る」 has brought back a page that the browser had put away.
+  await other.route("**/v1/auth/web/me", route => route.abort());
+  const again = other.waitForResponse("**/v1/workspaces");
+  await other.evaluate(() => { for (const name of ["pagehide", "pageshow"]) window.dispatchEvent(new PageTransitionEvent(name, { persisted: true })); });
+  await again;
+  await page.bringToFront();
+  await signOut(page);
+  await signIn(page, YAMADA, "/account/");
+  await other.bringToFront();
+  await other.unroute("**/v1/auth/web/me");
+  await other.getByRole("button", { name: "再接続" }).click();
+  await expect(card(other, "of Yamada").first()).toBeVisible();
+});
+
+test("what was typed before the scripts came stays, with the focus", async ({ page }) => {
+  await signIn(page, YAMADA, "/account/");
+  await answer(page, ["EdU", "cFos"].map((title, i) => ({ title, used: 1e9 - i })));
+  let go!: () => void;
+  const free = new Promise<void>(done => { go = done; });
+  await page.route("**/_next/static/chunks/*.js", async route => { await free; await route.continue(); });
+  // Fetched anew: what the browser has kept it would not ask for.
+  const network = await page.context().newCDPSession(page);
+  await network.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await page.goto("/", { waitUntil: "commit" });
+  const search = page.getByRole("searchbox");
+  await search.pressSequentially("ed");
+  go();
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(card(page, "EdU")).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.keyboard.type("u");
+  await expect(search).toHaveValue("edu");
+});
+
+/** Opens the list, whose answers wait until `go`. */
+async function held(page: Page, given: Given[]) {
+  await signIn(page, YAMADA, "/account/");
+  await expect(page.getByText("山田研究室")).toBeVisible();
+  await answer(page, given);
+  let go!: () => void;
+  const free = new Promise<void>(done => { go = done; });
+  await page.route("**/v1/workspaces", async route => { await free; await route.fallback(); });
+  await page.goto("/", { waitUntil: "commit" });
+  await answers(page);
+  return go;
+}
+const many = (length: number): Given[] => Array.from({ length }, (_, i) => ({ title: `analysis ${i}`, used: 1.79e9 - i }));
+
+for (const way of ["フォルダーを選ぶ", "画像を選ぶ"]) {
+  test(`images that are chosen while the empty list comes are taken: ${way}`, async ({ page }) => {
+    const go = await held(page, []);
+    await page.getByRole("button", { name: "新しい解析" }).click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("menuitem", { name: way }).click()]);
+    go();
+    await expect(page.getByRole("heading", { name: "新しい解析" })).toBeVisible();
+    await chooser.setFiles(way === "画像を選ぶ" ? [{ name: "a.tif", mimeType: "image/tiff", buffer: Buffer.from("II*\0") }] : path.join(__dirname, "../src/lib/workspace"));
+    // Whether an image is among them is said there.
+    await expect(page).toHaveURL(/\/workspace\/\?id=/);
+  });
+}
+
+test("in a laboratory without an analysis an open menu stays, the bar keeps its height, and whoever was in it goes on at the first choice", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const go = await held(page, []), height = () => page.locator("header").evaluate(bar => bar.getBoundingClientRect().height), before = await height();
+  await page.getByRole("button", { name: "新しい解析" }).click();
+  const item = page.getByRole("menuitem", { name: "フォルダーを選ぶ" });
+  await expect(item).toBeFocused();
+  go();
+  await expect(page.getByRole("heading", { name: "新しい解析" })).toBeVisible();
+  await expect(item).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: "フォルダーを選ぶ" })).toBeFocused();
+  await expect(page.getByRole("searchbox")).toHaveCount(0);
+  expect(await height()).toBe(before);
+});
+
+test("the page stays where it was moved to while the list comes, and says after a long wait how many there are", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  const go = await held(page, many(200)), status = page.getByRole("status");
+  await expect(status).toHaveText("サービスに接続中…");
+  const line = (await status.boundingBox())!, bar = (await page.locator("header").boundingBox())!;
+  expect(line.y).toBeGreaterThan(bar.y + bar.height);
+  await page.evaluate(() => window.scrollTo(0, 700));
+  go();
+  await expect(status).toHaveText("200 件");
+  await expect(page.getByRole("listitem")).toHaveCount(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(700);
+});
+
+test("「再接続」 stays with the focus while it is asked again, also when that fails", async ({ page }) => {
+  await signIn(page, YAMADA, "/account/");
+  await expect(page.getByText("山田研究室")).toBeVisible();
+  await answer(page, many(1));
+  let asked = 0, go = () => {};
+  await page.route("**/v1/workspaces", async route => {
+    if (asked++) await new Promise<void>(done => { go = done; });
+    await (asked < 3 ? route.fulfill({ status: 503, json: { detail: "busy_try_again" } }) : route.fallback());
+  });
+  await page.goto("/");
+  const again = page.getByRole("button", { name: "再接続" });
+  await again.focus();
+  for (const press of [2, 3]) {
+    await page.keyboard.press("Enter");
+    await expect.poll(() => asked).toBe(press);
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await expect(again).toBeFocused();
+    await page.keyboard.press("Enter");
+    go();
+    if (press === 2) await expect(again).not.toHaveAttribute("aria-disabled");
+  }
+  await expect(card(page, "analysis 0")).toBeVisible();
+  expect(asked).toBe(3);
 });

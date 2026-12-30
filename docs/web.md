@@ -848,11 +848,17 @@ loaded. The list opens in steps:
 1. The exported page holds the bar, 「新しい解析」 and quiet places in the sizes of the cards (`HomeScreen` without `analyses`). It needs no
    script and no answer to be seen.
 2. Its head asks for `me`, the list and the first 15 cards at once (`<link rel="preload">` in `app/page.cloud.tsx`). The scripts take these
-   answers, so a request there has to be written exactly as in the head. Nothing of a laboratory shows before `me` has said who is there.
+   answers, so a request there has to be written exactly as in the head. Nothing of a laboratory shows before `me` has said who is there:
+   the entry names the account of each answer, `request` holds one that was asked for earlier until then, and asks again when it is
+   somebody else's.
 3. The names take the places, then what each analysis holds, then its figure. Nothing moves. A menu that was opened, a search that was typed
    and images that were dropped meanwhile stay.
 
-After five seconds without an answer one line says 「サービスに接続中…」; when it fails, the reason and 「再接続」 stand in the places. The entry
+After five seconds without an answer one line says 「サービスに接続中…」; when it fails, the reason and 「再接続」 stand in the places.
+Whoever acts meanwhile loses nothing when the answer comes: the page is one element from the exported file on, with what was typed; the file
+inputs stand outside of what changes, because files that are chosen for an input that has gone are lost; an open menu stays; a page that was
+scrolled stays there; and 「再接続」 keeps the focus while it asks again. In a laboratory without an analysis the bar keeps its height, and
+whoever was in it goes on at 「フォルダーを選ぶ」. The entry
 also wakes an API that is asleep as soon as one of the screens is asked for, the sign-in too.
 
 A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it

@@ -223,7 +223,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 
 入口の設定。リポジトリにあるのは、テスト環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
-`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` と `/v1/internal` がどちらも 503 `busy_try_again` であることを確かめる。`/v1/ready` だけでは、開いた入口の API が答えない時と区別できない。`/v1/internal` は、開いた入口なら 404 になる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、どれも Cloud Run が断ることを確かめる。
+`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面（`/`。ログインの印があれば画面、なければ `/login/` への移動。移動は、それより前の版に戻した時のために、画面でもよい）、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` と `/v1/internal` がどちらも 503 `busy_try_again` であることを確かめる。`/v1/ready` だけでは、開いた入口の API が答えない時と区別できない。`/v1/internal` は、開いた入口なら 404 になる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、どれも Cloud Run が断ることを確かめる。
 
 「閉じている」と数えるのは、閉じた扉の答えだけにする。
 
