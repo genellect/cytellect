@@ -8,6 +8,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from bundles import work_of
 from cytellect_analysis.experiment_comparison_text import (
     acquisition_sentences,
     brightness_sentences,
@@ -19,8 +20,10 @@ from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadat
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api import live_comparison
+from cytellect_api.cloud.outputs import kept_files
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
+from cytellect_worker.cloud.run import run_bundle
 from fastapi.testclient import TestClient
 from kept_child import kept_child, process_one  # noqa: F401
 from open_files import answers_close_files  # noqa: F401
@@ -407,6 +410,12 @@ def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_aga
     assert [own["limit"] for own in saved["positive"]["units"]] == [own["limit"] for own in moved["positive"]["units"]] and len(saved["nucleus_ledger"]) == 4
     assert {"positive-limits.csv", "positive-nuclei.csv"} <= set(saved["figure"]["source_files"])
     assert {name: client.get(f"/v1/jobs/{job}/files/{name}").status_code for name in saved["figure"]["source_files"]} == dict.fromkeys(saved["figure"]["source_files"], 200)
+    # A container of the Web service has nothing but what the bundle names, and keeps the same files.
+    done = run_bundle(tmp_path / "container", work_of(app.state.store, app.state.store.one(jobs, id=job)))
+    assert done.error is None
+    there = read_json(done.output / "result.json")
+    assert there["positive"] == saved["positive"] and there["unit_summary"] == saved["unit_summary"] and sorted(there["figure"]["source_files"]) == sorted(saved["figure"]["source_files"])
+    assert {"positive-limits.csv", "positive-nuclei.csv"} <= set(kept_files("statistics", None, done.output))
     # With the analysis it is written into the ZIP, from which both are calculated again.
     exported = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
     process_one(app.state.store, settings)
