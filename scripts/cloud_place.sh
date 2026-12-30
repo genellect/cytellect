@@ -218,7 +218,7 @@ front() {
   wrangler versions deploy "$new@100" --message "$commit" --yes
   # What comes next, and the next release, is to find this version without asking for it.
   step="the new entry answers everyone"
-  outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --tries 6
+  outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --tries 12
 }
 
 check() {
