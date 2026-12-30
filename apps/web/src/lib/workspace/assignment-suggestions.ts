@@ -178,13 +178,20 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
     return told.size === 1 ? [...told][0] : null;
   };
   const labelOf = (labels: ReadonlyArray<{id: string; label: string}>, id: string | null) => labels.find(own => own.id === id)?.label;
+  // Runs of the design may be the parts of one that the names tell now (BR1 and BR2 of Rep1, since Rep2 came): a further run beside them would count
+  // one more than there are. A run that was divided by hand is still there, or its parts are not called as the names call them: then the next one comes as ever.
+  const pathsOf = new Map(among.map(({id, paths}) => [id, paths.map(fold)])), calls = (path: string, label: string) => path.split(label).some((before, at, all) => at + 1 < all.length && !/[\p{L}\d]$/u.test(before) && !/^[\p{L}\d]/u.test(all[at + 1]));
+  const divided = [...ofRun].some(([label, own]) => {
+    const parts = new Map([...new Set(own.map(({run}) => run))].map(run => [run, fold(labelOf(runs, run) ?? "")]));
+    return label !== "null" && parts.size > 1 && ![...parts.values()].includes(fold(label)) && [...parts].some(([run, part]) => part && own.every(({id, run: at}) => at !== run || pathsOf.get(id)!.some(path => calls(path, part))));
+  });
   for (const field of fields) {
     const {groupLabel, runLabel} = read(field.id);
     if (groupLabel && runLabel) {
       const cell = cellOf(groupLabel, runLabel), [group, run] = standing(`cell ${cell}`, alikes.get(cell), own => `${own.group}\u0000${own.run}`, field.id)?.split("\u0000")
         ?? [standing(`group ${groupLabel}`, ofGroup.get(groupLabel), own => own.group, field.id), standing(`run ${runLabel}`, ofRun.get(runLabel), own => own.run, field.id)];
       // Of several runs that the names do not tell apart nobody knows which one it is.
-      if (single && placed.length && !run) continue;
+      if ((single && placed.length || divided) && !run) continue;
       push({fieldId: field.id, runLabel: labelOf(runs, run) ?? runLabel, groupLabel: labelOf(groups, group) ?? groupLabel});
     } else if (runs.length === 1 && groups.length === 1) push({fieldId: field.id, runLabel: runs[0].label, groupLabel: groups[0].label});
   }

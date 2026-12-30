@@ -336,7 +336,9 @@ Images added in steps come where they come all at once, or wait; they never go i
 design is what the names made of the images before, it is made anew of all of them (`madeAnew` in `automatic-setup.ts`: `N=1/WT` and `N=1/KO`, then
 `N=2/WT`, then `N=2/KO` give two runs, and `WT`, then `KO` two groups), and groups and runs that keep their name keep their id. A design that the
 researcher changed is only added to. When images that stood come elsewhere, one line says so (「群と実験回を作り直しました」).
-Where all new images wait nothing is made anew, and one run keeps its name. On a PC and in the Web service this is the same: the screen reads the names
+Where all new images wait nothing is made anew, and one run keeps its name.
+A design that somebody changed is only added to. When its runs are the parts of one run that the names tell now (`BR1` and `BR2` of `Rep1`), the next run (`Rep2`)
+waits, as it would count one more than there are; a run that the researcher divided (`Rep1` and 「皿 B」) holds nothing back. On a PC and in the Web service this is the same: the screen reads the names
 that each image has in its record (`image_info.reading.sources`), and waits until an import is over.
 
 One condition holds for every design that the names make, all at once, made anew or added to (`admitted` in `assignment-suggestions.ts`): in one
@@ -367,7 +369,7 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
 - A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」, 「一回目」), an n that holds the same groups as the next (`N=1`; `n1` where it
   holds several images, as it may count them else; neither within a wild type and a knockout, where it may be an animal), a day on which several groups were taken, or a numbered
   folder that holds the same groups as the next (`1/WT`, `1/KO`, `2/WT`, …; `Pt1`, 「検体1」 by a list of such words). `BR1`, a biological replicate, is a run
-  wherever it stands, as `Rep1` is. What the names state goes before a numbered folder: with `20250310/検体1` and `20250317/検体1` the runs are the two days, also
+  as `Rep1` is, also within a group; inside another run or an animal (`Rep1/BR1`, `mouse1/BR1`) it is only said. What the names state goes before a numbered folder: with `20250310/検体1` and `20250317/検体1` the runs are the two days, also
   where the second day is added later, and with `1/n1` the n. Steps of the work (`Tx1`, `IF1`, 「Stain1」) are runs only where the names hold no day, run, n or
   sample at all; a technical repeat (`TR1`) is none.
 - A number behind any other word belongs to a name (`KO1` and `KO2`, `sg1`, `MKL1`, `Lot1`). Images with another number are not put into one group, at once as

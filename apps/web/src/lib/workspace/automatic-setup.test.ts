@@ -350,6 +350,22 @@ describe("images that are added in steps", () => {
       expect(unusedText(unusedMarks(paths.map(id => ({id, paths: [id]})), design))).toMatch(/1\u3001(?:Set)?2$/);
     }
   });
+  // Once the researcher has changed a name nothing is made anew: the next run does not come beside the parts of the first, which would be three runs of two.
+  it.each([["Rep", "BR"], ["", "n"], ["Set", "n"], ["2025031", ""], ["2025031", "Set"], ["2025031", "Test"], ["2025031", "Pt"], ["2025031", "\u57f9\u990a"]])("the first %s with two %s in it, a name changed by hand, then the second: it waits", (run, part) => {
+    const day = (at: number) => [1, 2].flatMap(inner => ["DMSO", "ActD"].flatMap(group => [1, 2].map(image => `${run}${at}/${part}${inner}/${group}_${image}.tif`)));
+    const renamed: Array<(design: ExperimentDesign) => ExperimentDesign> = [design => ({...design, groups: design.groups.map((own, at) => at ? own : {...own, label: "by hand"})}), design => ({...design, runs: design.runs!.map((own, at) => at ? own : {...own, label: "last week"})})];
+    for (const change of renamed) {
+      const design = steps([day(1), day(2)], true, change)!;
+      expect(design.runs).toHaveLength(2);expect(day(1).every(id => design.fields![id])).toBe(true);
+    }
+  });
+  it("a run that was divided by hand holds the next one not back", () => {
+    for (const [first, second] of [["Rep1", "Rep2"], ["20250310", "20250317"], ["n1", "n2"], ["BR1", "BR2"]]) for (const names of [[first, "dish B"], ["dish A", "dish B"], ["last week", "dish B"], [first, "P2"]]) {
+      const day = (run: string) => [1, 2].flatMap(at => ["DMSO", "ActD"].flatMap(group => [1, 2].map(image => `${run}/${group}_P${at}_${image}.tif`)));
+      const design = steps([day(first), day(second)], true, own => ({...own, runs: [{...own.runs![0], label: names[0]}, {...own.runs![0], id: "part", label: names[1]}], fields: Object.fromEntries(Object.entries(own.fields!).map(([id, place]) => [id, id.includes("_P2_") ? {...place, run_id: "part"} : place]))}))!;
+      expect(design.runs!.map(({label}) => label), names.join()).toEqual([...names, second]);expect(day(second).every(id => design.fields![id])).toBe(true);
+    }
+  });
   // A folder around all images says nothing about the runs: the names are read as if it were not there.
   it.each(["Lot", "Assay", "WB", "Transfection", "\u30ed\u30c3\u30c8", "TR", "KO"])("%s with a number, each with the same groups, waits, also in a folder Fig1, and is not one run", word => {
     const images = (around: string, inner = (at: number, group: string, image: number) => `${word}${at}/${group}/${image}.tif`) => [1, 2, 3].flatMap(at => ["DMSO", "ActD"].flatMap(group => [1, 2].map(image => around + inner(at, group, image))));
