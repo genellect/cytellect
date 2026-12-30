@@ -7985,6 +7985,10 @@ export interface components {
             value_ranges?: {
                 [key: string]: components["schemas"]["ValueRange"];
             };
+            /** Plane Types */
+            plane_types?: {
+                [key: string]: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
+            };
             reading?: components["schemas"]["FieldReading"] | null;
         };
         /** RegionMaskEdit */

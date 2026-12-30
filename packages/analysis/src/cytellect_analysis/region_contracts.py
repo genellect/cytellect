@@ -23,6 +23,7 @@ from .acquisition_record import AcquisitionRecord
 from .cellpose_engine import CellposeDetectorSpec
 from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .compartment_review import recipe_of_field
+from .pixel_values import SampleType
 from .plan_adoption import PlanResolution
 from .reading_contracts import FieldReading
 from .region_measurement_v2 import (
@@ -167,6 +168,9 @@ class RegionImageInfo(RegionModel):
     recorded_bits: dict[Id, Annotated[int, Field(ge=1, le=64)]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # Of the channels that the file holds as fractions: in which range their values lie (acquisition_record.scales_may_differ).
     value_ranges: dict[Id, ValueRange] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The type of the numbers in the file, before planes were added or widened to that of another colour. Images that were imported
+    # before it was recorded do not have it.
+    plane_types: dict[Id, SampleType] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -174,7 +178,8 @@ class RegionImageInfo(RegionModel):
     def stored_channel_mapping(self):
         ids = [channel.channel_id for channel in self.channels]
         if (len(ids) != len({cid.casefold() for cid in ids}) or set(ids) != set(self.channel_arrays)
-                or not set(self.outline_arrays) <= set(ids) or not set(self.recorded_bits) <= set(ids)):
+                or not set(self.outline_arrays) <= set(ids) or not set(self.recorded_bits) <= set(ids)
+                or not set(self.plane_types) <= set(ids)):
             raise ValueError("region_stored_channel_mapping_invalid")
         slots = {f"ch{index}" for index in range(len(ids))}
         if self.labels_array is not None:
