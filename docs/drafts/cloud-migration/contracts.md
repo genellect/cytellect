@@ -539,7 +539,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | 測定（段階 1 の最初だけ） | Modal のアプリ `cytellect-measure`（環境 `staging` だけ） | `infra/modal_measure.py`（M1-1） |
 | 保管先 | R2 のバケット（検証と本番で別） | — |
 | 中継サービス | 本番はいまの `cytellect-proposal`（住所は `api.cytellect.app` のまま）。検証は `cytellect-proposal-staging`（AI の上限は 0） | `services/proposal-worker` |
-| イメージ | `ghcr.io/<所有者>/cytellect-cloud-api`、`-check`（公開）、`-worker`（非公開。Fiji を含むため） | `infra/Dockerfile.python` |
+| イメージ | `ghcr.io/<所有者>/cytellect-cloud-api`、`-check`、`-worker`（どれも公開。GPL などの部品のソースは、同じパッケージの `sources-…` のタグ） | `infra/Dockerfile.python` |
 
 ### 11.1 `cytellect cloud` のコマンド
 
