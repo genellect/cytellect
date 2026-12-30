@@ -4,7 +4,7 @@ import type {PlanResolution} from "./analysis-plan";
 
 // OpenAPI is authoritative. Tuple/required refinements describe validated JSON responses.
 type Schema=components["schemas"];
-export type RegionChannel=Required<Omit<Schema["ChannelSpec"],"of_file">>&Pick<Schema["ChannelSpec"],"of_file">;
+export type RegionChannel=Required<Schema["ChannelSpec"]>;
 export type RegionCalibration=Schema["Calibration2D"];
 export type RegionMetadata=Required<Schema["RegionFieldMetadata"]>;
 export type RegionField=Omit<Schema["RegionFieldView"],"metadata"|"image_info">&{metadata:RegionMetadata;image_info:Omit<Required<Schema["RegionImageInfo"]>,"shape"|"channels">&{shape:[number,number];channels:RegionChannel[]}};

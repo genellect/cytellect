@@ -8744,19 +8744,6 @@
             "type": "boolean",
             "title": "Acquisition Saturation Confirmed",
             "default": false
-          },
-          "of_file": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Of File"
           }
         },
         "additionalProperties": false,
@@ -8896,7 +8883,6 @@
             "type": "string",
             "enum": [
               "new",
-              "apart",
               "name",
               "nuclear",
               "shade",
@@ -8906,6 +8892,24 @@
             ],
             "title": "Matched",
             "default": "new"
+          },
+          "of_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of File"
+          },
+          "apart": {
+            "type": "boolean",
+            "title": "Apart",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17794,19 +17798,6 @@
             "type": "boolean",
             "title": "Acquisition Saturation Confirmed",
             "default": false
-          },
-          "of_file": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Of File"
           },
           "identity_source": {
             "type": "string",

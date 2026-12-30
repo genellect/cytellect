@@ -1057,7 +1057,8 @@ class Reading:
                 written.outlines[name] = saved(folder / f"outline-{name}.npy", planes.outline)
             written.channels.append(channel)
             written.colours.append({"channel_id": name, "number": colour.number, "name": own.name, "dye": own.dye, "excitation_nm": own.excitation_nm,
-                                    "emission_nm": own.emission_nm, "transmitted": own.transmitted, "matched": matched})
+                                    "emission_nm": own.emission_nm, "transmitted": own.transmitted, "matched": "new" if matched == "apart" else matched, "apart": matched == "apart",
+                                    "of_file": own.called and own.called[:120]})
             written.said.append(replace(colour.said, name=channel["label"], dye=channel["stain"], transmitted=own.transmitted))
         # One OME-TIFF has one type for all colours, and the arrays are to say the same.
         if written.kinds:
@@ -1384,8 +1385,7 @@ def specification(name: str, said: Colour, source: str, number: int) -> dict[str
     if stain and word and not re.fullmatch(r"(?:dapi|hoechst|draq)\W*\d*", stain, re.I):
         stain = word  # "SD DAPI", "DAPI (dsDNA bound)": the label keeps the whole of it
     label = text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
-    return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved",
-            **({"of_file": said.called[:120]} if said.called else {})}
+    return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved"}
 
 
 def none_of(file: File, problem: NoPicture, index: bool = False) -> dict[str, Any]:

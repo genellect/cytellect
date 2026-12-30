@@ -2991,8 +2991,6 @@ export interface components {
              * @default false
              */
             acquisition_saturation_confirmed: boolean;
-            /** Of File */
-            of_file?: string | null;
         };
         /** CohortSource */
         CohortSource: {
@@ -3044,7 +3042,14 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "apart" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            /** Of File */
+            of_file?: string | null;
+            /**
+             * Apart
+             * @default false
+             */
+            apart: boolean;
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -6418,8 +6423,6 @@ export interface components {
              * @default false
              */
             acquisition_saturation_confirmed: boolean;
-            /** Of File */
-            of_file?: string | null;
             /**
              * Identity Source
              * @enum {string}

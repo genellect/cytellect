@@ -18,7 +18,7 @@ import type {ReviewField} from "./review-preview";
 
 export interface SetupChannel {id: string; label: string; stain: string | null; role: "nuclear" | "measure" | "unused" | null; stainSource?: string;
   /** By what the service knows that it is the colour of this ID (colour_identity.py). A place or a number among the colours is no evidence. */
-  matched?: "new" | "apart" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position"}
+  matched?: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position"}
 export interface SetupField {id: string; label: string; channels: SetupChannel[]; paths: string[];
   /** The channel of adopted nuclei saved before channel assignments existed (counts as a recorded nuclear stain). */
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;

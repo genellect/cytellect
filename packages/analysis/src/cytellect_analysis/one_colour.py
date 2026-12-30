@@ -141,6 +141,12 @@ def _nuclear(image: Image) -> str | None:
     return stained[0] if len(stained) == 1 else None
 
 
+def channels_of(info: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The channels of an image, each with the stain in the name of its file where that names none of them (ColourRead.of_file)."""
+    files = {one["channel_id"]: one["of_file"] for one in (info.get("reading") or {}).get("colours") or () if one.get("of_file")}
+    return [{**channel, "of_file": files[channel["channel_id"]]} if channel["channel_id"] in files else channel for channel in info.get("channels") or ()]
+
+
 def _told_apart_by(channel: Mapping[str, Any]) -> str | None:
     """Its name, or else the stain in the name of its file, which has several colours: it names none of them, and still another file whose
     name has another stain holds other colours (colour_identity.py)."""
@@ -254,7 +260,7 @@ def _images(report: Mapping[str, Any], snapshot: Mapping[str, Mapping[str, Any]]
     if snapshot is None:
         snapshot = {fid: {"image_info": {"channels": [item["channel"] for item in table["channel_provenance"]]}} for fid, table in report["field_tables"].items()}
     infos = {fid: snapshot[fid].get("image_info") or {} for fid in on_the_screen(report.get("image_order") or (), snapshot)}
-    return [Image(fid, info.get("channels") or (), nuclei_in(report, fid), info.get("input_mode", "native"), fid in left_out) for fid, info in infos.items()]
+    return [Image(fid, channels_of(info), nuclei_in(report, fid), info.get("input_mode", "native"), fid in left_out) for fid, info in infos.items()]
 
 
 @dataclass(frozen=True)

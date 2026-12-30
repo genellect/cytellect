@@ -90,20 +90,24 @@ class ColourRead(Kept):
     # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    # ``apart``: as ``new``, and only because the names of the files have different stains (``of_file``).
-    matched: Literal["new", "apart", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
-
-
-class ResolutionRead(RegionModel):
-    """What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."""
-    size: Annotated[FiniteFloat, Field(gt=0)]
-    unit: Text | None = None  # None: the file has none
+    matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
+    # The stain in the name of its file, which has several colours. Nobody knows which of them it is, so it is the name of none; it tells
+    # them from those of a file whose name has another stain (colour_identity.py, one_colour.py).
+    of_file: Label | None = Field(default=None, exclude_if=_absent)
+    # It is ``new`` only because the names of the files have different stains.
+    apart: bool = Field(default=False, exclude_if=_empty)
 
     @field_validator("matched", mode="before")
     @classmethod
     def ways_of_this_version(cls, saved):
         """It was found in a way that only a later version knows: the ID stands, and nothing more is said of it."""
         return saved if saved in get_args(cls.model_fields["matched"].annotation) else "new"
+
+
+class ResolutionRead(Kept):
+    """What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."""
+    size: Annotated[FiniteFloat, Field(gt=0)]
+    unit: Text | None = None  # None: the file has none
 
 
 class PlanesNotRead(Kept):
