@@ -1,6 +1,8 @@
 {
  "schema": "cytellect-image-sources/1",
- "java": [],
+ "java": [
+  {"name": "Eclipse Temurin 21.0.7+6", "release_sha256": "6dac65972e3efca418e39c787b012f551481fb659bae2742ad5d0c714fbf7161", "license": "GPL-2.0-only WITH Classpath-exception-2.0", "source": {"url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk-sources_21.0.7_6.tar.gz", "sha256": "0528209623ec8a6a7ca56b1aabd7fe24e486a0b5900a2d6bfb14c8d2455e8ad5", "bytes": 114179704}}
+ ],
  "parts": [
   {"path": "jars/FilamentDetector-3.0.0.jar", "sha256": "ddd69573461ff327f906d81db6308c4440dbd385a49bae54bb0c0d0419acb908", "source": {"url": "https://maven.scijava.org/content/groups/public/sc/fiji/FilamentDetector/3.0.0/FilamentDetector-3.0.0-sources.jar", "sha256": "ba94aacfce590e01b087f84cdba91991f83a8c987b6f8fc8210a5a4f1440cb80", "bytes": 1514920}},
   {"path": "jars/appose-0.12.0.jar", "sha256": "d8f68f0523a6da936d7ee9f500334d1771d35d8ef3f40dceb24d82c67b90d736", "source": {"url": "https://maven.scijava.org/content/groups/public/org/apposed/appose/0.12.0/appose-0.12.0-sources.jar", "sha256": "2ff3ff8446afe4e5bfa4220d10b4572f9317343257231eecc61398f73da3a00b", "bytes": 152411}},

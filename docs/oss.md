@@ -105,6 +105,8 @@ GPL、LGPL、MPL、EPL などの部品は、イメージに入れた版ちょう
 
 Fiji のうち、イメージに入れるのは、エンジンと画像の読み取りが読む JAR（[`classpath.lock.json`](../engines/fiji/classpath.lock.json)、[`images.lock.json`](../engines/fiji/images.lock.json)、[`runtime.lock.json`](../engines/fiji/runtime.lock.json)）だけ。残りの JAR、起動用の実行ファイル、ネイティブのライブラリ（527 個）は、`scripts/prepare_engine.py --only-read` が除く。[ソースを添付しない部品](#ソースを添付しない部品)のうち、残るのは `fiji-2.18.1-SNAPSHOT.jar`、`jhotdraw-7.6.0.jar`、`scala3-compiler_3-3.3.0.jar` の 3 つで、前の 2 つはソースを取得でき、3 つ目は Apache-2.0 だった。
 
+Java は、Fiji が同梱する Azul Zulu 21.0.7+6 を、同じ版の Eclipse Temurin 21.0.7+6 に替える。Zulu の、この組み立てちょうどのソースは公開されていない。Temurin は、組み立てたソースの書庫を公開している。公開画像での核、核小体、陽性領域、以前の手順の検出は、出力の画像がバイト単位で同じだった（結果の記録の `java_executable_sha256` だけが違う）。PC 版と Docker 版の Java は替えない。
+
 JAR のソースは、Windows 版の lock と、それが固定していない分の [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json) が決める。ライセンスの本文を中に持たない JAR（BSD など）も、本文を含むソースを一緒に公開する。Fiji を更新して、どちらの一覧にもない JAR が入ると、組み立てが `image_license_unknown` か `image_source_unknown` で止まる。
 
 #### パッケージが中に持つライブラリ
@@ -331,6 +333,8 @@ For components under the GPL, LGPL, MPL, EPL and similar licenses we publish the
 | Duration | The tag stays as long as the image is there |
 
 Of Fiji the image has only the JARs that the engine and the reader of images load ([`classpath.lock.json`](../engines/fiji/classpath.lock.json), [`images.lock.json`](../engines/fiji/images.lock.json), [`runtime.lock.json`](../engines/fiji/runtime.lock.json)). `scripts/prepare_engine.py --only-read` takes out the other JARs, the launchers and the native libraries, 527 files. Of the [components without attached source](#components-without-attached-source) three are left: `fiji-2.18.1-SNAPSHOT.jar` and `jhotdraw-7.6.0.jar`, whose sources could be had, and `scala3-compiler_3-3.3.0.jar`, which is under Apache-2.0.
+
+The Java that Fiji brings, Azul Zulu 21.0.7+6, is replaced by Eclipse Temurin 21.0.7+6 of the same version: the source of exactly this build of Zulu is not published, and Temurin publishes the archive it was built from. On public images the detections of nuclei, nucleoli and positive regions and the former procedure gave the same output images byte for byte (only `java_executable_sha256` in the record differs). The Windows edition and the Docker version keep their Java.
 
 The sources of the JARs are pinned by the lock of the Windows edition and, for what that leaves open, by [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json). For a JAR that brings no license text (BSD and similar) the source, which has it, is published as well. After an update of Fiji the build stops with `image_license_unknown` or `image_source_unknown` at each JAR that neither list knows.
 

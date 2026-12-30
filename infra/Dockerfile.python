@@ -118,9 +118,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk 
 RUN useradd --uid 10001 --create-home app && install -d -o 10001 -g 10001 /work /work/tmp /work/matplotlib
 WORKDIR /app
 COPY --from=cloud-packages /opt/venv /opt/venv
+# The Java of Fiji, Azul Zulu 21.0.7+6, has no published source of exactly its build. This one of the same version has, and gives the same
+# results to the byte (docs/oss.md).
+FROM cloud-python AS cloud-java
+ADD --checksum=sha256:974d3acef0b7193f541acb61b76e81670890551366625d4f6ca01b91ac152ce0 \
+    https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_linux_hotspot_21.0.7_6.tar.gz /tmp/java.tar.gz
+RUN mkdir /opt/java && tar -xzf /tmp/java.tar.gz -C /opt/java --strip-components=1 --no-same-owner
 # In a stage of its own, as a later layer hides what it removes and does not take it out of the image.
 FROM cloud-worker-base AS cloud-engine
 COPY --from=fiji-build /opt/fiji /opt/fiji
+RUN rm -r /opt/fiji/java/linux64/*
+COPY --from=cloud-java /opt/java /opt/fiji/java/linux64/temurin-21.0.7
 COPY engines/fiji engines/fiji
 COPY scripts/prepare_engine.py scripts/prepare_engine.py
 ENV CYTELLECT_FIJI_EXECUTABLE=/opt/fiji CYTELLECT_ENGINE_ASSETS=/app/engines/fiji
