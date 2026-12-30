@@ -16,12 +16,13 @@ export function Bar({children}: {children?: ReactNode}) {
     {children}
   </header>;
 }
-export const AccountLink = ({from}: {from: string}) => <a className={styles.barLink} href={withReturn("/account/", from)}>アカウント</a>;
+export const AccountLink = ({from}: {from: string}) => <a className={styles.barLink} href={withReturn("/account/", from)}>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5"/></svg>アカウント</a>;
 
 /** Something has to come before the screen can show. `held`: the images dropped
  * meanwhile, which it keeps; `problem`: they could not be read. */
 export function Waiting({text = "読み込み中…", error, held = 0, problem, onRetry}: {text?: string; error?: string; held?: number; problem?: string; onRetry?: () => void}) {
-  return <div className={styles.page}><Bar/><main className={styles.home}>
+  return <div className={styles.page}><Bar/><main className={styles.waiting}>
     {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<p><button className={styles.second} onClick={onRetry}>再接続</button></p></> : <p role="status">{text}</p>}
     {held > 0 && <p role="status">受け取り：{held}</p>}
     <Problem text={problem}/></main></div>;

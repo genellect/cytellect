@@ -1,131 +1,159 @@
-/* The entry screens of the Web service: sign-in, first start, analyses, account. White ground, one set of sizes, the blue of
-   the analysis screen for what can be pressed. The only colour besides is the light of the dyes under the sign-in. */
-.page{--ink:#1c2330;--quiet:#4a5565;--line:#747775;--rule:#dfe3e9;--action:#1f5fd0;--pressed:#174ea6;--hover:#f3f6fb;
-  min-height:100dvh;display:flex;flex-direction:column;background:#fff;color:var(--ink);font:16px/1.6 Inter,"Noto Sans JP",sans-serif;word-break:auto-phrase;-webkit-font-smoothing:antialiased}
-.page :is(h1,h2,h3,p,dl,dd,ul){margin:0}
-.page h1{font-size:28px;font-weight:650;line-height:1.35}
-.page :is(a,button,summary,input):focus-visible{outline:3px solid var(--action);outline-offset:3px}
+/* The entry screens of the Web service: sign-in, home, account. The bar, the text, the white sheets on a pale ground and the blue are those of
+   the analysis screen; images and figures are the only other colour. */
+.page{--ink:#20242a;--quiet:#4f5965;--line:#dce1e6;--strong:#7d8896;--action:#1f5fd0;--pressed:#174ea6;--hover:#f3f6fb;--ground:#f1f3f6;
+  min-height:100dvh;display:flex;flex-direction:column;background:var(--ground);color:var(--ink);font:14px/1.55 Inter,"Noto Sans JP",sans-serif;word-break:auto-phrase;-webkit-font-smoothing:antialiased}
+.page :is(h1,h2,h3,p,dl,dd,ul){margin:0;padding:0}
+.page :is(h1,h2){font-size:18px;font-weight:650;line-height:1.4}
+.page a{color:var(--pressed);text-underline-offset:3px}
+.page :is(a,button,summary,input,[tabindex]):focus-visible{outline:3px solid var(--action);outline-offset:2px}
+/* While images are held over the window. */
+.page[data-over]::after{content:"";position:fixed;z-index:60;inset:0;border:3px solid var(--action);pointer-events:none}
 
-.bar{display:flex;flex:none;align-items:center;gap:12px;min-height:56px;padding:4px 24px;border-bottom:1px solid var(--rule);background:#fff}
-.brand{display:inline-flex;align-items:center;min-height:44px;font-size:21px;font-weight:700;letter-spacing:-.6px;color:inherit;text-decoration:none}
-.barLink{display:inline-flex;align-items:center;min-height:48px;margin-left:auto;padding:8px 12px;border-radius:8px;color:inherit;font-weight:500;text-decoration:none;white-space:nowrap}
-.staging{padding:2px 8px;border:1px solid #d7a54a;border-radius:5px;background:#fff8ea;color:#6b4708;font-size:12px;font-weight:600;white-space:nowrap}
+.bar{display:flex;flex:none;align-items:center;gap:12px;height:56px;padding:0 20px;border-bottom:1px solid var(--line);background:#fff}
+.page .brand{display:inline-flex;align-items:center;min-height:44px;font-size:21px;font-weight:700;letter-spacing:-.6px;color:inherit;text-decoration:none}
+.page .barLink{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0 -8px 0 auto;padding:0 8px;border-radius:6px;color:inherit;font-weight:500;text-decoration:none;white-space:nowrap}
+.staging{padding:1px 7px;border:1px solid #d7a54a;border-radius:4px;background:#fff8ea;color:#6b4708;font-size:12px;font-weight:600;white-space:nowrap}
 
-.main,.second,.google{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:52px;padding:8px 28px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-weight:600;line-height:1.4;text-decoration:none;cursor:pointer}
+.sheet{border:1px solid var(--line);border-radius:8px;background:#fff}
+.main,.second,.page .google{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:8px 24px;border:1px solid var(--strong);border-radius:6px;background:#fff;color:var(--ink);font:inherit;font-size:15px;font-weight:600;line-height:1.4;text-decoration:none;cursor:pointer}
 .main{border-color:var(--action);background:var(--action);color:#fff}
-.google{gap:16px;width:420px;max-width:100%;min-height:68px;border-radius:10px;color:#1f1f1f;font-size:20px;font-weight:500}
 .page [aria-disabled=true]{opacity:.6;cursor:default}
 /* A finger leaves no pointer behind: on a phone the last button pressed would stay marked. */
-@media(hover:hover){.main:hover{border-color:var(--pressed);background:var(--pressed)}.second:hover,.google:hover,.example:hover{background:var(--hover)}.barLink:hover{background:#e8f0fd}.card:hover{border-color:var(--action)}}
-
-/* One thing in the middle of the screen: large type, large buttons. */
-.stage{flex:1;display:flex;flex-direction:column;align-items:center;padding:clamp(32px,calc(27dvh - 56px),260px) 24px 40px;text-align:center}
-.page .stage h1,.page.login h1{font-size:40px;letter-spacing:-.01em;line-height:1.3}
-.actions{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin-top:36px}
-.actions>button{width:300px;min-height:68px;border-radius:10px;font-size:20px}
-.page .under{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:24px;color:var(--quiet);font-size:18px}
-.under a{display:inline-flex;align-items:center;min-height:48px;padding:0 10px;color:var(--pressed);font-weight:500;text-decoration:underline;text-underline-offset:4px}
-.stage .under{margin-top:28px}
-.page .why{margin-top:20px;font-size:18px}
-.why b{display:block;overflow-wrap:anywhere}
-.page .problem{margin-top:16px;color:#9c2515;font-weight:500}
+@media(hover:hover){.main:hover{border-color:var(--pressed);background:var(--pressed)}.second:hover,.page .google:hover,.barLink:hover{background:var(--hover)}.analysis:hover{border-color:var(--action)}}
+.page .problem{margin-top:12px;color:#9c2515;font-weight:500}
 /* A sentence begins a line of its own where it does not fit behind the one before. */
 .problem span{display:inline-block}
+.waiting{padding:20px}
+.waiting .second{margin-top:12px}
 
-/* The sign-in: the button above, the light below. The light takes the lower half and never comes under the text: a low window
-   (a phone on its side, a zoom of 200 %) scrolls instead. */
-.login .bar{border:0}
-.login main{display:flex;flex-direction:column;align-items:center;padding:clamp(24px,calc(11dvh - 56px),84px) 24px 24px;text-align:center}
-.login .google{margin-top:36px}
-.light{position:relative;flex:none;height:50dvh;min-height:240px;margin-top:auto;overflow:hidden}
-.light svg{display:block;width:100%;height:100%;isolation:isolate}
-.light path{mix-blend-mode:multiply}
-.light b{position:absolute;bottom:20px;transform:translateX(-50%);color:#fff;font-size:16px;font-weight:600;line-height:1.4;text-align:center;white-space:nowrap}
-.light span{display:block}
-/* White is too faint on the orange. */
-.light b[data-dye=mCherry]{color:#4a1200}
+/* A new analysis. */
+.new{display:flex;flex-direction:column;height:100%;padding:20px}
+.new>p{margin-top:6px;color:var(--quiet)}
+.actions{display:flex;gap:10px;margin-top:18px}
+.actions>button{flex:1;padding:8px 12px}
+.new dl{display:grid;gap:4px;margin-top:auto;padding-top:20px}
+.new dl>div{display:grid;grid-template-columns:4.7em minmax(0,1fr)}
+.new dt{font-weight:500}
+.new dd{color:var(--quiet)}
+/* Nothing is dragged with a finger. */
+@media(hover:none){.new [data-drop]{display:none}}
 
-/* The first start: the whole page takes files. */
-.drop{margin:16px;padding-top:clamp(14px,calc(27dvh - 74px),242px);border:2px dashed #b8c2cf;border-radius:16px}
-.drop[data-over]{border-color:var(--action);background:var(--hover)}
-.example{display:flex;align-items:center;gap:20px;max-width:560px;margin-top:56px;padding:14px 28px 14px 16px;border:1px solid #cfd6df;border-radius:12px;background:#fff;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.example img{flex:none;width:188px;height:auto}
-.example strong{display:block;font-weight:600}
-.example span span{color:var(--quiet)}
-.dialog{width:min(860px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:28px 32px 32px;border:0;border-radius:16px;background:#fff;color:inherit;overflow:auto}
-.dialog::backdrop{background:#1c233099}
-.dialog h2{font-size:24px;font-weight:650;line-height:1.35;outline:0}
-.whole{white-space:nowrap}
-.dialog img{display:block;width:100%;height:auto;margin:20px 0 16px}
-.dialog p{color:var(--quiet)}
-.dialog a{display:inline-flex;align-items:center;min-height:44px;color:var(--pressed);text-underline-offset:4px}
-.dialog .second{margin-top:16px}
+/* The first time: beside an example, whose small print ends on the same line. */
+.first{display:grid;grid-template-columns:360px minmax(0,1fr);gap:16px;padding:20px}
+.first .new{padding:28px 28px 24px}
+.first .new h1{font-size:24px}
+.first .new>p{margin-top:10px;font-size:15px}
+.first .actions{flex-direction:column;margin-top:24px}
+.first .actions>button{flex:none;min-height:52px;font-size:16px}
+.example{padding:24px 28px;min-width:0}
+.example h2{font-size:15px;font-weight:600}
+.scroll{margin:16px -28px 0;padding:0 28px;overflow-x:auto}
+.plate{min-width:640px;padding:0 0 56px 32px}
+.plate img{display:block;width:100%;height:auto;margin-bottom:20px}
+.plate>svg{display:block;width:100%;overflow:visible;fill:var(--quiet);font-size:13px}
+.plate line{stroke:#e6e9ee}
+.plate line[data-zero]{stroke:var(--ink)}
+.plate circle{fill:var(--action);fill-opacity:.45}
+.plate path{stroke:var(--ink);stroke-width:2.5}
+.plate [data-dose]{fill:var(--ink);font-weight:500}
+.example p{margin-top:12px;color:var(--quiet);font-size:13px}
 
 /* The analyses. */
-.home{width:min(1180px,100%);margin:0 auto;padding:40px 24px 48px}
-.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
-.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px;padding:0;list-style:none}
-.card{display:block;height:100%;padding:16px;border:1px solid #cfd6df;border-radius:12px;background:#fff;color:inherit;text-decoration:none}
-.card>.shown{display:grid;place-items:center;aspect-ratio:582/428;margin-bottom:12px;border-radius:6px;background:#fff;overflow:hidden}
-.shown img{display:block;width:100%;height:100%;object-fit:contain}
-.shown[data-kind=image]{background:#0b0e13}
-.shown[data-kind=none]{background:#f5f6f8;color:var(--quiet)}
-.card strong{display:block;font-size:17px;font-weight:600;overflow-wrap:anywhere}
-.card>span{display:block;color:var(--quiet)}
-/* A figure of many groups is more than twice as wide as high: where there are two columns it takes both, as high as the others. */
-.list{container-type:inline-size}
-@container (min-width:656px){.wide{grid-column:span 2}.wide .shown{aspect-ratio:2.92}}
+.home{padding:20px}
+.head{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:44px;margin:-8px 0 8px}
+.head span{color:var(--quiet)}
+.head input{width:260px;height:44px;margin-left:auto;padding:0 12px;border:1px solid var(--strong);border-radius:4px;background:#fff;color:inherit;font:inherit}
+.head input::placeholder{color:var(--quiet);opacity:1}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(500px,100%),1fr));gap:16px;list-style:none}
+.page .analysis{display:flex;flex-direction:column;height:100%;overflow:hidden;color:inherit;text-decoration:none}
+.media{--high:236px;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;height:var(--high);background:#000}
+.media[data-empty]{background:#e9ecf0}
+/* A figure stands beside its image; one of many groups needs the whole width. */
+.media:has(img){grid-template-columns:var(--high);gap:0;border-bottom:1px solid var(--line);background:#fff}
+.media img{width:100%;height:100%;min-height:0;padding:10px 14px;object-fit:contain}
+.media[data-wide]{grid-template-columns:none}
+.media[data-wide] .picture{display:none}
+/* The stains of an image, each in its colour, as light on light. */
+.picture{position:relative;isolation:isolate;background:#000}
+.picture i{position:absolute;inset:0;mask:center/cover luminance;mix-blend-mode:screen}
+.caption{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px 14px;color:var(--quiet)}
+.caption strong{color:var(--ink);font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.caption b{color:var(--pressed);font-weight:500;text-align:right}
 /* The bundled Japanese typeface holds the characters of the screens. A name can have others, and is set in one face as a whole. */
 .name{font-family:Inter,"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif}
 
+/* The sign-in: the button above, the light below. The light never comes under the text: a low window (a phone on its side, a zoom of
+   200 %) scrolls instead. */
+.page.login{background:#fff}
+.login main{display:flex;flex-direction:column;align-items:center;padding:clamp(24px,8dvh,72px) 24px 24px;text-align:center}
+.login h1{font-size:28px}
+.page .google{gap:16px;width:420px;max-width:100%;min-height:68px;margin-top:28px;border-color:#747775;border-radius:4px;color:#1f1f1f;font-size:20px;font-weight:500}
+.page .why{margin-top:16px;font-size:16px}
+.why b{display:block;overflow-wrap:anywhere}
+.login .problem{font-size:16px}
+.under{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:12px;color:var(--quiet);font-size:16px}
+.under a{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;font-weight:500}
+.light{position:relative;flex:none;height:46dvh;min-height:240px;margin-top:auto;padding:52px 0 34px;overflow:hidden}
+.light svg{display:block;width:100%;height:100%;isolation:isolate}
+.light path{fill-opacity:.82;mix-blend-mode:multiply}
+.light b{position:absolute;top:0;transform:translateX(-50%);font-size:16px;font-weight:600;line-height:1.35;text-align:center;white-space:nowrap}
+.light span{display:block;font-size:13px;font-weight:500}
+.axis{position:absolute;inset:auto 0 0;height:34px;border-top:1px solid var(--ink)}
+.axis i{position:absolute;padding-top:9px;transform:translateX(-50%);color:var(--quiet);font-size:12px;font-style:normal}
+.axis i::before{content:"";position:absolute;top:0;left:50%;height:6px;border-left:1px solid var(--ink)}
+
 /* The account. */
-.account{width:min(720px,100%);margin:0 auto;padding:40px 24px 72px}
-.account h2{margin:48px 0 12px;font-size:20px;font-weight:600;line-height:1.5}
-.account dl{margin-top:24px;border-top:1px solid var(--rule)}
-.account dl>div{display:grid;grid-template-columns:176px minmax(0,1fr);gap:4px 16px;padding:13px 0;border-bottom:1px solid var(--rule)}
+.account{padding:20px}
+.account>.sheet{max-width:720px;margin:0 auto;padding:28px}
+.account h1{font-size:24px}
+.account h2{margin:32px 0 8px;font-size:16px}
+.account dl{margin-top:16px;border-top:1px solid var(--line)}
+.account dl>div{display:grid;grid-template-columns:160px minmax(0,1fr);gap:0 16px;padding:11px 0;border-bottom:1px solid var(--line)}
 .account dt{color:var(--quiet)}
 .account dd{font-weight:500;overflow-wrap:anywhere}
-.choice{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:8px 0;cursor:pointer}
-.choice input{flex:none;width:22px;height:22px;margin:2px 0 0;accent-color:var(--action)}
+.choice{display:flex;align-items:flex-start;gap:12px;min-height:44px;padding:11px 0;cursor:pointer}
+.choice input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--action)}
 .fold summary{display:inline-flex;align-items:center;gap:10px;min-height:44px;color:var(--pressed);font-weight:500;cursor:pointer;list-style:none}
 .fold summary::-webkit-details-marker{display:none}
-.fold summary::before{content:"";width:8px;height:8px;border:solid;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.fold summary::before{content:"";width:7px;height:7px;border:solid;border-width:0 2px 2px 0;transform:rotate(-45deg)}
 .fold[open] summary::before{transform:translateY(-3px) rotate(45deg)}
-.page .fold h3{margin-top:8px;font-size:16px;font-weight:600}
-.page .fold p{margin:4px 0 14px;color:var(--quiet)}
-.account .second{min-width:176px;margin-top:40px}
+.fold h3{font-size:14px;font-weight:600}
+.page .fold p{margin:2px 0 12px;color:var(--quiet)}
+.account .second{min-width:160px;margin-top:24px}
 
 /* A screen whose session has ended: it stays usable below one line, which covers nothing of it. */
 .over{display:flex;flex-direction:column;height:100dvh;overflow:auto;background:#fff}
 .over>main{flex:0 1 auto;min-height:0}
 .over>.page{flex:1 0 auto;min-height:0}
-.ended{position:sticky;z-index:50;top:0;flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 20px;padding:8px 16px;background:#1c2330;color:#fff;font:500 16px/1.6 Inter,"Noto Sans JP",sans-serif}
-.ended a{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:8px;background:#fff;color:#1c2330;font-weight:600;text-decoration:none}
-.ended a:focus-visible{outline:3px solid #8db4ff;outline-offset:3px}
+.ended{position:sticky;z-index:50;top:0;flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 16px;padding:6px 16px;background:#20242a;color:#fff;font:500 14px/1.55 Inter,"Noto Sans JP",sans-serif}
+.ended a{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:6px;background:#fff;color:#20242a;font-weight:600;text-decoration:none}
+.ended a:focus-visible{outline:3px solid #8db4ff;outline-offset:2px}
 
+/* The scale keeps every other number, and none that the edge would cut. */
+@media(max-width:1000px){.first{grid-template-columns:minmax(0,1fr)}.axis i:nth-child(odd){display:none}}
 @media(max-width:600px){
-  .bar{padding:4px 16px}
-  .page h1{font-size:24px}
-  .page .stage h1,.page.login h1{font-size:32px}
-  .stage{padding-left:16px;padding-right:16px}
+  .bar{padding:0 16px}
+  .first,.home,.account{padding:12px}
+  .first .new,.example,.account>.sheet{padding:20px 16px}
+  .scroll{margin:16px -16px 0;padding:0 16px}
+  .actions{flex-direction:column}
+  .head{margin:-4px 0 4px}
+  .head input{width:100%;margin:0 0 8px}
+  .media{--high:150px}
+  .media img{padding:6px}
   .login main{padding:40px 16px 24px}
-  .google,.actions,.actions>button{width:100%;min-height:64px}
-  .light{height:40dvh;min-height:200px}
-  .light b{bottom:12px;font-size:12px}
-  .drop{margin:0;border:0;border-radius:0}
-  .example{flex-direction:column;align-items:stretch;width:100%;padding:12px 16px 16px}
-  .example img{width:100%}
-  .dialog{padding:20px}
-  .home,.account{padding:24px 16px 32px}
-  .head .main{width:100%}
+  .light{height:38dvh}
+  .light b{font-size:12px}
+  .light span{font-size:11px}
+  .account dl>div{grid-template-columns:minmax(0,1fr)}
+  .account .second{width:100%}
 }
 /* A low window: a phone on its side, or a zoom of 200 %. The whole sign-in still fits. */
 @media(max-height:560px){
-  .login main{padding-top:0;padding-bottom:12px}
-  .login .google{margin-top:20px}
-  .page.login .under{margin-top:12px}
-  .light{height:calc(100dvh - 276px);min-height:150px}
+  .login main{padding-top:12px;padding-bottom:8px}
+  .page .google{margin-top:16px}
+  .under{margin-top:8px}
+  .light{height:calc(100dvh - 286px);min-height:160px}
 }
 /* Four names side by side need the width of a phone. On less, the wavelengths give way. */
 @media(max-width:359px){.light span{display:none}}
-@media(max-width:480px){.account dl>div{grid-template-columns:minmax(0,1fr);gap:0}.account .second{width:100%}}
