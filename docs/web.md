@@ -678,7 +678,7 @@ version is placed then loads the next screen whole, and needs files of its own v
 
 | Screen | Address | Shows |
 |---|---|---|
-| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes on a scale of wavelengths ([sources](oss.md#website-components-and-media)) |
 | No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
 | Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
 | Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
