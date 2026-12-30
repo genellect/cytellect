@@ -230,7 +230,7 @@ git -C ~/cytellect sparse-checkout set infra scripts services packages engines
 
 | 番号 | 命令 | 変わるもの | 費用が出るサービス（値は別紙） |
 |---|---|---|---|
-| 18 | `release`、組み立てが始まったら `release --stop`、終わったら画面でパッケージを公開にする | GitHub の変数、パッケージ、成果物 | なし（公開のリポジトリの Actions）。イメージが非公開なので、置く所で止まる |
+| 18 | `release`、組み立てが始まったら `release --stop` | GitHub の変数、公開のパッケージ 3 つ、成果物。続けて、DB の表、Cloud Run のジョブと API、解析の台、中継サービスとその D1 の表 | 組み立てはなし（公開のリポジトリの Actions）。置く所は Cloud Run、Cloudflare の Workers と D1、Modal（置く時の確かめだけ） |
 | 19 | `place-api` | DB の表、Cloud Run のジョブ 2 つと API、呼べる相手 2 つ、GitHub の `API_ORIGIN` | Cloud Run |
 | 20 | `place-entry` | D1 の表、中継サービスとそのシークレット 5 つ、入口とその鍵、画面の住所の DNS、GitHub の `RELAY_DATABASE_ID` | Cloudflare の Workers と D1 |
 | 20 の後 | `person` | D1 の、使う人と研究室の行 | Cloudflare の D1（数行の読み書き） |
@@ -253,9 +253,9 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
       cd ~/cytellect && python3 scripts/cloud_setup.py release --stop
       ```
 
-    20 分ほどで、組み立てが 4 つとも終わり、置く所（`place`）が失敗と出る。イメージがまだ非公開で、Cloud Run が取れないため。DB も API も変わらないので、最初はこれでよい。
+    パッケージ `cytellect-cloud-api`、`-check`、`-worker` は、初めて置かれた時から公開になる（ワークフローが作るパッケージは、リポジトリの公開の範囲を受け継ぐ。[説明](https://docs.github.com/en/packages/managing-github-packages-using-github-actions-workflows/publishing-and-installing-a-package-with-github-actions)）。画面ですることはない。**公開のパッケージは、非公開に戻せない**（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。GPL などの部品のソースは、組み立てが、イメージより先に同じパッケージに置く（[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。
 
-    この実行が終わってから、GitHub のパッケージの画面で、`cytellect-cloud-api` と `cytellect-cloud-check` の 2 つだけを公開にする（[説明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)）。**公開にすると、非公開には戻せない。** 名前を確かめてから行う。`cytellect-cloud-worker` は非公開のままにする。
+    組み立てが終わると、同じ実行の `place` が、DB、API、解析の台、中継サービスの順に置く。入口の所で、API の住所（`API_ORIGIN`）がまだないので、失敗と出る。最初はこれでよい。途中の段で止まっても、直してから 19 を動かせばよい。残りは次の 2 つで行う：19 が API を呼べる相手と API の住所を、20 が中継サービスのシークレットと入口を置く。
 
 19. DB と API を置く。
 
@@ -263,7 +263,7 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
     cd ~/cytellect && python3 scripts/cloud_setup.py place-api
     ```
 
-    組み立てが済んだ最も新しい版を選び、イメージが公開になっていることを確かめてから始める。DB の段で止まった時は、ジョブが書いた理由（`cloud_check_failed: …`）を表示する。
+    18 が API まで置いていれば、置き直さずに、呼べる相手と API の住所だけを決める。まだなら、組み立てが済んだ最も新しい版を選び、だれでもイメージを読めることを確かめてから、DB と API を置く。DB の段で止まった時は、ジョブが書いた理由（`cloud_check_failed: …`）を表示する。
 
 20. 中継サービスと入口を置く。手元に用意する値：12 の API トークン、管理者のメール、メールの差出人、Resend の API キー、Google のログインのクライアント ID とシークレット（上の「Google のログイン」）。
 

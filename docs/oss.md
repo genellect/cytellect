@@ -15,10 +15,10 @@ Cytellect 独自のコードと、自作の画像・図・動画・3D 素材は�
 | Windows 版（インストーラー `Cytellect-Setup-<版>.exe`） | ZIP の内容に加え、Python 3.14、lock の依存パッケージ（wheel）、uv、Fiji（JDK とプラグインを含む）の公式の配布物を改変せずに同梱する。`licenses/THIRD_PARTY_BUNDLED.txt` と `licenses/bundled-components.json` に、各コンポーネントのライセンス、同梱したファイルの SHA-256、ソースの所在を書き、wheel に入っているライセンス本文を `licenses/wheels/` に置く。ソースの提供が必要なコンポーネントは、同梱した版ちょうどのソースを、同じリリースの資産 `Cytellect-<版>-gpl-sources.zip` に収める。ソースを取得できない 42 個は、上流のソースの所在だけを記す（[GPL などの対応するソース](#gpl-などの対応するソース)）。インストーラー自体にソースは入れない。これらはインストール先の `licenses/` に入り、ビルドの受領記録（`Cytellect-Setup-<版>.json`）にも一覧とハッシュを記録する。Fiji・JDK・各 jar・Python のライセンス本文は、導入後の `runtimes/` にそのまま残る |
 | Docker 版 | 利用者の環境でビルドする。計算ワーカーのイメージには、ビルド時に取得した Fiji、Cellpose の実行環境、`cpsam_v2` の重みが入る |
 | GPU イメージ（GHCR） | Cellpose の実行環境、`cpsam_v2` の重み、`engines/cellpose`（`LICENSE.cellpose.txt` を含む） |
-| Web サービスの API のイメージ（`cytellect-cloud-api` と、試験を足した `cytellect-cloud-check`。GHCR で公開する。準備中） | Debian 12、Python 3.12、lock の依存パッケージと、任意の依存 `cloud`（PostgreSQL のドライバー `psycopg`、LGPL-3.0）の公式の配布物を、改変せずに含む。Fiji、Cellpose、学習済みの重みは含めない。`/app/THIRD_PARTY_NOTICES.txt` に、すべての部品の版、ライセンス、その版ちょうどのソースの場所を書く。パッケージが中に持つ C のライブラリは、ライセンスと、それが求める場合のソースの場所を書く（[下の節](#web-サービスの-api-のイメージ)） |
-| Web サービスの解析のイメージ（`cytellect-cloud-worker`。非公開。準備中） | API のイメージと同じ Python と依存パッケージに、公式の配布元から取得した Fiji（JDK とプラグインを含む）を足す。Cellpose の実行環境と学習済みの重みは含めない。Fiji の GPL の部品を含むため、公開の場所に置かない |
+| Web サービスの API のイメージ（`cytellect-cloud-api` と、試験を足した `cytellect-cloud-check`。GHCR で公開） | Debian 12、Python 3.12、lock の依存パッケージと、任意の依存 `cloud`（PostgreSQL のドライバー `psycopg`、LGPL-3.0）の公式の配布物を、改変せずに含む。Fiji、Cellpose、学習済みの重みは含めない。`/app/THIRD_PARTY_NOTICES.txt` に、すべての部品の版、ライセンス、その版ちょうどのソースの場所を書く（[下の節](#web-サービスの-api-のイメージ)）。提供が要るソースは、[同じパッケージに公開する](#イメージの横に公開するソース) |
+| Web サービスの解析のイメージ（`cytellect-cloud-worker`。GHCR で公開） | API のイメージと同じ Python と依存パッケージに、公式の配布元から取得した Fiji のうち、解析と画像の読み取りが使う 148 個の JAR と、Java 21 を足す。JAR は改変しない。StarDist のモデル（BSD-3-Clause）を含み、Cellpose の実行環境と重みは含めない。一覧とソースは API のイメージと同じ形（[下の節](#イメージの横に公開するソース)） |
 
-イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節、Web サービスの API のイメージはその後の節のとおり）。
+イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節、Web サービスのイメージはその後の節のとおり）。
 
 ### GPL などの対応するソース
 
@@ -84,12 +84,28 @@ CI でインストーラーを試すだけのビルド（`ci.yml` の `windows-i
 |---|---|---|
 | Cytellect | `/app/LICENSE` | 組み立てたコミットの GitHub のページ |
 | 書体 Liberation Sans（OFL-1.1）と、公開画像 BBBC013 の 1 枚（CC BY 3.0）。`cytellect_analysis` の中 | 隣の `LiberationSans-LICENSE.txt` と `NOTICE.json` | [公開ファイルの登録簿](../fixtures/public/allowlist.json)にある配布元 |
-| Python のパッケージ | パッケージの中（`*.dist-info`、`licenses`） | `uv.lock` にあるソースの書庫（PyPI、SHA-256 付き）。`psycopg-binary` は書庫がないので、上流の同じ版のタグ |
+| Python のパッケージ | パッケージの中（`*.dist-info`、`licenses`） | `uv.lock` にあるソースの書庫（PyPI、SHA-256 付き）。`psycopg-binary` は書庫がないので、上流の同じ版のタグの書庫 |
 | Python のパッケージが中に持つ C のライブラリ | 配布元が付けているもの。付いていない分は[下の表](#パッケージが中に持つライブラリ) | 提供が要るものは[下の表](#パッケージが中に持つライブラリ) |
 | Python 3.12 | `/usr/local/lib/python3.12/LICENSE.txt` | python.org の同じ版 |
 | Debian のパッケージ | `/usr/share/doc/<名前>/copyright` と `/usr/share/common-licenses` | snapshot.debian.org の、ソースの同じ版 |
 
-次のどれかがあれば、組み立てが止まる：ライセンスの本文がない部品、ライセンスを配布元も一覧も書いていないライブラリ、ソースの提供が要るのに場所が分からない部品。要るかどうかは、Windows 版のインストーラーと同じ規則（`scripts/corresponding_source.py`）で決める。`psycopg`、`psycopg-binary` と、LGPL のライブラリは、呼ぶだけで、イメージの `/opt/venv` の中で差し替えられる。Python のモジュールを差し替える時は、隣の `__pycache__` も消す（先にコンパイルしたものが、そのまま使われるため）。
+次のどれかがあれば、組み立てが止まる：ライセンスの本文がない部品、ライセンスを配布元も一覧も書いていないライブラリ、ソースの提供が要るのに、その版のソースの書庫が決まっていない部品。要るかどうかは、Windows 版のインストーラーと同じ規則（`scripts/corresponding_source.py`）で決める。`psycopg`、`psycopg-binary` と、LGPL のライブラリは、呼ぶだけで、イメージの `/opt/venv` の中で差し替えられる。Python のモジュールを差し替える時は、隣の `__pycache__` も消す（先にコンパイルしたものが、そのまま使われるため）。
+
+#### イメージの横に公開するソース
+
+GPL、LGPL、MPL、EPL などの部品は、イメージに入れた版ちょうどのソースを、自分たちで公開する。配布元の場所を書くだけでは足りないものとして扱う（GPL-2.0 の第 3 節は「同じ場所から」の取得を求める）。3 つのイメージに同じ形で行う（2026-12-30、オーナーの判断は「公開してよい。ライセンスを守る」）。
+
+| 項目 | 内容 |
+|---|---|
+| 場所 | イメージと同じ GHCR のパッケージの、タグ `sources-…`。サインインなしで取れる。イメージの `/app/THIRD_PARTY_NOTICES.txt` に、タグと取り出す命令がある。公開のパッケージなので費用は出ない |
+| 中身 | `/app/THIRD_PARTY_SOURCES.json` にある部品のソース。配布元が出したままのファイルと、その SHA-256。Debian の部品は、ソースのパッケージ一式 |
+| 大きさ | API のイメージで約 500 MB（Debian 約 300、Python の部品 約 200）、解析の台で約 750 MB（Fiji と Java の約 250 MB が加わる）。部品が変わらない間は、作り直さない |
+| 順番 | `cloud-staging.yml` が、ソースをすべて取って確かめ、置いてから、イメージを置く。1 つでも取れなければ、イメージも置かない |
+| 期間 | イメージを置いている間は、そのタグを消さない |
+
+Fiji のうち、イメージに入れるのは、エンジンと画像の読み取りが読む JAR（[`classpath.lock.json`](../engines/fiji/classpath.lock.json)、[`images.lock.json`](../engines/fiji/images.lock.json)、[`runtime.lock.json`](../engines/fiji/runtime.lock.json)）だけ。残りの JAR、起動用の実行ファイル、ネイティブのライブラリ（527 個）は、`scripts/prepare_engine.py --only-read` が除く。[ソースを添付しない部品](#ソースを添付しない部品)のうち、残るのは `fiji-2.18.1-SNAPSHOT.jar`、`jhotdraw-7.6.0.jar`、`scala3-compiler_3-3.3.0.jar` の 3 つで、前の 2 つはソースを取得でき、3 つ目は Apache-2.0 だった。
+
+JAR のソースは、Windows 版の lock と、それが固定していない分の [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json) が決める。ライセンスの本文を中に持たない JAR（BSD など）も、本文を含むソースを一緒に公開する。Fiji を更新して、どちらの一覧にもない JAR が入ると、組み立てが `image_license_unknown` か `image_source_unknown` で止まる。
 
 #### パッケージが中に持つライブラリ
 
@@ -226,10 +242,10 @@ Cytellect's own code and our own images, figures, videos and 3D assets are licen
 | Windows installer (`Cytellect-Setup-<version>.exe`) | The ZIP contents plus unmodified official distributions of Python 3.14, the locked Python packages (wheels), uv and Fiji with its JDK and plugins. `licenses/THIRD_PARTY_BUNDLED.txt` and `licenses/bundled-components.json` list each component's license, the SHA-256 of the bundled file and where its source is; the license texts inside the wheels are placed in `licenses/wheels/`. For every component whose license requires source, the source of exactly the bundled version is attached to the same release as `Cytellect-<version>-gpl-sources.zip`; for the 42 whose source cannot be fetched, only the upstream source location is given ([corresponding source](#corresponding-source-for-gpl-and-similar-licenses)). The installer itself carries no source. These files are installed under `licenses/` and listed with hashes in the build receipt (`Cytellect-Setup-<version>.json`). The Fiji, JDK, jar and Python license texts stay in the installed `runtimes/` |
 | Docker release | Built on the user's machine. The worker image contains Fiji, the Cellpose runtime and the `cpsam_v2` weights obtained at build time |
 | GPU image (GHCR) | The Cellpose runtime, the `cpsam_v2` weights and `engines/cellpose` (including `LICENSE.cellpose.txt`) |
-| Images of the Web service's API (`cytellect-cloud-api`, and `cytellect-cloud-check` with the tests added; public on GHCR; in preparation) | Unmodified official distributions of Debian 12, Python 3.12, the locked Python packages and the optional extra `cloud` (the PostgreSQL driver `psycopg`, LGPL-3.0). No Fiji, Cellpose or pretrained weights. `/app/THIRD_PARTY_NOTICES.txt` lists every component with its version, license and the place of the source of exactly that version; the C libraries inside the packages with their license, and with the place of the source where it requires one ([below](#images-of-the-web-services-api)) |
-| Image of the Web service's analysis containers (`cytellect-cloud-worker`; private; in preparation) | The Python and packages of the API image, and Fiji (with its JDK and plugins) from its official sources. No Cellpose runtime and no model weights. It is not put in a public place, as Fiji holds components under the GPL |
+| Images of the Web service's API (`cytellect-cloud-api`, and `cytellect-cloud-check` with the tests added; public on GHCR) | Unmodified official distributions of Debian 12, Python 3.12, the locked Python packages and the optional extra `cloud` (the PostgreSQL driver `psycopg`, LGPL-3.0). No Fiji, Cellpose or pretrained weights. `/app/THIRD_PARTY_NOTICES.txt` lists every component with its version, license and the place of the source of exactly that version ([below](#images-of-the-web-services-api)). The sources that a license asks for are [published in the same package](#sources-published-beside-the-images) |
+| Image of the Web service's analysis containers (`cytellect-cloud-worker`; public on GHCR) | The Python and packages of the API image, and of Fiji from its official sources the 148 JARs that the analysis and the reading of images use, unmodified, with a Java 21. The StarDist model (BSD-3-Clause) is in it; no Cellpose runtime or weights. Its list and its sources are as those of the API image ([below](#sources-published-beside-the-images)) |
 
-When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section; for the images of the Web service's API, as in the one after it).
+When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section; for the images of the Web service, as in the one after it).
 
 ### Corresponding source for GPL and similar licenses
 
@@ -295,12 +311,28 @@ Remaining risk: for these 42 components the release holds no source of the bundl
 |---|---|---|
 | Cytellect | `/app/LICENSE` | The page of the built commit on GitHub |
 | The typeface Liberation Sans (OFL-1.1) and one public image of BBBC013 (CC BY 3.0), inside `cytellect_analysis` | `LiberationSans-LICENSE.txt` and `NOTICE.json` beside them | The origin in the [register of public files](../fixtures/public/allowlist.json) |
-| Python packages | Inside the package (`*.dist-info`, `licenses`) | The source archive in `uv.lock` (PyPI, with its SHA-256). `psycopg-binary` has none: the upstream tag of the same version |
+| Python packages | Inside the package (`*.dist-info`, `licenses`) | The source archive in `uv.lock` (PyPI, with its SHA-256). `psycopg-binary` has none: the archive of the upstream tag of the same version |
 | C libraries inside Python packages | What the publisher includes; for the others see [below](#libraries-inside-the-packages) | For those whose license requires it, [below](#libraries-inside-the-packages) |
 | Python 3.12 | `/usr/local/lib/python3.12/LICENSE.txt` | The same version at python.org |
 | Debian packages | `/usr/share/doc/<name>/copyright` and `/usr/share/common-licenses` | The same version of the source at snapshot.debian.org |
 
-The build stops at a component without a license text, at a library whose license neither its publisher nor the list names, and at a component whose license requires source while no place of it is known. The rules are those of the Windows installer (`scripts/corresponding_source.py`). `psycopg`, `psycopg-binary` and the LGPL libraries are only called and can be replaced in `/opt/venv` of the image. Whoever replaces a module of Python removes the folder `__pycache__` beside it as well: Python would go on with what it compiled before.
+The build stops at a component without a license text, at a library whose license neither its publisher nor the list names, and at a component whose license requires source while no archive of exactly its source is pinned. The rules are those of the Windows installer (`scripts/corresponding_source.py`). `psycopg`, `psycopg-binary` and the LGPL libraries are only called and can be replaced in `/opt/venv` of the image. Whoever replaces a module of Python removes the folder `__pycache__` beside it as well: Python would go on with what it compiled before.
+
+#### Sources published beside the images
+
+For components under the GPL, LGPL, MPL, EPL and similar licenses we publish the source of exactly the version in the image ourselves. The address of the publisher alone counts as missing (section 3 of GPL-2.0 speaks of access "from the same place"). All three images do it in the same way (owner's decision of 2026-12-30: they may be public, and the licenses are to be kept).
+
+| Item | Content |
+|---|---|
+| Place | The tag `sources-…` in the GHCR package of the image itself, without a sign-in. `/app/THIRD_PARTY_NOTICES.txt` in the image names the tag and the commands to get it. A public package costs nothing |
+| Content | The source of each component in `/app/THIRD_PARTY_SOURCES.json`: the files as their publishers released them, with their SHA-256; for Debian, the whole source package |
+| Size | About 500 MB for the API image (Debian 300, Python packages 200) and 750 MB for the analysis containers (250 more for Fiji and Java). It is made anew only when a component changes |
+| Order | `cloud-staging.yml` fetches and checks all sources and publishes them, and only then the image. If one cannot be had, no image is published |
+| Duration | The tag stays as long as the image is there |
+
+Of Fiji the image has only the JARs that the engine and the reader of images load ([`classpath.lock.json`](../engines/fiji/classpath.lock.json), [`images.lock.json`](../engines/fiji/images.lock.json), [`runtime.lock.json`](../engines/fiji/runtime.lock.json)). `scripts/prepare_engine.py --only-read` takes out the other JARs, the launchers and the native libraries, 527 files. Of the [components without attached source](#components-without-attached-source) three are left: `fiji-2.18.1-SNAPSHOT.jar` and `jhotdraw-7.6.0.jar`, whose sources could be had, and `scala3-compiler_3-3.3.0.jar`, which is under Apache-2.0.
+
+The sources of the JARs are pinned by the lock of the Windows edition and, for what that leaves open, by [`engines/fiji/image-sources.json`](../engines/fiji/image-sources.json). For a JAR that brings no license text (BSD and similar) the source, which has it, is published as well. After an update of Fiji the build stops with `image_license_unknown` or `image_source_unknown` at each JAR that neither list knows.
 
 #### Libraries inside the packages
 

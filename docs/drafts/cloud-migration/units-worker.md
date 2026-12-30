@@ -467,8 +467,8 @@ class Objects:                                            # boto3 は作る時�
 **変えるもの** 新規 `infra/modal_analysis.py`、`api/cloud/spawner.py`、`tests/test_modal_analysis.py`、`tests/test_cloud_spawner.py`。変更 `infra/Dockerfile.python`（段 `cloud-worker`）、`pyproject.toml`（依存 `cloud` に `modal`。版は `infra/modal-requirements.txt` と同じ）、`api/cloud/worker_routes.py`（`claim`）、`worker/cloud/runner.py`、`api/cloud/cli.py`（`cloud check` に、台の関数があるかの確認）、`scripts/cloud_measure.py`（置いた台を測る引数。M1-1）。
 
 **仕様**
-- 段 `cloud-worker`：API のイメージと同じ Python と部品（`cloud-python`、`cloud-packages`。W20-1）に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。最後に `scripts/prepare_engine.py`（K10）を動かし、`/opt/fiji/cytellect-prepared/` を作る（`/opt/fiji` は root のものなので、段 `worker` と同じに、root で動かして利用者 10001 に戻す）。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work/job`（`/work` は利用者 10001 のもの。別の解析に移る時と `runner` が起きた時に、中身ごと消す。落ちた `runner` の子プロセスがまだ書いていることがあるので、空になるまで 2 秒の間くり返す）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。
-- `infra/modal_analysis.py`：アプリ `cytellect-analysis`、クラス `Cpu`、メソッド `run(ticket: str, base: str) -> None`。イメージは、公開の手順（W20-2）が渡すダイジェストの `CYTELLECT_WORKER_IMAGE`。Fiji を含む非公開のパッケージなので、`Image.from_registry(…, secret=Secret.from_dict(…))` に、置く時の環境変数 `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` を渡す。どれかがないか、ダイジェストでないか、`CYTELLECT_DISPATCH_MODE` が API の受け付ける値（`push`、`pull`、`off`）でなければ、置く時に失敗させる（台の中で読み込まれた時は確かめない）。
+- 段 `cloud-worker`：API のイメージと同じ Python と部品（`cloud-python`、`cloud-packages`。W20-1）に、`fiji-build` の `/opt/fiji`、`engines/fiji`、`engines/cellpose`（検出の版を確かめる一覧だけ）を足す。1.2 GB の Cellpose のモデルと Torch は入れない。別の段で `scripts/prepare_engine.py --only-read`（K10）を root で動かして `/opt/fiji/cytellect-prepared/` を作り、エンジンが読まない JAR などを除いてから、`/opt/fiji` を写す（[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。`PATH` は `/usr/local/bin` を先にする（Modal の部品は `python` と `pip` を `PATH` から探し、`/opt/venv` には `pip` がない）。`ENTRYPOINT []`、`CYTELLECT_DATA_DIR=/work/job`（`/work` は利用者 10001 のもの。別の解析に移る時と `runner` が起きた時に、中身ごと消す。落ちた `runner` の子プロセスがまだ書いていることがあるので、空になるまで 2 秒の間くり返す）、`CYTELLECT_FAST_PATHS=measurement,engine-start,corrections`。
+- `infra/modal_analysis.py`：アプリ `cytellect-analysis`、クラス `Cpu`、メソッド `run(ticket: str, base: str) -> None`。イメージは、公開の手順（W20-2）が渡すダイジェストの `CYTELLECT_WORKER_IMAGE`。パッケージは公開で（W20-2）、サインインは要らないが、公開でなくなっても動くように、`Image.from_registry(…, secret=Secret.from_dict(…))` に、置く時の環境変数 `REGISTRY_USERNAME` と `REGISTRY_PASSWORD` を渡す。どれかがないか、ダイジェストでないか、`CYTELLECT_DISPATCH_MODE` が API の受け付ける値（`push`、`pull`、`off`）でなければ、置く時に失敗させる（台の中で読み込まれた時は確かめない）。
 
 | 設定 | 値 | 理由 |
 |---|---|---|
@@ -729,7 +729,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 | `cytellect-analysis-gpu` | シンガポール | L4 1 枚、4 vCPU、16 GiB | 3（最初の割り当ての数） |
 
 - GPU の上限は、L4 では 1 件 300 秒にする。検証環境の公開画像 18 枚で、1 件の最大の時間を 1.5 倍した値が 300 秒を超えたら、その値（上限 540 秒）にする。
-- イメージは、`cloud-worker` と、K12-4 と同じ手順で作った GPU 用のもの。どちらも非公開なので、その環境の Artifact Registry に写して使う（この機能を有効にするのも、この作業で行う）。Cloud Run が鍵なしで読める GitHub のイメージは、公開のものだけのため。
+- イメージは、`cloud-worker` と、K12-4 と同じ手順で作った GPU 用のもの。GPU 用のものは非公開なので、その環境の Artifact Registry に写して使う（この機能を有効にするのも、この作業で行う）。Cloud Run が鍵なしで読める GitHub のイメージは、公開のものだけのため。
 - 1 つの実行の中に、2 種類の GPU の検出を混ぜない。切り替えた時、GPU の検出が 1 枚も終わっていない実行は、そのまま新しい側で続ける。1 枚でも終わっていて、まだ残りがある実行は `cancelled` にし、画面でもう一度実行してもらう。前の検出の使い回し（`advance_workspace_runs` の `previous_runs`。K9 の後は `api/earlier_results.py`）も、Cellpose の結果では、作った試行の `job_attempts.worker.gpu` が、いま使う側の種類と同じ時だけにする。使った GPU は、いまと同じ受領の記録に残る。
 - 切り替える目安：`tick` の記録で、`waiting` が 1 以上、`running` が 0 の回が 6 回（1 時間）続く。戻す時は、動いている仕事が終わるのを待ってから値を替える。
 

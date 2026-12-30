@@ -843,15 +843,18 @@ class NoBuild(Stop):
 
 
 def ready_for_releases(notes: Notes, origin: str) -> None:
-    """A run places all that it can: the first ones, by hand, come before it. Only the first build is started without them. It ends
-    by itself where it would place, as long as the images are not public."""
+    """A run places all that it can: the first ones, by hand, come before it. Only the first build is started without them. A
+    package that a workflow of this repository makes is public at once, so it goes on until the entry, which has no address of the API."""
     if service(origin) is None:
-        if not anybody(f"{REPOSITORY.split('/')[0]}/cytellect-cloud-api", "tags/list"):
-            return
+        first = not anybody(f"{REPOSITORY.split('/')[0]}/cytellect-cloud-api", "tags/list")
         try:
             built()
         except NoBuild:
-            print("組み立てた版が残っていないので、始めます。イメージはもう公開なので、DB、API、解析の台まで進み、入口で止まります。終わったら、release --stop と place-api を動かしてください")
+            print("組み立てた版が残っていないので、始めます。")
+            first = True
+        if first:
+            print("イメージは組み立てるとすぐに公開になるので、DB、API、解析の台、中継サービスまで進み、入口で赤く止まります。\n"
+                  "組み立てが動き始めたら release --stop を、実行が終わったら place-api を動かしてください")
             return
         raise Stop("API が、まだ置かれていません。いま始めると、DB と API に続けて、解析の台も Modal に置きます。先に place-api と place-entry を動かしてください。何も変えていません")
     if notes["entry"] == origin and (notes["front"] or {}).get("known"):

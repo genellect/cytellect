@@ -698,3 +698,25 @@ def test_the_jars_are_those_that_classes_were_loaded_from(tmp_path):
         f"Other source: {(tmp_path / 'elsewhere.jar').as_uri()}"]) + "\n", encoding="utf-8")
     assert re.search("Fiji%202", log.read_text())
     assert script().loaded_jars(log, runtime) == {"jars/ij-1.54p.jar", "plugins/StarDist_-0.3.0.jar"}
+
+
+def test_of_fiji_only_what_the_engine_reads_stays_in_a_public_image(tmp_path, monkeypatch):
+    assets, runtime = tmp_path / "assets", tmp_path / "fiji"
+    monkeypatch.setenv("CYTELLECT_ENGINE_ASSETS", str(assets))
+    files = {"jars/a.jar": b"PK", "jars/b.jar": b"PK", "plugins/c.jar": b"PK", "jars/linux64/d.jar": b"PK", "lib/linux64/e.so.1": b"\x7fELF", "fiji-linux-x64": b"\x7fELF",
+             "luts/f.lut": b"words", "java/linux64/jdk/bin/java": b"\x7fELF", "java/linux64/jdk/lib/g.jar": b"PK", "cytellect-prepared/engine/natives/h.so": b"\x7fELF"}
+    for name, data in files.items():
+        (runtime / name).parent.mkdir(parents=True, exist_ok=True)
+        (runtime / name).write_bytes(data)
+    assets.mkdir()
+    for name, content in {"classpath": {"jars": ["jars/a.jar"]}, "images": {"jars": ["jars/a.jar", "jars/b.jar"]}, "runtime": {"plugins": [{"path": "plugins/c.jar"}]}}.items():
+        (assets / f"{name}.lock.json").write_text(json.dumps(content))
+    assert script().keep_what_is_read(str(runtime)) == {"jars": 3, "removed": 3}
+    assert set(listing(runtime)) == set(files) - {"jars/linux64/d.jar", "lib/linux64/e.so.1", "fiji-linux-x64"}
+    (runtime / "jars/b.jar").unlink()
+    with pytest.raises(SystemExit, match="jars/b.jar"):
+        script().keep_what_is_read(str(runtime))
+    # The files are taken out in a stage of their own: a layer above would only hide them.
+    dockerfile = (ROOT / "infra/Dockerfile.python").read_text(encoding="utf-8")
+    assert "prepare_engine.py --only-read\nFROM cloud-worker-base AS cloud-worker\nCOPY --from=cloud-engine /opt/fiji /opt/fiji\n" in dockerfile
+    assert "fiji-build" not in dockerfile.split(" AS cloud-worker\n")[1]
