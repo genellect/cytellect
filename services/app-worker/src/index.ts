@@ -303,11 +303,33 @@ async function ready(target: Api, ctx: Context): Promise<Response> {
   return new Response(body, { status, headers: { ...HEADERS, ...headers } });
 }
 
+/** The screens that ask who is signed in. Without a trace of a session the sign-in opens in their place, before any of their scripts has loaded. */
+const SCREENS = ["/", "/workspace/", "/account/"];
+/** Files whose names change with their content: a browser keeps them for good. The list of them and the names of a build without a
+ * version say nothing of their content. */
+const NAMED = /^\/_next\/static\/(?!kept\.json$|development\/)/;
+
+/** A file of the screens. The settings (wrangler.toml.example) say which come through here; the others are served without this Worker. */
+async function file(request: Request, { pathname, search }: URL, env: Env, ctx: Context): Promise<Response> {
+  const isScreen = SCREENS.includes(pathname), cookies = request.headers.get("cookie") ?? "";
+  // Where a link of another site leads here, the browser holds the session back, and only its hash comes along.
+  if (isScreen && !session(request) && !HERE.test(cookies)) return go(`/login/?next=${encodeURIComponent(pathname + search)}`, []);
+  // Whoever is here will need the API in a moment: one that is asleep starts now.
+  const target = isScreen || pathname === "/login/" ? api(env) : null;
+  if (target) ctx.waitUntil(ready(target, ctx).catch(() => undefined));
+  const answer = await env.ASSETS.fetch(request);
+  // A file that is missing while a release spreads is not kept: it would stay away for a year. This is why no `_headers` can say it.
+  if (!NAMED.test(pathname) || ![200, 304].includes(answer.status)) return answer;
+  const kept = new Response(answer.body, answer);
+  kept.headers.set("cache-control", "public, max-age=31536000, immutable");
+  return kept;
+}
+
 async function handle(request: Request, env: Env, ctx: Context, begun: { route: string }): Promise<Response> {
   const url = new URL(request.url), path = `${url.pathname}${url.search}`;
   const chosen = route(request.method, url.pathname, request.headers);
   begun.route = chosen.to;
-  if (chosen.to === "files") return env.ASSETS.fetch(request);
+  if (chosen.to === "files") return file(request, url, env, ctx);
   if (chosen.to === "sign-in") return signIn(chosen.name, request, url, env.RELAY, ctx);
   const target = api(env);
   // While it is closed, the rest of /v1 has this one answer, for a path that does not exist too.

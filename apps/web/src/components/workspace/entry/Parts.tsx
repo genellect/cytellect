@@ -1,7 +1,7 @@
 "use client";
 /** What the entry screens share: the bar with the name and the mark of the environment where new versions are tried, a screen that
  * waits, and the notice that the session has ended. */
-import {useContext, useSyncExternalStore, type ReactNode} from "react";
+import {useContext, useEffect, useState, useSyncExternalStore, type ReactNode} from "react";
 import {SESSION_ENDED} from "@/lib/cloud-messages";
 import {SIGNED_IN, SignedIn, withReturn} from "@/lib/web-account";
 import {sessionTrouble} from "@/lib/web-session";
@@ -21,11 +21,22 @@ export function AccountLink({from}: {from: string}) {
 export const Bar = ({middle, children}: {middle?: ReactNode; children?: ReactNode}) =>
   <header className={styles.bar}><Brand/>{middle}<div className={styles.right}>{children}</div></header>;
 
-/** Something has to come before the screen can show. `held`: the images dropped
+/** Why nothing comes, and the way to ask again. The end of a session is said above the screen. */
+export const Unread = ({error, onRetry}: {error: string; onRetry?: () => void}) =>
+  <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<button className={styles.second} onClick={onRetry}>再接続</button></>;
+/** What waits says nothing on the screen, until the service has not answered for some seconds: it may have to start. A line that
+ * moves nothing says so then. */
+const SILENT_MS = 5000;
+export function Silence() {
+  const [long, setLong] = useState(false);
+  useEffect(() => {const timer = setTimeout(() => setLong(true), SILENT_MS); return () => clearTimeout(timer);}, []);
+  return <p role="status" className={long ? styles.silence : styles.unseen}>{long ? "サービスに接続中…" : "読み込み中…"}</p>;
+}
+/** An analysis has to come before its screen can show. `held`: the images dropped
  * meanwhile, which it keeps; `problem`: they could not be read. */
-export function Waiting({text = "読み込み中…", error, held = 0, problem, onRetry}: {text?: string; error?: string; held?: number; problem?: string; onRetry?: () => void}) {
+export function Waiting({error, held = 0, problem, onRetry}: {error?: string; held?: number; problem?: string; onRetry?: () => void}) {
   return <div className={styles.page}><Bar/><main className={styles.waiting}><div className={error || held || problem ? styles.sheet : undefined}>
-    {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<button className={styles.second} onClick={onRetry}>再接続</button></> : <p role="status">{text}</p>}
+    {error ? <Unread error={error} onRetry={onRetry}/> : <p role="status">読み込み中…</p>}
     {held > 0 && <p role="status">受け取り：{held}</p>}
     <Problem text={problem}/></div></main></div>;
 }

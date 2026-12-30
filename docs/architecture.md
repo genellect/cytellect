@@ -130,6 +130,7 @@ The numbers are work units of the [cloud migration plan](drafts/cloud-migration/
 The generated [OpenAPI document](../packages/contracts/openapi.json) is the contract source for TypeScript input and response types.
 
 - `/v1/invitations/redeem`, `/v1/session`: one-use invitation, cookie session and revocation.
+- `/v1/workspace-cards`: what the list of the Web service shows of several workspaces beside their names, in one answer ([`workspace_cards.py`](../services/api/src/cytellect_api/workspace_cards.py)). Only the caller's own; any other is left out, and 404 where none is left.
 - `/v1/workspaces`, `/fields`, `/tables`: metadata, bounded TIFF/CSV registration, private previews.
 - `/analyses`, `/v1/revisions/{id}`: automatic detection and immutable measurements.
 - Revision `/edits`, `/reconfigure`, `/resegment`, `/review`: masks, gates/background, nucleolar redetection and explicit review.

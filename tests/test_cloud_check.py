@@ -71,7 +71,7 @@ def check(server, monkeypatch, capsys):
 
 def site(**changes):
     """The answers of an entry whose screens and API work."""
-    return {"/": (200, SCREEN), "/_next/static/chunks/main-1.js": (200, "script"), "/version.json": (200, {"commit": COMMIT}),
+    return {"/login/": (200, SCREEN), "/_next/static/chunks/main-1.js": (200, "script"), "/version.json": (200, {"commit": COMMIT}),
             "/v1/ready": (200, {"status": "ready", "version": OTHER, "schema": "0016"}),
             **changes}
 
@@ -80,16 +80,16 @@ def test_a_site_that_works_passes(server, check):
     """The API may have another version than the screens: they change one after the other."""
     server.answers = site()
     assert check("page") is None
-    assert [path for _, path, _ in server.asked] == ["/", "/_next/static/chunks/main-1.js", "/version.json", "/v1/ready"]
+    assert [path for _, path, _ in server.asked] == ["/login/", "/_next/static/chunks/main-1.js", "/version.json", "/v1/ready"]
     assert {headers["User-Agent"] for _, _, headers in server.asked} == {"Cytellect-check/1"}
     assert not any("Cloudflare-Workers-Version-Overrides" in headers for _, _, headers in server.asked)
     assert check("page", "--commit", COMMIT) is None
 
 
 @pytest.mark.parametrize(("path", "answer", "code"), [
-    ("/", (500, "error"), "screen_500"),
-    ("/", (302, "", {"Location": "/elsewhere"}), "screen_302"),
-    ("/", (200, "<!DOCTYPE html>"), "screen_without_script"),
+    ("/login/", (500, "error"), "screen_500"),
+    ("/login/", (302, "", {"Location": "/elsewhere"}), "screen_302"),
+    ("/login/", (200, "<!DOCTYPE html>"), "screen_without_script"),
     ("/_next/static/chunks/main-1.js", (404, "none"), "script_404"),
     ("/version.json", (404, "none"), "version_404"),
     ("/version.json", (200, {"commit": OTHER}), "version_differs"),
@@ -135,7 +135,7 @@ def test_a_closed_entry_has_one_answer_for_the_whole_api(server, check):
     server.answers = site(**{"/v1/ready": BUSY, "/v1/internal": BUSY})
     assert check("page", "--closed") is None
     paths = [path for _, path, _ in server.asked]
-    assert [paths.count(path) for path in ("/", "/v1/ready", "/v1/internal")] == [3, 3, 3]
+    assert [paths.count(path) for path in ("/login/", "/v1/ready", "/v1/internal")] == [3, 3, 3]
     for ready, code in (((200, {"status": "ready"}), "ready_200"),
                         ((503, {"detail": "database_unreachable"}), "ready_503_database_unreachable"),
                         (BUSY, "internal_404_not_found")):  # An open entry whose API does not answer.

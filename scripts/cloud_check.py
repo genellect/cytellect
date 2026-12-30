@@ -78,7 +78,7 @@ def code_of(part: str, answer: Answer | None) -> str:
 
 
 def check_page(origin: str, commit: str | None, version: str | None, closed: bool, screens_only: bool = False) -> None:
-    """The first screen, one of its scripts, the version of the screens, and whether the API is ready. The version of the API is
+    """The sign-in, which opens for those without a session, one of its scripts, the version of the screens, and whether the API is ready. The version of the API is
     not compared: during a release the two differ."""
     headers = {"Cloudflare-Workers-Version-Overrides": ", ".join(f'{name}="{version}"' for name in ENTRIES)} if version else {}
 
@@ -88,7 +88,7 @@ def check_page(origin: str, commit: str | None, version: str | None, closed: boo
             raise Failed(code_of(part, answer))
         return answer
 
-    script = re.search(r'src="(/_next/static/[^"]+\.js)"', found("screen", "/").text)
+    script = re.search(r'src="(/_next/static/[^"]+\.js)"', found("screen", "/login/").text)
     if script is None:
         raise Failed("screen_without_script")
     found("script", script[1])

@@ -4272,6 +4272,73 @@
         }
       }
     },
+    "/v1/workspace-cards": {
+      "get": {
+        "summary": "Workspace Cards",
+        "description": "Of the analyses with these numbers, else of the `newest` last used. One that is gone or another's is left out, as if there were\nnone; where none of them is there, the answer is that for a single one.",
+        "operationId": "workspace_cards_v1_workspace_cards_get",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 24
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
+          {
+            "name": "newest",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 24,
+              "minimum": 1,
+              "default": 12,
+              "title": "Newest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceCard"
+                  },
+                  "title": "Response Workspace Cards V1 Workspace Cards Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/field-links": {
       "get": {
         "summary": "Get Links",
@@ -7456,6 +7523,89 @@
         ],
         "title": "CalibrationProposal",
         "description": "The pixel size the file records (pixel_size.py). It is the field's Calibration2D (source ``file``) unless\nthe researcher enters another; it is kept so that the file's own value stays known."
+      },
+      "CardJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "created": {
+            "type": "number",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "created"
+        ],
+        "title": "CardJob"
+      },
+      "CardRun": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/CardStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "steps"
+        ],
+        "title": "CardRun"
+      },
+      "CardStep": {
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field_id",
+          "target",
+          "state"
+        ],
+        "title": "CardStep"
       },
       "CellDefinitionDraft": {
         "properties": {
@@ -27900,6 +28050,66 @@
           "field_ids"
         ],
         "title": "WorkspaceCalibration"
+      },
+      "WorkspaceCard": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "animals": {
+            "type": "boolean",
+            "title": "Animals"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/CardJob"
+            },
+            "type": "array",
+            "title": "Jobs"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receiving": {
+            "type": "boolean",
+            "title": "Receiving"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "groups",
+          "runs",
+          "animals",
+          "images",
+          "jobs",
+          "run",
+          "receiving"
+        ],
+        "title": "WorkspaceCard"
       },
       "WorkspaceColour": {
         "properties": {
