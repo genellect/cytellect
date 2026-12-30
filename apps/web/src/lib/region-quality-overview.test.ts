@@ -11,7 +11,7 @@ const metadata={condition:null,sample:null,experimental_unit:null,pair:null,acqu
 const channels=[
  {channel_id:"signal",label:"Recorded signal",stain:"example stain",identity_confirmed:true,acquisition_saturation_value:200,acquisition_saturation_confirmed:true},
  {channel_id:"other",label:"Second channel",stain:null,identity_confirmed:true,acquisition_saturation_value:null,acquisition_saturation_confirmed:false},
-] satisfies Required<Omit<components["schemas"]["ChannelSpec"],"of_file">>[];
+] satisfies Required<components["schemas"]["ChannelSpec"]>[];
 
 // Saved values are hand set: three distinct labels across two channels are three
 // objects, never six objects or independent experimental units. No image inference.

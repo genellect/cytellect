@@ -391,6 +391,10 @@ def test_files_whose_names_have_different_stains_are_not_joined_by_place_or_numb
     read = Import(root, {"fields": [{"files": [{"path": f"{name}.tif", "colour": name[2:], "stain": name[2:]}]} for name in ("a_GFP", "b_GFP", "c_RFP")]})
     found = {name: [(one["channel_id"], one["label"]) for one in field["image_info"]["channels"]] for name, field in read.fields.items()}
     assert found["a_GFP"] == found["b_GFP"] == [("c1", "c1"), ("c2", "c2")] and found["c_RFP"] == [("c1-2", "c1"), ("c2-2", "c2")]
+    # Both facts are of the reading: a channel goes into every result, and a version before these facts reads the image without them.
+    assert [[(one["matched"], one.get("apart"), one["of_file"]) for one in read.fields[name]["image_info"]["reading"]["colours"]] for name in ("b_GFP", "c_RFP")] == [
+        [("position", None, "GFP")] * 2, [("new", True, "RFP")] * 2]
+    assert all("of_file" not in one for field in read.fields.values() for one in field["image_info"]["channels"])
     assert {name: reading_lines(field["image_info"]["reading"]) for name, field in read.fields.items()} == {
         "a_GFP": [], "b_GFP": ["色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた"],
         "c_RFP": ["ファイルの名前にある染色がほかの画像と違うため、色の並びの順や番号ではそろえず、別の色にした"]}

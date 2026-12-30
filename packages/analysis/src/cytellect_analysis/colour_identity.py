@@ -226,7 +226,7 @@ def _called_before(image_info: Mapping[str, Any], read: Mapping[str, Mapping[str
     named = {one["channel_id"]: read[one["channel_id"]].get("name") or "" for one in channels if one.get("identity_source") == "filename" and one["channel_id"] in read}
     # Of several files each names its own colours. Several of one name are of one file.
     of_one = reading.get("files", len(reading.get("sources", ()))) == 1 or len(named) > 1 and len({*named.values()}) == 1
-    if len(read) < 2 or not of_one or any(read[name].get("dye") for name in named) or any(one.get("of_file") for one in channels):
+    if len(read) < 2 or not of_one or any(read[name].get("dye") for name in named) or any(one.get("of_file") for one in read.values()):
         return {}
     return {name: said for name, said in named.items() if Colour(said).stain or Colour(said).shade}
 
@@ -263,7 +263,7 @@ class KnownColours:
                 more_said.append((name, Colour(given.get("stain"), nuclear=given.get("role") == "nuclear", given=True, bright=bright)))
             if more := read.get(name):
                 pairs.append((name, Colour(None if name in before else more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"),
-                                           bool(more.get("transmitted")), bright=bright, called=before.get(name) or channel.get("of_file"))))
+                                           bool(more.get("transmitted")), bright=bright, called=before.get(name) or more.get("of_file"))))
             else:
                 pairs.append((name, Colour(channel.get("label") if channel.get("label") != name else None, channel.get("stain"))))
         if pairs:

@@ -585,3 +585,20 @@ def test_synthetic_csv_escapes_human_text_and_preserves_signed_numbers(partition
     assert rows[0]["channel_label"] == "'=formula"
     assert rows[0]["reference_corrected_mean"] == "-2.0"
     assert rows[0]["reference_corrected_integrated"] == "-4.0"
+
+
+def test_synthetic_other_facts_of_how_an_image_was_read_say_nothing_against_the_same_pixels(partition_api):
+    """In the image as it is now, in the copies of the sources, or in both: files that were added since, or a later version, say more."""
+    client, store, _ = partition_api
+    channel = store.one(fields, id="f")["image_info"]["channels"][0]["channel_id"]
+    read = {"import_id": "i1", "sources": [{"path": "a.tif", "sha256": "0" * 64, "bytes": 1}], "format": "TIFF", "reader": "tifffile", "form": "TIFF C1",
+            "colours": [{"channel_id": channel, "number": 0}], "same_place": ["b.tif"], "a_later_fact": 1}
+    before = client.get(JSON_ROUTE, params=PARAMS)
+    assert before.status_code == 200, before.text
+    with store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == "f").values(image_info={**store.one(fields, id="f")["image_info"], "reading": read}))
+    now = [client.get(JSON_ROUTE, params=PARAMS)]
+    for rid in ("nuclear", "target", "reference"):
+        _edit_source(store, rid, config_edit=lambda config: config["field_snapshot"]["f"]["image_info"].update(reading=read))
+    now.append(client.get(JSON_ROUTE, params=PARAMS))
+    assert [(answer.status_code, answer.json()["rows"]) for answer in now] == [(200, before.json()["rows"])] * 2

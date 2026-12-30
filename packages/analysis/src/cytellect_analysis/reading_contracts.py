@@ -6,9 +6,9 @@ screens, the figures and the methods say about it comes from import_words.py. Pl
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BeforeValidator, Field, FiniteFloat, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, FiniteFloat, field_validator, model_validator
 
 from .regions import Id, Label, RegionModel
 
@@ -40,13 +40,19 @@ def _empty(value) -> bool:
     return not value
 
 
-class ReadingSource(RegionModel):
+class Kept(RegionModel):
+    """A record that nobody but Cytellect writes. A later version may know more of an image: this one reads it without the facts that it does
+    not know, so that a return to it, or an analysis computer that is not replaced yet, finds every workspace open (docs/architecture.md)."""
+    model_config = ConfigDict(extra="ignore", json_schema_extra={"additionalProperties": False})
+
+
+class ReadingSource(Kept):
     path: ChosenPath
     sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     bytes: Number
 
 
-class HeightsRead(RegionModel):
+class HeightsRead(Kept):
     """The planes along Z. In a projection the values are the sum of the planes used and the outlines come from their
     largest value; of one plane both are the same. ``middle``: the file does not say what its planes are, so the one in the
     middle is used and nothing is put together."""
@@ -63,14 +69,14 @@ class HeightsRead(RegionModel):
         return self
 
 
-class TimesRead(RegionModel):
+class TimesRead(Kept):
     count: Count
     used: Number
     step_s: Annotated[FiniteFloat, Field(gt=0)] | None = None  # None also when it changes, as after a pause
     used_s: FiniteFloat | None = None  # from the first time point to the one that is used
 
 
-class ColourRead(RegionModel):
+class ColourRead(Kept):
     """A colour of the field, as its file names it."""
     channel_id: Id
     number: Number  # in the file
@@ -84,24 +90,34 @@ class ColourRead(RegionModel):
     # ``shade``: one of the two files, or both, say of it only the colour in which it is shown ("Green").
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
-    # ``apart``: as ``new``, and only because the names of the files have different stains (``of_file``).
-    matched: Literal["new", "apart", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
+    matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
+    # The stain in the name of its file, which has several colours. Nobody knows which of them it is, so it is the name of none; it tells
+    # them from those of a file whose name has another stain (colour_identity.py, one_colour.py).
+    of_file: Label | None = Field(default=None, exclude_if=_absent)
+    # It is ``new`` only because the names of the files have different stains.
+    apart: bool = Field(default=False, exclude_if=_empty)
+
+    @field_validator("matched", mode="before")
+    @classmethod
+    def ways_of_this_version(cls, saved):
+        """It was found in a way that only a later version knows: the ID stands, and nothing more is said of it."""
+        return saved if saved in get_args(cls.model_fields["matched"].annotation) else "new"
 
 
-class ResolutionRead(RegionModel):
+class ResolutionRead(Kept):
     """What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."""
     size: Annotated[FiniteFloat, Field(gt=0)]
     unit: Text | None = None  # None: the file has none
 
 
-class PlanesNotRead(RegionModel):
+class PlanesNotRead(Kept):
     """Planes that the file names and does not hold, or that are damaged. They are left out, never filled in."""
     colour: Text
     channel_id: Id | None = None  # None when no plane of the colour could be read: then the field does not have it
     planes: Annotated[list[Number], Field(min_length=1)]  # along Z
 
 
-class FieldReading(RegionModel):
+class FieldReading(Kept):
     version: Literal["field-reading/1.0.0"] = VERSION
     import_id: Id
     sources: Annotated[list[ReadingSource], Field(min_length=1)]

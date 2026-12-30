@@ -81,7 +81,6 @@
       "stain": null,
       "acquisition_saturation_value": null,
       "acquisition_saturation_confirmed": false,
-      "of_file": "GFP",
       "identity_source": "unresolved"
      },
      {
@@ -90,7 +89,6 @@
       "stain": null,
       "acquisition_saturation_value": null,
       "acquisition_saturation_confirmed": false,
-      "of_file": "GFP",
       "identity_source": "unresolved"
      }
     ],
@@ -101,12 +99,14 @@
       {
        "channel_id": "gfp",
        "number": 0,
-       "matched": "position"
+       "matched": "position",
+       "of_file": "GFP"
       },
       {
        "channel_id": "gfp-2",
        "number": 1,
-       "matched": "position"
+       "matched": "position",
+       "of_file": "GFP"
       }
      ],
      "sources": [
@@ -231,7 +231,6 @@
       "stain": null,
       "acquisition_saturation_value": null,
       "acquisition_saturation_confirmed": false,
-      "of_file": "DAPI Red",
       "identity_source": "ome_metadata"
      },
      {
@@ -240,7 +239,6 @@
       "stain": null,
       "acquisition_saturation_value": null,
       "acquisition_saturation_confirmed": false,
-      "of_file": "DAPI Green",
       "identity_source": "ome_metadata"
      },
      {
@@ -249,7 +247,6 @@
       "stain": null,
       "acquisition_saturation_value": null,
       "acquisition_saturation_confirmed": false,
-      "of_file": "DAPI Blue",
       "identity_source": "ome_metadata"
      }
     ],
@@ -261,19 +258,22 @@
        "channel_id": "dapi",
        "number": 0,
        "name": "Red",
-       "matched": "shade"
+       "matched": "shade",
+       "of_file": "DAPI Red"
       },
       {
        "channel_id": "dapi-2",
        "number": 1,
        "name": "Green",
-       "matched": "shade"
+       "matched": "shade",
+       "of_file": "DAPI Green"
       },
       {
        "channel_id": "dapi-3",
        "number": 2,
        "name": "Blue",
-       "matched": "shade"
+       "matched": "shade",
+       "of_file": "DAPI Blue"
       }
      ],
      "sources": [

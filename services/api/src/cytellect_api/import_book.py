@@ -222,7 +222,7 @@ class Book:
             "made_of": {**({"nuclei_likely": likely} if not found["image_info"] and former and (likely := former["made_of"].get("nuclei_likely")) else {}),
                         **found["made_of"], "read": {
                 "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": found["passing"],
-                "colours": [[one["number"], one["channel_id"], one.get("matched", "new")] for one in reading["colours"]]}}}
+                "colours": [[one["number"], one["channel_id"], "apart" if one.get("apart") else one.get("matched", "new")] for one in reading["colours"]]}}}
 
     @staticmethod
     def _back(found: Mapping[str, Any], former: Mapping[str, Any], same: bool) -> Back:

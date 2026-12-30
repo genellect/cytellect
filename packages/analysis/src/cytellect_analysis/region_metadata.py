@@ -15,9 +15,10 @@ def channel_pixel_identity(channel: dict) -> dict:
     return {key: value for key, value in channel.items() if key not in CHANNEL_ANNOTATIONS}
 
 
-# What is known about the pixels, not the pixels themselves: a corrected pixel size, or a record or the type of the planes read later from
-# the same file, describes the same image, so masks and measurements of it stay usable.
-IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition", "plane_types"})
+# What is known about the pixels, not the pixels themselves: a corrected pixel size, a record or the type of the planes read later from the
+# same file, or how the image was read, of which files that are added later and later versions say more, describes the same image, so masks
+# and measurements of it stay usable. (An image that is read in another way is a field of its own.)
+IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition", "plane_types", "reading"})
 
 
 def image_content(info: dict) -> dict:

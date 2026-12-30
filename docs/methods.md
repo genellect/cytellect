@@ -115,7 +115,7 @@ colour of every image belongs to exactly one class, so the answer does not depen
 | has a part of a name: a dye, a line or a shade alone ("488", "Green"), or a target without its dye ("NPM1") | the one name of the analysis that it can be a part of, where there is exactly one, and none of the images holds both; else a class of its own |
 | has no name ("CH2", "c1") | that of the same place (its ID) in the images that were taken alike: as many colours, the nuclei under the same ID. If exactly one name is recorded for that place, it is that name |
 | has the name of another colour of its image | its place decides, as without a name |
-| has no name, and its file has several colours and a stain in its name (`of_file`) | as if all colours of the file had that name: its place decides, and only among images whose files name the same stain. The name is shown for none of them |
+| has no name, and its file has several colours and a stain in its name (`of_file` in the record of how it was read) | as if all colours of the file had that name: its place decides, and only among images whose files name the same stain. The name is shown for none of them |
 
 - A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
   of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
