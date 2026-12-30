@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis import pixel_size
-from cytellect_analysis.pixel_size import field_pixel_size, recorded_pixel_size
+from cytellect_analysis.pixel_size import (
+    beside_the_size,
+    field_pixel_size,
+    recorded_pixel_size,
+    tiff_pixel_size,
+)
 from test_api_worker import HEADERS
 from test_region_upload_idempotency import setup_upload
 
@@ -54,6 +59,26 @@ def test_a_resolution_that_is_no_pixel_size_is_none(tmp_path):
     seven, none = (struct.pack("<II", 7, below) for below in (13, 0))  # a fraction that no writer makes
     files["no number"].write_bytes(files["no number"].read_bytes().replace(seven, none))
     assert {name: recorded_pixel_size(path) for name, path in files.items()} == dict.fromkeys(files)
+
+
+def test_a_resolution_that_may_be_the_size_is_told_with_its_unit(tmp_path):
+    """Beside a file that says that it is the size, one of a screen or a print, and one that was never set, of which nothing is told."""
+    def beside(resolution, unit=None, resolutionunit=1, text=True):
+        path = tmp_path / "a.tif"
+        if text:
+            imagej(path, unit or "", resolution, resolutionunit=resolutionunit)
+        else:
+            tifffile.imwrite(path, PIXELS, resolution=resolution, resolutionunit=resolutionunit, metadata=None)
+        with tifffile.TiffFile(path) as tif:
+            return tiff_pixel_size(tif) is None and beside_the_size(tif)
+    assert beside((500000, 13), resolutionunit=3) == beside(((500000, 13),) * 2, resolutionunit=3, text=False) == (pytest.approx(.26), "µm")
+    assert beside(((254000, 1),) * 2, resolutionunit=2, text=False) == (pytest.approx(.1), "µm")
+    assert beside((50, 13)) == beside((50, 13), "pixel") == (pytest.approx(.26), None) and beside((50, 13), "mil") == (pytest.approx(.26), "mil")
+    for dpi in (72, 96, 300, 700, 2400):
+        assert beside((dpi, 1), "inch", 2) is None and beside(((dpi * 100, 254),) * 2, resolutionunit=3, text=False) is None
+    assert beside((1, 1)) is None and beside((0, 1000), resolutionunit=3) is None and beside((72, 1)) is None
+    assert beside(((500000, 13), (400000, 13)), resolutionunit=3, text=False) is None
+    assert beside((6153846, 1000000), "um") is False
 
 
 def test_ome_records_it_with_the_pixels_and_at_first_with_the_image(tmp_path):

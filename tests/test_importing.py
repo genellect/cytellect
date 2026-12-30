@@ -365,6 +365,48 @@ def test_a_colour_picture_named_after_one_stain_shows_it_in_the_colour_that_hold
     assert [channel.stain for channel in read.info("2").channels] == [None, None, None]
 
 
+@pytest.mark.parametrize("name", ["GFP", "DAPI"])
+def test_the_name_of_a_file_says_nothing_of_its_colours_when_it_has_several(root, name):
+    """One word of a name that may be written after several stains: nobody knows of which of the colours it is, nor that they come in its
+    order. The colours keep what the file itself calls them, or are counted."""
+    planes = numbers(3, 30, 30)
+    (root / name).mkdir()
+    for path, turn in (("two.tif", 1), (f"{name}/folder.tif", -1)):
+        tifffile.imwrite(root / path, planes[:2, ::turn], imagej=True, metadata={"axes": "CYX"})
+    tifffile.imwrite(root / "said.tif", planes[1:], imagej=True, metadata={"axes": "CYX", "Labels": ["Ch1", "Ch2"]})
+    Image.fromarray(np.moveaxis(planes >> 5, 0, -1).astype(np.uint8)).save(root / "three.png")
+    tifffile.imwrite(root / "one.tif", planes[0], metadata=None)
+    paths = ("two.tif", f"{name}/folder.tif", "said.tif", "three.png", "one.tif")
+    read = Import(root, {"fields": [{"files": [{"path": path, "colour": name, "stain": name}]} for path in paths]})
+    by_path = {field["image_info"]["reading"]["sources"][0]["path"]: field["image_info"]["channels"] for field in read.fields.values()}
+    assert {path: [(one["label"], one["stain"]) for one in by_path[path]] for path in paths} == {
+        "two.tif": [("c1", None), ("c2", None)], f"{name}/folder.tif": [("c1", None), ("c2", None)], "said.tif": [("Ch1", None), ("Ch2", None)],
+        "three.png": [("Red", None), ("Green", None), ("Blue", None)], "one.tif": [(name, name)]}
+
+
+def test_among_several_files_a_name_tells_whose_red_and_green_it_is(root):
+    planes = (numbers(6, 30, 30) >> 5).astype(np.uint8)
+    for path, part in (("1_DAPI.png", planes[:3]), ("1_EdU.png", planes[3:])):
+        Image.fromarray(np.moveaxis(part, 0, -1)).save(root / path)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}), ("1_EdU.png", {"colour": "EdU"}))]})
+    assert [(one.label, one.stain) for one in read.info("1").channels] == [(f"{name} {shade}", None) for name in ("DAPI", "EdU") for shade in ("Red", "Green", "Blue")]
+
+
+def test_a_size_that_only_the_resolution_may_hold_is_told_and_not_used(root):
+    """As scikit-image writes it: a resolution, and no word that it is the size of a pixel."""
+    plane = numbers(20, 20)
+    options = {"imagej": True, "metadata": {"axes": "YX"}}
+    tifffile.imwrite(root / "beside.tif", plane, resolution=(1e4 / 0.26, 1e4 / 0.26), resolutionunit=3, **options)
+    tifffile.imwrite(root / "no-unit.tif", plane, resolution=(1 / 0.26, 1 / 0.26), resolutionunit=1, **options)
+    tifffile.imwrite(root / "recorded.tif", plane, resolution=(1 / 0.26, 1 / 0.26), imagej=True, metadata={"axes": "YX", "unit": "um"})
+    tifffile.imwrite(root / "screen.tif", plane, resolution=(72, 72), resolutionunit=2, metadata=None)
+    read = Import(root)
+    assert [name for name in read.fields if read.info(name).calibration] == ["recorded"]
+    told = {name: [line for line in reading_lines(field["image_info"]["reading"]) if "解像度" in line] for name, field in read.fields.items()}
+    assert told == {"beside": ["画素の大きさの記録なし。TIFF の解像度の欄：1 画素 0.26 µm"], "recorded": [], "screen": [],
+                    "no-unit": ["画素の大きさの記録なし。TIFF の解像度の欄：1 画素 0.26（単位の記録なし）"]}
+
+
 def test_the_pixels_say_which_colour_shows_the_nuclei_where_no_name_does(root):
     """The registered picture of BBBC007 A9: actin in the first colour, DNA in the second."""
     samples = Path(__file__).resolve().parents[1] / "apps/web/public/samples"

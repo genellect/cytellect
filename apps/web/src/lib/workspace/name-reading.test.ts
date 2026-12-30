@@ -26,6 +26,11 @@ describe("what a name says about a colour", () => {
     const names = ["Cy3", "vsvg-cfp", "γH2AX", "βH2AX", "核膜", "細胞膜", "\u03bb1", "\u03bb2", "(!)", "IL-1a", "IL-1b", "IL1"];
     expect(new Set(names.map(name => colourOf(name).token)).size).toBe(names.length);
   });
+  it("a name of two proteins says neither, also where they are pieces of longer names, and a dye beside a protein is the colour", () => {
+    const said = (name: string) => readNames([`${name}.tif`]).get(`${name}.tif`)!.colour;
+    for (const name of ["U2OS_mRFP-KDEL_CBLN3-GFP_06", "HeLa_H2B-GFP_mCherry_1", "mCherry_HeLa_H2B-GFP", "GFP-LC3_mCherry-Parkin", "GFP_mCherry_01"]) expect(said(name), name).toBeNull();
+    expect(["U2OS_CBLN3-GFP_06", "H2B-GFP_GFP_1", "HeLa_H2B-GFP_DAPI_1"].map(said)).toEqual(["GFP", "GFP", "DAPI"]);
+  });
   it("a folder says a colour only with its whole name, which may be numbered", () => {
     const said = (folder: string) => readNames([`${folder}/1.tif`]).get(`${folder}/1.tif`)!.colour;
     expect(["DAPI", "1_DAPI", "FITC", "20585-Hoechst", "ch01", "Channel 2"].map(said)).toEqual(["DAPI", "DAPI", "FITC", "Hoechst", "ch01", "Channel 2"]);

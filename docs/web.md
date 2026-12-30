@@ -252,7 +252,9 @@ A field may lie in several files: one for each colour, plane or time. `planOf` (
 chosen files which of them belong together, and the plan goes to the server with them ([plan](drafts/open-any-image/plan.md),
 section 2.1). It decides nothing about whether a file is used: every file that may hold an image is sent and opened, one that the
 plan does not name is read by itself, and the server takes a planned field apart when its files hold more than one colour or have
-another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain.
+another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain. The server
+uses it when the file holds one colour, or shows nearly all in one of red, green and blue. A file of several colours keeps what it calls
+them itself, or c1, c2: its name may list stains of which only one is known here, and in another order than the file has them.
 
 Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
 colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
@@ -274,7 +276,8 @@ that a file is called), folders or titles called `Channel 1` that may be chamber
   number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`),
   when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
   set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
-  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
+  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image. Neither do two proteins in the name of a file alone,
+  also where they are pieces of longer names (`mRFP-KDEL_CBLN3-GFP`).
 - **Row C of a plate is no row of channels.** `C01-DAPI` to `C12-DAPI` are twelve fields, and with `C01-GFP` to `C12-GFP` still
   twelve, of two colours each. Only Fiji puts a channel in front of a name (`C1-exp1`): without a zero, before the name of an
   image, which is not that of one stain.

@@ -87,6 +87,12 @@ class ColourRead(RegionModel):
     matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
 
 
+class ResolutionRead(RegionModel):
+    """What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."""
+    size: Annotated[FiniteFloat, Field(gt=0)]
+    unit: Text | None = None  # None: the file has none
+
+
 class PlanesNotRead(RegionModel):
     """Planes that the file names and does not hold, or that are damaged. They are left out, never filled in."""
     colour: Text
@@ -109,6 +115,7 @@ class FieldReading(RegionModel):
     # Files of one form are read in one way, until somebody chooses another one for a field of that form.
     form: Text
     colours: Annotated[list[ColourRead], Field(min_length=1)]
+    resolution: ResolutionRead | None = Field(default=None, exclude_if=_absent)
     heights: HeightsRead | None = None  # None: the file holds one plane
     times: TimesRead | None = None  # None: one moment
     # Whether the file says what differs between its planes (colour, height or time), nobody does, or the researcher did.

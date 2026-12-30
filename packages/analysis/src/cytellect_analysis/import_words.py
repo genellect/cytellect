@@ -87,6 +87,9 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
                 "one_hue": "1 つの色合いの画像：1 色として", "largest": "色つきの画像の赤、緑、青のうち、いちばん大きい値を 1 色として"}
     if reading.get("exported"):
         lines.append(exported[reading["exported"]])
+    if beside := reading.get("resolution"):
+        unit = f" {beside['unit']}" if beside.get("unit") else "（単位の記録なし）"
+        lines.append(f"画素の大きさの記録なし。TIFF の解像度の欄：1 画素 {_number(beside['size'])}{unit}")
     if reading.get("inverted"):
         lines.append("大きい値を暗く表示する設定のファイル：ここでは明るく表示する。値は同じ")
     if reading.get("bright_ground"):

@@ -201,6 +201,15 @@ def test_one_stain_for_every_colour_that_nobody_named_fails(through, films, tmp_
     assert kinds(through(path, **RGB)[0]) == {"names"}  # the screen shows the stain: DAPI three times
 
 
+def test_a_name_that_only_the_list_knows_may_be_a_number_and_is_said(through, tmp_path, monkeypatch):
+    path, whole, facts = tmp_path / "a_GFP-x_RFP-y.tif", variety_run.Way.named, {**RGB, "colours": ["GFP", "RFP", "DAPI"], "colours_why": "…"}
+    tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, metadata={"axes": "CYX"})
+    record, _ = through(path, **facts)
+    assert record["failures"] == [] and sum("番号だけ" in one for one in record["unchecked"]) == 3
+    monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, [{**one, "label": "GFP"} for one in channels], *more))
+    assert kinds(through(path, **facts)[0]) == {"names"}
+
+
 def test_a_right_name_may_have_one_letter():
     assert all(variety_run.within(word, word) for word in ("A", "核", "DAPI"))
     assert not variety_run.within("D", "DAPI") and not variety_run.within("", "")

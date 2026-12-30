@@ -975,10 +975,12 @@ class Reading:
                     if words is not None and shows is not None:
                         # The stain in the name of a picture is the one of red, green and blue that shows nearly all there is.
                         colour.written, colour.stain = (words.colour, words.stain) if place == shows else (None, None)
-                    elif words is not None:
-                        # Of three colours that one file has, nobody knows which one is the stain in its name.
-                        colour.written = " ".join(filter(None, (words.colour, colour.said.name if len(colours) > 1 else None))) or None
-                        colour.stain = words.stain if len(colours) == 1 else None
+                    elif words is not None and len(colours) == 1:
+                        colour.written, colour.stain = words.colour, words.stain
+                    elif words is not None and len(views) > 1 and colour.said.name:
+                        # A name says one thing, and nobody knows of which colour of its file: that one may be named after several stains, of
+                        # which only one is known, and in another order. Among several files it still tells them apart: "DAPI Red".
+                        colour.written = " ".join(filter(None, (words.colour, colour.said.name)))
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
@@ -1100,6 +1102,7 @@ class Reading:
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in source.files(settings)],
             "format": opened.format or "不明", **reader_of(opened), "place_um": [float(value) for value in place] if place else None, "form": seen.form,
             "colours": written.colours,
+            "resolution": {"size": picture.resolution[0], "unit": picture.resolution[1]} if picture.resolution and not picture.pixel_size_um else None,
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
