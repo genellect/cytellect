@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
 
+from cytellect_analysis.compartment_review import found_alike
 from cytellect_analysis.engine import nuclear_detection_shape
 from cytellect_analysis.masks import polygon_mask
 from cytellect_analysis.region_contracts import (
@@ -209,7 +210,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
             raise HTTPException(409, "parent_revision_unavailable")
         if not set(parent["config"]["field_ids"]).issubset({f["id"] for f in selected}):
             raise HTTPException(409, "batch_must_include_reused_fields")
-        if (parent["config"]["recipe"] != body.recipe.model_dump(mode="json")
+        if (not found_alike(parent["config"]["recipe"], body.recipe.model_dump(mode="json"))
                 and not can_rebind_compartment(store, parent["config"]["recipe"], body.recipe.model_dump(mode="json"),
                                                wid, [f["id"] for f in selected])):
             raise HTTPException(409, "batch_reuse_requires_unchanged_recipe")

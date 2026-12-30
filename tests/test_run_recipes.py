@@ -38,7 +38,10 @@ def test_nuclear_and_compartment_defaults_preserve_source_binding():
 def test_a_nuclear_role_that_no_person_chose_is_recorded_as_such():
     def said(parents=None, **decided):
         return build_run_request(spec(), "nuclei", "field", parents or {}, {**ASSIGNMENTS, **decided}).recipe.nuclear_role_source
-    assert (said(), said(decided="name"), said(decided="image")) == ("user_selected_role", "automatic_role", "automatic_role")
+    assert (said(), said(decided="name"), said(decided="image")) == ("user_selected_role", "recorded_stain", "automatic_role")
+    # A name that is none of the recorded stains (nuclei) is the product's reading of it.
+    other = {**ASSIGNMENTS, "assignments": [{**one, "stain": "nuclei"} if one["role"] == "nuclear" else one for one in ASSIGNMENTS["assignments"]], "decided": "name"}
+    assert build_run_request(spec(), "nuclei", "field", {}, other).recipe.nuclear_role_source == "automatic_role"
     # Detected again it stays so, until a person has said it. What an earlier version recorded is not changed.
     before = {source: {"nuclei": {"id": "r", "config": {"recipe": {**nucleus()["config"]["recipe"], "nuclear_role_source": source}}}} for source in ("automatic_role", "user_selected_role", "recorded_stain")}
     assert said(before["automatic_role"], decided="image") == "automatic_role" and said(before["automatic_role"]) == "user_selected_role"

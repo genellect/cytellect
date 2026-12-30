@@ -141,3 +141,33 @@ def test_how_roles_were_found_is_kept_for_their_images_until_a_person_chooses(tm
     assert all("decided" not in group for group in chosen["groups"] if group["field_ids"] == [field["id"]])
     for wrong in ({"decided": "guess", **both}, {"decided": "image"}):
         assert client.put(path, headers=HEADERS, json={**assignment(version=2), **wrong}).status_code == 422
+
+
+def test_a_guess_and_the_stain_that_came_with_it_say_nothing_of_the_images_that_follow(tmp_path):
+    """Read by the reading of the next import (import_book.py) and by the assistant (proposals.py): each asks who stands behind a role."""
+    from cytellect_analysis.colour_identity import Colour, KnownColours
+    from cytellect_api import proposals
+    from cytellect_api.channel_assignments import assignments_at, entries_of, said_by_person
+    from cytellect_api.import_book import brief
+
+    client, app, _, wid, field = setup(tmp_path)
+    path, version = f"/v1/workspaces/{wid}/channel-assignments", 0
+
+    def saved(**how):
+        nonlocal version
+        body = {**assignment("Hoechst", "nuclear", version), "field_ids": [field["id"]], **how}
+        assert client.put(path, headers=HEADERS, json=body).status_code == 200
+        version += 1
+        with app.state.store.read() as conn:
+            snapshot = assignments_at(conn, wid)
+        # Nothing that an earlier version does not know is kept.
+        assert all(set(group) == {"id", "field_ids", "channel_ids", "assignments"} for group in snapshot["groups"])
+        known = KnownColours()
+        known.add_field(brief({**field["image_info"], "reading": {"colours": [{"channel_id": "actin"}]}}, entries_of(said_by_person(snapshot))(field["id"])))
+        [(name, _)] = known.identify([Colour("DAPI")])
+        context, _ = proposals.build_context(app.state.store, wid, "核の大きさ")
+        return name, context.channels[0].role, context.channels[0].stain, context.channels[0].label
+
+    own = field["image_info"]["channels"][0].get("stain")
+    assert saved(decided="image") == ("dapi", None, own, "Hoechst")
+    assert saved() == ("actin", "nuclear", "Hoechst", "Hoechst")

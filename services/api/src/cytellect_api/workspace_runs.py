@@ -240,6 +240,7 @@ def adopted_of(known, wid, fid, entry: dict[str, Any]):
 
 def same_recipe(a, b):
     # Defaults are normalized by the same scientific request model before comparing.
+    from cytellect_analysis.compartment_review import found_alike
     from cytellect_analysis.region_contracts import RegionAnalysisRequest
     from cytellect_analysis.region_policy import RawIntensityPolicy
 
@@ -250,7 +251,7 @@ def same_recipe(a, b):
             backgrounds={},
             measurement=RawIntensityPolicy(version="1.1.0", mode="raw_intensity"),
         )
-        return previous.recipe.model_dump(mode="json") == b.model_dump(mode="json")
+        return found_alike(previous.recipe.model_dump(mode="json"), b.model_dump(mode="json"))
     except ValueError:
         return False
 

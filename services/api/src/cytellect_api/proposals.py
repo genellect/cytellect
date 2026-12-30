@@ -525,6 +525,8 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         for row in region:
             for spec in row["image_info"]["channels"]:
                 previous = seen.setdefault(spec["channel_id"], spec)
+                if "assignment_guessed" in previous and "assignment_guessed" not in spec:
+                    seen[spec["channel_id"]] = spec  # what is known of one image goes before a guess for another
                 if previous.get("stain") != spec.get("stain"):
                     raise HTTPException(409, "proposal_channel_identity_conflict")
         if any({spec["channel_id"] for spec in row["image_info"]["channels"]} != set(seen) for row in region):
@@ -532,16 +534,20 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         for index, (channel_id, spec) in enumerate(sorted(seen.items())):
             # Labels and IDs can contain research information; use opaque tokens.
             token = f"ch{index + 1}"
-            links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=spec.get("stain")))
+            # Nobody stands behind a guess: the assistant is told no role, may find another one, and is not refused for it. A stain that
+            # came with it is that of other images: a name that suggests, as a label does, and nothing recorded.
+            guess = spec.get("assignment_guessed")
+            stain = guess["stain"] if guess else spec.get("stain")
+            links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=stain))
             recipe = config.get("recipe", {})
             adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0")
-                            and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role", "automatic_role"))
+                            and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role"))
             role = ("nuclear" if recipe.get("defining_channel_id") == channel_id
                     and (recipe.get("nuclear_stain_confirmed") is True or adopted_role) else None)
             if "assignment_role" in spec:
-                role = spec["assignment_role"]
+                role = None if guess else spec["assignment_role"]
             label = spec.get("label")
-            channels.append({"token": token, "stain": spec.get("stain"), "role": role,
+            channels.append({"token": token, "stain": stain, "role": role,
                              "label": label[:80] if isinstance(label, str) and label.strip() else None})
     else:
         roles = dict.fromkeys(role for row in rows for role in row["image_info"].get("channel_roles", []))

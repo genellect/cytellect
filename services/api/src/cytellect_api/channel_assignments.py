@@ -1,7 +1,7 @@
 """Explicit current channel identities, separate from immutable upload/revision records."""
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 from cytellect_analysis.one_colour import Image, nuclear_channel, of_all, offered
 from cytellect_analysis.regions import Id, Label, RegionModel
@@ -30,6 +30,22 @@ class ChannelAssignment(RegionModel):
 # How roles that no person chose were found: by the names in the image's own file, or by its pixels and the other images. The
 # latter is no evidence: the workspace decides it anew with every image that comes. Absent: a person chose them (or it is older).
 Decided = Literal["name", "image"]
+# Who stands behind the roles of an image, for everything that reads them: a person who chose them, the names in its own file, or nobody:
+# then they are a guess. A stain that comes with a guess is that of other images, and nobody has said it of this one either.
+Stands = Literal["person", "name", "guess"]
+
+
+def decided_of(group: Mapping[str, Any]) -> Decided | None:
+    """How the roles of a group of images were found. It is kept in its ID, which the versions before 2026-12-30 read as any other: a field
+    that they do not know would keep them from opening the workspace."""
+    way = group["id"].partition("-")[0]
+    return cast(Decided, way) if way in ("name", "image") else None
+
+
+def stands_behind(effective: Mapping[str, Any]) -> Stands:
+    """``effective``: what `effective_assignments` gives."""
+    way = effective.get("decided")
+    return "guess" if way == "image" else "name" if way == "name" else "person"
 
 
 class ChannelAssignmentGroup(RegionModel):
@@ -98,10 +114,15 @@ def assignments_of(snapshot, field_ids):
 def effective_assignments(snapshot, field_id):
     for group in snapshot.get("groups", []):
         if field_id in group["field_ids"]:
-            return {"version": snapshot["version"], "assignments": group["assignments"], **({"decided": group["decided"]} if group.get("decided") else {})}
+            return {"version": snapshot["version"], "assignments": group["assignments"], **({"decided": way} if (way := decided_of(group)) else {})}
     # Pre-migration saved revision snapshots retain their historical meanings.
     entries = snapshot["assignments"] if "global_field_ids" not in snapshot or field_id in snapshot["global_field_ids"] else []
     return {"version": snapshot["version"], "assignments": entries}
+
+
+def said_by_person(snapshot) -> dict[str, Any]:
+    """The assignments that a person stands behind. What a name says stands in the file of the image already."""
+    return {**snapshot, "groups": [group if decided_of(group) is None else {**group, "assignments": []} for group in snapshot.get("groups", [])]}
 
 
 def entries_of(snapshot) -> Callable[[str], list]:
@@ -119,11 +140,15 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
             assignment_snapshot = assignments_at(conn, wid)
     result = deepcopy([dict(row) for row in rows])
     for row in result:
-        assigned = {entry["channel_id"]: entry for entry in effective_assignments(assignment_snapshot, row["id"])["assignments"]}
+        effective = effective_assignments(assignment_snapshot, row["id"])
+        assigned, stands = {entry["channel_id"]: entry for entry in effective["assignments"]}, stands_behind(effective)
         for channel in row["image_info"].get("channels", []):
             entry = assigned.get(channel["channel_id"])
             if entry is None:
                 continue
+            if include_roles and stands == "guess":
+                # With the stain of its own file, if that names one.
+                channel["assignment_guessed"] = {"stain": None if channel.get("identity_source") in ("user_entered", "unresolved") else channel.get("stain")}
             channel.pop("identity_confirmed", None)
             if entry["stain"] is not None:
                 channel.update(stain=entry["stain"], label=entry["stain"], identity_source="user_entered")
@@ -153,6 +178,12 @@ def validate_assigned_roles(recipe, snapshot):
     if nuclear in assigned and assigned[nuclear]["role"] != "nuclear":
         raise HTTPException(422, "channel_assignment_nuclear_role_required")
 
+
+def told(saved):
+    """The assignments as the workspace asks for them."""
+    return {**saved, "groups": [{**group, **({"decided": way} if (way := decided_of(group)) else {})} for group in saved["groups"]]}
+
+
 def register_channel_assignment_routes(api, store, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
 
@@ -160,7 +191,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
     def get_assignments(wid: str, who: Owner):
         workspace(wid, who)
         with store.read() as conn:
-            return assignments_at(conn, wid)
+            return told(assignments_at(conn, wid))
 
     @api.get("/v1/workspaces/{wid}/colours", response_model=list[WorkspaceColour])
     def get_colours(wid: str, who: Owner):
@@ -215,8 +246,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
                 groups = [{**group, "field_ids": [fid for fid in group["field_ids"] if fid not in selected_ids]}
                           for group in previous["groups"]]
                 groups = [group for group in groups if group["field_ids"]]
-                groups.append({"id": uid(), "field_ids": sorted(selected_ids), "channel_ids": sorted(ids), "assignments": entries,
-                               **({"decided": body.decided} if body.decided else {})})
+                groups.append({"id": f"{body.decided}-{uid()}" if body.decided else uid(), "field_ids": sorted(selected_ids), "channel_ids": sorted(ids), "assignments": entries})
                 updated = {"version": body.version + 1, "assignments": previous["assignments"],
                            "global_field_ids": [fid for fid in previous["global_field_ids"] if fid not in selected_ids], "groups": groups}
             if previous["version"]:
@@ -224,4 +254,4 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
                     workspace_channel_assignments.c.workspace_id == wid).values(**updated))
             else:
                 conn.execute(workspace_channel_assignments.insert().values(workspace_id=wid, **updated))
-            return updated
+            return told(updated)

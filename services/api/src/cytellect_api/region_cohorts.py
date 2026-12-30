@@ -246,7 +246,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         if recipe and most is not None:
             recipe = recipe_of_field(recipe, most)
         # What one image has only by the researcher's word, or by the product's choice, cannot be said to stand in all files.
-        for word in ("automatic_role", "user_selected_role"):
+        # One that was guessed is enough for the set: the Methods text then does not say that a person chose.
+        for word in ("user_selected_role", "automatic_role"):
             if recipe and any(value.get("nuclear_role_source") == word for value in recipes.values()):
                 recipe = {**recipe, "nuclear_role_source": word}
         if recipe and recipe.get("nucleus_diameter_px") is not None:

@@ -6,10 +6,11 @@ from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCe
 from cytellect_analysis.ncl_objects import NclObjectDetector
 from cytellect_analysis.nuclear_scale import PROTOCOLS as EARLIER_NUCLEAR_SCALES
 from cytellect_analysis.nucleolar_detector_v2 import MINIMUM_CONTRAST_SNR
-from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_analysis.region_contracts import RegionAnalysisRequest, records_nuclei
 from cytellect_analysis.region_policy import RAW_VERSION
 
 from .analysis_spec import AnalysisSpec
+from .channel_assignments import stands_behind
 
 # Protocols of new detection runs. The public demo's in-browser runtime pins the ones its recordings were made
 # with (services/showcase runtime.py), so its replay is unchanged until the demo is recorded again.
@@ -106,7 +107,7 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
         detector.update(probability=settings["nuclearProbability"], nms=settings["nuclearNms"])
         role = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
         if role in (None, "automatic_role"):  # what a person has said since is theirs
-            role = "automatic_role" if channel_assignments.get("decided") else "user_selected_role"
+            role = {"person": "user_selected_role", "name": "recorded_stain" if records_nuclei(next(item["stain"] for item in channel_assignments["assignments"] if item["channel_id"] == channel)) else "automatic_role", "guess": "automatic_role"}[stands_behind(channel_assignments)]
         # Re-running saved automatically scaled nuclei keeps their scale protocol (saved records are not upgraded) and
         # the diameter that was given for them.
         same = parent_recipe if parent_recipe.get("defining_channel_id") == channel else {}

@@ -382,6 +382,11 @@ RegionRecipeType = Annotated[RegionRecipe | RegionNuclearRecipe | AdoptedNuclear
 RECORDED_NUCLEAR_STAINS = frozenset({"dapi", "hoechst", "hoechst33258", "hoechst33342", "draq", "draq5", "draq7"})
 
 
+def records_nuclei(stain: str | None) -> bool:
+    """Whether a recorded stain is one of those that show nuclei and nothing else."""
+    return "".join(character for character in (stain or "").casefold() if character.isalnum()) in RECORDED_NUCLEAR_STAINS
+
+
 def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionImageInfo) -> None:
     """Bind recorded evidence to the acquired channel; never infer it from labels.
 
@@ -393,10 +398,8 @@ def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionI
     channel = next((item for item in image_info.channels if item.channel_id == recipe.defining_channel_id), None)
     if channel is None:
         raise ValueError("unknown_defining_channel")
-    if recipe.nuclear_role_source == "recorded_stain":
-        normalized = "".join(character for character in (channel.stain or "").casefold() if character.isalnum())
-        if normalized not in RECORDED_NUCLEAR_STAINS:
-            raise ValueError("nuclear_recorded_stain_required")
+    if recipe.nuclear_role_source == "recorded_stain" and not records_nuclei(channel.stain):
+        raise ValueError("nuclear_recorded_stain_required")
 
 
 class RegionBackground(RegionModel):

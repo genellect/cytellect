@@ -1,5 +1,6 @@
 """Cohorts remeasure pinned masks without inventing review or independent units."""
 import copy
+import itertools
 import json
 
 import numpy as np
@@ -182,6 +183,18 @@ def test_the_word_for_one_image_is_not_said_to_stand_in_all_files(tmp_path, monk
     made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
     assert made.status_code == 202, made.text
     assert app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["recipe"]["nuclear_role_source"] == word
+
+
+def test_a_set_with_a_guess_does_not_say_that_a_person_chose(tmp_path, monkeypatch):
+    client, app, _, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
+    with app.state.store.transaction() as conn:
+        for source, word in zip(body["sources"], itertools.cycle(("user_selected_role", "automatic_role"))):
+            config = copy.deepcopy(conn.execute(revisions.select().where(revisions.c.id == source["revision_id"])).mappings().one()["config"])
+            config["recipe"]["nuclear_role_source"] = word
+            conn.execute(update(revisions).where(revisions.c.id == source["revision_id"]).values(config=config))
+    made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert made.status_code == 202, made.text
+    assert app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["recipe"]["nuclear_role_source"] == "automatic_role"
 
 
 def test_cohort_refuses_mismatched_source_recipes(tmp_path):
