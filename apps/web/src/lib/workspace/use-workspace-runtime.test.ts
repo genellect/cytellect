@@ -935,18 +935,21 @@ describe("the kind of request (#284 W7)",()=>{
   describe("taking back an answer that was applied",()=>{
     type Group={id:string;field_ids:string[];channel_ids:string[];assignments:Array<{channel_id:string;stain:string|null;role:string}>;decided?:string};
     const entries=(nuclei:string)=>["c4","c5"].map(id=>({channel_id:id,stain:null,role:id===nuclei?"nuclear":"measure"}));
-    async function applied(first:Group[]=[{id:"image-1",field_ids:["f1","f2"],channel_ids:["c4","c5"],assignments:entries("c4"),decided:"image"}]){
-      const context=fixture(false),{adapter,runtime}=context;let groups=first,version=1,ids=["f1","f2"];
+    /** What is adopted, by image: the colour that the recipe names, for nuclei or for cells that were found with them. */
+    const adopted=new Map<string,{target:"nuclei"|"cell";channel:string;unread?:boolean}>();
+    async function applied(first:Group[]=[{id:"image-1",field_ids:["f1","f2"],channel_ids:["c4","c5"],assignments:entries("c4"),decided:"image"}],said="c4"){
+      adopted.clear();const context=fixture(false),{adapter,runtime}=context;let groups=first,version=1,ids=["f1","f2"];
       const input=(id:string)=>({id,workspace_id:"w",metadata:{},image_info:{shape:[10,10],channels:[{channel_id:"c4",label:"c4",stain:null},{channel_id:"c5",label:"c5",stain:null}]}});
-      const restore=adapter.restore.getMockImplementation()!;adapter.restore.mockImplementation(async()=>({...await restore(),fields:ids.map(input)}) as never);
+      const restore=adapter.restore.getMockImplementation()!;adapter.restore.mockImplementation(async()=>({...await restore(),fields:ids.map(input),revisions:[...adopted].map(([id,{target,channel}])=>({id:`r-${id}`,state:"succeeded",created:1,config:{field_ids:[id],
+        recipe:target==="nuclei"?{...runtimeRecipe("nuclei",{...nuclear,token:channel},defaultRuntimeSettings(),{},null)}:{id:"region-2d",version:"1.8.0",source:"cellpose_cell",region_set_id:"cell",label:"細胞",defining_channel_id:"c4",nuclear_channel_id:channel,nuclear_revision_id:"n"}}}))}) as never);
       adapter.getChannelAssignments.mockImplementation(async()=>({version,assignments:[],global_field_ids:[],groups}) as never);
       const save=vi.fn(async(_id:string,body:{field_ids:string[];assignments:Group["assignments"];decided?:string})=>{version++;
         groups=[...groups.map(group=>({...group,field_ids:group.field_ids.filter(id=>!body.field_ids.includes(id))})).filter(group=>group.field_ids.length),{id:`g${version}`,channel_ids:["c4","c5"],...body}];});
       Object.assign(adapter,{saveChannelAssignments:save});
-      context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:[],fields:ids.map(id=>({id,label:id,width:10,height:10,previews:{},results:{},...rolesRead(input(id) as never,{version,assignments:[],global_field_ids:[],groups} as never)}))}) as never);
+      context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:[],fields:ids.map(id=>({id,label:id,width:10,height:10,previews:{},results:(own=>own&&!own.unread?{[own.target]:result(`r-${id}`,id)}:{})(adopted.get(id)),...(adopted.get(id)?.unread?{adopted:true,restsOn:[adopted.get(id)!.channel]}:{}),...rolesRead(input(id) as never,{version,assignments:[],global_field_ids:[],groups} as never)}))}) as never);
       await runtime.load("w");
       const base=(await (adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
-      const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"settings" as const,channels:[{token:"c4",stain:null,role:"nuclear"},{token:"c5",stain:null,role:"measure"}]}} as ValidatedProposal;
+      const proposal={...base,needs_confirmation:[said],draft:{...base.draft,intent:"settings" as const,processing:{...base.draft.processing!,nuclei:{...base.draft.processing!.nuclei!,channel:said}},channels:["c4","c5"].map(token=>({token,stain:null,role:token===said?"nuclear":"measure"}))}} as ValidatedProposal;
       adapter.draft.mockResolvedValue({proposal,message:message("m-roles"),fields:[]} as never);
       await runtime.requestProposal("核を測って","f1");await runtime.applyAnswer("m-roles",false,"f1");
       return {...context,save,roles:()=>Object.fromEntries(groups.flatMap(({field_ids,assignments,decided})=>field_ids.map(id=>[id,[assignments.find(({role})=>role==="nuclear")?.channel_id,decided]]))),
@@ -961,6 +964,24 @@ describe("the kind of request (#284 W7)",()=>{
       const {runtime,roles,put,come}=await applied();
       await put(["f2"],"c5");come("f3");await put(["f3"],"c4","as_person");await runtime.reconnected();
       await runtime.undoProposal();expect(roles()).toEqual({f1:["c4","image"],f2:["c5",undefined],f3:["c4","image"]});
+    });
+    it.each([["nuclei",{target:"nuclei",channel:"c5"}],["cells found with the nuclei",{target:"cell",channel:"c5"}],["nuclei that could not be read",{target:"nuclei",channel:"c5",unread:true}]] as const)(
+      "keeps the colour that adopted results rest on, so that they stay: %s",async(_,own)=>{
+      const {runtime,roles}=await applied(undefined,"c5");expect(roles()).toEqual({f1:["c5",undefined],f2:["c5",undefined]});
+      adopted.set("f1",own);await runtime.reconnected();
+      const shown=()=>Object.values(runtime.getSnapshot().data!.fields[0].results).map(value=>value?.revision),before=shown();if(!("unread" in own))expect(before).toEqual(["r-f1"]);
+      await runtime.undoProposal();
+      // Nobody adopted anything of the other image: it is as before.
+      expect(roles()).toEqual({f1:["c5",undefined],f2:["c4","image"]});expect(shown()).toEqual(before);expect(runtime.getSnapshot().settings.nuclearProbability).toBe(.5);
+    });
+    it("puts back a guess of the same colour also where its results are adopted, for they stay",async()=>{
+      const {runtime,roles}=await applied();adopted.set("f1",{target:"nuclei",channel:"c4"});await runtime.reconnected();
+      await runtime.undoProposal();expect(roles()).toEqual({f1:["c4","image"],f2:["c4","image"]});expect(runtime.getSnapshot().data!.fields[0].results.nuclei?.revision).toBe("r-f1");
+    });
+    it("shows results again that were adopted before the answer in the colour of then",async()=>{
+      const {runtime,roles}=await applied(undefined,"c5");adopted.set("f1",{target:"nuclei",channel:"c4"});await runtime.reconnected();
+      expect(runtime.getSnapshot().data!.fields[0].results.nuclei).toBeUndefined();
+      await runtime.undoProposal();expect(roles().f1).toEqual(["c4","image"]);expect(runtime.getSnapshot().data!.fields[0].results.nuclei?.revision).toBe("r-f1");
     });
     it("names nobody where nothing was saved before",async()=>{
       const {runtime,roles}=await applied([]);expect(roles()).toEqual({f1:["c4",undefined],f2:["c4",undefined]});

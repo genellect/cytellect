@@ -13,7 +13,7 @@ import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type Nucle
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {patternOf} from "./automatic-setup";
-import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, nucleiOf, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -308,15 +308,19 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     else await recordNuclear(messageId,named[0],selectedFieldId);
   }
   /** Takes back what applying an answer recorded of the stains, of the images that still have it as it was recorded. Images that came since and
-   * took it over have nobody behind it any more: it is found anew. So it is for those that had none before. */
+   * took it over have nobody behind it any more: it is found anew. So it is for those that had none before. An image keeps the colour that its
+   * adopted results rest on: whoever adopted them has said it, and with another one they would be gone from the screen. */
   async function takeBackRoles({message:id,needed,given,before}:RolesBefore){
     const said=(values:readonly ChannelAssignment[])=>fingerprint(values.map(value=>[value.channel_id,value.stain,value.role]).sort()),own=said(given);
     const now=(field:string)=>said(effectiveChannelAssignments(state.assignments,field))===own?decidedBy(state.assignments,field)??"person":null,known=new Set(before.map(value=>value.id));
     const back=before.filter(value=>registered.has(value.id)&&now(value.id)==="person").concat([...registered.keys()].filter(field=>!known.has(field)&&now(field)==="as_person").map(field=>({id:field,assignments:[],decided:undefined})));
+    const nuclei=(values:readonly ChannelAssignment[])=>values.find(({role})=>role==="nuclear")?.channel_id,colour=nuclei(given);
+    const rests=(field:string)=>!!colour&&(!!fieldOf(field)?.restsOn?.includes(colour)||Object.values(currentTargets.get(field)??{}).some(value=>nucleiOf(value.recipe)===colour));
+    const taken=back.filter(value=>!(rests(value.id)&&value.assignments.length>0&&nuclei(value.assignments)!==colour));
     const groups=new Map<string,{ids:string[];assignments:ChannelAssignment[];decided?:Decided}>();
-    for(const {id:field,...value} of back){const next=value.assignments.length?value:{assignments:given,decided:"image" as const},key=fingerprint(next),group=groups.get(key);if(group)group.ids.push(field);else groups.set(key,{...next,ids:[field]});}
+    for(const {id:field,...value} of taken){const next=value.assignments.length?value:{assignments:given,decided:"image" as const},key=fingerprint(next),group=groups.get(key);if(group)group.ids.push(field);else groups.set(key,{...next,ids:[field]});}
     for(const {ids,assignments,decided} of groups.values())await storeAssignments(assignments,ids,decided);
-    const proposal=answers.get(id);if(proposal&&back.length)answers.set(id,{...proposal,needs_confirmation:needed});
+    const proposal=answers.get(id);if(proposal&&taken.length)answers.set(id,{...proposal,needs_confirmation:needed});
   }
   function pendingConfirmation(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{
     const proposal=answers.get(messageId);if(!proposal?.needs_confirmation.length)return [];
@@ -1416,7 +1420,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
     excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,
-    undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();
+    undoProposal(){return exclusive("AIによる設定変更を戻しています",async()=>{await checkCurrent();
       // An answer that changed the figure alone takes back that alone: what was saved since stays.
       if(beforeFigure){const earlier=beforeFigure,now=currentSpecification(specification.spec?.target??state.activeTarget);
         specification=await writeSpecification(workspace(),{version:specification.version,spec:{...now,figure_presentation:earlier.presentation,figure:withComposition(now.figure,earlier)}});

@@ -32,6 +32,8 @@ export interface ReviewField {
   decided?: Decided; fileChannels?: ReviewChannel[];
   /** It has adopted results, as the record of the selection says, also when they could not be read now. */
   adopted?: boolean;
+  /** The colours that show the nuclei which these results rest on, as the record says, whatever could be read or is hidden now. */
+  restsOn?: string[];
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
@@ -71,6 +73,8 @@ export interface ReviewData {
   rolesUnread?: boolean;
 }
 
+/** The colour that shows the nuclei which a result has, or was found with (nucleoli, cells). */
+export const nucleiOf = (recipe: Recipe): string | undefined => recipe.source === "stardist_nuclear" ? recipe.defining_channel_id : recipe.nuclear_channel_id ?? undefined;
 function biologicalTarget(recipe: Recipe): ReviewTarget | null {
   if (recipe.source === "stardist_nuclear") return "nuclei";
   if (recipe.source === "fiji_nuclear_compartment" && (recipe.compartment === "nucleoli" || recipe.compartment === "nucleoplasm")) return recipe.compartment;
@@ -232,6 +236,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
         if (!target) return;
         const mapped = entry?.target_revisions?.[target];
         if (mapped && mapped !== id) return;
+        const nuclei = nucleiOf(recipe);if (nuclei) field.restsOn = [...new Set([...field.restsOn ?? [], nuclei])];
         if (revision && revision.state !== "succeeded") {errors.push("採用した解析版が未完了です。"); return;}
         try {
           if (summary?.failure) throw new Error(summary.failure);

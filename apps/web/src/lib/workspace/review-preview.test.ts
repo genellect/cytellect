@@ -58,7 +58,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(await loadReviewPreview("latest")).not.toHaveProperty("rolesUnread");
     delete fixtures["/v1/revisions/n1/region-result?field_id=f1"];delete fixtures["/v1/workspaces/latest/channel-assignments"];
     const data = await loadReviewPreview("latest");
-    expect(data.rolesUnread).toBe(true);expect(data.source).toBeUndefined();expect(data.fields[0]).toMatchObject({adopted: true});expect(data.fields[0].results.nuclei).toBeUndefined();
+    expect(data.rolesUnread).toBe(true);expect(data.source).toBeUndefined();expect(data.fields[0]).toMatchObject({adopted: true, restsOn: ["c4"]});expect(data.fields[0].results.nuclei).toBeUndefined();
     fixtures["/v1/workspaces/latest/selection"] = {version: 1, entries: []};
     expect((await loadReviewPreview("latest")).fields[0].adopted).toBeUndefined();
   });

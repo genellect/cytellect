@@ -161,7 +161,7 @@ by the pixels and the other images; absent, a person chose) and is no evidence f
 comes, for all images with the same colours together, so that the order and the number of additions do not matter. What a person has chosen,
 adopted or measured stays, also when its result cannot be read at the moment, and nothing is saved until the saved roles were read. So does the role that an image took from one before it for which a person chose it or whose file says it:
 leaving that one out, or changing it alone, changes no other. Taking back an answer of the assistant puts back the roles that applying it
-recorded, unless somebody changed them since. A person
+recorded, unless somebody changed them since or adopted results that rest on them: adopted results never leave the screen for it. A person
 who set a wrong name right goes before that name for the later images whose files say the same. A guess, and a stain that came with it, says
 nothing to the reading of the next files and to the assistant; whoever applies an answer that names the same colour has chosen it. The colour
 beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A result records it as well:
