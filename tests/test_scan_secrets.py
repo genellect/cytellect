@@ -13,12 +13,14 @@ import lzma
 import os
 import re
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))  # what the scanner imports
 SPEC = importlib.util.spec_from_file_location("scan_secrets", Path(__file__).parents[1] / "scripts/scan_secrets.py")
 assert SPEC and SPEC.loader
 scanner = importlib.util.module_from_spec(SPEC)
