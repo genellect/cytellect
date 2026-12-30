@@ -138,7 +138,7 @@
 | `0018_field_storage` | K5-1 | `fields.storage`、`numerical_tables.storage`（JSON。ファイルの名前から置き場所を引く。[§5.1](#51-名前)）、`job_attempts.outputs`（JSON。残したファイルの名前と置き場所）、`job_attempts.worker`（JSON。動かした台のイメージと計算機） |
 | `0019_job_queue` | K6-1 | `jobs` に、仕事を作る時に書く `lab_id`、`pool`、`stage`、`images`、`run_created`、`run_field`、`run_step` と、渡す間に書く `dispatches`、`handed`、`started`、`call_id`、`version`、`waiting`（[§6.2](#62-渡す順番と台数)）。表 `usage_ledger`、`service_flags` |
 | `0020_imports` | R2 | 表 `imports`（選んだファイル、計画、進み具合、使わなかったもの、組ごとに見えたもの `seen`、変更を数える `revised`・`listed`・`version`）と `replaced_fields`（置き換わった視野と、それについて決めてあったこと `said`）。どちらも `storage` を持つ（`replaced_fields` は `fields` と同じ。`imports` は、選んだファイルの番号から引く。K5-1）。`fields` に `import_id`、`import_key`、`import_form`、`import_path` と `made_of`（どのファイルの何番目の絵か）。`workspaces.readings`（ファイルの形ごとの読み方） |
-| `0021_uploads` | W13 | 表 `uploads` |
+| `0021` | — | 使わない（画像ごとの受け付けを作らないことにした。W13-2） |
 | `0022_trash` | K16-1 | `workspaces` に `trashed`、`purge_after`。表 `purges` |
 | `0023_backups` | K19-1 | `workspaces.backed_up`、`purges.backup_deleted` |
 | `0024_lab_limits` | W07-1 | 表 `lab_limits`、`lab_usage` |
@@ -156,7 +156,6 @@
 |---|---|
 | `usage_ledger` | `id`（試行の番号 + 工程、主キー）、`month`（`2027-01`。索引）、`lab_id`、`workspace_id`、`job_id`、`pool`（`cpu` / `gpu`）、`state`（`reserved` / `settled`）、`seconds`、`reserved_usd`、`usd`、`created`、`settled`。`id`、`month`、`pool`、`state`、`created` のほかは空でもよい（解析を消した後と、W15-1 の行には、番号がない） |
 | `service_flags` | `key`（主キー。`accept_analysis`、`read_only`、`purge`、`sweep_delete`、`originals_compress`、`nightly_done`、`workers_on_cloudrun`、`warm_until`）、`value`（JSON）、`reason`、`updated`、`updated_by` |
-| `uploads` | `id`、`lab_id`、`workspace_id`、`client_upload_id`、`kind`（`channels` / `ome`。W19 が `import` を足す）、`specification`（JSON）、`files`（JSON）、`state`（`reserved` / `completed` / `expired`）、`field_id`、`created`、`expires`。`(workspace_id, client_upload_id)` は一意 |
 | `purges` | `workspace_id`（主キー）、`lab_id`、`trashed`、`purge_after`、`state`（`waiting` / `objects` / `rows` / `done`）、`objects_deleted`、`finished` |
 
 ## 4. ファイルの窓口（K4）
@@ -210,8 +209,7 @@ class Draft:
 ### 5.1 名前
 
 ```text
-incoming/<研究室>/<受付>/<スロット>.tif                 送られたままの元画像（ch<番号>、ome、labels）。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
-incoming/<研究室>/<取り込み>/<番号>                      取り込みで選ばれたファイル（形式を問わない）。番号は、選んだファイルの一覧の順（0 から）
+incoming/<研究室>/<取り込み>/<番号>                      選ばれたファイル（形式を問わない）。番号は、一覧の順（0 から）。同じ番号をもう一度送る時は `<番号>-<何回目か>`。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
 labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     画像のファイル（ch<番号>.tif、ome.tif、labels.tif、array<番号>.npy、outline<番号>.npy）
 labs/<研究室>/<解析>/fields/<画像>/<試行>/preview<番号>.png  縮小画像。段階 4 から（K14）。圧縮しない
 labs/<研究室>/<解析>/imports/<取り込み>/<試行>/<番号>.cyz  取り込みで選ばれたファイル。圧縮の後
@@ -221,8 +219,8 @@ labs/<研究室>/<解析>/runs/<試行>/<番号>.zip              書き出し�
 ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、戻した、消し終えた記録（DB の外の控え）
 ```
 
-- 研究室、解析、画像、取り込み、表、試行、受付の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
-- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
+- 研究室、解析、画像、取り込み、表、試行の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。取り込みで選ばれたファイルの `sha256` は、読むまで `null`（W13-2。送る時は大きさだけを確かめ、W13-3 の読み取りが値を入れる）。もう一度送ったものには `copy`（何回目か）を足す。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 5 つの列をすべて見る。
 - 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
 
   | 画像 | 保管するもの | 作り直すもの |
@@ -237,12 +235,12 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
   - 同じ配列を作れない時は、元画像が壊れたとは答えない（500 `image_reader_changed`）。元画像はそのまま残り、読める版に替えれば開ける。
 
   取り込みの面は、選ばれたファイルからも `ome.tif` からも作り直さない。選ばれたファイルは数 GB になりえて、読み取りの部品の版で値が変わりうる。`ome.tif` には全部の色が入り、色の数にも大きさにも上限がない。輪郭を探す面は、どの TIFF にもない。
-- 1 つのファイルは、1 つのオブジェクトにする。1 回の PUT で書けるのは 5 GiB まで。それより大きいファイルと、続きから送れる送り方は、送り方を作り直す作業（W13、W14）が、分けて送る形を足して扱う。
+- 1 つのファイルは、1 つのオブジェクトにする。1 回の PUT で書けるのは 5 GiB まで。取り込みで選ばれたファイルのうち 16 MiB を超えるものは、分けて送る形（マルチパート）で、16 MiB ずつ送る（W13-2）。10,000 個までなので、1 つのファイルは 160 GB まで。
 - 名前は `api/cloud/objects.py` の関数だけが作る。番号が UUID の形でなければ例外にする（空の番号で広い範囲を消さないため）。
 - `result_dir` には、`cloud` では `labs/<研究室>/<解析>/runs/<試行>` を入れる。
 - 書き込みは `If-None-Match: *` を付け、同じ名前への 2 回目を断る。保管先の答えは 412 `PreconditionFailed`。削除の防止の期間にある名前（`labs/`、`ledger/`）では、R2 は防止のほうを先に確かめ、[409 `ObjectLockedByBucketPolicy`](https://developers.cloudflare.com/r2/buckets/bucket-locks/) を返す。どちらも「その名前のものが、もうある」として扱い、大きさが記録と同じことを確かめてから先へ進む。答えだけが失われて送り直した時に、こうなる。
 - R2 で同じ名前に書けるのは、[1 秒に 1 回まで](https://developers.cloudflare.com/r2/platform/limits/)（超えると 429 `TooManyRequests`）。送り直しは、間隔を空ける。
-- `labs/` と `ledger/` には 14 日の削除の防止（バケットロック）を付ける。`incoming/` には付けない。保管先の自動の削除（ライフサイクル）は使わず、消すのは、DB を確かめる夜間の処理と、`incoming/` だけを消す 3 つ（圧縮を終えた仕事の `finish`、送信の取り消し、ハッシュ値が違った時の `complete`）にする。
+- `labs/` と `ledger/` には 14 日の削除の防止（バケットロック）を付ける。`incoming/` には付けない。保管先の自動の削除（ライフサイクル）は、終わらなかった分けた送信を 7 日で捨てる既定のもの（R2）のほかは使わず、消すのは、DB を確かめる夜間の処理と、`incoming/` だけを消す 3 つ（圧縮を終えた仕事の `finish`、取り込みやファイルを外した時、大きさが違った時の `arrived`）にする。
 
 ### 5.2 圧縮の形式（`.cyz`）
 
@@ -267,8 +265,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 
 - 15 分で切れる署名付きの住所（PUT、GET、HEAD）だけを渡す。API は、1 つのオブジェクトにつき 1 つを作る。
 - 住所の発行の前に、研究室とオブジェクトの関係を DB で確かめる。
-- PUT の住所は、`If-None-Match: *` を署名に含める。送る側は同じヘッダーを付ける。中身の大きさは、住所では縛らず、`complete` と `finish` で保管先に問い合わせて確かめる。
-- 保管先の CORS は、`app` の住所からの PUT、GET、HEAD だけを許し、依頼のヘッダーは `content-type` と `if-none-match`、見せるヘッダーは `etag` だけにする。切れた住所への応答には CORS のヘッダーが付かないので、画面は、読めない失敗を「期限切れか通信の失敗」として扱う。受け付けを読み直し、届いていなければ、新しい住所で送り直す。通信の失敗は、間隔を空けて約 2 分まで続ける。
+- PUT の住所は、`If-None-Match: *` を署名に含める。送る側は同じヘッダーを付ける。分けて送る 1 つ分の住所には付けない（同じ部分を 2 回送っても、1 つになる）。ブラウザーが送る住所は、どちらの形でも、中身の大きさ（`Content-Length`。ブラウザーが自分で付ける）も署名に含める。告げた大きさと違うものは、保管先が断る。R2 の説明にはこの使い方が書かれていないので、検証環境で、小さいファイルと、分けて送る大きいファイルの 1 つずつで確かめる。断られなかった場合に備えて、`arrived` と `finish` でも大きさを保管先に尋ねる。
+- 保管先の CORS は、`app` の住所からの PUT、GET、HEAD だけを許し、依頼のヘッダーは `content-type` と `if-none-match`、見せるヘッダーは `etag` だけにする。切れた住所への応答には CORS のヘッダーが付かないので、画面は、読めない失敗を「期限切れか通信の失敗」として扱う。住所を尋ね直し、届いていなければ、新しい住所で送り直す（W14-2）。
 - 住所は、バケットの名前がホストの名前に入る形にする（`https://<バケット>.<保管先>/…`）。Tigris は新しいバケットでこの形だけを受け付け、R2 はこの形も受け付ける（M1-1）。バケットの名前には、点を使わない。
 - S3 の呼び出しには `boto3` を使い（依存 `cloud`）、`request_checksum_calculation="when_required"`、`response_checksum_validation="when_required"` にする。中身の一致は、保管先の検査値に頼らず、API か台が SHA-256 を計算して確かめる。
 
@@ -403,9 +401,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `GET /v1/ready` | K7 | 公開の手順、監視 |
 | `POST /v1/internal/maintenance/tick` | K23 | 定期処理（Cloud Scheduler） |
 | `POST /v1/internal/worker/{start,claim,heartbeat,outputs,finish}` | K12 | 解析の台 |
-| `POST /v1/workspaces/{wid}/uploads` | W13 | 画面 |
-| `GET /v1/workspaces/{wid}/uploads` | W13 | 画面（続きから送る） |
-| `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`、`DELETE /v1/workspaces/{wid}/uploads/{upload_id}` | W13 | 画面 |
+| `POST /v1/workspaces/{wid}/imports/{iid}/addresses`、`POST /v1/workspaces/{wid}/imports/{iid}/arrived` | W13-2 | 画面（選んだファイルを保管先へ送る。`local` では登録しない） |
 | `POST /v1/revisions/{rid}/region-corrections` | K13-2 | 画面。応答は 200（仕事を待ち行列に入れない） |
 | `PATCH /v1/workspaces/{wid}`、`GET /v1/workspaces?state=trash`、`POST /v1/workspaces/{wid}/restore` | W10 | 画面 |
 | `POST /v1/workspaces/{wid}/archive` | W18 | 画面 |
@@ -453,10 +449,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `busy_try_again` | 503 | 混み合っています。少し待ってから、もう一度試してください。 |
 | `analysis_paused` | 503 | 点検のため、新しい解析を止めています。保存した結果は見られます。 |
 | `service_read_only` | 503 | いまは見るだけの状態です。新しい解析と変更は止めています。 |
-| `upload_hash_mismatch` | 422 | 送信の途中で画像が変わりました。もう一度送ってください。 |
-| `upload_expired` | 410 | 送信の期限が切れました。もう一度送ってください。 |
-| `upload_incomplete` | 409 | 届いていない画像があります。もう一度送ってください。 |
-| `upload_completed` | 409 | この画像は登録済みです。 |
+| `upload_storage_unreachable` | 画面だけ | 画像の保管先に接続できません。通信の状態を確認してください。 |
 | `upload_body_limit` | 413 | 送る内容が大きいため、受け付けられません。 |
 | `disk_full` | 413、結果 | ディスクの空きが足りません。使わないファイルを削除して、もう一度実行してください。 |
 | `worker_interrupted` | 結果 | 解析が途中で止まりました。もう一度実行してください。 |

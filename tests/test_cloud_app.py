@@ -313,9 +313,10 @@ def test_the_service_has_the_routes_of_the_pc_version_but_five(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
               ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
-              ("POST", "/v1/workspaces/{wid}/imports"): 405}
+              ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): 405}
     assert operations(here) - operations(there) == set(removed)
     assert operations(there) - operations(here) == {("GET", "/v1/ready"), ("GET", "/v1/jobs/{jid}/files/{name}/link"),
+                                                      *(("POST", f"/v1/workspaces/{{wid}}/imports/{{iid}}/{name}") for name in ("addresses", "arrived")),
                                                       ("POST", "/v1/internal/maintenance/tick"),
                                                       *(("POST", f"/v1/internal/worker/{name}") for name in ASKED_BY_CONTAINERS)}
     assert [route.path for route in there.routes if not route.include_in_schema] == [  # No screen asks for them.

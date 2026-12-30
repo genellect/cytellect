@@ -33,6 +33,7 @@ from cytellect_api.db import (
     uid,
     workspace_selections,
 )
+from cytellect_api.imports import LocalArrivals
 from cytellect_api.storage import write_json
 from cytellect_showcase._executor import run_job
 from cytellect_worker import regions
@@ -96,6 +97,16 @@ def ask(client, method, path, case, numbers, *, of=None, given=None, about=None,
 
 # The work of two laboratories
 
+class Arrivals(LocalArrivals):
+    """The files that a researcher chose, on the disk, with answers for the two routes that the browser sends by."""
+
+    def addresses(self, record, numbers):
+        return [{"number": number, "received": 0, "url_expires": 0, "parts": []} for number in numbers]
+
+    def arrived(self, record, numbers):
+        return [{"number": number, "received": 0, "bytes": record["files"][number]["bytes"]} for number in numbers]
+
+
 class Laboratories:
     """The API of the Web service over the work of two laboratories, which is the same but for its numbers. `mine` and `theirs`: the
     numbers of what is in NUMBERS, by name."""
@@ -105,6 +116,8 @@ class Laboratories:
         self.store, self.settings = self.app.state.store, self.app.state.settings
         # A file comes from the object storage of the service, which gives an address for it (test_cloud_publish.py). Here nobody opens it.
         self.store.files.link = lambda *parts: {"url": f"https://storage.example/{parts[-1]}", "expires": 0}
+        # Nor does a file come there: the two routes that the browser sends by ask it (test_cloud_arrivals.py).
+        self.store.files.arrivals, self.store.files.on_disk = Arrivals(self.store), False
         self.mine = self.made()
         self.theirs = self.copied()
         self.saved, self.rows = folder / "saved", self.now()

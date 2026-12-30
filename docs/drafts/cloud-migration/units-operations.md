@@ -675,7 +675,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | `23 * * * *` | `cpu`。画像を送り、核を解析し、消す。偶数の時は BBBC013 の A01（2 染色）、奇数の時は E2-1 の幅広い画像を番号の順に 1 点 | 同じ。または 180 秒を超える。A01 では核の数が E1 の基準と違う、ほかの画像では期待した答えと違う |
 | `37 1 * * *`（日本時間 10:37） | `gpu`。同じ画像で、GFP の染色を使い、細胞を GPU で検出する | 同じ。または 600 秒を超える、数の差が 1% を超える |
 
-`cpu` と `gpu` が呼ぶ順番。`GET /v1/auth/web/me`（ログインを延ばす）、解析を作る、選択に 1 枚分の行を足す、`uploads` で受け付け、保管先へ PUT、`complete`、染色の役割を保存（`dapi` を `nuclear`、`gfp` を `measure`）、条件を保存、`runs`（`purpose` は `measurement`）、1 秒ごとに状態を読む、採用、測定値を読む、書き出しを 1 つ作って受け取る、消す。`gpu` の条件は `cellDefinition = {"source": "cellpose", "channel": "gfp"}`、対象は `cell`。途中で失敗しても、最後に必ず消す。
+`cpu` と `gpu` が呼ぶ順番。`GET /v1/auth/web/me`（ログインを延ばす）、解析を作る、`imports` でファイルを告げる、`addresses`、保管先へ PUT、`arrived`、`start`、画像が出るのを待つ、染色の役割を保存（`dapi` を `nuclear`、`gfp` を `measure`）、条件を保存、`runs`（`purpose` は `measurement`）、1 秒ごとに状態を読む、採用、測定値を読む、書き出しを 1 つ作って受け取る、消す。`gpu` の条件は `cellDefinition = {"source": "cellpose", "channel": "gfp"}`、対象は `cell`。途中で失敗しても、最後に必ず消す。
 
 - ログインは、W23 の方法で作った確認用の研究室の値を、環境 `cloud-synthetic`（`main` だけ）のシークレット `CHECK_SESSION` に置く。画面の住所も、同じ環境のシークレット `APP_ORIGIN` に置く（変数は、CI の記録に伏せられずに出るため）。動かすのは、変数 `CLOUD_SYNTHETIC_ENABLED` が `true` の時だけ。この環境には、反映のための鍵を置かない。毎時使うので、90 日の期限は延び続ける。配置の記録を残さないように `deployment: false` を付ける。
 - 3 つの予定は、同じ種類どうしだけ重ならないようにする（`concurrency` に予定の文字を使う）。`run-name` に `page`、`cpu`、`gpu` を入れ、集計で種類を見分ける。

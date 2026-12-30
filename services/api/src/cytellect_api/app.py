@@ -93,7 +93,18 @@ from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
-from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
+from .views import (
+    AddressesRequest,
+    ArrivedRequest,
+    FieldView,
+    FileAddresses,
+    FileLink,
+    JobView,
+    MasksView,
+    RevisionView,
+    SessionView,
+    WorkspaceView,
+)
 from .workspace_runs import register_workspace_run_routes
 from .workspace_selection import register_workspace_selection_routes
 
@@ -1233,11 +1244,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_import_routes(api, store, settings, owner, workspace, touch)
-    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink)
+    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink, AddressesRequest, FileAddresses, ArrivedRequest)
     if settings.runtime == "cloud":
         from .cloud.app import install
+        from .cloud.arrivals import connect_arrival_routes
         from .cloud.links import register_link_routes
 
         install(api, settings, store)
         register_link_routes(api, store, owner, job_artifact)
+        connect_arrival_routes(api, store, owner, workspace, touch)
     return api
