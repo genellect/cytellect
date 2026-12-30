@@ -1122,7 +1122,7 @@ class Reading:
             "value_ranges": {name: found for name, kind in written.own.items() if kind.kind == "f"
                              and (found := value_range(np.load(folder / f"channel-{name}.npy", mmap_mode="r")))},
             "calibration_proposal": pixel and {**pixel, "source": "ome_metadata"},
-            "acquisition": acquisition, "reading": FieldReading.model_validate(reading).model_dump(),
+            "acquisition": acquisition, "reading": FieldReading.model_validate(reading, extra="forbid").model_dump(),
         }).model_dump(mode="json")
 
 
