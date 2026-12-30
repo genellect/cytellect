@@ -188,6 +188,26 @@ def test_saturated_regions_are_compared_and_counted_by_condition():
     assert result["selection"]["excluded"] == 1 and "selected_regions_have_saturated_pixels" not in result["warnings"]
 
 
+def test_saturated_regions_are_counted_in_images_read_before_and_since_their_files_were_told_apart():
+    """The files of A were read until 2026-12-30, with the stain of the file in the name of each colour, those of B since: there it is in the
+    record of how the image was read, and the results do not have it."""
+    report, config = comparison_fixture()
+    for fid, field in config["field_snapshot"].items():
+        old, table = fid.startswith("A"), report["field_tables"][fid]
+        shades = {item["channel"]["channel_id"]: shade for item, shade in zip(table["channel_provenance"], ("Red", "Green"), strict=True)}
+        field["image_info"]["channels"] = channels = [
+            {"channel_id": cid, "label": f"DAPI {shade}" if old else shade, "stain": None, "identity_confirmed": True}
+            for cid, shade in shades.items()]
+        if not old:
+            field["image_info"]["reading"] = {"colours": [{"channel_id": cid, "of_file": f"DAPI {shade}"} for cid, shade in shades.items()]}
+        for item, channel in zip(table["channel_provenance"], channels, strict=True):
+            item["channel"] = channel
+        for row in table["rows"]:
+            row["storage_limit_fraction"] = 0.25
+    counted = compare_regions(report, config, comparison_request())["selection"]["saturation"]
+    assert [(one["condition"], one["regions"], one["saturated"]) for one in counted] == [("A", 4, 4), ("B", 4, 4)]
+
+
 def test_hypothesis_family_is_prespecified_without_legacy_repeat_semantics():
     report, config = comparison_fixture((('A', [0, 2]), ('B', [3, 5]), ('C', [6, 8])))
     request = comparison_request(conditions=["A", "B", "C"], comparison_family={"family_id": "mechanism",

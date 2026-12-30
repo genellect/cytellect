@@ -93,12 +93,12 @@ def _prepared(report, config, request, summaries=None, nuclear=None, shapes=None
         acquisition = merge_acquisition(acquisition, reviewed)
         warnings.extend(code for code in found if code not in warnings)
     if gate_record is not None and gate_record.get("value_types_differ") and "test_withheld" in (acquisition or {}) and (
-            (own := threshold_types(gate_record, sources, report)) is None or types_differ({own[row["field_id"]] for row in selected if row["field_id"] in own})):
+            (own := threshold_types(gate_record, sources, report, snapshot)) is None or types_differ({own[row["field_id"]] for row in selected if row["field_id"] in own})):
         # Who was compared at all was decided on two scales.
         acquisition = merge_acquisition(acquisition, {"settings": None, "test_withheld": ["acquisition_value_types_differ"]})
         warnings = [*acquisition["test_withheld"], *(code for code in warnings if code not in acquisition["test_withheld"])]
     saturation = ([] if reads_no_stain(request.selection.metric) or per_field
-                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id, snapshot)))
     warnings.extend(warnings_of(saturation))
     fields, samples, units = aggregate_unit_observations(pd.DataFrame(selected), "value")
     channel = colour_read(sources, getattr(request.selection, "channel_id", None))
