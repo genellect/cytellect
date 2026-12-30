@@ -62,6 +62,7 @@ const named = (target: string) => TARGETS[target] ?? target;
 /** How far the detection is; else, where it has not left what a figure is made from, how it ended. */
 async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progress | null; state: string}> {
   const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`), ended = (state: string) => ({running: null, state});
+  if (!run && !jobs.length) return ended("核の検出：未実行");
   // No run belongs to the settings as they are now, or it was made in another way.
   if (!run) return ended(jobs.some(job => job.state === "succeeded") ? "" : jobs.some(job => job.state === "failed") ? "検出：失敗" : "検出：中止");
   const open = run.steps.filter(step => !DONE.includes(step.state));
@@ -84,13 +85,13 @@ const receiving = async (id: string) => (await request<{state: string}[]>(`/v1/w
 async function standing(id: string, jobs: ListedJob[], images: number, drawn: ListedJob | undefined): Promise<{running: Progress | null; state: string}> {
   const detections = jobs.filter(job => job.kind === "analysis"), drawing = newestOf(jobs.filter(drawsFigure));
   const later = !!drawn && detections.some(job => job.state === "failed" && job.created > drawn.created);
-  const found = detections.some(active) || detections.length && !drawn || later ? await detection(id, detections) : null;
+  const found = detections.some(active) || images && !drawn || later ? await detection(id, detections) : null;
   if (found?.running) return found;
   if (jobs.some(job => job.kind === "import" && active(job))) return {running: {step: "画像を読み取り中"}, state: ""};
   if (drawing && active(drawing)) return {running: {step: "図を作成中"}, state: ""};
   if (!images && await receiving(id)) return {running: {step: "画像の取り込み：途中"}, state: ""};
   const last = newestOf(detections);
-  return {running: null, state: drawn ? later && found?.state.includes("失敗") ? found.state : "" : !images ? "画像：なし" : !last ? "核の検出：未実行" : found?.state || (drawing?.state === "failed" && drawing.created >= last.created ? "図の作成：失敗" : "図：未作成")};
+  return {running: null, state: drawn ? later && found?.state.includes("失敗") ? found.state : "" : !images ? "画像：なし" : found?.state || (drawing?.state === "failed" && drawing.created >= (last?.created ?? 0) ? "図の作成：失敗" : "図：未作成")};
 }
 const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
 /** `images`: how many there were. */

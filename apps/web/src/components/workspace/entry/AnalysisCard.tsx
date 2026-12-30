@@ -19,7 +19,7 @@ const Running = ({id, base, quiet, progress: {step, done, of}}: {id: string; bas
   <span id={id}>{step}{of !== undefined && <span>{done} / {of}</span>}</span>
   {of !== undefined && <i style={{backgroundSize: `${100 * done! / of}% 100%`}}/>}</span>;
 
-/** What was read of an analysis when it was `used` last, and at which `stage` of the images that this page sends. */
+/** What was read of an analysis when it was `used` last, and at which `stage` of the work of this page. */
 interface Read {used: number; stage: string; facts: AnalysisFacts}
 /** `closed`: the list is gone, and with it what it kept. */
 export class Kept {
@@ -34,11 +34,11 @@ const STAYS_MS = 150;
 
 /** Reads what it shows when it comes near the window: a laboratory can have hundreds. What did not come is asked for again, after
  * 4 seconds, then ever more slowly, and at once when the connection is back. */
-export default function AnalysisCard({analysis: {id, title, used, when}, kept, sending}: {analysis: Analysis & {when: string}; kept: Kept; sending?: Progress}) {
+export default function AnalysisCard({analysis: {id, title, used, when}, kept, working}: {analysis: Analysis & {when: string}; kept: Kept; working?: Progress | null}) {
   const card = useRef<HTMLAnchorElement>(null);
   const [facts, setFacts] = useState<AnalysisFacts | null>(() => kept.read.get(id)?.facts ?? null), [attempt, setAttempt] = useState(0);
-  // Read anew when its images have arrived, and when their reading begins and ends.
-  const stage = sending?.step ?? "";
+  // Read anew when its images have arrived, when their reading begins and ends, and when its detection is in the queue.
+  const stage = working === undefined ? "" : working?.step ?? "read";
   useEffect(() => {
     const {read} = kept;
     let current = true, near = false, timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,7 +87,7 @@ export default function AnalysisCard({analysis: {id, title, used, when}, kept, s
     return () => {current = false; observer.disconnect(); ended.abort(); clearTimeout(timer);};
   }, [id, used, stage, attempt, kept]);
   const figure = facts?.figure;
-  const fresh = !!figure && isNew(id, figure), running = sending ?? facts?.running, said = !figure && (running ?? (facts && !facts.unread && {step: facts.state})), axis = axisNames(facts?.groups ?? []);
+  const fresh = !!figure && isNew(id, figure), running = working ?? facts?.running, said = !figure && (running ?? (facts && !facts.unread && {step: facts.state})), axis = axisNames(facts?.groups ?? []);
   return <a ref={card} className={styles.card} href={`/workspace/?id=${encodeURIComponent(id)}`} aria-labelledby={`name-${id}`} aria-describedby={[fresh && `new-${id}`, said && `run-${id}`, `facts-${id}`].filter(Boolean).join(" ")}>
     <span className={styles.plate}>{figure ? <img src={figure.url} alt=""/> : facts && !facts.unread && <EmptyAxis axis={axis}/>}{said && <Running id={`run-${id}`} base={axis.base} quiet={!running} progress={said}/>}</span>
     <strong>{fresh && <i id={`new-${id}`} role="img" aria-label="新しい図"/>}<span id={`name-${id}`} className={styles.name} title={title}>{title}</span></strong>

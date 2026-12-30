@@ -870,8 +870,8 @@ that is newer than the one this person has seen: `lib/seen-figures.ts` remembers
 it was open and in sight (`cytellect.seen`, in this browser, per person, forgotten at the sign-out); without a record there is no dot. The
 search and the place in the list are kept for 「戻る」 and a reload: in the tab's storage, per person and cleared as the rest is, while the
 entry of the browser's history has a number alone. An analysis that began with images dropped here has an
-entry of its own: 「戻る」 shows the list, and the analysis stays open behind it only until the service has its images, which are nowhere else
-before. Meanwhile the ways to the list, to analyses and to a new one do not leave the page. The bar has the same height as that of the analysis screen, which takes its name and its
+entry of its own: 「戻る」 shows the list, and the analysis stays open behind it until its images are sent and read and the detection of the
+nuclei is in the queue of the service, or cannot start without the researcher (`onWork` in `ConnectedWorkspace.tsx`). Meanwhile the ways to the list, to analyses and to a new one do not leave the page. The bar has the same height as that of the analysis screen, which takes its name and its
 account link from `entry/Parts.tsx`, so that nothing in it moves when an analysis opens (2026-12-30、オーナーの判断).
 
 To work on these screens with everything behind them:

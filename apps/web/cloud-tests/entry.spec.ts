@@ -1,6 +1,6 @@
 /** The entry screens of the Web service on the real entry, relay and API (scripts/cloud_stack.py), with a stand-in for Google. */
 import { expect, test, type Page } from "@playwright/test";
-import { button, choose, drop, enter, expectAccessible, hold, SATO, SECOND_FIELD, signIn, signOut, start, SUZUKI, TANAKA, TWO_FIELDS, YAMADA } from "./screens";
+import { button, choose, drop, enter, expectAccessible, hold, IMAGES, SATO, SECOND_FIELD, signIn, signOut, start, SUZUKI, TANAKA, TWO_FIELDS, YAMADA } from "./screens";
 
 /** The tab of a sign-in beside a waiting screen has done its work and is gone. When it stays, the failure says what it shows. */
 async function closes(tab: Page) {
@@ -339,11 +339,47 @@ test("the list follows the images that this page sends, and a new analysis insid
   await expect(said).toHaveCount(0);
   await page.goBack();
   await expect(said).toHaveCount(0);
-  // They arrive, and are read; nothing is loaded again. Then no analysis is left behind the list.
+  // They arrive and are read, and their nuclei are looked for, though nobody opens the analysis again. Then nothing is left behind the list.
   go();
   await expect(link).toContainText("画像 1 枚", { timeout: 60_000 });
-  await expect(link).toHaveAccessibleDescription(/^核の検出：未実行/);
-  expect(await page.locator("main").count()).toBe(1);
+  await expect(link).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /);
+  await expect.poll(() => page.locator("main").count()).toBe(1);
+  expect(await runs(page, search)).toBe(1);
+  // Nor does what was closed ask on: the card alone does, now and then.
+  let asked = 0;
+  page.on("request", request => { if (/\/runs\/[0-9a-f-]{36}/.test(request.url())) asked++; });
+  await page.waitForTimeout(3500);
+  expect(asked).toBe(0);
+});
+
+/** The runs of an analysis, as the service has them. */
+const runs = (page: Page, search: string) => page.evaluate(async id => (await (await fetch(`/v1/workspaces/${id}/runs`)).json() as unknown[]).length, new URLSearchParams(search).get("id"));
+test("two analyses behind the list both come to their detection; one without a nuclear stain is closed without", async ({ page, context }) => {
+  await signIn(page, SUZUKI);
+  await expect(start(page)).toBeVisible();
+  let go!: () => void;
+  const free = new Promise<void>(done => { go = done; });
+  await context.route(/\/incoming\//, async route => { await free; await route.continue(); });
+  const addresses: string[] = [];
+  // The third one has two stains whose names say nothing of nuclei.
+  for (const images of [IMAGES, SECOND_FIELD, IMAGES.map(({ bytes }, index) => ({ name: `field-${["marker1", "marker2"][index]}.tif`, bytes }))]) {
+    await drop(page, images);
+    await expect(page).toHaveURL(/\?id=[\w-]+$/);
+    addresses.push(new URL(page.url()).search);
+    await page.goBack();
+    await expect(start(page)).toBeVisible();
+  }
+  const link = (address: string) => page.locator(`a[href="/workspace/${address}"]`);
+  for (const address of addresses) await expect(link(address)).toHaveAccessibleDescription(/^ファイルを取り込み中 ?0 \/ 2 /);
+  expect(await page.locator("main").count()).toBe(4);
+  go();
+  for (const address of addresses.slice(0, 2)) await expect(link(address)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
+  await expect(link(addresses[2])).toHaveAccessibleDescription(/^核の検出：未実行 画像 \d 枚/, { timeout: 60_000 });
+  await expect.poll(() => page.locator("main").count()).toBe(1);
+  expect(await Promise.all(addresses.map(address => runs(page, address)))).toEqual([1, 1, 0]);
+  // Opened, it asks for what it needs.
+  await link(addresses[2]).click();
+  await expect(page.getByText("核の画像を選択").first()).toBeVisible();
 });
 
 test("what one person searched is not there for the next one in the same tab", async ({ page }) => {

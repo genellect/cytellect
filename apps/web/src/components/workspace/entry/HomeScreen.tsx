@@ -42,7 +42,7 @@ function useListPlace() {
   return [search, (text: string) => {setSearch(text); window.scrollTo(0, 0); keepPlace({search: text, top: 0});}] as const;
 }
 
-export default function HomeScreen({analyses, sending, dropped: {over, problem}, onFiles}: {analyses: Analysis[]; /** The images that this page sends meanwhile, by analysis. */ sending: ReadonlyMap<string, Progress>; dropped: Dropped; onFiles: (files: File[]) => void}) {
+export default function HomeScreen({analyses, working, dropped: {over, problem}, onFiles}: {analyses: Analysis[]; /** The analyses that this page still works on, with their images on the way. */ working: ReadonlyMap<string, Progress | null>; dropped: Dropped; onFiles: (files: File[]) => void}) {
   const [search, setSearch] = useListPlace(), [asksNew] = useState(() => new URLSearchParams(window.location.search).has("new"));
   // What the cards have read stays while the list is there, also of those that a search leaves out.
   const [kept] = useState(() => new Kept());
@@ -67,7 +67,7 @@ export default function HomeScreen({analyses, sending, dropped: {over, problem},
         <p role="status" className={found.length ? styles.unseen : styles.none}>{search.trim() && (found.length ? `${found.length} 件` : "一致する解析：なし")}</p>
         {byTime(found).map(({heading, analyses}) => <section key={heading} aria-label={heading}>
           <h2>{heading}</h2>
-          <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis} kept={kept} sending={sending.get(analysis.id)}/></li>)}</ul>
+          <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis} kept={kept} working={working.get(analysis.id)}/></li>)}</ul>
         </section>)}
       </> : <FirstAnalysis onFiles={onFiles}/>}
     </main>

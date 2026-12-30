@@ -20,7 +20,7 @@ async function answer(page: Page, given: Given[]) {
     return route.fulfill({ json: what === "region-fields" ? places.map(() => ({}))
       : what === "jobs" ? [...(figure ? [{ id: `j${id}`, kind: "statistics", state: "succeeded", created: figure }] : []), ...(step ? [{ id: "a", kind: "analysis", state: "running", created: 1 }] : [])]
         : what === "analysis-spec" ? { spec: groups.length ? { statistics: { conditions: groups, field_metadata: Object.fromEntries(places.map(image => [image, { condition: groups[image % groups.length], experimental_unit: "1" }])) } } : null }
-          : { state: "running", steps: places.map(image => ({ field_id: String(image), target: step, state: image ? "queued" : "succeeded" })) } });
+          : !step ? null : { state: "running", steps: places.map(image => ({ field_id: String(image), target: step, state: image ? "queued" : "succeeded" })) } });
   });
   await page.route("**/v1/jobs/j*/files/figure.svg", route => {
     const { status = 200 } = given[Number(/\/j(\d+)\//.exec(route.request().url())![1])];

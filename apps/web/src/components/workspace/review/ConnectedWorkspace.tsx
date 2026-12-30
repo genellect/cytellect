@@ -103,8 +103,8 @@ export interface FirstImages {/** Grows while more are dropped before the worksp
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
 /** Where the Web service may hold several analyses in one page: which one this is, and whether it is the one that is shown. */
 export interface Place {id?:string;shown:boolean;/** Its number is known. */onId:(id:string)=>void;
-  /** `sends`: this page has files of it that the service lacks. `images`: how far they are. The list says it while this is hidden. */
-  onSending:(sends:boolean,images:ReturnType<typeof imagesUnderWay>)=>void;/** To the list, and there to a new analysis. */onNew:()=>void}
+  /** `works`: it has something to do that nothing else does. `images`: how far they are. The list says it while this is hidden. */
+  onWork:(works:boolean,images:ReturnType<typeof imagesUnderWay>)=>void;/** To the list, and there to a new analysis. */onNew:()=>void}
 export default function ConnectedWorkspace({showcase=false,first,place}:{showcase?:boolean;first?:FirstImages;place?:Place}={}){
   const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute first={first} place={place}/></Suspense>;
   // The provider reads the scene from the query, so it renders inside the same boundary.
@@ -464,8 +464,6 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const [handed,setHanded]=useState({files:0,unopened:0}),untaken=(first?.files.length??0)-handed.files,received=untaken>0&&!!fields.length?`受け取り：${untaken}`:"",addFirst=useEffectEvent((files:File[],unopened:string[])=>add(Promise.resolve({files,unopened})));
   useEffect(()=>{if(!first||first.files.length<=handed.files&&(first.unopened?.length??0)<=handed.unopened||intakeDisabled)return;setHanded({files:first.files.length,unopened:first.unopened?.length??0});addFirst(first.files.slice(handed.files),(first.unopened??[]).slice(handed.unopened));},[first,handed,intakeDisabled]);
   useEffect(()=>{if(first?.problem)setLocalError(first.problem);},[first?.problem]);
-  const sendsHere=untaken>0||imports.items.some(item=>item.stage==="sending"||item.holds&&(item.stage!=="stopped"||!!item.error)),{step:sentStep,done:sentDone,of:sentOf}=imagesUnderWay(imports)??{step:"",done:0,of:0},onSending=place?.onSending;
-  useEffect(()=>{onSending?.(sendsHere,sentStep?{step:sentStep,done:sentDone,of:sentOf}:null);},[onSending,sendsHere,sentStep,sentDone,sentOf]);
   function newWorkspace(){if(CLOUD_MODE){place?.onNew();return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());chosenLast.current=null;setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setStain(null);setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
@@ -647,18 +645,22 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // The 画像 and フォルダー buttons and a drop of files or folders add images the same way. A chosen list is read at once
   // (the input is cleared right after); a drop's files arrive once its folders are read.
   // ``target``: the cell of the experiment that they are added to.
+  /** Choices whose files are not with the imports yet. */
+  const [taking,setTaking]=useState(0);
   function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null){
     setCancelled(false);setLocalError(previous=>DROP_PROBLEMS.includes(previous)?"":previous);
     if(demo){if(list)showcase.requestUpload("image");return;}
+    setTaking(count=>count+1);
     void (list instanceof Promise?list:Promise.resolve({files:list?Array.from(list):[],unopened:[]})).then(async({files:chosen,unopened})=>{
-      if(!chosen.length&&!unopened.length)return;
+      if(!chosen.length&&!unopened.length){setTaking(count=>count-1);return;}
       if(mode!=="image"&&mode!=="experiment")setMode("image");
       // The image on screen stays while others come.
       if(field){byItself.current=null;setSelected(field.id);}
       chosenLast.current="";
-      await imports.add(chosen,key=>{chosenLast.current=key;if(!target)return;
+      const added=imports.add(chosen,key=>{chosenLast.current=key;if(!target)return;
         const there=imports.getSnapshot().items.find(value=>value.key===key)?.view?.fields.map(value=>value.field_id)??[];
         setPlaces(previous=>addedTo(previous,key,target,there));},unopened);
+      setTaking(count=>count-1);await added;
     });
   }
   /** Another way to read the image and all of its form. Their outlines are found again. */
@@ -930,7 +932,8 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     setAdded(previous=>new Set([...previous,...byNames(fresh.filter(id=>imports.arrived.includes(id)||waited.arrange.includes(id)),brought,previous)]));queueDetection(fresh);});
-  useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
+  const [settled,setSettled]=useState("");
+  useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));setSettled(arrived);},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */
   const undetected=()=>fields.filter(value=>!r.hasAnalysis(value.id)&&(detectQueue.includes(value.id)||!!r.progress[value.id]||!!r.candidateResult(value.id,"nuclei"))).map(value=>value.id);
   /** Another stain (染色対応, 核染色, the picked image) makes every field's candidates stale: those without a result go through
@@ -985,6 +988,14 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
       // Any other failure is reported by the runtime's error line; each field is tried once.
     });
   },[demo,detectableKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
+  // In the Web service this can stand behind the list, and is closed there once it has nothing more to do by itself: its images are sent and
+  // read, and the detection that follows is in the queue of the service, or does not start without the researcher (no nuclear stain, an error).
+  // What waits in the queue is decided once the stains that are being saved are there.
+  const reads=taking>0||untaken>0||coming||imports.items.some(item=>item.stage==="sending"||item.holds&&(item.stage!=="stopped"||!!item.error)),
+    halted=[r.error,localError].some(text=>!!text&&text!==SESSION_ENDED),
+    works=reads||!halted&&(r.loading||arrived!==settled||setupWaits||savingStains||detectable.length>0||detectQueue.length>0&&r.busy||r.startingDetection);
+  const {step:imagesStep,done:imagesDone,of:imagesOf}=imagesUnderWay(imports)??{step:"",done:0,of:0},onWork=place?.onWork;
+  useEffect(()=>{onWork?.(works,imagesStep?{step:imagesStep,done:imagesDone,of:imagesOf}:null);},[onWork,works,imagesStep,imagesDone,imagesOf]);
   // The nucleus table step shows one field's nuclei (the table lists one field's nuclei) with its table open.
   // The view the visitor had before the guide's nucleus-table step, restored when the guide leaves that step or closes.
   const guideView=useRef<{pair:boolean;compare:boolean;target:ReviewTarget;nucleus:boolean}|null>(null);

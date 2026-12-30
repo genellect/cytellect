@@ -43,7 +43,7 @@ it("shows the newest finished figure, and names the groups that hold images in t
   answers({images: 3, jobs: [job("a", "statistics", "succeeded", 1), job("b", "figure-render", "succeeded", 2), job("c", "statistics", "failed", 3), job("d", "analysis", "succeeded", 4)],
     spec: {experiment: {groups: [{id: "1", label: "DMSO"}, {id: "2", label: "none"}, {id: "3", label: "10 uM"}], fields: {f: {group_id: "3", run_id: "r"}, g: {group_id: "1", run_id: "r"}}}}});
   expect(await readFacts("w")).toEqual({groups: ["DMSO", "10 uM"], runs: 1, animals: false, images: 3, running: null, state: "", figure: {url: "blob:/v1/jobs/b/files/figure.svg", id: "b", created: 2}, unread: false});
-  // Nothing runs, so nothing is asked about a run.
+  // With a figure, and nothing that runs, nothing is asked about a run.
   expect(api.request).toHaveBeenCalledTimes(3);
 });
 
@@ -99,6 +99,10 @@ it("says why there is no figure, as far as the service knows it", async () => {
   expect(await state({jobs: [job("b", "analysis", "failed", 1)], run: {state: "failed", steps: [step("g", "nuclei", "failed")]}})).toBe("核の検出：失敗");
   expect(await state({jobs: [job("b", "analysis", "cancelled", 1)], run: {state: "cancelled", steps: [step("g", "nuclei", "queued")]}})).toBe("核の検出：中止");
   expect(await state({jobs: [done], run: {state: "succeeded", steps: [step("f", "nuclei", "reused")]}})).toBe("核：未採用");
+  // A run that has put no job into the queue yet, and one that used what was found before.
+  answers({images: 2, run: {state: "queued", steps: [step("f", "nuclei", "pending"), step("g", "nuclei", "pending")]}});
+  expect((await readFacts("w")).running).toEqual({step: "核の検出を開始中", done: 0, of: 2});
+  expect(await state({run: {state: "adopted", steps: [step("f", "nuclei", "reused")]}})).toBe("図：未作成");
   // A detection that belongs to no run of the settings as they are now.
   expect([await state({jobs: [done]}), await state({jobs: [job("b", "analysis", "failed", 1)]}), await state({jobs: [job("b", "analysis", "cancelled", 1)]})]).toEqual(["図：未作成", "検出：失敗", "検出：中止"]);
   expect(await state({jobs: [done, job("c", "statistics", "failed", 2)]})).toBe("図の作成：失敗");

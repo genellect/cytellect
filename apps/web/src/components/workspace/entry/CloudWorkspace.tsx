@@ -14,10 +14,10 @@ import {Waiting} from "./Parts";
 import styles from "./entry.module.css";
 
 type ScreenProps = {first?: FirstImages; place: Place};
-/** An analysis that is open in this page, with the images that were dropped or chosen here for it. `title`: it began with them. `sends`: the
- * service lacks some of them, and they are nowhere else: such an analysis stays open behind the list until it has sent them. */
-interface Open {key: string; id?: string; title?: string; files: File[]; unopened: string[]; sends: boolean; images: Progress | null}
-const opening = (key: string, id?: string): Open => ({key, id, files: [], unopened: [], sends: false, images: null});
+/** An analysis that is open in this page, with the images that were dropped or chosen here for it. `title`: it began with them. `works`: it has
+ * something to do that nothing else does, such as sending them and asking for the detection: until then it stays open behind the list. */
+interface Open {key: string; id?: string; title?: string; files: File[]; unopened: string[]; works: boolean; images: Progress | null}
+const opening = (key: string, id?: string): Open => ({key, id, files: [], unopened: [], works: false, images: null});
 /** The entry of the browser's history that belongs to an analysis without a number yet. */
 const ENTRY = "cytellectOpen";
 const entryKey = () => (window.history.state as Record<string, unknown> | null)?.[ENTRY];
@@ -36,11 +36,11 @@ function useAnalysisScreen(wanted: string) {
   return {Screen, failed: failed === wanted};
 }
 
-type Says = {onId: (key: string, id: string) => void; onSending: (key: string, sends: boolean, images: Progress | null) => void; onNew: () => void};
-function OpenAnalysis({Screen, item: {key, id}, shown, first, onId, onSending, onNew}: Says & {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; first?: FirstImages}) {
+type Says = {onId: (key: string, id: string) => void; onWork: (key: string, works: boolean, images: Progress | null) => void; onNew: () => void};
+function OpenAnalysis({Screen, item: {key, id}, shown, first, onId, onWork, onNew}: Says & {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; first?: FirstImages}) {
   const named = useCallback((id: string) => onId(key, id), [onId, key]);
-  const sending = useCallback<Place["onSending"]>((sends, images) => onSending(key, sends, images), [onSending, key]);
-  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, onId: named, onSending: sending, onNew}}/></div>;
+  const working = useCallback<Place["onWork"]>((works, images) => onWork(key, works, images), [onWork, key]);
+  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, onId: named, onWork: working, onNew}}/></div>;
 }
 
 export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; onFiles: (files: File[]) => void}) {
@@ -55,13 +55,13 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
   if (files.length !== taken.files || unopened.length !== taken.unopened) {
     setTaken({files: files.length, unopened: unopened.length});
     const come = {files: files.slice(taken.files), unopened: unopened.slice(taken.unopened)};
-    if (shown !== null) setOpened(opened.map(item => item.key === shown ? {...item, files: [...item.files, ...come.files], unopened: [...item.unopened, ...come.unopened], sends: true} : item));
+    if (shown !== null) setOpened(opened.map(item => item.key === shown ? {...item, files: [...item.files, ...come.files], unopened: [...item.unopened, ...come.unopened], works: true} : item));
     else if (come.files.length) {
       const key = crypto.randomUUID();
-      setOpened([...opened, {...opening(key), ...come, title: newTitle(come.files), sends: true}]);
+      setOpened([...opened, {...opening(key), ...come, title: newTitle(come.files), works: true}]);
       setShown(key);
     }
-  } else if (opened.some(({key, sends}) => key !== shown && !sends)) setOpened(opened.filter(({key, sends}) => key === shown || sends));
+  } else if (opened.some(({key, works}) => key !== shown && !works)) setOpened(opened.filter(({key, works}) => key === shown || works));
   // What was said of a drop goes with the screen that said it.
   const [before, setBefore] = useState({shown, problem: ""});
   if (before.shown !== shown || before.problem && !dropped.problem) setBefore({shown, problem: before.shown === shown ? "" : dropped.problem});
@@ -93,7 +93,7 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     if (entryKey() === key) window.history.replaceState(window.history.state, "", `/workspace/?id=${id}`);
     lookAt();
   }, []);
-  const onSending = useCallback((key: string, sends: boolean, images: Progress | null) => setOpened(items => items.map(item => item.key === key ? {...item, sends, images} : item)), []);
+  const onWork = useCallback((key: string, works: boolean, images: Progress | null) => setOpened(items => items.map(item => item.key === key ? {...item, works, images} : item)), []);
   // The address says what is shown: after 「戻る」 and 「進む」, and after a step of this page itself.
   const follow = useCallback(() => {
     const key = entryKey(), id = asked().id ?? known.current.get(key), any = asked().any || !!id;
@@ -109,16 +109,16 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     window.addEventListener("popstate", follow);
     return () => window.removeEventListener("popstate", follow);
   }, [follow]);
-  // While images are on their way, a step to the list or to an analysis does not leave the page.
-  const sends = opened.some(item => item.sends);
+  // While one of them works, a step to the list or to an analysis does not leave the page.
+  const works = opened.some(item => item.works);
   const go = useCallback((address: string) => {
-    if (!sends) return window.location.assign(address);
+    if (!works) return window.location.assign(address);
     window.history.pushState({...window.history.state, [ENTRY]: undefined, [PLACE]: undefined}, "", address);
     follow();
-  }, [sends, follow]);
+  }, [works, follow]);
   function stay(event: MouseEvent) {
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!sends || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
+    if (!works || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
     const {origin, pathname, search} = new URL(link.href);
     if (origin !== window.location.origin || !["/", "/workspace/"].includes(pathname)) return;
     event.preventDefault();
@@ -136,8 +136,8 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
     return files.length || own ? {files, unopened, title, problem: own} : undefined;
   };
   return <div className={styles.open} onClick={stay}>
-    {Screen && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} first={firstOf(item)} onId={onId} onSending={onSending} onNew={onNew}/>)}
-    {atList ? analyses ? <HomeScreen analyses={analyses} sending={new Map(opened.flatMap(({id, images}) => id && images ? [[id, images]] : []))} dropped={{...dropped, problem}} onFiles={onFiles}/> : <Waiting error={error} problem={problem} onRetry={retry}/>
+    {Screen && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} first={firstOf(item)} onId={onId} onWork={onWork} onNew={onNew}/>)}
+    {atList ? analyses ? <HomeScreen analyses={analyses} working={new Map(opened.flatMap(({id, images}) => id ? [[id, images]] : []))} dropped={{...dropped, problem}} onFiles={onFiles}/> : <Waiting error={error} problem={problem} onRetry={retry}/>
       : !Screen && <Waiting error={failed ? errorMessage(null) : ""} held={opened.find(item => item.key === shown)?.files.length} problem={problem} onRetry={retry}/>}
   </div>;
 }
