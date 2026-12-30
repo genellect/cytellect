@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {ApiError,download,errorCodeMessage,errorMessage,post,request} from "@/lib/api";
+import {noteFigures} from "@/lib/seen-figures";
 import {followJob} from "@/lib/workspace/api-adapter";
 import {usePrivateImage} from "@/lib/usePrivateImage";
 import {formatValue} from "@/lib/types";
@@ -51,6 +52,7 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
   async function wait(id:string,step:Step,doing:string){
     const job=await followJob({request,wait:(ms=1000)=>new Promise(resolve=>setTimeout(resolve,ms))},workspace,id,step.telling(doing));
     if(!job)throw new Error("保存された処理が見つかりません。");if(job.state!=="succeeded")throw new Error(job.error||"処理が中止されました。");
+    noteFigures(workspace,[job]);
   }
   async function upload(file:File){if(lock.current)return;const step=begin("table","CSV を読み込み中…");setFailed({of:"",text:""});try{const body=new FormData();body.append("file",file);body.append("mode","descriptive");const result=await request<NumericTable>(`/v1/workspaces/${workspace}/tables`,{method:"POST",body});setTable(result);
     // Groups the table names are compared at once, against the one named as a control, else in the order given.

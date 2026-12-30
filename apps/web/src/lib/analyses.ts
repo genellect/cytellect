@@ -1,9 +1,9 @@
 /** The analyses of a laboratory as its first screen shows them: the last used first, each with its figure, groups and images. */
 import {fetchBlob, request} from "./api";
+import {drawsFigure, newestFigure, newestOf} from "./seen-figures";
 import type {WorkspaceRun} from "./workspace/api-adapter";
 import {intakePath} from "./workspace/dropped-files";
 import {progressLine} from "./workspace/run-progress";
-import {openedFor, personal, serviceNow} from "./web-session";
 
 /** `used`: when it was last worked in, in seconds since 1970. */
 export interface Analysis {id: string; title: string; used: number}
@@ -49,40 +49,59 @@ export function byTime(analyses: Analysis[], now = new Date()): {heading: string
 export interface Progress {step: string; done?: number; of?: number}
 /** What a card shows of an analysis beside its name. `groups`: the names of those that hold images. `runs`: how
  * many runs, or `animals`. `figure`: the newest one.
- * `unread`: it did not come, so that it is asked for again. */
-export interface AnalysisFacts {groups: string[]; runs: number; animals: boolean; images: number; running: Progress | null; figure: {url: string; drawn: number} | null; unread: boolean}
+ * `state`: why there is none, while nothing runs. `unread`: something did not come, so that it is asked for again. */
+export interface AnalysisFacts {groups: string[]; runs: number; animals: boolean; images: number; running: Progress | null; state: string; figure: {url: string; id: string; created: number} | null; unread: boolean}
 /** The service has no such figure. An ended session, too many requests and a service or a connection that is down pass. */
-const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
-const DRAWN = ["statistics", "figure-render", "table-statistics"], TARGETS: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質", cell: "細胞ROI"};
+export const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
+const TARGETS: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質", cell: "細胞ROI"};
 const active = (job: ListedJob) => job.state === "queued" || job.state === "running";
 const DONE = ["succeeded", "reused"];
 
-/** The stage of a run that a worker is on, else the first that is not through. */
-async function detection(id: string): Promise<Progress | null> {
-  const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`);
-  if (run?.state !== "queued" && run?.state !== "running") return null;
-  const at = run.steps.find(step => step.state === "running") ?? run.steps.find(step => !DONE.includes(step.state));
-  if (!at) return null;
-  const steps = run.steps.filter(step => step.target === at.target);
-  return {step: progressLine({state: run.state, steps}, () => "", target => TARGETS[target] ?? target).split(" · ")[0],
-    done: steps.filter(step => DONE.includes(step.state)).length, of: steps.length};
-}
-const underWay = async (id: string, jobs: ListedJob[]) => jobs.some(job => job.kind === "analysis" && active(job)) ? detection(id)
-  : jobs.some(job => job.kind === "import" && active(job)) ? {step: "画像を読み取り中"} : null;
-const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
-export const readProgress = async (id: string) => underWay(id, await readJobs(id));
+const named = (target: string) => TARGETS[target] ?? target;
 
-/** Asks for the images, the jobs and the saved settings, then for the figure, and for the run while one is under way. */
+/** How far the detection is; else, where it has not left what a figure is made from, how it ended. */
+async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progress | null; state: string}> {
+  const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`), ended = (state: string) => ({running: null, state});
+  // No run belongs to the settings as they are now, or it was made in another way.
+  if (!run) return ended(jobs.some(job => job.state === "succeeded") ? "" : jobs.some(job => job.state === "failed") ? "検出：失敗" : "検出：中止");
+  const open = run.steps.filter(step => !DONE.includes(step.state));
+  if (run.state === "queued" || run.state === "running") {
+    // The stage that a worker is on, else the first that is not through.
+    const at = open.find(step => step.state === "running") ?? open[0], steps = run.steps.filter(step => step.target === at?.target);
+    return at ? {running: {step: progressLine({state: run.state, steps}, () => "", named).split(" · ")[0], done: steps.length - open.filter(step => step.target === at.target).length, of: steps.length}, state: ""} : ended("");
+  }
+  const failed = open.filter(step => step.state === "failed"), [first] = failed;
+  if (run.state === "failed" && first) {
+    const of = run.steps.filter(step => step.target === first.target).length, count = failed.filter(step => step.target === first.target).length;
+    return ended(`${named(first.target)}の検出：失敗${count < of ? ` ${count} / ${of} 視野` : ""}`);
+  }
+  return ended(run.state === "cancelled" && open.length ? `${named(open[0].target)}の検出：中止` : "");
+}
+/** What is under way, or `state`: why there is no figure. `drawn`: there is one, and it is not asked why. */
+async function standing(id: string, jobs: ListedJob[], images: number, drawn: boolean): Promise<{running: Progress | null; state: string}> {
+  const detections = jobs.filter(job => job.kind === "analysis"), drawing = newestOf(jobs.filter(drawsFigure));
+  const found = detections.some(active) || detections.length && !drawn ? await detection(id, detections) : null;
+  if (found?.running) return found;
+  if (jobs.some(job => job.kind === "import" && active(job))) return {running: {step: "画像を読み取り中"}, state: ""};
+  if (drawing && active(drawing)) return {running: {step: "図を作成中"}, state: ""};
+  const last = newestOf(detections);
+  return {running: null, state: drawn ? "" : !images ? "画像：なし" : !last ? "核の検出：未実行" : found?.state || (drawing?.state === "failed" && drawing.created >= last.created ? "図の作成：失敗" : "図：未作成")};
+}
+const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
+export const readProgress = async (id: string) => (await standing(id, await readJobs(id), 1, true)).running;
+
+/** Asks for the images, the jobs and the saved settings, then for the figure, and for the run while one is under way or there is no figure. */
 export async function readFacts(id: string): Promise<AnalysisFacts> {
   const [fields, jobs, saved] = await Promise.all([request<unknown[]>(`/v1/workspaces/${id}/region-fields`), readJobs(id), request<Saved>(`/v1/workspaces/${id}/analysis-spec`)]);
-  const newest = jobs.filter(job => job.state === "succeeded" && DRAWN.includes(job.kind)).sort((a, b) => b.created - a.created)[0];
+  const drawing = newestFigure(jobs);
   let unread = false;
-  const draw = async () => {
-    try {return {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${newest.id}/files/figure.svg`)), drawn: newest.created};}
-    catch (failure) {unread = !gone(failure); return null;}
+  // What does not come keeps nothing else back.
+  const lost = (failure: unknown) => {unread ||= !gone(failure);};
+  const draw = async ({id: job, created}: ListedJob) => {
+    try {return {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${job}/files/figure.svg`)), id: job, created};} catch (failure) {lost(failure); return null;}
   };
-  const [running, figure] = await Promise.all([underWay(id, jobs), newest ? draw() : null]);
-  return {...arrangement(saved.spec), images: fields.length, running, figure, unread};
+  const [{running, state}, figure] = await Promise.all([standing(id, jobs, fields.length, !!drawing).catch(failure => {lost(failure); return {running: null, state: ""};}), drawing ? draw(drawing) : null]);
+  return {...arrangement(saved.spec), images: fields.length, running, state: drawing && !figure && !unread && !running ? "図：なし" : state, figure, unread};
 }
 /** The names of the groups that hold images, in their order, and the number of runs. */
 function arrangement(spec: Saved["spec"]): Pick<AnalysisFacts, "groups" | "runs" | "animals"> {
@@ -99,19 +118,6 @@ function arrangement(spec: Saved["spec"]): Pick<AnalysisFacts, "groups" | "runs"
 }
 export const factsText = ({groups, runs, animals, images}: Pick<AnalysisFacts, "groups" | "runs" | "animals" | "images">) =>
   [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");
-
-/** When this person last looked at each analysis in this browser: a figure that was begun later is new to them. Without a record,
- * nothing is said to be new. */
-const SEEN = "cytellect.seen";
-function seen(): Record<string, number> {
-  try {return JSON.parse(window.localStorage.getItem(personal(SEEN)) ?? "{}") as Record<string, number>;} catch {return {};}
-}
-export function lookAt(id: string) {
-  if (!openedFor()) return; // Signed out meanwhile.
-  // The clock of the service is known to about a second.
-  try {window.localStorage.setItem(personal(SEEN), JSON.stringify({...seen(), [id]: Math.ceil(serviceNow()) + 2}));} catch {}
-}
-export const isNew = (id: string, drawn: number) => drawn > (seen()[id] ?? Infinity);
 
 /** The plot is 340 × 200, its letters are 11.5 px. About how wide one is: a Japanese one, a narrow, a broad and a usual one. */
 const LETTER = 11.5, SPAN = 300, SLANTED = 82;

@@ -21,14 +21,15 @@ export function FirstAnalysis({onFiles}: Files) {
     <h1>新しい解析</h1>
     <p>フォルダーごとドロップすると、群と実験回を名前から読み取ります。</p>
     <div className={styles.actions}><button className={styles.main} onClick={chooseFolder}>フォルダーを選ぶ</button><button className={styles.second} onClick={chooseImages}>画像を選ぶ</button></div>
-    <p>CZI、LIF、ND2、OIR、OIB、LSM、TIFF、OME-TIFF など</p>{inputs}
+    <p>CZI、LIF、ND2、OIR、OIB、LSM、TIFF、<span className={styles.whole}>OME-TIFF</span> など</p>{inputs}
   </section>;
 }
 
 const icon = {width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true} as const;
-export function NewAnalysisMenu({onFiles}: Files) {
+/** `opened`: whoever asks for a new analysis inside another one finds the menu open. */
+export function NewAnalysisMenu({onFiles, opened}: Files & {opened: boolean}) {
   const {chooseFolder, chooseImages, inputs} = useFiles({onFiles});
-  const [open, setOpen] = useState(false), place = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(opened), place = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const items = () => [...place.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
   useEffect(() => {
     if (!open) return;

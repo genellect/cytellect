@@ -55,11 +55,12 @@ test("a card shows the figure, what is under way, or the axis with its groups; a
   const given: Given[] = [
     { title: "figure", used: now, figure: now - 60, groups: ["DMSO", "10 uM"], images: 4 }, { title: "seen", used: now - 1, figure: now - 9000 }, { title: "lost", used: now - 2, figure: now, status: 0 },
     { title: "gone", used: now - 3, figure: now, status: 404, groups: ["WT", "KO"] }, { title: "running", used: now - 4, step: "nuclei", groups: ["Mock", "Infected"] },
-    { title: "many", used: now - 5, groups: Array.from({ length: 24 }, (_, dose) => `Compound ${dose} · 0.${dose} uM`), images: 24 }, { title: long, used: now - 6 }, { title: "never opened", used: now - 7, figure: now }];
+    { title: "many", used: now - 5, groups: Array.from({ length: 24 }, (_, dose) => `Compound ${dose} · 0.${dose} uM`), images: 24 }, { title: long, used: now - 6 }, { title: "never opened", used: now - 7, figure: now },
+    { title: "both", used: now - 8, figure: now - 9000, step: "nuclei" }];
   await answer(page, given);
-  // This person looked at all but the last an hour ago.
+  // This person has looked at all but one: at most of them when they had an older figure, or none.
   await expect(page.getByText("メールアドレス")).toBeVisible();
-  await page.evaluate(seen => localStorage.setItem(`cytellect.seen@${localStorage.getItem("cytellect.account")}`, seen), JSON.stringify(Object.fromEntries(given.slice(0, 7).map((_, id) => [`w${id}`, now - 3600]))));
+  await page.evaluate(seen => localStorage.setItem(`cytellect.seen@${localStorage.getItem("cytellect.account")}`, seen), JSON.stringify({ w0: { id: "", created: 0 }, w1: { id: "j1", created: now - 9000 }, w3: { id: "", created: 0 } }));
   await page.goto("/");
   await expect(card(page, "figure").locator("img")).toBeVisible();
   await expect(card(page, "figure")).toHaveAccessibleDescription(/^新しい図 2 群・画像 4 枚 \d+:\d\d$/);
@@ -68,6 +69,13 @@ test("a card shows the figure, what is under way, or the axis with its groups; a
   await expect(card(page, "running")).toHaveAccessibleDescription(/^核を検出中 ?1 \/ 3 2 群/);
   await expect(card(page, "gone").locator("text")).toHaveText(["WT", "KO"]);
   await expect(card(page, "gone").locator("img")).toHaveCount(0);
+  // Without a figure it says why; with one, what runs stands in the line below, which stays as high.
+  await expect(card(page, "gone")).toHaveAccessibleDescription(/^図：なし 2 群/);
+  await expect(card(page, "many")).toHaveAccessibleDescription(/^核の検出：未実行 24 群/);
+  await expect(card(page, "both").locator("img")).toBeVisible();
+  await expect(card(page, "both")).toHaveAccessibleDescription(/^核を検出中 1 \/ 3 \d+:\d\d$/);
+  const line = async (name: string) => (await card(page, name).locator("small").boundingBox())!.height;
+  expect(await line("both")).toBe(await line("seen"));
   // Not said to have none: its place stays empty until it comes.
   await expect(card(page, "lost").locator("svg")).toHaveCount(0);
   given[2].status = 200;
@@ -80,13 +88,61 @@ test("a card shows the figure, what is under way, or the axis with its groups; a
   const box = (await card(page, long).boundingBox())!, usual = (await card(page, "many").boundingBox())!;
   expect([box.width, box.height].map(Math.round)).toEqual([usual.width, usual.height].map(Math.round));
   await expectAccessible(page);
-  // Opened, the figure is no longer new.
-  await card(page, "figure").click();
-  await expect(page).toHaveURL(/id=w0$/);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(`cytellect.seen@${localStorage.getItem("cytellect.account")}`)!).w0)).toBeGreaterThan(now - 60);
+  // Another window that has it in sight says so to this one.
+  const other = await page.context().newPage();
+  await other.goto("/account/");
+  await other.evaluate(figure => { const key = `cytellect.seen@${localStorage.getItem("cytellect.account")}`; localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), w0: figure })); }, { id: "j0", created: now - 60 });
+  await expect(page.getByRole("img", { name: "新しい図" })).toHaveCount(0);
+});
+
+test("a search and the place in the list are found again after 「戻る」 and after a reload", async ({ page }) => {
+  await signIn(page, YAMADA, "/account/");
+  const asked = await answer(page, Array.from({ length: 60 }, (_, i) => ({ title: `analysis ${i}`, used: 1.79e9 - i * 86400, figure: 1 })));
   await page.goto("/");
-  await expect(card(page, "figure").locator("img")).toBeVisible();
-  await expect(card(page, "figure")).toHaveAccessibleDescription(/^2 群/);
+  const search = page.getByRole("searchbox"), top = () => page.evaluate(() => Math.round(scrollY));
+  await search.fill("analysis 5");
+  await expect(page.getByRole("listitem")).toHaveCount(11);
+  await card(page, "analysis 52").click();
+  await expect(page).toHaveURL(/id=w52$/);
+  await page.goBack();
+  await expect(search).toHaveValue("analysis 5");
+  await expect(page.getByRole("listitem")).toHaveCount(11);
+  await search.fill("");
+  await card(page, "analysis 45").scrollIntoViewIfNeeded();
+  const place = await top();
+  expect(place).toBeGreaterThan(1500);
+  await card(page, "analysis 45").click();
+  await expect(page).toHaveURL(/id=w45$/);
+  await page.goBack();
+  await expect(card(page, "analysis 45").locator("img")).toBeVisible();
+  expect(await top()).toBe(place);
+  await page.reload();
+  await expect(card(page, "analysis 45").locator("img")).toBeVisible();
+  expect(await top()).toBe(place);
+  // What was read is not read again for a search, and cards that only pass by are not read at all.
+  const before = asked.length;
+  await search.fill("analysis 45");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await search.fill("");
+  await page.evaluate(place => scrollTo(0, place), place);
+  await expect(card(page, "analysis 45").locator("img")).toBeVisible();
+  await page.evaluate(async () => { for (let y = scrollY; y > 0; y -= 700) { scrollTo(0, y); await new Promise(requestAnimationFrame); } });
+  await page.waitForTimeout(400);
+  expect(asked.length - before).toBeLessThan(4 * 25);
+});
+
+test("the bar and the progress stay visible in forced colours, and a gone analysis is asked for once", async ({ page }) => {
+  await signIn(page, YAMADA, "/account/");
+  await page.emulateMedia({ forcedColors: "active" });
+  await answer(page, [{ title: "running", used: 1e9, step: "nuclei" }, { title: "gone", used: 1 }]);
+  let times = 0;
+  await page.route("**/v1/workspaces/w1/*", route => { times++; return route.fulfill({ status: 404, json: { detail: "workspace_not_found" } }); });
+  await page.goto("/");
+  await expect(page.getByText("1 / 3")).toBeVisible();
+  expect(await page.getByRole("searchbox").evaluate(field => getComputedStyle(field).borderTopColor)).not.toMatch(/^rgba\(.+, 0\)$|transparent/);
+  expect(await card(page, "running").locator("span > i").evaluate(bar => getComputedStyle(bar).backgroundImage)).toMatch(/gradient/);
+  await page.waitForTimeout(5000);
+  expect(times).toBe(3);
 });
 
 test("the search looks at names, says how many it finds, and says when there is none", async ({ page }) => {
@@ -136,6 +192,10 @@ test("the menu of a new analysis works with the keyboard, and gives the focus ba
   await item("フォルダーを選ぶ").press("Enter");
   expect((await chooser).isMultiple()).toBe(true);
   await expect(button).toBeFocused();
+  // Asked for inside another analysis, it is open already.
+  await page.goto("/workspace/?new");
+  await expect(item("フォルダーを選ぶ")).toBeFocused();
+  await expect(page).toHaveURL(/\/workspace\/$/);
 });
 
 test("a laboratory of years has its names at once and asks for no card that is not near", async ({ page }) => {

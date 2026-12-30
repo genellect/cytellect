@@ -13,10 +13,10 @@ export function Brand() {
   const account = useContext(SignedIn);
   return <div className={styles.brand}>{account ? <a href="/">cytellect</a> : <span>cytellect</span>}{account?.environment === "staging" && <i>検証環境</i>}</div>;
 }
-/** The way to the account: the first letter of the laboratory. */
+/** The way to the account: the first letter of the address of whoever is signed in. */
 export function AccountLink({from}: {from: string}) {
   const account = useContext(SignedIn);
-  return <a className={styles.me} href={withReturn("/account/", from)} aria-label="アカウント" title={account?.email}><span className={styles.name} aria-hidden="true">{[...account?.lab.name ?? ""][0]}</span></a>;
+  return <a className={styles.me} href={withReturn("/account/", from)} aria-label={`アカウント ${account?.email ?? ""}`.trim()} title={account?.email}><span aria-hidden="true">{account?.email[0]?.toUpperCase()}</span></a>;
 }
 export const Bar = ({middle, children}: {middle?: ReactNode; children?: ReactNode}) =>
   <header className={styles.bar}><Brand/>{middle}<div className={styles.right}>{children}</div></header>;

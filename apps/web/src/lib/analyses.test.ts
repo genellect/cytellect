@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
-import {closeForAll, noteTime, openFor} from "./web-session";
 
 const api = vi.hoisted(() => ({request: vi.fn(), fetchBlob: vi.fn()}));
 vi.mock("./api", async original => ({...await original<typeof import("./api")>(), ...api}));
-const {axisNames, byTime, factsText, isNew, listAnalyses, lookAt, newTitle, placeInTime, readFacts, readProgress, searched} = await import("./analyses");
+const {axisNames, byTime, factsText, listAnalyses, newTitle, placeInTime, readFacts, readProgress, searched} = await import("./analyses");
 beforeEach(() => {vi.spyOn(URL, "createObjectURL").mockImplementation(blob => `blob:${String(blob)}`);});
 afterEach(() => {vi.resetAllMocks(); vi.restoreAllMocks(); vi.useRealTimers();});
 
@@ -43,9 +42,16 @@ const job = (id: string, kind: string, state: string, created: number) => ({id, 
 it("shows the newest finished figure, and names the groups that hold images in the order of the design", async () => {
   answers({images: 3, jobs: [job("a", "statistics", "succeeded", 1), job("b", "figure-render", "succeeded", 2), job("c", "statistics", "failed", 3), job("d", "analysis", "succeeded", 4)],
     spec: {experiment: {groups: [{id: "1", label: "DMSO"}, {id: "2", label: "none"}, {id: "3", label: "10 uM"}], fields: {f: {group_id: "3", run_id: "r"}, g: {group_id: "1", run_id: "r"}}}}});
-  expect(await readFacts("w")).toEqual({groups: ["DMSO", "10 uM"], runs: 1, animals: false, images: 3, running: null, figure: {url: "blob:/v1/jobs/b/files/figure.svg", drawn: 2}, unread: false});
+  expect(await readFacts("w")).toEqual({groups: ["DMSO", "10 uM"], runs: 1, animals: false, images: 3, running: null, state: "", figure: {url: "blob:/v1/jobs/b/files/figure.svg", id: "b", created: 2}, unread: false});
   // Nothing runs, so nothing is asked about a run.
   expect(api.request).toHaveBeenCalledTimes(3);
+});
+
+it("shows the figure also where the progress did not come, and asks again", async () => {
+  answers({jobs: [job("a", "statistics", "succeeded", 1), job("b", "analysis", "running", 2)]});
+  const known = api.request.getMockImplementation()!;
+  api.request.mockImplementation(async (path: string) => {if (path.endsWith("/runs/current")) throw {status: 503}; return known(path);});
+  expect(await readFacts("w")).toMatchObject({figure: {id: "a"}, running: null, state: "", unread: true});
 });
 
 it("counts the groups that were named in 「統計」 too, in the order that was chosen there", async () => {
@@ -83,27 +89,35 @@ it("says how far the stage is that a run is at, in the words of the analysis scr
   expect(await readProgress("w")).toEqual({step: "画像を読み取り中"});
 });
 
+it("says why there is no figure, as far as the service knows it", async () => {
+  const done = job("a", "analysis", "succeeded", 1), step = (field_id: string, target: string, state: string) => ({field_id, target, state});
+  const state = async (given: Parameters<typeof answers>[0]) => {answers({images: 3, ...given}); return (await readFacts("w")).state;};
+  expect(await state({images: 0})).toBe("画像：なし");
+  expect(await state({jobs: [job("i", "import", "succeeded", 1)]})).toBe("核の検出：未実行");
+  expect(await state({jobs: [done], run: {state: "adopted", steps: [step("f", "nuclei", "succeeded")]}})).toBe("図：未作成");
+  expect(await state({jobs: [done, job("b", "analysis", "failed", 1)], run: {state: "failed", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "failed"), step("g", "nucleoli", "blocked")]}})).toBe("核の検出：失敗 1 / 2 視野");
+  expect(await state({jobs: [job("b", "analysis", "failed", 1)], run: {state: "failed", steps: [step("g", "nuclei", "failed")]}})).toBe("核の検出：失敗");
+  expect(await state({jobs: [job("b", "analysis", "cancelled", 1)], run: {state: "cancelled", steps: [step("g", "nuclei", "queued")]}})).toBe("核の検出：中止");
+  // A detection that belongs to no run of the settings as they are now.
+  expect([await state({jobs: [done]}), await state({jobs: [job("b", "analysis", "failed", 1)]}), await state({jobs: [job("b", "analysis", "cancelled", 1)]})]).toEqual(["図：未作成", "検出：失敗", "検出：中止"]);
+  expect(await state({jobs: [done, job("c", "statistics", "failed", 2)]})).toBe("図の作成：失敗");
+  // Detected again since.
+  expect(await state({jobs: [done, job("c", "statistics", "failed", 0)]})).toBe("図：未作成");
+  answers({jobs: [done, job("c", "statistics", "running", 2)]});
+  expect(await readFacts("w")).toMatchObject({running: {step: "図を作成中"}, state: ""});
+  // Once there was one.
+  answers({jobs: [done, job("c", "statistics", "succeeded", 2)]});
+  api.fetchBlob.mockRejectedValue({status: 404});
+  expect((await readFacts("w")).state).toBe("図：なし");
+  api.fetchBlob.mockRejectedValue({status: 503});
+  expect(await readFacts("w")).toMatchObject({state: "", unread: true});
+});
+
 it("writes what an analysis holds, a single run without its number", () => {
   const groups = (count: number) => Array<string>(count).fill("");
   expect([factsText({groups: groups(4), runs: 3, animals: false, images: 24}), factsText({groups: groups(2), runs: 6, animals: true, images: 12}),
     factsText({groups: groups(10), runs: 1, animals: false, images: 60}), factsText({groups: [], runs: 0, animals: false, images: 1})])
     .toEqual(["4 群・実験 3 回・画像 24 枚", "2 群・6 匹・画像 12 枚", "10 群・画像 60 枚", "画像 1 枚"]);
-});
-
-it("calls a figure new that was begun after this person last looked, by the clock of the service", () => {
-  vi.useFakeTimers({now: 1_000_000_000});
-  openFor("a.lab");
-  expect(isNew("w", 9e9)).toBe(false); // Nothing is remembered.
-  // This computer is ten minutes behind the service.
-  noteTime(new Date(1_000_600_000).toUTCString());
-  lookAt("w");
-  expect([isNew("w", 1_000_600), isNew("w", 1_000_602), isNew("w", 1_000_604), isNew("other", 9e9)]).toEqual([false, false, true, false]);
-  // It is each person's own, and goes with their sign-out.
-  openFor("b.lab");
-  expect(isNew("w", 9e9)).toBe(false);
-  lookAt("w"); closeForAll(); lookAt("w");
-  expect(Object.keys(localStorage).filter(key => key.includes("seen"))).toEqual([]);
-  noteTime(new Date(1_000_000_000).toUTCString());
 });
 
 it("sets the names of the groups under the axis side by side, else slanted and short, and none over another", () => {

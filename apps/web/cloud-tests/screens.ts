@@ -41,7 +41,7 @@ export const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   const event = new DragEvent("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [], items: [{ kind: "file", getAsFile: () => null, webkitGetAsEntry: () => entry }] } });
   // On the bar: the whole page takes files.
-  document.querySelector("header")!.dispatchEvent(event);
+  [...document.querySelectorAll("header")].find(bar => bar.checkVisibility())!.dispatchEvent(event);
   // What the page does not take, the browser opens in its place.
   return event.defaultPrevented;
 }, given);
@@ -69,5 +69,18 @@ export async function expectAccessible(page: Page) {
     }, width > 620 ? 40 : 44);
     expect({ width, ...found }).toEqual({ width, violations: [], low: [], sideways: 0 });
   }
+  await expectApart(page);
   await page.setViewportSize(size);
+}
+/** No control of the bar or of the page lies over another one, at the widths between the usual ones too. */
+export async function expectApart(page: Page) {
+  for (const width of [320, 360, 390, 480, 620, 621, 660, 720, 768, 844, 1000, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const over = await page.evaluate(() => ["header", "main"].flatMap(part => {
+      const controls = [...document.querySelectorAll<HTMLElement>(`${part} :is(a, button, summary, input:not([hidden]))`)].filter(element => element.checkVisibility() && !element.closest("[role=menu]")).map(element => ({ element, box: element.getBoundingClientRect() }));
+      return controls.flatMap(({ element, box: a }, index) => controls.slice(index + 1).filter(({ element: other, box: b }) => !element.contains(other)
+        && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1).map(({ element: other }) => [element, other].map(one => one.getAttribute("aria-label") ?? one.textContent).join(" / ")));
+    }));
+    expect({ width, over }).toEqual({ width, over: [] });
+  }
 }

@@ -217,7 +217,7 @@ test("somebody else who signs in from the line gets their own screen, and the on
   await enter(tab, SUZUKI);
   await expect(tab).toHaveURL(/:\d+\/$/);
   await expect(page).toHaveURL(/:\d+\/$/);
-  await expect(page.getByRole("link", { name: "アカウント" })).toBeVisible();
+  await expect(page.getByRole("link", { name: `アカウント ${SUZUKI}` })).toHaveText("S");
   await expect(added(page)).toHaveCount(0);
   expect(await keptNames(page)).not.toContain("A01");
 });
@@ -278,6 +278,41 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
   await expect(added(page)).toBeVisible();
   await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("画像解析");
+});
+
+test("「戻る」 after a drop shows the list while the images go on, and nothing of them is lost on the way through the list", async ({ page, context }) => {
+  await signIn(page, SUZUKI);
+  await expect(start(page)).toBeVisible();
+  let go!: () => void;
+  const free = new Promise<void>(done => { go = done; });
+  await context.route(/\/incoming\//, async route => { await free; await route.continue(); });
+  await drop(page);
+  await expect(page).toHaveURL(/\?id=[\w-]+$/);
+  await expect(page).toHaveTitle("EdU_inhibitor | Cytellect");
+  const first = page.url(), link = page.locator(`a[href="${new URL(first).pathname}${new URL(first).search}"]`);
+  await page.goBack();
+  await expect(page).toHaveURL(/:\d+\/$/);
+  await expect(page).toHaveTitle("解析 | Cytellect");
+  await expect(link).toBeVisible();
+  // Others that are dropped on the list begin another analysis.
+  await drop(page, SECOND_FIELD);
+  await expect(page).toHaveURL(/\?id=[\w-]+$/);
+  expect(page.url()).not.toBe(first);
+  await page.goBack();
+  await link.click();
+  await expect(page).toHaveURL(first);
+  await expect(added(page)).toHaveCount(0);
+  go();
+  await expect(added(page)).toHaveCount(1);
+  // The name of the product leads to the list, 「戻る」 from there to the analysis, and the other one has its image too.
+  await page.getByRole("link", { name: "cytellect" }).click();
+  await expect(start(page)).toBeVisible();
+  await page.goBack();
+  await expect(added(page)).toHaveCount(1);
+  await expect(page).toHaveTitle("EdU_inhibitor | Cytellect");
+  await page.getByRole("link", { name: "cytellect" }).click();
+  await page.getByRole("link", { name: "EdU_inhibitor" }).first().click();
+  await expect(added(page)).toHaveCount(1);
 });
 
 test("an analysis takes images while it is opened, and also while its detection is under way", async ({ page }) => {

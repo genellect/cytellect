@@ -101,8 +101,10 @@ function Icon({name}:{name:keyof typeof paths}){return <svg width="20" height="2
 /** What a new analysis begins with when its images were chosen before the workspace opened (the start of the Web service). */
 export interface FirstImages {/** Grows while more are dropped before the workspace takes them. */ files:File[];/** What the browser could not open of them. */ unopened?:string[];title?:string;/** Why the last drop gave none. */ problem?:string}
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
-export default function ConnectedWorkspace({showcase=false,first}:{showcase?:boolean;first?:FirstImages}={}){
-  const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute first={first}/></Suspense>;
+/** Where the Web service holds several analyses in one page: which one this is, whether it is the one that is shown, and the way to say its number. */
+export interface Place {id?:string;shown:boolean;onId:(id:string)=>void}
+export default function ConnectedWorkspace({showcase=false,first,place}:{showcase?:boolean;first?:FirstImages;place?:Place}={}){
+  const route=<Suspense fallback={<p>読み込み中…</p>}><WorkspaceRoute first={first} place={place}/></Suspense>;
   // The provider reads the scene from the query, so it renders inside the same boundary.
   return showcase?<Suspense fallback={<p>読み込み中…</p>}><ShowcaseProvider>{route}</ShowcaseProvider></Suspense>:route;
 }
@@ -123,19 +125,23 @@ function ShowcaseProvider({children}:{children:ReactNode}){
 const ELSEWHERE="ほかの画面の画像の読み取り";
 const DROP_PROBLEMS=[FOLDER_UNREADABLE,NO_IMAGES];
 const steps=new Set(["image","statistics","figure"]);
-function WorkspaceRoute({first}:{first?:FirstImages}){
+function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   const params=useSearchParams();
-  const id=params.get("id")||undefined;
+  const id=place?place.id:params.get("id")||undefined;
   // `?step=image|statistics|figure` opens that tab (the demo and production alike).
   const step=steps.has(params.get("step")||"")?params.get("step") as DemoStep:undefined;
   const runtime=useWorkspaceRuntime(id,first?.title);
-  const cloud=useCloudAccount(),showcase=useShowcaseUi();
+  const cloud=useCloudAccount(),showcase=useShowcaseUi(),onId=place?.onId;
   useEffect(()=>{
     if(id||!runtime.workspaceId||runtime.busy)return;
+    if(onId){onId(runtime.workspaceId);return;}
     const url=new URL(window.location.href);
     url.searchParams.set("id",runtime.workspaceId);
     window.history.replaceState(window.history.state,"",url);
-  },[id,runtime.workspaceId,runtime.busy]);
+  },[id,runtime.workspaceId,runtime.busy,onId]);
+  // The tab has the name of its analysis.
+  const name=!showcase.enabled&&runtime.data?.workspaceId&&place?.shown!==false?runtime.data.title:"";
+  useEffect(()=>{if(!name)return;const before=document.title;document.title=`${name} | Cytellect`;return()=>{document.title=before;};},[name]);
   return <AiProvider demo={showcase.enabled} accountState={cloud?.checking?"checking":cloud?.account?.state}
     onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step} first={first}/></AiProvider>;
 }
@@ -456,7 +462,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const [handed,setHanded]=useState({files:0,unopened:0}),untaken=(first?.files.length??0)-handed.files,received=untaken>0&&!!fields.length?`受け取り：${untaken}`:"",addFirst=useEffectEvent((files:File[],unopened:string[])=>add(Promise.resolve({files,unopened})));
   useEffect(()=>{if(!first||first.files.length<=handed.files&&(first.unopened?.length??0)<=handed.unopened||intakeDisabled)return;setHanded({files:first.files.length,unopened:first.unopened?.length??0});addFirst(first.files.slice(handed.files),(first.unopened??[]).slice(handed.unopened));},[first,handed,intakeDisabled]);
   useEffect(()=>{if(first?.problem)setLocalError(first.problem);},[first?.problem]);
-  function newWorkspace(){if(CLOUD_MODE){window.location.assign("/workspace/");return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());chosenLast.current=null;setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setStain(null);setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
+  function newWorkspace(){if(CLOUD_MODE){window.location.assign("/workspace/?new");return;}++sourceRequest.current;sourceReturn.current=null;r.newWorkspace();setDetectQueue([]);setAdded(new Set());chosenLast.current=null;setInstruction("");setAppliedMessage(null);setRetryPending(null);setScopePending(null);setDemoReply("");const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);setHistorical(null);setSelected("");setStain(null);setPicked([]);setRegion(undefined);setGfpSaved(null);setViewport({});setPreviewRequest(null);setMode("image");setReturnMode(null);setLocalError("");}
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
   function queuePreview(nextTarget:ReviewTarget=target){if(field){setPreviewRequest({field:field.id,target:nextTarget,sequence:Date.now()});r.markPreparing([field.id]);}}
