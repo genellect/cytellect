@@ -161,22 +161,48 @@ test("one colour is asked about never, and a guess is changed in one step beside
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("a press while the stains of new images are being saved is not lost",async({page,context})=>{
-  const state=await importWorkspace(page,context,{existing:true,find:()=>stained});
-  let free!:()=>void;const held=new Promise<void>(done=>{free=done;}),saving=page.waitForRequest(request=>request.method()==="PUT"&&request.url().endsWith("/channel-assignments"));
-  await page.route("**/channel-assignments",async route=>{if(route.request().method()==="PUT")await held;await route.fallback();});
+/** 染色対応, which lies in the menu of the image. */
+async function openStains(page:Page){
+  await page.locator("summary[aria-label='画像の設定']").click();await page.getByRole("button",{name:"染色対応",exact:true}).click({timeout:5000});
+  await expect(page.getByLabel("c2の役割")).toBeVisible({timeout:5000});
+}
+const second={channels:[{channel_id:"c1",label:"c1",stain:null},{channel_id:"c2",label:"DAPI",stain:"DAPI",identity_source:"ome_metadata" as const}]};
+for(const held of ["request","answer"])test(`a press while the stains of new images are being saved is not lost (the ${held} is held)`,async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>second});
+  let first=true,free!:()=>void,sent!:()=>void;const until=new Promise<void>(done=>{free=done;}),saving=new Promise<void>(done=>{sent=done;});
+  await page.route("**/channel-assignments",async route=>{
+    if(route.request().method()!=="PUT"||state.roles.version||!first)return route.fallback();
+    first=false;const fulfill=route.fulfill.bind(route);
+    if(held==="answer")route.fulfill=async answer=>{sent();await until;return fulfill(answer);};else{sent();await until;}
+    return route.fallback();});
   await open(page,"/workspace?id=w");
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"実験",exact:true}).click();
   await page.getByTestId("file-input").setInputFiles([chosenFile("A.czi")]);await saving;
-  // The kind of experiment, and the stains in the menu of the image.
+  // The kind of the experiment, and the stains.
   await page.getByRole("button",{name:/1 群の記述/}).click({timeout:5000});
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  await page.locator("summary[aria-label='画像の設定']").click();await page.getByRole("button",{name:"染色対応",exact:true}).click({timeout:5000});
-  const role=page.getByRole("combobox",{name:/の役割$/}).first();await expect(role).toBeVisible();
-  expect(state.specification.spec?.experiment).toBeFalsy();free();
-  // Both are done once it is saved, and what is open shows the stain that was.
-  await expect.poll(()=>state.specification.spec?.experiment?.layout).toBe("single");await expect(role).toHaveValue("nuclear");
-  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);
+  await openStains(page);await expect(page.getByLabel("c2の役割")).toHaveValue("nuclear");
+  await page.getByLabel("c1の染色名").fill("F-actin");await page.getByRole("button",{name:"保存",exact:true}).click({timeout:5000});
+  expect(state.roles.version).toBe(held==="answer"?1:0);free();
+  await expect(page.getByLabel("c2の役割")).toHaveCount(0);await expect.poll(()=>state.specification.spec?.experiment?.layout).toBe("single");
+  expect(state.roles.groups.map(({assignments})=>assignments)).toEqual([[{channel_id:"c1",stain:"F-actin",role:"measure"},{channel_id:"c2",stain:"DAPI",role:"nuclear"}]]);
+  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the stains that are open show what is found meanwhile, and keep what the researcher has changed",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>second});
+  // The first image is there, and its stains are saved once the second one is.
+  state.service.until=1;
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(1);await openStains(page);await expect(page.getByLabel("c2の役割")).toHaveValue("nuclear");
+  await page.getByLabel("c1の染色名").fill("F-actin");expect(state.roles.version).toBe(0);
+  state.service.until=Infinity;await expect.poll(()=>state.roles.version).toBe(1);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  await expect(page.getByLabel("c1の染色名")).toHaveValue("F-actin");await expect(page.getByLabel("c2の役割")).toHaveValue("nuclear");
+  // Another choice of the researcher is one, too: no second colour shows the nuclei beside it.
+  await page.getByLabel("c1の役割").selectOption("nuclear");await expect(page.getByLabel("c2の役割")).toHaveValue("measure");
+  await page.getByLabel("c2の役割").selectOption("nuclear");await expect(page.getByLabel("c1の役割")).toHaveValue("measure");
+  await page.getByRole("button",{name:"保存",exact:true}).click();await expect(page.getByLabel("c2の役割")).toHaveCount(0);
+  expect(state.roles.groups.map(({assignments})=>assignments)).toEqual([[{channel_id:"c1",stain:"F-actin",role:"measure"},{channel_id:"c2",stain:"DAPI",role:"nuclear"}]]);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
