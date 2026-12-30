@@ -8,7 +8,6 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.contracts import PlotSpec, StrictModel
 from cytellect_analysis.descriptive_contracts import DescriptivePlot
-from cytellect_analysis.figures import figure_settings
 from fastapi import Depends, HTTPException
 from pydantic import Field, ValidationError
 
@@ -54,6 +53,9 @@ def validated_plot(result, proposed):
     order = getattr(value, "group_order", None) or []
     if order and groups is not None and (len(order) != len(set(order)) or set(order) != set(groups)):
         raise ValueError("group_order_must_match_groups")
+    # With matplotlib, for which the start of the service does not wait.
+    from cytellect_analysis.figures import figure_settings
+
     figure_settings(value.model_dump(mode="json"))
     return value.model_dump(mode="json")
 

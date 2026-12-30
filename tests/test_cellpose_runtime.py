@@ -20,6 +20,7 @@ from cytellect_analysis.cellpose_engine import (
     exclude_nuclear_scale_candidates,
 )
 from pydantic import ValidationError
+from scipy import ndimage
 
 
 def test_model_and_runtime_are_fixed():
@@ -127,8 +128,8 @@ def test_preprocessing_contract_without_model_inference(monkeypatch):
         assert footprint[10, 0] and not footprint[0, 0] and mode == "reflect"
         calls.append("background")
         return np.full(values.shape, 10, np.float32)
-    monkeypatch.setattr(engine.ndi, "gaussian_filter", smooth)
-    monkeypatch.setattr(engine.ndi, "grey_opening", background)
+    monkeypatch.setattr(ndimage, "gaussian_filter", smooth)
+    monkeypatch.setattr(ndimage, "grey_opening", background)
     original, legacy_metadata = runner.prepare_detection_input(image, CellposeDetectorSpec().model_dump())
     assert original is image and not calls and legacy_metadata["algorithm"] == "none"
     transformed, metadata = runner.prepare_detection_input(image, NclCellposeDetectorSpec().model_dump())

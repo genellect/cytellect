@@ -41,7 +41,6 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import numpy as np
-from scipy import ndimage
 
 from .field_bands import band_rows, let_go
 from .options import fast
@@ -91,6 +90,8 @@ def _mad(values: np.ndarray, centre: float) -> float:
 # distance from it a number of quarters, so nothing is rounded and both ways give the same values.
 
 def _perinuclear_by_distance(regions: np.ndarray) -> np.ndarray:
+    from scipy import ndimage
+
     occupied = regions != 0
     if not occupied.any():
         return np.zeros(regions.shape, dtype=bool)

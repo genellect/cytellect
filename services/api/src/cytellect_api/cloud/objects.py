@@ -10,10 +10,11 @@ import contextlib
 import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from ..config import Settings
 from ..db import uid
@@ -139,19 +140,27 @@ class Objects:
     """The bucket of one environment. Several threads may use it at once."""
 
     def __init__(self, endpoint: str, bucket: str, access_key_id: str, secret_access_key: str, region: str = "auto"):
-        import boto3  # Takes a second: once, and only in the Web service.
-        from botocore.config import Config
-
-        self._bucket = bucket
+        self._bucket, self._lock, self._made = bucket, threading.Lock(), None
+        self._address = {"endpoint_url": endpoint, "region_name": region, "aws_access_key_id": access_key_id, "aws_secret_access_key": secret_access_key}
         # What it writes to the log as a warning holds the address, as when more ask at the same time than it keeps connections for.
         logging.getLogger("urllib3").setLevel(logging.ERROR)
-        self._client = boto3.client(
-            "s3", endpoint_url=endpoint, region_name=region, aws_access_key_id=access_key_id, aws_secret_access_key=secret_access_key,
-            # The bucket in the host's name: not every storage takes it in the path. An address of numbers, as in the tests, has it
-            # there all the same. No checksum that only Amazon knows: whoever reads compares the SHA-256 of the file.
-            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, **SECONDS,
-                          retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=CONNECTIONS,
-                          request_checksum_calculation="when_required", response_checksum_validation="when_required"))
+
+    @property
+    def _client(self) -> Any:
+        """Made for the first file that is asked for: it takes a second, for which the start of the service would keep everyone waiting."""
+        with self._lock:
+            if self._made is None:
+                import boto3
+                from botocore.config import Config
+
+                self._made = boto3.client(
+                    "s3", **self._address,
+                    # The bucket in the host's name: not every storage takes it in the path. An address of numbers, as in the tests, has it
+                    # there all the same. No checksum that only Amazon knows: whoever reads compares the SHA-256 of the file.
+                    config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}, **SECONDS,
+                                  retries={"mode": "standard", "total_max_attempts": 3}, max_pool_connections=CONNECTIONS,
+                                  request_checksum_calculation="when_required", response_checksum_validation="when_required"))
+            return self._made
 
     @classmethod
     def open(cls, settings: Settings) -> "Objects":

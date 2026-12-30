@@ -305,18 +305,21 @@ def test_a_message_without_an_error_is_not_sent(service, sent):
     assert sent == []
 
 
-def test_without_an_address_the_reporter_is_not_loaded(tmp_path):
+@pytest.mark.parametrize("address", [None, "https://key@errors.invalid/1"])
+def test_the_reporter_is_not_loaded_before_the_first_error(tmp_path, address):
     ended = subprocess.run([sys.executable, "-c", "import sys; from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('sentry_sdk' in sys.modules)"],
-                           capture_output=True, text=True, cwd=tmp_path)
+                           capture_output=True, text=True, cwd=tmp_path,
+                           env={**without_ours(), **({"CYTELLECT_ERROR_DSN": address} if address else {})})
     assert ended.stdout == "False\n"
 
 
 def test_an_address_that_is_none_does_not_stop_the_service_and_is_not_shown(tmp_path):
     pytest.importorskip("sentry_sdk")
-    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('goes on')"], capture_output=True, text=True,
+    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('goes on'); raise RuntimeError"], capture_output=True, text=True,
                            cwd=tmp_path, env={**without_ours(), "CYTELLECT_ERROR_DSN": MARK})
-    first, second = ended.stdout.splitlines()
-    assert json.loads(first)["event"] == "process_error" and second == "goes on" and MARK not in ended.stdout + ended.stderr
+    begun, *said = ended.stdout.splitlines()
+    assert begun == "goes on" and MARK not in ended.stdout + ended.stderr
+    assert [(line["event"], line["error"]) for line in map(json.loads, said)] == [("process_error", "RuntimeError"), ("process_error", "BadDsn")]
 
 
 def test_the_number_of_a_request_is_that_of_the_answer():

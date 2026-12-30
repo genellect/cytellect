@@ -152,12 +152,25 @@ def install() -> None:
 
 
 def connect() -> None:
-    """Begins to tell the service for errors, where CYTELLECT_ERROR_DSN has its address. After read_secrets(), which brings it."""
-    if address := os.environ.get("CYTELLECT_ERROR_DSN"):
-        try:
-            report_to(address)
-        except Exception as error:  # Of an address that is none: the service works without.
-            log("process_error", "ERROR", **described(error))
+    """Begins to tell the service for errors, where CYTELLECT_ERROR_DSN has its address. After read_secrets(), which brings it. Its library
+    is loaded for the first error: at the start it would keep everyone waiting for a third of a second."""
+    global report
+    address, before, loading = os.environ.get("CYTELLECT_ERROR_DSN"), report, threading.Lock()
+    if not address:
+        return
+
+    def first(error: BaseException) -> object:
+        global report
+        with loading:  # The second of two errors at the same moment waits, and is told too.
+            if report is first:
+                try:
+                    report_to(address)
+                except Exception as failed:  # Of an address that is none: the service works without.
+                    report = before
+                    log("process_error", "ERROR", **described(failed))
+        return report(error)
+
+    report = first
 
 
 class Requests:

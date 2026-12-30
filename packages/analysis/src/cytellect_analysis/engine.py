@@ -19,7 +19,6 @@ from pathlib import Path
 
 import numpy as np
 import tifffile
-from skimage.transform import resize
 
 from .contracts import Recipe
 from .engine_diagnostics import (
@@ -681,6 +680,8 @@ def detect_nuclei(image: np.ndarray, parameters: NuclearDetectorSpec, output_dir
     ``ONE_RUN_FIELD_SIDE``, the detector sees the copy at the side asked for: what one run cannot hold in overlapping
     tiles. The labels of such a large field are a file in ``output_dir``, read through memory.
     """
+    from skimage.transform import resize
+
     parameters = NuclearDetectorSpec.model_validate(parameters)
     if not isinstance(image, np.ndarray) or image.ndim != 2 or min(image.shape) < 1:
         raise ValueError("fiji_input_dimensions")
