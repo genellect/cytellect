@@ -89,7 +89,8 @@ describe("the Web service's texts for a failure", () => {
     expect(asking.size).toBeGreaterThanOrEqual(5);
   });
   it("say of a step that is gone what helps here", async () => {
-    const gone = ({adapter, api}: Edition) => adapter.createApiAdapter({request: async <T,>(): Promise<T> => {throw new api.ApiError("job_not_found", 404);}}).resume("w", {id: "j", revision_id: "r"} as Parameters<ReturnType<typeof adapter.createApiAdapter>["resume"]>[1], "f");
+    const gone = ({adapter, api}: Edition) => adapter.createApiAdapter({request: async <T,>(): Promise<T> => {throw new api.ApiError("job_not_found", 404);}, post: async <T,>() => ({job_id: "j"}) as T})
+      .figure("w", {revision: "r"} as never, {width: 89, height: 60} as never);
     await expect(gone(cloud)).rejects.toThrow("処理が見つかりません。画面を再読み込みしてください。");
     for (const edition of [local, web]) await expect(gone(edition)).rejects.toThrow("処理が見つかりません。作業の保存期限を確認してください。");
   });
@@ -187,7 +188,18 @@ describe("why the Web service holds back a step of a run", () => {
   const measurement = (extra: object = {}) => [step("a", "nuclei", "succeeded"), step("a", "nucleoli", "queued", extra), step("b", "nuclei", "queued", extra), step("b", "nucleoli", "pending")];
 
   it("is said in the header and for the field", () => {
-    const reasons = {budget: "待機中：サービス全体の今月の枠", paused: "待機中：点検", workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。", storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。"};
+    const reasons = {budget: "待機中：今月の計算枠", paused: "待機中：点検", workers: "待機中：解析の計算機に接続できません", storage: "待機中：画像の保管先に接続できません"};
+    // Where there is room, the line goes on: what helps, and until when.
+    const full = {budget: "待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも 1月1日）。", paused: "待機中：点検中です。終わると、自動で始まります。",
+      workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。", storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。"};
+    const december = new Date(Date.UTC(2026, 11, 29));
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(`${line} · 核 · 0/2 視野`, "service", december))).toEqual(Object.values(full));
+    // What the open page asks for step by step does not go on without it; a correction does, and its line has said that it is saved.
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(line, "screen", december))).toEqual(Object.values(full).map(text => text.replace("自動で始まります", "この画面で続けます")));
+    expect(Object.values(reasons).map(line => cloud.own.waitingInFull(line, "correction", december))).toEqual(["今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも 1月1日）。",
+      "点検中のため、終わると自動で測定します。", "解析の計算機に接続できないため、つながると自動で測定します。", "画像の保管先に接続できないため、つながると自動で測定します。"]);
+    for (const edition of [local, web]) expect(edition.own.waitingInFull(full.budget, "service", december)).toBe(full.budget);
+    for (const text of Object.values(full)) expect(text).not.toMatch(PC_EDITION);
     expect(cloud.own.WAITING_MESSAGES).toEqual(reasons);
     for (const [waiting, text] of Object.entries(reasons)) {
       expect(text).not.toMatch(PC_EDITION);
@@ -197,8 +209,8 @@ describe("why the Web service holds back a step of a run", () => {
   });
   it("follows the step that runs, whose field says what it does", () => {
     const steps = [step("a", "nuclei", "running", {started: 10}), step("b", "nuclei", "queued", {waiting: "budget"})];
-    expect(lines(cloud, steps)).toEqual({header: "核を検出中 · 0/2 視野 · 10 秒 · 待機中：サービス全体の今月の枠", fields: {a: "核を検出中", b: "待機中：サービス全体の今月の枠"}});
-    expect(lines(cloud, [...steps, step("a", "nucleoli", "pending"), step("b", "nucleoli", "pending")]).header).toBe("核 0/2 · 核小体 0/2 · a：核 · 10 秒 · 待機中：サービス全体の今月の枠");
+    expect(lines(cloud, steps)).toEqual({header: "核を検出中 · 0/2 視野 · 10 秒 · 待機中：今月の計算枠", fields: {a: "核を検出中", b: "待機中：今月の計算枠"}});
+    expect(lines(cloud, [...steps, step("a", "nucleoli", "pending"), step("b", "nucleoli", "pending")]).header).toBe("核 0/2 · 核小体 0/2 · a：核 · 10 秒 · 待機中：今月の計算枠");
   });
   it("reads as any other wait without a reason, with one that has no text, and once the run has ended", () => {
     for (const steps of [detection, measurement]) {

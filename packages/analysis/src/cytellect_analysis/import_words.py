@@ -12,6 +12,12 @@ from typing import Any
 FOR_A_SCREEN = frozenset({"TIFF", "PNG", "JPEG", "BMP", "GIF", "WEBP"})
 
 
+def for_a_screen(reading: Mapping[str, Any]) -> bool:
+    """Whether an image is a picture that was made for looking at: one of red, green and blue in a format of pictures, or any
+    JPEG. Its values may have been changed when it was written, and differently from image to image."""
+    return reading.get("format") == "JPEG" or bool(reading.get("exported")) and reading.get("format") in FOR_A_SCREEN
+
+
 def _number(value: float) -> str:
     return f"{value:.3g}" if abs(value) < 1000 else f"{value:,.0f}"
 
@@ -244,18 +250,29 @@ def _bytes(count: int) -> str:
     return "1 MB 未満" if count else "0 MB"
 
 
+IN_THE_WEB = {
+    "held": ("今は開けなかったファイル", "少し待って、もう一度読む。"),
+    "memory": ("画像が大きく、開き切れなかったファイル", "使う範囲を切り出して選ぶ。"),
+    "reader_missing": ("この形式を読む部品が、今は使えない", f"少し待って、もう一度読む。同じ時は、{EXPORT}"),
+    "disk_full": ("今は読めなかった画像", "少し待って、もう一度読む。"),
+}
+
+
 def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str] = (), form: str | None = None, size: int | None = None,
                      kept: bool = False, chosen: bool = False, count: int | None = None, pixels: Sequence[int] = (), needed: int | None = None,
-                     free: int | None = None) -> tuple[str, str | None]:
+                     free: int | None = None, web: bool = False) -> tuple[str, str | None]:
     """Why files gave no picture, and what to do next. ``needs``: what belongs to them and was not chosen. ``kept``: an image of
     them is there all the same; ``chosen``: because only the way to read that was chosen for it failed. ``count``: of colours;
-    ``pixels``: of the largest one, X and Y; ``needed`` and ``free``: bytes on the disk."""
+    ``pixels``: of the largest one, X and Y; ``needed`` and ``free``: bytes on the disk. ``web``: for the Web service, where neither the
+    computer nor its disk is that of the researcher."""
+    if web and why in IN_THE_WEB and not kept:
+        return IN_THE_WEB[why]
     if kept and chosen and why in ("failed", "damaged", "cut_off"):
         return "選んだ読み方では読めず、ほかの読み方で読んだ画像", "読み方を選び直す。"
     if kept and not chosen and why == "held":
         return "一部の面を、今は読み出せなかった画像。読めた面だけで作った", "もう一度読む。"
     if kept:
-        reason, next_ = no_picture_words(why, names=names, needs=needs, form=form, size=size, count=count, pixels=pixels, needed=needed, free=free)
+        reason, next_ = no_picture_words(why, names=names, needs=needs, form=form, size=size, count=count, pixels=pixels, needed=needed, free=free, web=web)
         return f"{reason}。{'ほかの読み方で' if chosen else '前に'}読んだ画像は、そのまま使える", next_
     which = _some(names)
     if why == "not_an_image":
@@ -292,6 +309,8 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
         return f"まだ開けない圧縮ファイル：{form or '不明'}", "展開して、中のファイルを選ぶ。"
     if why == "reader_missing":
         return "この形式を読む部品（Fiji）が、入っていない", "Fiji の入った Cytellect を入れ直す。"
+    if why == "too_much_at_once":
+        return "1 回に読める大きさを超えたファイル。ほかのファイルは読んだ", "これらのファイルを、別の取り込みで選ぶ。"
     if why == "not_received":
         return "送り終わっていないファイル", "同じファイルを選ぶと、続きから送る。"
     if why == "disk_full":
@@ -300,8 +319,12 @@ def no_picture_words(why: str, *, names: Sequence[str] = (), needs: Sequence[str
     raise ValueError(why)
 
 
-def problem_words(code: str) -> tuple[str, str]:
-    """What stopped a whole import, and what to do next."""
-    if code == "disk_full":
+def problem_words(code: str, web: bool = False) -> tuple[str, str]:
+    """What stopped a whole import, and what to do next. ``web`` as above."""
+    if code == "job_time_limit":
+        return "ファイルが多く、時間内に読み終わらなかった", "残りのファイルを、分けて選ぶ。読めた画像は、そのまま使える。"
+    if code == "storage_unavailable":
+        return "保管先につながらず、読み取りが途中で止まった", "しばらく待って、もう一度読む。読めた画像は、そのまま使える。"
+    if code == "disk_full" and not web:
         return "ディスクの空きが足りない", "空きを作って、もう一度読む。読めた画像は、そのまま使える。"
     return "読み取りが途中で止まった", "もう一度読む。読めた画像は、そのまま使える。"

@@ -401,6 +401,41 @@ def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
         assert (limit.value, limit.record.found_by, limit.record.of_added_planes) == (cut_off, "recorded_bits", name == "stack")
 
 
+def test_the_type_of_the_planes_is_recorded_before_they_are_added_and_widened(root):
+    """A stack of whole numbers beside one of fractions is stored as fractions, and is one of whole numbers all the same."""
+    from cytellect_analysis.acquisition_record import image_type
+    from cytellect_analysis.experiment_comparison_brightness import stored_as
+
+    whole = numbers(4, 20, 30, top=4000)
+    values = {"w16": whole, "w32": whole.astype(np.uint32), "f32": (whole / 4000).astype(np.float32), "f64": whole / 4000}
+    pairs = {**{name: (name,) for name in values}, "w16 beside f32": ("w16", "f32"), "w32 beside f32": ("w32", "f32")}
+    fields = []
+    for number, (name, colours) in enumerate(pairs.items()):
+        for own in colours:
+            tifffile.imwrite(root / f"{number}_{own}.ome.tif", values[own], metadata={"axes": "ZYX"})
+        fields.append(planned(name, *((f"{number}_{own}.ome.tif", {"colour": own}) for own in colours)))
+    read = Import(root, {"fields": fields})
+    infos = {name: read.info(name) for name in pairs}
+    assert {name: list(info.plane_types.values()) for name, info in infos.items()} == {
+        "w16": ["uint16"], "w32": ["uint32"], "f32": ["float32"], "f64": ["float64"], "w16 beside f32": ["uint16", "float32"], "w32 beside f32": ["uint32", "float32"]}
+
+    def types(place):
+        fields = []
+        for name, info in infos.items():
+            channel = info.channels[min(place, len(info.channels) - 1)]
+            fields.append({"field_id": name, "image_info": info.model_dump(mode="json"), "measured_channel_id": channel.channel_id, "channel_provenance": [
+                {"channel": {**channel.model_dump(mode="json"), "channel_id": channel.channel_id}, "dtype": read.array(channel.channel_id, name).dtype.name}]})
+        return stored_as(fields, "any")
+    alone = {"w16": "uint16", "w32": "uint32", "f32": "fractions", "f64": "fractions"}
+    assert read.array(infos["w16 beside f32"].channels[0].channel_id, "w16 beside f32").dtype == np.float64
+    assert types(0) == {**alone, "w16 beside f32": "uint16", "w32 beside f32": "uint32"}
+    assert types(1) == {**alone, "w16 beside f32": "fractions", "w32 beside f32": "fractions"}
+    # One plane that was widened, too: a file of its own would hold the same numbers in the same type.
+    for name, end in (("uint32", "uint32"), ("int16", "int16"), ("float64", "fractions")):
+        info = {"plane_types": {"c": name}, "recorded_bits": {"c": 15} if name == "int16" else {}}
+        assert image_type("float64", info, "c") == image_type(name, None, "c") == end
+
+
 def test_one_file_for_each_height_and_moment(root):
     stack = numbers(2, 3, 2, 20, 20)  # moments, heights, colours
     files = []
@@ -756,6 +791,11 @@ def test_the_files_of_the_makers(root):
         "septin": [("dapi", "DAPI"), ("alexa488", "Alexa Fluor 488"), ("alexa546", "Alexa Fluor 546")]}
     assert read.info("retina Image002").reading.of == 4 and read.info("spleen").reading.reader == "oiffile"
     assert not read.aside and not read.without
+    # What the comparison of the brightness needs of the files is saved with each field.
+    record = read.fields["spleen"]["image_info"]["acquisition"]
+    assert record["channels"] == {name: {"exposure_ms": None, "gain": gain, "binning": None, "detector": None, "digital_gain": 1, "light_power": light,
+                                         "pinhole_um": 80, "scanned": True} for name, gain, light in (("dapi", 521, 10), ("alexa594", 708, 20))}
+    assert record["objective_magnification"] == 20
 
 
 def test_the_methods_say_how_the_images_were_read(root):

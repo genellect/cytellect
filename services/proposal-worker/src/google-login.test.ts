@@ -70,6 +70,69 @@ describe("the way to Google", () => {
   });
 });
 
+describe("a person whom the owner registered in staging, which has no admin page (scripts/join-lab.sql, leave-lab.sql)", () => {
+  /** As scripts/cloud_setup.py fills it in, and as D1 imports a file: all of it or nothing. */
+  async function run(t: Awaited<ReturnType<typeof setup>>, file: "join" | "leave", values: Record<string, string | number>) {
+    const { readFileSync } = await import("node:fs" as string);
+    const sql: string = readFileSync(new URL(`../scripts/${file}-lab.sql`, import.meta.url), "utf8");
+    const filled = sql.replace(/^--.*$/gm, "").replace(/:([a-z]+)\b/g, (_, name: string) => typeof values[name] === "number" ? String(values[name]) : `'${values[name]}'`);
+    await t.db.batch(filled.split(";").filter((one) => one.trim()).map((one) => t.db.prepare(one).bind()));
+  }
+  const join = (t: Awaited<ReturnType<typeof setup>>, values: Record<string, string | number>) => run(t, "join", values);
+  const TABLES = ["SELECT email, state, created_at, approved_at FROM users ORDER BY email", "SELECT id, name, state, created_at FROM labs ORDER BY id",
+    "SELECT m.lab_id, u.email, m.role, m.joined_at, m.removed_at FROM lab_members m JOIN users u ON u.id = m.user_id ORDER BY u.email, m.lab_id", "SELECT hash FROM web_sessions ORDER BY hash", "SELECT subject FROM user_identities ORDER BY subject",
+    "SELECT email, web_requested_at, web_requested_lab, web_notified_at FROM users ORDER BY email"];
+
+  it("signs in as the representative of the new laboratory", async () => {
+    const t = await setup(), lab = "22222222-2222-4222-8222-222222222222";
+    await join(t, { email: INSTITUTE, lab, name: "検証", now: START });
+    expect(await t.personOf(await t.signIn(COLLEAGUE))).toMatchObject({ state: "allowed", role: "owner", email: INSTITUTE, lab: { id: lab, name: "検証" }, environment: "staging" });
+    expect(await t.personOf(await t.signIn(PERSON))).toEqual({ unknown: GMAIL });
+  });
+
+  it("can take out the only representative, which the admin page refuses, and lets the next person be it", async () => {
+    const t = await setup(), at = { lab: "22222222-2222-4222-8222-222222222222", name: "検証" };
+    await join(t, { email: INSTITUTE, ...at, now: START });
+    const session = await t.signIn(COLLEAGUE);
+    if (!("session" in session)) throw new Error("not signed in");
+    expect(await t.auth.leaveLab(at.lab, INSTITUTE, START + 1)).toBe("last_owner");
+    await run(t, "leave", { email: INSTITUTE, lab: at.lab, joined: START, now: START + 1 });
+    expect((await t.web.me(session.session)).status).toBe(401);
+    expect(await t.personOf(await t.signIn(COLLEAGUE))).toEqual({ unknown: INSTITUTE });
+    await join(t, { email: GMAIL, ...at, now: START + 2 });
+    expect(await t.personOf(await t.signIn(PERSON))).toMatchObject({ role: "owner", lab: { id: at.lab, name: "検証" } });
+  });
+
+  it("leaves the rows that the admin page would leave", async () => {
+    const byFile = await setup(), byPage = await setup(), lab = "22222222-2222-4222-8222-222222222222", at = { lab, name: "検証", now: START };
+    for (const email of [INSTITUTE, GMAIL]) {
+      await join(byFile, { email, ...at });
+      await byPage.auth.joinLab(lab, email, START, email === INSTITUTE ? "検証" : undefined);
+    }
+    // Both have signed in, and one asked before the owner had added them.
+    for (const t of [byFile, byPage]) {
+      for (const [account, email] of [[COLLEAGUE, INSTITUTE], [PERSON, GMAIL]] as const) {
+        await t.auth.linkIdentity(account.sub, email, START);
+        await t.auth.addWebSession(`session of ${email}`, String((await t.rows(`SELECT id FROM users WHERE email = '${email}'`))[0].id), START, START + DAY);
+      }
+      await t.auth.requestWeb(GMAIL, "検証", START);
+    }
+    await run(byFile, "leave", { email: GMAIL, lab, joined: START, now: START + 1 });
+    expect(await byPage.auth.leaveLab(lab, GMAIL, START + 1)).toBe("ok");
+    for (const table of TABLES) expect(await byFile.rows(table)).toEqual(await byPage.rows(table));
+    expect(await byFile.rows("SELECT hash FROM web_sessions")).toEqual([{ hash: `session of ${INSTITUTE}` }]);
+    // A sign-in that was under way at that moment.
+    for (const t of [byFile, byPage]) await t.auth.addWebSession("late", String((await t.rows(`SELECT id FROM users WHERE email = '${GMAIL}'`))[0].id), START, START + DAY);
+    await join(byFile, { email: GMAIL, ...at, now: START + 2 });
+    await byPage.auth.joinLab(lab, GMAIL, START + 2);
+    for (const table of TABLES) expect(await byFile.rows(table)).toEqual(await byPage.rows(table));
+    // Somebody in another laboratory: refused by the database, and nothing of it stays.
+    const before = await Promise.all(TABLES.map((table) => byFile.rows(table)));
+    await expect(join(byFile, { email: GMAIL, lab: "33333333-3333-4333-8333-333333333333", name: "ほか", now: START + 3 })).rejects.toThrow(/UNIQUE/);
+    expect(await Promise.all(TABLES.map((table) => byFile.rows(table)))).toEqual(before);
+  });
+});
+
 describe("a registered person", () => {
   it("is tied to the account at the first sign-in; afterwards the account alone counts, whatever its address", async () => {
     const t = await setup();

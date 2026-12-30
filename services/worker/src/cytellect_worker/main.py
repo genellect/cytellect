@@ -12,7 +12,7 @@ from cytellect_analysis.descriptive_contracts import parse_descriptive_request
 from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.exports import build_export_bundle
 from cytellect_analysis.figures import render_figures
-from cytellect_analysis.masks import apply_edit, detect_nucleoli, polygon_mask
+from cytellect_analysis.masks import apply_edit, polygon_mask
 from cytellect_analysis.measurement import apply_gfp_gate, measure, normalize_nucleolar_states
 from cytellect_analysis.numeric_export import build_numeric_bundle
 from cytellect_analysis.numerical_csv import analyze_numeric
@@ -23,35 +23,19 @@ from cytellect_api.capacity import ended_by_full_disk
 from cytellect_api.config import Settings
 from cytellect_api.db import (
     Store,
-    assistant_messages,
-    attempts,
-    fields,
-    imports,
     jobs,
-    proposal_drafts,
-    replaced_fields,
-    result_discussions,
     revisions,
     sessions,
     tables,
-    workspace_analysis_runs,
-    workspace_analysis_specs,
-    workspace_channel_assignments,
-    workspace_field_links,
-    workspace_selections,
     workspaces,
 )
 from cytellect_api.files import STORAGE_FAULTS
+from cytellect_api.purge import purge_workspace, rows_after_purge
 from cytellect_api.storage import read_json, write_json
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 
 from .errors import SAFE_ERRORS
 from .provenance import software_identity
-
-# Every table with rows of a workspace, besides `workspaces` itself (purge_workspace).
-WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, imports, revisions, jobs, proposal_drafts, assistant_messages,
-                  result_discussions, workspace_selections, workspace_channel_assignments, workspace_analysis_specs,
-                  workspace_analysis_runs, workspace_field_links)
 
 FIELD_ERRORS = {
     "fiji_not_configured",
@@ -75,33 +59,14 @@ def _load_channels(field, files, image_info):
             for name in image_info.get("channel_roles", ("dapi", "ncl", "gfp"))}
 
 
-def _initial_masks(field, files, channels, recipe, settings, destination, nuclei=None):
-    if settings.fiji_executable:
-        from cytellect_analysis.engine import detect
+def _initial_masks(channels, recipe, settings, destination, nuclei=None):
+    if not settings.fiji_executable:
+        raise ValueError("fiji_not_configured")
+    from cytellect_analysis.engine import detect
 
-        result = detect(channels, recipe, destination / "engine", settings.fiji_executable, nuclei=nuclei,
-                        scratch_root=destination.parent.parent)
-        return *result[:2], np.zeros_like(result[0]), result[2]
-    if field["synthetic"]:
-        if nuclei is not None:
-            if recipe.id == "gfp-nuclear-2d":
-                nucleoli, statuses = np.zeros_like(nuclei), {}
-            else:
-                nucleoli, statuses = detect_nucleoli(nuclei, channels["ncl"], channels["dapi"], recipe)
-            return (
-                nuclei,
-                nucleoli,
-                np.zeros_like(nuclei),
-                {"engine": "synthetic-python-reference", "candidate_status": statuses},
-            )
-        with np.load(files.field(field["workspace_id"], field["id"], "synthetic-truth.npz"), allow_pickle=False) as truth:
-            return (
-                truth["nuclei"],
-                np.zeros_like(truth["nuclei"]) if recipe.id == "gfp-nuclear-2d" else truth["nucleoli"],
-                np.zeros_like(truth["nuclei"]),
-                {"engine": "synthetic-truth"},
-            )
-    raise ValueError("fiji_not_configured")
+    result = detect(channels, recipe, destination / "engine", settings.fiji_executable, nuclei=nuclei,
+                    scratch_root=destination.parent.parent)
+    return *result[:2], np.zeros_like(result[0]), result[2]
 
 
 def failed_fields(report):
@@ -197,16 +162,12 @@ def run_analysis(store, settings, job, output):
                                 nucleolar_states[int(label)] = (
                                     "candidate" if np.any(nucleoli[nuclei == label]) else "no_candidate")
                 if field_id in config.get("resegment_fields", []):
-                    nuclei, nucleoli, _, provenance = _initial_masks(
-                        field, store.files, channels, recipe, settings, destination, nuclei=nuclei
-                    )
+                    nuclei, nucleoli, _, provenance = _initial_masks(channels, recipe, settings, destination, nuclei=nuclei)
                     engine_provenance[field_id] = provenance
                     nucleolar_states = normalize_nucleolar_states(provenance)
                     invalidated.discard(field_id)
             else:
-                nuclei, nucleoli, manual, provenance = _initial_masks(
-                    field, store.files, channels, recipe, settings, destination
-                )
+                nuclei, nucleoli, manual, provenance = _initial_masks(channels, recipe, settings, destination)
                 engine_provenance[field_id] = provenance
                 nucleolar_states = normalize_nucleolar_states(provenance)
             background = config["backgrounds"].get(field_id)
@@ -807,35 +768,6 @@ def start_slots(store, settings, stopped, poll_seconds=0.25):
     return threads, failures
 
 
-def purge_workspace(store, wid) -> bool:
-    """Remove a deleted or expired workspace: its folders, then its rows. Returns whether it had any folder.
-
-    The files go between two transactions, never inside one. The first closes the workspace, so that no request revives
-    it, and reads which folders are its own. The second removes the rows and empties the title: an empty title marks a
-    finished purge. A purge that stops in between keeps the title and the rows, and the next cleanup starts it again.
-    """
-    with store.transaction() as conn:
-        now = store.now(conn)
-        record = conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().first()
-        if record is None or store.workspace_is_live(record, now):
-            return False
-        if conn.execute(select(jobs.c.id).where(jobs.c.workspace_id == wid, jobs.c.lease_until > now)).first():
-            return False  # Its worker still writes, and stops at its next heartbeat.
-        conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
-        results = [value for table in (revisions, jobs) for value in conn.execute(
-            select(table.c.result_dir).where(table.c.workspace_id == wid)).scalars() if value]
-        runs = set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars())
-    deleted = store.files.delete_workspace(wid, sorted(runs), results)
-    with store.transaction() as conn:
-        if set(conn.execute(select(attempts.c.id).where(attempts.c.workspace_id == wid)).scalars()) - runs:
-            return deleted > 0  # An attempt recorded meanwhile: its row is needed to find its folder next time.
-        for table in WORKSPACE_ROWS:
-            conn.execute(delete(table).where(table.c.workspace_id == wid))
-        conn.execute(update(workspaces).where(workspaces.c.id == wid)
-                     .values(deleted=True, title="", bytes=0, active_revision=None))
-    return deleted > 0
-
-
 def _returned_after_purge(store) -> list[str]:
     """Purged workspaces that hold something again. A request that had passed its checks before the deletion can end
     after the purge: an upload leaves a folder, a request that failed leaves its row. (purge_workspace refuses one that
@@ -843,11 +775,8 @@ def _returned_after_purge(store) -> list[str]:
     folder = store.files.work("workspaces")
     folders = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
     with store.read() as conn:
-        purged = select(workspaces.c.id).where(workspaces.c.title == "")
-        found = folders & set(conn.execute(purged).scalars())
-        for table in WORKSPACE_ROWS:
-            found.update(conn.execute(
-                select(table.c.workspace_id).where(table.c.workspace_id.in_(purged)).distinct()).scalars())
+        found = folders & set(conn.execute(select(workspaces.c.id).where(workspaces.c.title == "")).scalars())
+        found |= rows_after_purge(conn)
     return sorted(found)
 
 

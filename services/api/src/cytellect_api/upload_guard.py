@@ -26,6 +26,9 @@ BODY_LIMIT = 64 * 1024**2
 RECORD_LIMIT = 500_000
 # What a request without a session may send: an invitation.
 SIGNED_OUT_BODY_LIMIT = 64 * 1024
+# The containers of the Web service have no session. Their routes check the ticket before they read a body, and have a limit of
+# their own (cloud/worker_routes.py).
+WORKER_ROUTES = "/v1/internal/worker/"
 
 
 class UploadGuardMiddleware:
@@ -56,7 +59,7 @@ class UploadGuardMiddleware:
 
     def counted(self, scope, receive):
         """`receive` of a request that is not an upload. FastAPI hands what it raises on as the answer."""
-        received, records, signed_in = 0, 0, False
+        received, records, signed_in = 0, 0, scope.get("path", "").startswith(WORKER_ROUTES)
 
         async def count():
             nonlocal received, records, signed_in
@@ -84,8 +87,6 @@ class UploadGuardMiddleware:
                 if workspace and workspace["owner"] != who.owner:
                     self.refused(wid)
                 raise HTTPException(404, "workspace_not_found")
-        if self.settings.demo:
-            raise HTTPException(403, "demo_uploads_disabled")
         limit = self.table_limit if kind == "tables" else self.field_limit
         # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
         # Generic uploads carry their retry key inside the multipart JSON. A
@@ -121,6 +122,8 @@ class UploadGuardMiddleware:
             # It asks the database, which can make it wait: not in the loop that answers all requests.
             limit = await run_in_threadpool(self.allowed, request, route)
         except HTTPException as error:
+            if error.status_code >= 500:
+                raise  # answered in app.py, where its cause is noted
             await reject(error.status_code, error.detail)
             return
         if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):

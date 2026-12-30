@@ -21,6 +21,7 @@ from PIL import Image
 from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_region_api import tiff_bytes
+from traced_memory import start_tracing
 
 pytestmark = pytest.mark.usefixtures("answers_close_files")
 
@@ -33,7 +34,7 @@ def test_drawing_takes_no_more_memory_than_is_counted_for_it(tmp_path, dtype):
     has room for it."""
     plane = tifffile.imread(PUBLIC / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif").astype(np.uint16)
     np.save(tmp_path / "plane.npy", (plane >> 8 if dtype is np.uint8 else plane >> 1 if dtype is np.int16 else plane * (1 if dtype is np.uint16 else 70_001.0)).astype(dtype))
-    tracemalloc.start()
+    start_tracing()
     try:
         render_preview_with_display({"c": np.load(tmp_path / "plane.npy")}, "c", 0, 100, 1, field_id="f", composite=False)
         taken = tracemalloc.get_traced_memory()[1]
@@ -49,7 +50,7 @@ def test_drawing_a_plane_beyond_the_side_of_a_screen_is_counted_too(tmp_path, dt
     plane = np.tile(plane, [math.ceil(6000 / length) for length in plane.shape])[:6000, :6000]
     np.save(tmp_path / "plane.npy", (plane >> 8 if dtype is np.uint8 else plane).astype(dtype))
     del plane
-    tracemalloc.start()
+    start_tracing()
     try:
         render_preview_with_display({"c": np.load(tmp_path / "plane.npy", mmap_mode="r")}, "c", 0.1, 99.9, 1, field_id="f", composite=False)
         taken = tracemalloc.get_traced_memory()[1]

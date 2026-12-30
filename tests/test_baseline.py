@@ -90,6 +90,25 @@ def test_saved_nuclei_give_the_baseline(name, saved, measured):
     assert summary["B"]["values"] and record.results.keys() == {key for key in saved.results if key.startswith(f"{name}/")}
 
 
+def test_a_level_recorded_beside_raw_values_is_an_addition_and_any_other_background_is_compared():
+    raw = {"background_source": None, "status": "not_established", "reason": "raw_measurement_only"}
+    level = {"background_source": "automatic_level", "status": "established", "reason": None, "level": 12.0}
+
+    def found(old, new):
+        report = baseline.Report()
+        baseline.same_values({"rows": [], "backgrounds": {"dna": old}}, {"rows": [], "backgrounds": {"dna": new} if new else {}}, "set/field/nuclei/raw", report)
+        return [column for _, _, column, _, _ in report.found]
+    assert found(raw, level) == [] == found(raw, raw)
+    assert found(raw, {**level, "background_source": "automatic_candidate"}) != [] and found(level, raw) != []
+    # A detection that was recorded alone has no backgrounds: neither side then, or a difference.
+    outlines, measured = {"rows": [], "mask_sha256": "a"}, {"rows": [], "mask_sha256": "a", "backgrounds": {"dna": raw}}
+    for old, new, differs in ((outlines, outlines, []), (outlines, measured, []), (measured, outlines, ["backgrounds"])):
+        report = baseline.Report()
+        baseline.same_values(old, new, "set/field/nuclei/raw", report)
+        assert [column for _, _, column, _, _ in report.found] == differs
+    assert found(level, {**level, "level": 12.1}) == ["backgrounds.dna.level"] and found(raw, None) != []
+
+
 def test_the_reference_experiment_keeps_its_conclusion(saved, measured, tmp_path):
     """EQ-05, the part CI can run: the comparison of the reference experiment, read from the CSV files saved with it."""
     record, space = measured("actd")

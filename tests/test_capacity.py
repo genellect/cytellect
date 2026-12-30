@@ -67,10 +67,6 @@ def kept(store, wid):
     return rows, store.one(workspaces, id=wid)["bytes"]
 
 
-def sample(client, wid):
-    return client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS)
-
-
 def table(client, wid):
     return client.post(f"/v1/workspaces/{wid}/tables", headers=HEADERS, files={"file": ("units.csv", content(), "text/csv")})
 
@@ -84,7 +80,7 @@ def three_channels(client, wid):
 
 ADDITIONS = {"field": lambda client, wid: make_field(client, wid, client_upload_id=NEXT),
              "ome": lambda client, wid: upload_ome(client, wid, OME, NEXT),
-             "sample": sample, "table": table, "three channels": three_channels}
+             "table": table, "three channels": three_channels}
 
 
 @pytest.mark.parametrize("kind", ADDITIONS)

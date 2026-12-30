@@ -5,13 +5,14 @@
  *  - The nuclear stain is taken from a recorded stain name known as a nuclear stain (DAPI, Hoechst, DRAQ: the
  *    import grouping's table, `stainOf`), else from the pixels, and an only colour is it. Channel numbers, colours and
  *    order never decide one (U02).
- *  - Runs and groups come from the folder names (`suggestAssignments`, `applySuggestions`). They arrange the images and
+ *  - Runs and groups come from the names of folders and files (`suggestAssignments`, `applySuggestions`). They arrange the images and
  *    the descriptions; they never say that runs are independent (E-05).
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
-import {applySuggestions, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
+import {applySuggestions, admitted, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
 import type {ChannelAssignment} from "./api-adapter";
-import {emptyDesign, type ExperimentDesign} from "./experiment-design";
+import {controlGroup} from "./channel-words";
+import {emptyDesign, newId, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 import {isAntibody, isNuclei, wordKind} from "./channel-words";
 import {stainOf} from "./grouping";
 import {throughTheSample, type ReviewField} from "./review-preview";
@@ -226,11 +227,12 @@ function baseDesign(design: ExperimentDesign | null, suggestions: readonly Sugge
   return groups === 1 ? emptyDesign("single") : groups === 2 ? emptyDesign("pair") : null;
 }
 
-/** The run and group suggestions for the fields not yet assigned, when applying them would place any field. */
-export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[]): GroupingItem | null {
+/** The run and group suggestions for the fields not yet assigned, when applying them would place any field. `among`: all images of the
+ * workspace. Their names are read together: one more image is told by what it has in common with the others, or not. */
+export function groupingItem(design: ExperimentDesign | null, fields: readonly SetupField[], among: readonly SetupField[] = fields): GroupingItem | null {
   const assigned = new Set(Object.keys(design?.fields ?? {}));
   const open: FieldPaths[] = fields.filter(field => !field.reference && !assigned.has(field.id)).map(field => ({id: field.id, label: field.label, paths: field.paths}));
-  const suggestions = suggestAssignments(design, open);
+  const suggestions = suggestAssignments(design, open, among.filter(({reference}) => !reference));
   const base = suggestions.length ? baseDesign(design, suggestions) : null;
   if (!base) return null;
   const choice = planSuggestions(base, suggestions).controlChoice;
@@ -238,23 +240,6 @@ export function groupingItem(design: ExperimentDesign | null, fields: readonly S
   const trial = applySuggestions(base, suggestions, choice?.[0] ?? "");
   if (trial.left.length === suggestions.length) return null;
   return {suggestions, groups: suggestedGroups(suggestions), runs: new Set(suggestions.map(value => value.runLabel)).size, fields: suggestions.length, controlChoice: choice};
-}
-
-/** (`\u578b` is written as an escape: the bundled font covers the words of the screen, and this one is only compared.)
- * Names that mean a control group, as a whole label or as one word of it. `NT` and `NC` count only alone: they are
- * also initials of other things. */
-const CONTROL_WORDS = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
-const CONTROL_LABELS = new Set(["nt", "nc", "wild type", "wild-type", "non treated", "non-treated", "not treated", "no treatment", "negative control"]);
-
-/** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
-export function controlGroup(labels: readonly string[]): string | null {
-  const folded = labels.map(label => ({label, text: label.normalize("NFKC").trim().toLowerCase()}));
-  const whole = folded.filter(item => CONTROL_WORDS.has(item.text) || CONTROL_LABELS.has(item.text));
-  if (whole.length) return whole.length === 1 ? whole[0].label : null;
-  const named = folded.filter(item => {const words = item.text.split(/[^\p{L}\p{N}]+/u);
-    return words.some(word => CONTROL_WORDS.has(word)) && !words.includes("positive");});
-  return named.length === 1 ? named[0].label : null;
 }
 
 /** The design with the suggested runs and groups. Without a name that means a control, the groups keep their order and
@@ -272,28 +257,85 @@ export function groupedDesign(design: ExperimentDesign | null, item: GroupingIte
 /** What is saved without asking: the stains of the images whose nuclear channel is settled, and the design. */
 export interface AutomaticSetup {stains: Array<{fieldIds: string[]; assignments: ChannelAssignment[]}>; design: ExperimentDesign | null}
 
+/** What the names alone make of images without a design. */
+function madeOf(fields: readonly SetupField[], among: readonly SetupField[]): ExperimentDesign | null {
+  const item = groupingItem(null, fields, among);
+  return item && groupedDesign(null, item);
+}
+/** All that a design says, without its ids and what it leaves open: the same for the one that the names make and the one that was saved of it. */
+function contentOf(design: ExperimentDesign): string {
+  const said = (value: object) => Object.entries(value).filter(([key, own]) => key !== "id" && own !== null && own !== undefined && own !== false).sort(([a], [b]) => a < b ? -1 : 1);
+  const group = new Map(design.groups.map(({id, label}) => [id, label])), run = new Map((design.runs ?? []).map(({id, label}) => [id, label]));
+  return JSON.stringify([said({...design, version: null, groups: null, runs: null, fields: null, control_group_id: group.get(design.control_group_id ?? "") ?? null}), design.groups.map(said).map(own => JSON.stringify(own)).sort(), (design.runs ?? []).map(said).map(own => JSON.stringify(own)).sort(),
+    Object.entries(design.fields ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([id, place]) => [id, said({...place, group_id: group.get(place.group_id), run_id: run.get(place.run_id)})])]);
+}
+/** The design made anew of all images, where the one that is there is what the names made of the images before: images added in steps come
+ * where they come all at once (N=1/WT and N=1/KO, then N=2/WT, then N=2/KO). Null when the researcher changed anything in it, when all images
+ * at once have more groups than a design holds, when an image would lose its place, or when all groups or all runs of several images each would become one
+ * (two images alone, as WT4 and WT5, are easily taken for two groups). Images that are neither new nor in the design stay out of
+ * it. Groups and runs that keep their name keep their id. */
+function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): ExperimentDesign | null {
+  const placed = fields.filter(({id}) => design.fields?.[id]), rest = fields.filter(field => field.added && !field.reference && !design.fields?.[field.id]), own = contentOf(design);
+  if (!placed.length || !rest.length || placed.length < Object.keys(design.fields ?? {}).length) return null;
+  if (![placed, fields.filter(field => !rest.includes(field))].some(among => {const made = madeOf(placed, among);return made && contentOf(made) === own;})) return null;
+  const all = madeOf(fields.filter(({reference}) => !reference), fields), mine = new Set([...placed, ...rest].map(({id}) => id));
+  const cell = (place: FieldPlace) => `${place.group_id}\u0000${place.run_id}`, cells = (ids: readonly string[]) => ids.flatMap(id => {const place = all?.fields?.[id];return place ? [{id, group: all!.groups.find(own => own.id === place.group_id)!.label, run: all!.runs!.find(own => own.id === place.run_id)!.label}] : [];});
+  const may = admitted(fields.filter(({reference}) => !reference), cells(placed.map(({id}) => id)), cells(rest.map(({id}) => id)));
+  const places = Object.entries(all?.fields ?? {}).filter(([id]) => mine.has(id) && (design.fields![id] || may.has(id)));
+  const used = (key: "group_id" | "run_id", id: string) => places.some(([, place]) => place[key] === id);
+  if (!all || placed.some(({id}) => !all.fields?.[id]) || !all.groups.every(({id}) => used("group_id", id))) return null;
+  const count = new Map<string, number>(), several: FieldPlace[] = [];
+  for (const {id} of placed) {const own = design.fields![id], more = (count.get(cell(own)) ?? 0) + 1;count.set(cell(own), more);if (more === 2) several.push(own);}
+  // The repeats of one day (20250310/BR1, 20250310/BR2) become that day when a second day comes: beside it they would count as three runs.
+  const one = (key: "group_id" | "run_id") => new Set(placed.map(({id}) => all.fields![id][key])).size < 2 && new Set(several.map(place => place[key])).size > 1;
+  if (one("group_id") || one("run_id") && all.runs!.length < 2) return null;
+  // Images that all wait change nothing for those that stand, and one run stays called what it is: with N=2 beside it, N=1 is not the folder above both.
+  if (places.length === placed.length) return null;
+  const left = (all.runs ?? []).filter(({id}) => used("run_id", id)), named = left.length === 1 && design.runs?.length === 1 ? [{...design.runs[0], id: left[0].id}] : left;
+  const next = {...all, runs: named, fields: Object.fromEntries(places)};
+  const kept = <Item extends {id: string; label: string}>(items: readonly Item[], before: ReadonlyArray<{id: string; label: string}>) => {
+    const taken = new Set(before.map(({id}) => id));
+    return new Map(items.map(({id, label}) => {const to = before.find(item => item.label === label)?.id ?? newId(label, taken);taken.add(to);return [id, to] as const;}));
+  };
+  const groups = kept(next.groups, design.groups), runs = kept(next.runs, design.runs ?? []);
+  return {...next, groups: next.groups.map(group => ({...group, id: groups.get(group.id)!})), runs: next.runs.map(run => ({...run, id: runs.get(run.id)!})), control_group_id: next.control_group_id ? groups.get(next.control_group_id)! : null,
+    fields: Object.fromEntries(Object.entries(next.fields).map(([id, place]) => [id, {...place, group_id: groups.get(place.group_id)!, run_id: runs.get(place.run_id)!}]))} as ExperimentDesign;
+}
+
+/** Whether an image that stood in the design before has another group or another run in the new one. */
+export function rearranged(before: ExperimentDesign | null | undefined, next: ExperimentDesign): boolean {
+  const at = (design: ExperimentDesign, id: string) => {const place = design.fields?.[id];return place && [design.groups.find(({id}) => id === place.group_id)?.label, design.runs?.find(({id}) => id === place.run_id)?.label].join("\u0000");};
+  return !!before && Object.keys(before.fields ?? {}).some(id => at(before, id) !== at(next, id));
+}
+
 /** What the names of the workspace's images settle now, or null when nothing is left to save. The folders of fields added
  * to an existing design place only the fields added in this session: a field the researcher took out stays out. */
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
   const stains = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldIds: item.fieldIds, assignments: rolesOf(item, item.proposed)}));
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
   const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
-  const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields);
-  const next = grouping ? groupedDesign(design, grouping) : null;
+  const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields, fields);
+  const next = design && madeAnew(design, fields) || (grouping ? groupedDesign(design, grouping) : null);
   return stains.length || next ? {stains, design: next} : null;
 }
 
 /** The images that give nothing to guess from: the researcher picks the colour that shows nuclei, beside the image. */
 export const undecidedNuclei = (fields: readonly SetupField[]) => nuclearItems(fields).filter(item => !item.proposed);
 
-/** Whether every placed field stands in the run and group its own folders name: the screen then says where they came
- * from. A label the researcher changed, or a field they moved, is theirs and is not called the folders'. */
-export function placedByFolders(design: ExperimentDesign | null | undefined, fields: readonly SetupField[]): boolean {
+/** Where the runs and groups of all placed fields were read, as long as each stands where the names place it: the screen then says so. A
+ * label the researcher changed, or a field they moved, is theirs and is not called that of the names. */
+export function placedBy(design: ExperimentDesign | null | undefined, fields: ReadonlyArray<Pick<SetupField, "id" | "paths">>): "folder" | "name" | null {
   const placed = fields.filter(field => design?.fields?.[field.id]);
-  if (!design || !placed.length) return false;
-  return placed.every(field => {
-    const place = design.fields![field.id], folders = new Set(field.paths.flatMap(path => path.split(/[\\/]/).slice(0, -1)));
-    const run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;
-    return !!group && folders.has(group) && (!run || folders.has(run));
-  });
+  if (!design || !placed.length) return null;
+  // Without the groups of the design: what is read, and not the one group of a design that has no other.
+  const told = new Map(suggestAssignments({...design, groups: []}, placed.map(({id, paths}) => ({id, label: id, paths})), fields).map(own => [own.fieldId, own]));
+  let folders = true;
+  for (const {id, paths} of placed) {
+    const place = design.fields![id], own = told.get(id), run = design.runs?.find(item => item.id === place.run_id)?.label, group = design.groups.find(item => item.id === place.group_id)?.label;
+    // The only run of a design, called by its date, is not that of the names; the groups can be.
+    if (!paths.length || !own || !group || own.groupLabel !== group || run && own.runLabel !== run) return null;
+    const above = new Set(paths.flatMap(path => path.split(/[\\/]/).slice(0, -1)));
+    folders &&= above.has(group);
+  }
+  return folders ? "folder" : "name";
 }

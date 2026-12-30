@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import http.server
 import importlib.util
+import json
 import re
+import sys
 import threading
 import urllib.error
 from pathlib import Path
@@ -16,6 +18,8 @@ PAYLOAD = bytes(range(256)) * 4096
 
 
 def load(name: str):
+    if str(ROOT / "scripts") not in sys.path:  # what a script imports from another one
+        sys.path.insert(0, str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location(f"setup_download_{name}", ROOT / "scripts" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -249,3 +253,58 @@ def test_ci_hands_its_verified_downloads_to_the_worker_container_build():
     build = next(line for line in job.splitlines() if "docker build --target worker" in line)
     assert '--build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads"' in build
     assert 'downloads="$RUNNER_TEMP/fiji-downloads"' in job and '--cache-dir "$downloads"' in job
+
+
+@pytest.fixture(params=["scan_dependencies", "scan_secrets"])
+def scanner(request, tmp_path, monkeypatch):
+    """A scanner that gets its pinned tool from the server of the test, up to the file that it keeps: what it does with that is
+    tested with the scanner itself."""
+    module, pauses, expected = load(request.param), list[float](), hashlib.sha256(PAYLOAD).hexdigest()
+    monkeypatch.setattr("time.sleep", pauses.append)
+
+    def checked(content, _entry):
+        if hashlib.sha256(content).hexdigest() != expected:
+            raise module.ScanError("checksum_mismatch")
+        return content
+
+    def fetched(url):
+        lock = tmp_path / "lock.json"
+        entry = {"url": url, "sha256": expected, "format": "tar.gz", "executable": "tool", "executable_sha256": expected}
+        lock.write_text(json.dumps({name: {"version": "1", "platforms": {"here": entry}} for name in ("osv_scanner", "gitleaks")}), encoding="utf-8")
+        monkeypatch.setattr(module, "LOCK", lock)
+        monkeypatch.setattr(module, "platform_key", lambda: "here")
+        monkeypatch.setattr(module, "executable_bytes", checked)
+        if request.param == "scan_dependencies":  # without the token of the registry, and its HTTPS
+            monkeypatch.setattr(module, "download_layer", lambda _entry: module._open(module.urllib.request.Request(url), module.MAX_LAYER))
+        with pytest.raises(module.ScanError) as ended:  # the bytes of this test are no program
+            module.get_tool(tmp_path / "cache")
+        kept = [path.read_bytes() for path in (tmp_path / "cache").glob("*.tar.gz")]
+        return str(ended.value), kept
+
+    return fetched, pauses
+
+
+@pytest.mark.parametrize("script", [["reset"], ["drop"], ["500", "reset", "drop"]])
+def test_a_scanner_gets_its_tool_though_the_connection_fails_for_a_moment(scanner, script):
+    fetched, pauses = scanner
+    server, url, requests = serve(list(script))
+    try:
+        ended, kept = fetched(url)
+    finally:
+        server.shutdown()
+    assert kept == [PAYLOAD] and ended == "process_execution_failed"
+    assert len(requests) == len(script) + 1 and pauses == [2, 5, 10][:len(script)]
+
+
+@pytest.mark.parametrize("script,attempts,code", [
+    (["reset"] * 9, 4, "tool_download_failed"), (["drop"] * 9, 4, "tool_download_failed"), (["503"] * 9, 4, "tool_download_failed"),
+    (["404"], 1, "tool_download_failed"), (["429"], 1, "tool_download_failed"), (["wrong"], 1, "checksum_mismatch"),
+])
+def test_a_scanner_gives_up_in_the_end_and_never_asks_again_for_a_wrong_file(scanner, script, attempts, code):
+    fetched, pauses = scanner
+    server, url, requests = serve(list(script))
+    try:
+        assert fetched(url) == (code, [])
+    finally:
+        server.shutdown()
+    assert len(requests) == attempts and len(pauses) == attempts - 1

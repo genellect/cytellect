@@ -25,6 +25,7 @@ from ..db import (
     ORIGINALS_COMPRESS,
     Store,
     attempts,
+    imports,
     in_pieces,
     jobs,
     retention_policy,
@@ -41,6 +42,17 @@ ACCEPT_SECONDS = 280.0  # for a container to start after its job was handed over
 REPORT_SECONDS = 240.0  # for one that has started to report again
 SPARE_SECONDS = 60.0  # after the longest time that a stage may take, when nothing more is waited for
 TRIES = 2  # of a stage that starts and does not end
+IMPORT_TRIES = 10  # as on a PC (Store._recover_leases): an import goes on from the images that it has
+PAUSES = 20  # of an import whose time was over, one after the other: each one has come further, so this is reached only when something is wrong
+RETURNS = 20  # of an import that did not reach the storage, one after the other: some hours, in which the maintenance has tried it each time
+# How long one run of an import may take. Its files are fetched and read, and the planes sent: that goes with their size. A slow line and
+# a slow reader still manage so many bytes in a second (to be measured, docs/drafts/cloud-migration/units-web.md, W13-3).
+IMPORT_BYTES_PER_SECOND = 10_000_000
+IMPORT_SECONDS_PER_FILE = 2
+LONGEST_IMPORT = 4 * 3600
+# And for any of them, however small: a file gets as long without a word as on a PC (cytellect_worker.imports, Limits), 1,200 seconds the
+# second time, beside what the container needs for its start and its last words.
+IMPORT_SECONDS = 1500
 UNSTARTED = 5  # hand-overs without a start, after which the job waits for a sign that containers start at all
 # Why a job waits for more than its turn: no container started, or none reached the storage. Only a probe hands one over.
 WORKERS, STORAGE = "workers", "storage"
@@ -60,8 +72,10 @@ class Handed:
     expires: float  # when the job is taken back if its container has not started
 
 
-def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, Any], config: Mapping[str, Any] | None) -> dict[str, Any]:
-    """What the queue has to know of a new job, for the columns of its row (db.add_job). An analysis has the `config` of its revision."""
+def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, Any], config: Mapping[str, Any] | None,
+          revision_id: str) -> dict[str, Any]:
+    """What the queue has to know of a new job, for the columns of its row (db.add_job). An analysis has the `config` of its revision, and
+    an import its own number in the place of one."""
     step = run_step(payload) or {}
     stage, images = "main", None
     if kind == "analysis":
@@ -71,6 +85,7 @@ def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, 
             stage = "gpu" if _detects_on_gpu(conn, config) else "main"
     return {"lab_id": conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar(),
             "stage": stage, "pool": "gpu" if stage == "gpu" else "cpu", "images": images,
+            "run_seconds": import_seconds(conn, revision_id) if kind == "import" else None,
             "run_created": step.get("created"), "run_field": step.get("field"), "run_step": step.get("step")}
 
 
@@ -89,10 +104,23 @@ def run_seconds(stage: str, images: int | None) -> int:
     return 180 if stage == "gpu" or images == 1 else 540
 
 
-def longest_seconds(stage: str, images: int | None) -> float:
+def import_seconds(conn: Connection, import_id: str) -> int:
+    """How long one run of an import may take, by the files that it has now. What takes longer goes on in another run."""
+    row = conn.execute(select(imports.c.files, imports.c.choices).where(imports.c.id == import_id)).one()
+    out = set(row.choices.get("out", ()))
+    sizes = [file["bytes"] for number, file in enumerate(row.files) if number not in out]
+    return min(LONGEST_IMPORT, IMPORT_SECONDS + sum(sizes) // IMPORT_BYTES_PER_SECOND + IMPORT_SECONDS_PER_FILE * len(sizes))
+
+
+def seconds_of(job: Mapping[Any, Any]) -> int:
+    """How long one run of this job may take."""
+    return job["run_seconds"] or run_seconds(job["stage"], job["images"])
+
+
+def longest_seconds(job: Mapping[Any, Any]) -> float:
     """How long a container can work for one hand-over, and is paid for: until it has started, for the run, and until nothing more is
     waited for."""
-    return ACCEPT_SECONDS + run_seconds(stage, images) + SPARE_SECONDS
+    return ACCEPT_SECONDS + seconds_of(job) + SPARE_SECONDS
 
 
 def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit: int | None = None, probe: bool = False,
@@ -101,8 +129,8 @@ def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit:
     many of each pool run at once, `budget` how many US dollars this month may cost (None: as many as it takes)."""
     handed = []
     for job in _next(conn, now, containers, limit, probe, budget):
-        one = Handed(job["id"], uid(), job["stage"], job["pool"], run_seconds(job["stage"], job["images"]), now + ACCEPT_SECONDS)
-        ledger.reserve(conn, job, one.attempt, now, longest_seconds(job["stage"], job["images"]))
+        one = Handed(job["id"], uid(), job["stage"], job["pool"], seconds_of(job), now + ACCEPT_SECONDS)
+        ledger.reserve(conn, job, one.attempt, now, longest_seconds(job))
         conn.execute(update(jobs).where(jobs.c.id == one.job).values(
             state="running", lease=one.attempt, lease_until=one.expires, attempts=job["attempts"] + 1,
             dispatches=(job["dispatches"] or 0) + 1, handed=now, waiting=None))
@@ -121,10 +149,15 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     """The jobs whose turn it is, in this order, as long as a container of their pool is free and the budget can pay for them."""
     expire(conn, now)
     left = math.inf if budget is None else budget - ledger.spent_usd(conn, now)
+    if containers.get("gpu") == 0:
+        give_up_on_the_gpu(conn)
     queued = waiting = _queued(conn, now)
     if conn.execute(select(service_flags.c.value).where(service_flags.c.key == "accept_analysis")).scalar() is False:
         queued = [job for job in queued if job["images"] is None]
-    used = conn.execute(select(jobs.c.pool, jobs.c.lab_id).where(HAS_CONTAINER).order_by(jobs.c.id)).all()
+    used = conn.execute(select(jobs.c.pool, jobs.c.lab_id, jobs.c.kind, jobs.c.workspace_id).where(HAS_CONTAINER).order_by(jobs.c.id)).all()
+    # One import at a time in a workspace: the colours of a new image are named by those of the images before it (Store.claim_import).
+    reading = {row.workspace_id for row in used if row.kind == "import"}
+    queued = [job for job in queued if job["kind"] != "import" or job["workspace_id"] not in reading]
     free = Counter(containers)
     free.subtract(row.pool for row in used)
     busy = Counter(row.lab_id for row in used)
@@ -137,7 +170,7 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
         return 2 if job["kind"] == ORIGINALS_COMPRESS else 0, 0, job["created"], 0, 0, job["id"]
 
     def most(job):
-        return ledger.worst_usd(job["pool"], longest_seconds(job["stage"], job["images"]))
+        return ledger.worst_usd(job["pool"], longest_seconds(job))
 
     marked = [job for job in queued if job["waiting"] in (WORKERS, STORAGE)]
     queued = [job for job in queued if job["waiting"] not in (WORKERS, STORAGE)]
@@ -154,6 +187,8 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
             break
         job = min(able, key=order)
         queued.remove(job)
+        if job["kind"] == "import":
+            queued = [one for one in queued if one["kind"] != "import" or one["workspace_id"] != job["workspace_id"]]
         left -= most(job)
         chosen.append(job)
         free[job["pool"]] -= 1
@@ -176,7 +211,7 @@ def _queued(conn: Connection, now: float) -> list[Mapping[Any, Any]]:
     kept = exists().where(retention_policy.c.mode == "manual")
     return list(conn.execute(
         select(jobs.c.id, jobs.c.workspace_id, jobs.c.kind, jobs.c.revision_id, jobs.c.created, jobs.c.attempts, jobs.c.lab_id, jobs.c.pool, jobs.c.stage,
-               jobs.c.images, jobs.c.run_created, jobs.c.run_field, jobs.c.run_step, jobs.c.dispatches, jobs.c.handed, jobs.c.waiting)
+               jobs.c.images, jobs.c.run_seconds, jobs.c.run_created, jobs.c.run_field, jobs.c.run_step, jobs.c.dispatches, jobs.c.handed, jobs.c.waiting)
         .join(workspaces, workspaces.c.id == jobs.c.workspace_id)
         .where(jobs.c.state == "queued", workspaces.c.deleted.is_(False), or_(workspaces.c.expires > now, kept))
         .order_by(*row_order(jobs))
@@ -197,8 +232,9 @@ def give_back(conn: Connection, handed: Sequence[Handed]) -> None:
             _release(conn, one.job, one.attempt)
 
 
-def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str | None, now: float) -> Mapping[Any, Any] | None:
-    """The job, for the first container that shows its ticket in time. None for every other: it ends without calculating."""
+def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str | None, now: float, imports_too: bool = True) -> Mapping[Any, Any] | None:
+    """The job, for the first container that shows its ticket in time. None for every other: it ends without calculating. `imports_too`:
+    whether containers as this one read imports: if not, those that wait for one go on waiting."""
     mine = and_(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.started.is_(None))
     begun = conn.execute(update(jobs).where(mine, jobs.c.stage == stage, jobs.c.state == "running", jobs.c.lease_until > now).values(
         started=now, lease_until=now + REPORT_SECONDS, version=version, dispatches=0))
@@ -212,27 +248,40 @@ def start(conn: Connection, job_id: str, attempt: str, stage: str, version: str 
     job = conn.execute(select(jobs).where(jobs.c.id == job_id)).mappings().one()
     # The screens show a step as running once its attempt has a row (workspace_runs.run_view).
     conn.execute(attempts.insert().values(id=attempt, workspace_id=job["workspace_id"], job_id=job_id, created=now))
-    _unmark(conn, job["pool"], WORKERS)
+    _unmark(conn, job["pool"], WORKERS, imports_too)
     return job
+
+
+def put_off(conn: Connection, job_id: str, attempt: str, now: float) -> bool:
+    """An import that got a container which cannot read it: of another version, for some minutes of a release. It waits for the next sign
+    of life of the containers, and this was no attempt. Whether it was one."""
+    job = conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.kind == "import", jobs.c.state == "running",
+                                          jobs.c.lease_until > now)).mappings().first()
+    if job is None:
+        return False
+    ledger.settle(conn, attempt, job["stage"], now, now - job["handed"])
+    _wait(conn, job, attempts=job["attempts"] - 1, waiting=WORKERS)
+    return True
 
 
 def heartbeat(conn: Connection, job_id: str, attempt: str, now: float) -> bool:
     """Whether the attempt goes on. It does not once the job is cancelled, or was taken back."""
-    job = conn.execute(select(jobs.c.stage, jobs.c.images, jobs.c.started)
+    job = conn.execute(select(jobs.c.stage, jobs.c.images, jobs.c.run_seconds, jobs.c.started)
                        .where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.state == "running", jobs.c.started.is_not(None),
                               jobs.c.lease_until > now)).mappings().first()
     if job is None:
         return False
-    end = job["started"] + run_seconds(job["stage"], job["images"]) + SPARE_SECONDS
+    end = job["started"] + seconds_of(job) + SPARE_SECONDS
     conn.execute(update(jobs).where(jobs.c.id == job_id).values(lease_until=min(now + REPORT_SECONDS, end)))
     return True
 
 
 def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str, *, result_dir: str | None, error: str | None,
-           outcome: dict | None, seconds: float | None, now: float) -> bool:
+           outcome: dict | None, seconds: float | None, now: float, carried: Mapping[str, Any] | None = None) -> bool:
     """The end of an attempt, taken once and only while its lease is live: whether it was. After the GPU the job waits for a CPU. An
     attempt that was cut short, or that did not reach the storage, is no failure of the analysis: the job waits again. `seconds`, for
-    which the container worked, is for the ledger, which also takes those of an attempt that is late or cancelled."""
+    which the container worked, is for the ledger, which also takes those of an attempt that is late or cancelled. `carried`: what an import that stopped on its way
+    leaves for the next container, where its time was over (`import_paused`) or the storage was not reached. Neither goes on for ever."""
     job = conn.execute(select(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.stage == stage)).mappings().first()
     if job is None:
         return False
@@ -240,6 +289,14 @@ def finish(store: Store, conn: Connection, job_id: str, attempt: str, stage: str
     live = job["state"] == "running" and job["lease_until"] > now
     if live and error == "worker_interrupted":
         _interrupted(conn, job)
+    elif live and job["kind"] == "import" and error in ("import_paused", "storage_unavailable"):
+        name, most, waiting = ("pauses", PAUSES, None) if error == "import_paused" else ("returns", RETURNS, STORAGE)
+        payload = {**job["payload"], name: job["payload"].get(name, 0) + 1, **({"carried": carried} if carried else {})}
+        if payload[name] > most:
+            live = store.finish_in(conn, job, None, "job_time_limit" if error == "import_paused" else error, None, now)
+            _release(conn, job_id, attempt)
+        else:  # It may have more files by now.
+            _wait(conn, job, attempts=job["attempts"] - 1, waiting=waiting, run_seconds=import_seconds(conn, job["revision_id"]), payload=payload)
     elif live and error == "storage_unavailable":
         _wait(conn, job, attempts=job["attempts"] - 1, waiting=STORAGE)
     elif live and not error and stage == "gpu":
@@ -277,13 +334,23 @@ def expire(conn: Connection, now: float) -> int:
 
 def _interrupted(conn: Connection, job: Mapping[Any, Any]) -> bool:
     """An attempt that began and did not end: there is one more, and then the job has failed. Whether it waits again."""
-    if job["attempts"] < TRIES:
+    if job["attempts"] < (IMPORT_TRIES if job["kind"] == "import" else TRIES):
         _wait(conn, job)
         return True
     conn.execute(update(jobs).where(jobs.c.id == job["id"]).values(state="failed", error="worker_interrupted", lease=None, lease_until=0))
     if job["kind"] == "analysis":
         conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(state="failed"))
     return False
+
+
+def give_up_on_the_gpu(conn: Connection) -> list[str]:
+    """The jobs that wait for a GPU when the environment has none any more. Another detection can be chosen for their images. Returns
+    their workspaces, whose runs have to go on (dispatch.py)."""
+    waiting = select(jobs.c.id).where(jobs.c.state == "queued", jobs.c.pool == "gpu")
+    places: Sequence[str] = conn.execute(waiting.with_only_columns(jobs.c.workspace_id).distinct().order_by(jobs.c.workspace_id)).scalars().all()
+    conn.execute(update(revisions).where(revisions.c.id.in_(waiting.with_only_columns(jobs.c.revision_id))).values(state="failed"))
+    conn.execute(update(jobs).where(jobs.c.id.in_(waiting)).values(state="failed", error="gpu_detection_unavailable", waiting=None))
+    return list(places)
 
 
 def _wait(conn: Connection, job: Mapping[Any, Any], **values: Any) -> None:
@@ -297,6 +364,6 @@ def _release(conn: Connection, job_id: str, attempt: str) -> None:
     conn.execute(update(jobs).where(jobs.c.id == job_id, jobs.c.lease == attempt, jobs.c.state != "running").values(lease_until=0))
 
 
-def _unmark(conn: Connection, pool: str, waiting: str) -> None:
+def _unmark(conn: Connection, pool: str, waiting: str, imports_too: bool = True) -> None:
     """What kept these jobs back is over: they have their turn again."""
-    conn.execute(update(jobs).where(jobs.c.state == "queued", jobs.c.pool == pool, jobs.c.waiting == waiting).values(waiting=None, dispatches=0))
+    conn.execute(update(jobs).where(jobs.c.state == "queued", jobs.c.pool == pool, jobs.c.waiting == waiting, *(() if imports_too else (jobs.c.kind != "import",))).values(waiting=None, dispatches=0))

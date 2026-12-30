@@ -58,7 +58,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_corrections import Unchanged, unchanged_regions
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecType, measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
-from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
 from cytellect_analysis.saturation import limits_of, limits_of_unchanged
 from cytellect_analysis.saved_files import statistics_files
@@ -90,6 +90,8 @@ REGION_FIELD_ERRORS = {
     "cellpose_remote_version_mismatch", "cellpose_remote_input_too_large", "cellpose_remote_input_invalid",
     "cellpose_remote_gpu_required", "cellpose_remote_disabled", "cellpose_remote_quota_exceeded",
     "cellpose_remote_revoked", "cellpose_remote_auth_required",
+    # In the Web service, whose detection and measurement run in two containers (cellpose_engine.ANSWERS).
+    "cellpose_answer_recorded", "cellpose_answer_missing",
     "region_input_file_missing", "region_input_file_size_mismatch", "region_input_file_hash_mismatch",
     "region_source_array_invalid", "region_source_shape_or_dtype_invalid",
     "region_source_snapshot_missing", "region_source_snapshot_mismatch", "region_field_kind_mismatch",
@@ -294,6 +296,14 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
         "revision_id": source["id"], "mask_revision_id": mask["mask_revision_id"],
         "mask_sha256": mask["mask_sha256"], "exclusions": exclusions,
         "effective_mask_sha256": _array_hash(labels, "<u4")}
+
+
+def nuclei_with_nucleoplasm(store, recipe: dict, workspace_id, fid, image_info: dict) -> set[int]:
+    """The nuclei of which this recipe leaves nucleoplasm: the numbers of its regions."""
+    chosen, info = RegionCompartmentRecipe.model_validate(recipe), RegionImageInfo.model_validate(image_info)
+    nuclei, _, _ = _compartment_nuclei(store, chosen, workspace_id, fid, info)
+    nucleoli, states, _ = _adopted_nucleoli(store, chosen, workspace_id, fid, info)
+    return set(label_areas(nucleoplasm_from_adopted_nucleoli(nuclei, nucleoli, states)[0]))
 
 
 def _sized_nuclei(image, recipe, destination, executable, scratch_root):
@@ -713,7 +723,6 @@ def run_region_analysis(store, settings, job, output, *, revision: dict | None =
                 measurement=request.measurement,
             )
             _make_room(labels, len(channels), settings)
-            automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
             earlier = (correction.replaced or parent) if correction is not None and fast("corrections") else None
             unchanged = None if earlier is None else _unchanged(
@@ -721,7 +730,7 @@ def run_region_analysis(store, settings, job, output, *, revision: dict | None =
             limits = (None if not intensities else limits_of(image_info, channels, outlines) if unchanged is None
                       else limits_of_unchanged(unchanged.planes, outlines))
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None,
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None,
                                               limits=limits, unchanged=unchanged)
             if (summary_inputs is None and isinstance(recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)

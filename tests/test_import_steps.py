@@ -359,6 +359,27 @@ def test_planes_that_could_not_be_read_for_a_moment_come_with_the_next_start(ben
     assert not view["without_picture"] and pixels(bench, now)[0] == right and now["metadata"]["condition"] == "treated" and left_out(bench) == {"a": "dust"}
 
 
+def test_a_new_image_that_lacks_planes_for_a_moment_is_whole_when_the_reading_ends(bench, monkeypatch):
+    """The same job tries it once more, when everything else is there: nobody has to start the import again."""
+    content, planes = stack()
+    whole, broken, finish = importing.plane_of, [True], worker.Pass.finish
+
+    def plane_of(opened, picture, c, z, t):
+        if z == 2 and broken[0]:
+            raise OSError(5, "Input/output error")
+        return whole(opened, picture, c, z, t)
+
+    def finished(reading, last):
+        broken[0] = False
+        return finish(reading, last)
+
+    monkeypatch.setattr("cytellect_analysis.import_sets.WAITS", (0.0,))
+    monkeypatch.setattr(importing, "plane_of", plane_of)
+    monkeypatch.setattr(worker.Pass, "finish", finished)
+    view = chosen(bench, [("a.tif", content)])
+    assert not view["without_picture"] and pixels(bench, bench.fields()["a"])[0] == planes.sum(axis=0).astype(np.uint32).tobytes()
+
+
 def refusing(monkeypatch, **reasons):
     """A reading that gives no image for these names, and says why. The names it was asked for, in their order."""
     calls, whole = [], importing.Reading._read
@@ -462,6 +483,43 @@ def documents(bench, everywhere, group, link, selected, drawn):
             {"field_id": there[link[0]], "kind": "reference", "reference_for_field_id": there[link[1]], "previous_exclusion": None}]))
         conn.execute(workspace_analysis_specs.insert().values(workspace_id=bench.wid, version=1, spec={
             "channel_assignment_version": 1, "selection": {"field_ids": [there[name] for name in selected]}, "backgrounds": {there[drawn]: {"c1": "area"}}}))
+
+
+def test_what_was_not_read_is_not_read_again_when_it_is_taken_back(bench):
+    """The Web service can hold a reading back for days: a press that ends it must not leave another one that waits."""
+    plane = {"heights": {"mode": "plane", "first": 2}}
+    first = chosen(bench, [("a.tif", stack()[0]), ("notes.pdf", b"text")])
+    [image], store = bench.fields().values(), bench.store
+    whole = {"field_id": image["id"], "scope": "form", "reading": None}
+
+    def stop(view):
+        assert view["state"] == "queued" and view["job_id"] != first["job_id"]
+        assert bench.client.post(f"/v1/jobs/{view['job_id']}/cancel", headers=HEADERS).json() == {"cancelled": True}
+        assert bench.view(first["id"])["state"] == "cancelled"
+        return view["job_id"]
+
+    def waits():
+        return [job["id"] for job in store.rows(jobs) if job["state"] == "queued"]
+
+    # One change, and two that one reading was to follow: it is over once both are taken back. An answer that was lost is asked for again.
+    stopped = stop(bench.change({**whole, "reading": plane}).json()[0])
+    for _ in range(2):
+        [back] = bench.change({**whole, "stopped": [stopped]}).json()
+        assert back == bench.view(first["id"]) == first and waits() == []
+    bench.change({**whole, "reading": plane})
+    stopped = stop(bench.change({**whole, "reading": {"heights": {"mode": "plane", "first": 1}}}).json()[0])
+    for _ in range(2):  # The older change is still recorded and not read: the import does not say that it is done.
+        assert bench.change({**whole, "reading": plane, "stopped": [stopped]}).json()[0]["state"] == "cancelled" and waits() == []
+    assert bench.change({**whole, "stopped": [stopped]}).json() == [first] and waits() == []
+    assert [row["id"] for row in store.rows(fields)] == [image["id"]]
+    # Files that came meanwhile were to be read as well, and so was what had begun: these are read.
+    bench.change({**whole, "reading": plane})
+    stopped = stop(bench.start(first["id"]))
+    assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
+    read(bench, first)
+    stopped = bench.change({**whole, "reading": plane}).json()[0]["job_id"]
+    assert store.claim_import()["id"] == stopped and bench.client.post(f"/v1/jobs/{stopped}/cancel", headers=HEADERS).json() == {"cancelled": True}
+    assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
 
 
 def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
@@ -1155,7 +1213,7 @@ def test_every_file_of_an_import_lies_in_its_folder(bench, way):
         WATCHED.clear()
     assert all(view["state"] == "done" for view in views) and rows(bench)
     homes = [store / "workspaces" / bench.wid / "imports" / view["id"][:8] for view in views] + [store / "workspaces" / bench.wid / "fields", store / "runs"]
-    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in name]
+    written = [name for name in WRITTEN if not Path(name).name.startswith("cytellect.") and "sqlite" not in Path(name).name]
     assert len(written) > len(ELSEWHERE)
     for name in written:
         place = Path(os.path.normpath(name))

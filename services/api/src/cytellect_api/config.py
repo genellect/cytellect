@@ -169,6 +169,8 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_IDENTITY_KEYS": lambda value, _: is_key_set(value),
     "CYTELLECT_TICKET_KEY": lambda value, _: is_ticket_key(value),
     "CYTELLECT_BUDGET_USD": is_budget,
+    # The service accounts that may call the maintenance (cloud/maintenance.py).
+    "CYTELLECT_MAINTENANCE_CALLERS": lambda value, _: all(re.fullmatch(r"[a-z0-9._-]+@[a-z0-9.-]+", one) for one in value.split(",")),
 }
 # The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
 CLOUD_OPTIONAL: dict[str, Callable[[str, str], bool]] = {
@@ -196,9 +198,8 @@ def check_cloud_settings() -> None:
     if os.environ.get("CYTELLECT_ENVIRONMENT") == "staging":
         required = {**required, "CYTELLECT_RETENTION_SECONDS": lambda value, _: value == str(30 * 86400)}
     require_settings(required)
-    for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER"):  # Of the versions that run on one computer.
-        if os.environ.get(name, "").lower() == "true":
-            raise ValueError(f"cloud_setting_invalid: {name}")
+    if os.environ.get("CYTELLECT_DESKTOP_OWNER", "").lower() == "true":  # Of the version that runs on one computer.
+        raise ValueError("cloud_setting_invalid: CYTELLECT_DESKTOP_OWNER")
 
 
 def runtime_from_env() -> str:
@@ -217,7 +218,6 @@ class Settings:
     data_dir: Path
     app_origin: str = "http://localhost:3000"
     secure_cookies: bool = True
-    demo: bool = False
     fiji_executable: str = ""
     retention_seconds: int = 86400
     job_timeout_seconds: int = 3600  # in which no step of a job was finished: how long it takes in all is not limited
@@ -264,6 +264,7 @@ class Settings:
     gpu_containers: int = 4
     # US dollars that they may cost in a month; None on a PC, where nothing starts any (cloud/ledger.py).
     budget_usd: float | None = None
+    maintenance_callers: tuple[str, ...] = field(default=(), repr=False)
     ticket_key: str = field(default="", repr=False)
     # Of the Web service: the public keys, as a JSON Web Key Set, that say whether a statement of who asks is the relay's.
     identity_keys: str = ""
@@ -305,7 +306,6 @@ class Settings:
             root,
             os.environ.get("CYTELLECT_APP_ORIGIN", "http://localhost:3000").rstrip("/"),
             os.environ.get("CYTELLECT_SECURE_COOKIES", "true").lower() == "true",
-            os.environ.get("CYTELLECT_DEMO", "false").lower() == "true",
             os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""),
             retention_seconds=int(os.environ.get("CYTELLECT_RETENTION_SECONDS", "86400")),
             workspace_retention_mode=os.environ.get("CYTELLECT_WORKSPACE_RETENTION_MODE", "ttl"),
@@ -336,6 +336,7 @@ class Settings:
             gpu_containers=int(os.environ.get("CYTELLECT_GPU_CONTAINERS") or 4),
             ticket_key=os.environ.get("CYTELLECT_TICKET_KEY", ""),
             budget_usd=budget_of(os.environ["CYTELLECT_BUDGET_USD"], os.environ["CYTELLECT_ENVIRONMENT"]) if runtime == "cloud" else None,
+            maintenance_callers=tuple(os.environ.get("CYTELLECT_MAINTENANCE_CALLERS", "").split(",")) if runtime == "cloud" else (),
             identity_keys=os.environ.get("CYTELLECT_IDENTITY_KEYS", ""),
         )
 

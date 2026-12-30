@@ -378,7 +378,7 @@ def under_one_id(infos: Mapping[str, Mapping[str, Any]], sources: Iterable[Mappi
     own = {source["field_id"]: source["measured_channel_id"] for source in sources if source.get("measured_channel_id")}
 
     def renamed(info: Mapping[str, Any], cid: str) -> dict[str, Any]:
-        found = {name: {channel_id: values[cid]} if cid in (values := info[name]) else {} for name in ("recorded_bits", "value_ranges") if info.get(name)}
+        found = {name: {channel_id: values[cid]} if cid in (values := info[name]) else {} for name in ("recorded_bits", "value_ranges", "plane_types") if info.get(name)}
         if record := info.get("acquisition"):
             found["acquisition"] = {**record, "channels": {channel_id: (record.get("channels") or {}).get(cid) or {}}}
         return {**info, **found}

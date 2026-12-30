@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
-import { importsByFields } from "./imports";
 
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
 const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "suzuki@example.ac.jp", TANAKA = "tanaka@example.ac.jp";
@@ -41,7 +40,6 @@ async function signOut(page: Page) {
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 }
-test.beforeEach(({ context }) => importsByFields(context));
 const START = "画像をここに入れる";
 /** The image of the analysis that has come from the two files. */
 const added = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
@@ -210,7 +208,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await signIn(page, SUZUKI);
   const analyses = async () => (await (await context.request.get("/v1/workspaces")).json() as unknown[]).length;
   const before = await analyses();
-  const answer = asleep.waitForResponse(response => /\/imports$/.test(response.url()));
+  const answer = asleep.waitForResponse(response => /\/imports$/.test(response.url()) && response.request().method() === "POST");
   // Brought to the front, the tab would hear of it before.
   await drop(asleep, SECOND_FIELD);
   expect((await answer).status()).toBe(409);
@@ -382,16 +380,19 @@ test("an image that did not come while the session was over is read after the si
   await expect(added(page)).toHaveCount(2);
   const line = page.getByRole("link", { name: "ログイン", exact: true });
   const shown = (field: string) => page.getByRole("group", { name: new RegExp(`^${field} `) });
-  await expect(shown("A01").first()).toBeVisible();
+  // The one that was read first is shown and stays, and which of the two that is, the order in which their files arrived decides.
+  const image = page.getByRole("group", { name: /^A(?:01|12) / }).first();
+  await expect(image).toBeVisible();
+  const other = (await image.getAttribute("aria-label"))!.startsWith("A01") ? "A12" : "A01";
   // The session ends before another field is opened: its image does not come.
   await context.clearCookies();
-  await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: /A12/ }).click();
+  await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: new RegExp(other) }).click();
   await expect(line).toBeVisible();
   await expect(page.getByText("画像を読み込み中…").first()).toBeVisible();
   const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
   await Promise.all([closes(tab), enter(tab, SUZUKI)]);
   await page.bringToFront();
-  await expect(shown("A12").first()).toBeVisible();
+  await expect(shown(other).first()).toBeVisible();
   await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
 });
 

@@ -1,6 +1,6 @@
 """Prepare what a start of the engine would otherwise make again, and list the JARs the engine reads.
 
-    python scripts/prepare_engine.py [FIJI]               # while an image is built
+    python scripts/prepare_engine.py [FIJI] [--only-read] # while an image is built
     uv run python scripts/prepare_engine.py --list-jars   # after a change of engines/fiji/runtime.lock.json
 
 FIJI is the runtime directory (default: CYTELLECT_FIJI_EXECUTABLE).
@@ -8,6 +8,8 @@ FIJI is the runtime directory (default: CYTELLECT_FIJI_EXECUTABLE).
 The first command puts the compiled bridge and TensorFlow's library into FIJI/cytellect-prepared, where a start with
 CYTELLECT_FAST_PATHS=engine-start looks first. It is for the Fiji of an image only: a worker keeps a prepared engine in
 its own data directory, and the setup of the Windows edition refuses a Fiji directory with files of its own.
+With --only-read it then takes away all of Fiji that the engine does not read (docs/oss.md): a public image holds no part whose
+source nobody publishes. Java, about 150 of the 670 JARs and the texts of licenses stay, as they were released.
 
 The second runs the four kinds of detection with the whole distribution, notes the JARs that Java loads classes from,
 and writes them to engines/fiji/classpath.lock.json. The Fiji directory stays as it is.
@@ -46,6 +48,40 @@ def prepare(fiji: str) -> dict:
     if engine._engine_place(runtime, java, assets) != place or not engine._intact(place):
         raise SystemExit("A worker would not start from this prepared engine.")
     return {"prepared": str(place), "bytes": sum(path.stat().st_size for path in place.rglob("*") if path.is_file())}
+
+
+# On the class path of the reader, and of no use to it: Sun's Java Advanced Imaging. Bio-Formats asks it for a TIFF that its own reader
+# cannot open, and hands out no picture then either (docs/oss.md). Nobody says under which terms these two files may be passed on.
+WITHOUT_USE = {"jars/jai-core-1.1.3.jar", "jars/jai-codec-1.1.3.jar"}
+
+
+def jars_read() -> set[str]:
+    """The JARs of the class path of the engine, those of the reader of the makers' formats, and the pinned ones, which each
+    start checks."""
+    def lock(name: str) -> dict:
+        return json.loads((engine._assets() / name).read_text(encoding="utf-8"))
+
+    listed = {*lock("classpath.lock.json")["jars"], *lock("images.lock.json")["jars"], *(entry["path"] for entry in lock("runtime.lock.json")["plugins"])}
+    return listed - WITHOUT_USE
+
+
+def keep_what_is_read(fiji: str) -> dict:
+    """Removes each other file, but for Java, the prepared engine and the license texts."""
+    runtime, needed = Path(fiji).resolve(), jars_read()
+    if missing := sorted(name for name in needed if not (runtime / name).is_file()):
+        raise SystemExit(f"Fiji has no {missing[0]}")
+    removed = 0
+    for path in sorted(runtime.rglob("*"), reverse=True):  # a folder after what is in it
+        inside = path.relative_to(runtime)
+        if inside.parts[0] in ("java", engine.SHIPPED_ENGINES, "licenses", "README.md") or inside.as_posix() in needed:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            if not any(path.iterdir()):
+                path.rmdir()
+        else:
+            path.unlink()
+            removed += 1
+    return {"jars": len(needed), "removed": removed}
 
 
 def loaded_jars(log: Path, runtime: Path) -> set[str]:
@@ -108,8 +144,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("fiji", nargs="?", default=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""))
     parser.add_argument("--list-jars", action="store_true")
+    parser.add_argument("--only-read", action="store_true", help="Then remove what the engine does not read")
     args = parser.parse_args()
     print(json.dumps((list_jars if args.list_jars else prepare)(args.fiji)))
+    if args.only_read:
+        print(json.dumps(keep_what_is_read(args.fiji)))
 
 
 if __name__ == "__main__":

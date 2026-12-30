@@ -33,9 +33,9 @@ def common_request(association=False):
 
 
 def units_request():
-    """Region comparison 3.0.0: what is compared, and nothing about how."""
+    """Region comparison 3.0.0: what is compared, and nothing about how, not even whether a background is subtracted."""
     request = comparison_request()
-    return {"mode": request["mode"], "version": "3.0.0", "selection": request["selection"], "conditions": request["conditions"],
+    return {"mode": request["mode"], "version": "3.0.0", "selection": {**request["selection"], "metric": "mean"}, "conditions": request["conditions"],
             "control": request["conditions"][0], "p_from": 2, "plot": {"kind": "superplot", "presentation": {"version": "1.0.0"}}}
 
 
@@ -96,6 +96,26 @@ def test_common_statistics_pixel_job_download_and_replay(tmp_path, version):
     assert client.delete(f"/v1/workspaces/{wid}", headers=HEADERS).status_code == 200
     assert client.get(f"/v1/jobs/{jid}/common-statistics").status_code == 404
     assert client.get(f"/v1/jobs/{jid}/files/figure.pdf").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["common-statistics?figure=screen", "descriptive"])
+def test_the_same_request_gets_the_job_that_has_not_ended(tmp_path, path):
+    """In the Web service it can wait for days for the month's budget, and each opening of the statistics asks again."""
+    client, app, settings = authenticated(tmp_path)
+    _, rid, _ = reviewed_units(client, app, settings)
+    body = common_request() if path.startswith("common") else {"mode": "descriptive", "selection": common_request()["selection"]}
+
+    def ask(**change):
+        response = client.post(f"/v1/revisions/{rid}/{path}", headers=HEADERS, json={**body, **change})
+        assert response.status_code == 202, response.text
+        # Reviewed again, as the screen does before each calculation.
+        assert client.post(f"/v1/revisions/{rid}/review", headers=HEADERS, json={}).status_code == 200
+        return response.json()["job_id"]
+
+    first = ask()
+    assert ask() == first and (other := ask(plot={**body.get("plot", {}), "y_label": "Another"})) != first
+    assert process_one(app.state.store, settings) and app.state.store.one(jobs, id=first)["state"] == "succeeded"
+    assert ask() not in (first, other)
 
 
 def test_what_the_researcher_left_out_and_corrected_is_saved_said_and_replayed(tmp_path):

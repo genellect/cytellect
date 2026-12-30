@@ -1,12 +1,13 @@
 import {expect, test} from "@playwright/test";
 import {execFileSync} from "node:child_process";
-import {mkdir, readFile, writeFile} from "node:fs/promises";
+import {copyFile, mkdir, readFile, writeFile} from "node:fs/promises";
 import path from "node:path";
 import {openEmptyWorkspace} from "./workspace-session";
+import {wellCorners, type Corner} from "./well-corners";
 
-/** Real API/Fiji with seeded synthetic images: execution and statistics, never biological validity. */
-test("synthetic fields reach real independent-unit comparison and editable exports", async ({page}) => {
-  test.skip(process.env.CYTELLECT_COMPARISON_REAL !== "1", "Explicit isolated synthetic comparison acceptance");
+/** Real API/Fiji with four corners of two public wells: execution and statistics, never biological validity. */
+test("fields reach real independent-unit comparison and editable exports", async ({page}) => {
+  test.skip(process.env.CYTELLECT_COMPARISON_REAL !== "1", "Explicit isolated comparison acceptance");
   test.setTimeout(1200000);
   const python = process.env.CYTELLECT_TEST_PYTHON!;
   // Its own folder: the test with the public images keeps its evidence beside it.
@@ -15,10 +16,13 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   const origin = process.env.CYTELLECT_WEB_URL!;
   for (const value of [python, output, api, origin, process.env.CYTELLECT_TEST_DATA_DIR]) expect(value).toBeTruthy();
   await mkdir(output, {recursive: true});
-  execFileSync(python, ["-B", "-c", ["import sys,numpy as np,tifffile", "from pathlib import Path", "from cytellect_analysis.synthetic import synthetic_field", "root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)", "for i in range(4):", " channels,_,_=synthetic_field(seed=i)", " tifffile.imwrite(root/f'f{i+1}_ch1.tif',channels['dapi'])", " tifffile.imwrite(root/f'f{i+1}_ch2.tif',(channels['gfp'].astype(np.uint32)+i*500).astype(np.uint16))"].join("\n"), path.join(output, "inputs")], {env: process.env, stdio: "pipe"});
+  const inputs = path.join(output, "inputs"), corner = wellCorners(python, path.join(output, "corners"));
+  await mkdir(inputs, {recursive: true});
+  for (const [index, name] of (["A01left", "A01right", "A12left", "A12right"] as Corner[]).entries())
+    for (const [channel, stain] of (["dapi", "gfp"] as const).entries()) await copyFile(corner(name, stain), path.join(inputs, `f${index + 1}_ch${channel + 1}.tif`));
   const resume = process.env.CYTELLECT_COMPARISON_RESUME;
   if (resume) {
-    // Recovery is limited to this exact four-field synthetic fixture by raw-byte hashes.
+    // Recovery is limited to these exact four fields by raw-byte hashes.
     const session = execFileSync(python, ["-B", "-c", [
       "import os,sys,time,secrets,hashlib", "from pathlib import Path", "from cytellect_api.db import Store,workspaces,fields,sessions,digest",
       "store=Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode=('manual' if (Path(os.environ['CYTELLECT_TEST_DATA_DIR'])/'.manual-workspace-retention').exists() else 'ttl'));wid=sys.argv[1];w=store.one(workspaces,id=wid)",
@@ -31,13 +35,14 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   }
   const writes: string[] = []; page.on("request", request => {if (request.method() === "POST") writes.push(new URL(request.url()).pathname);});
   const files = [1,2,3,4].flatMap(i => [1,2].map(c => path.join(output, "inputs", `f${i}_ch${c}.tif`)));
-  await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Synthetic comparison"));
+  await page.goto(resume ? `/workspace?id=${resume}` : await openEmptyWorkspace(page, "Comparison"));
   if (!resume) {
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
     // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
-    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/f\d/})).toHaveCount(4, {timeout:120000});
-    await page.getByRole("combobox", {name:"核の色", exact:true}).selectOption("ch1", {timeout:120000});
+    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択|核\s+\d/})).toHaveCount(4, {timeout:120000});
+    // Of real images the product finds the nuclear stain itself. Where it asks: workspace-imports.spec.ts.
+    await expect(page.getByRole("region", {name:"核の画像"})).toHaveCount(0, {timeout:120000});
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
     await page.locator("summary[aria-label='画像の設定']").click();
     await page.getByRole("button", {name:"染色対応", exact:true}).click();
@@ -62,12 +67,12 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await options.getByRole("combobox", {name:"指標",exact:true}).selectOption("mean");
   await options.getByRole("combobox", {name:"染色",exact:true}).selectOption("ch2");
   await panel.getByRole("combobox", {name:"解析",exact:true}).selectOption("comparison");
-  await panel.getByLabel("実験単位（任意）", {exact:true}).fill("Synthetic independent-unit execution fixture; not biological replicates");
+  await panel.getByLabel("実験単位（任意）", {exact:true}).fill("Corners of a well; not biological replicates");
   for (let i = 0; i < 4; i++) {
     await panel.locator('input[aria-label$=" condition"]').nth(i).fill(i < 2 ? "A" : "B");
-    await panel.locator('input[aria-label$=" sample"]').nth(i).fill(`synthetic-sample-${i}`);
-    await panel.locator('input[aria-label$=" experimental_unit"]').nth(i).fill(`synthetic-unit-${i}`);
-    await panel.locator('input[aria-label$=" acquisition_date"]').nth(i).fill("synthetic-batch");
+    await panel.locator('input[aria-label$=" sample"]').nth(i).fill(`sample-${i}`);
+    await panel.locator('input[aria-label$=" experimental_unit"]').nth(i).fill(`unit-${i}`);
+    await panel.locator('input[aria-label$=" acquisition_date"]').nth(i).fill("batch");
   }
   // Source navigation preserves the editable experimental metadata.
   await panel.locator("details").filter({has:page.getByText("実験情報", {exact:true})}).getByRole("button").first().click();
@@ -175,7 +180,7 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await page.reload();
   await page.getByRole("navigation", {name:"作業の切替"}).getByRole("button", {name:"統計", exact:true}).click();
   await expect(panel.locator('input[aria-label$=" condition"]').first()).toHaveValue("A");
-  await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("synthetic-unit-0");
+  await expect(panel.locator('input[aria-label$=" experimental_unit"]').first()).toHaveValue("unit-0");
   // Opened again, the analysis shows its saved comparison, not a button to calculate it.
   await expect(panel.getByRole("img", {name:"保存された解析結果のグラフ"})).toBeVisible({timeout:120000});
   await expect(panel.locator("[data-calculate]")).toHaveCount(0);
@@ -183,5 +188,5 @@ test("synthetic fields reach real independent-unit comparison and editable expor
   await panel.getByRole("button", {name:"別々に用意した", exact:true}).click();
   await expect(panel.getByText("Welch t-test", {exact:true}).first()).toBeVisible({timeout:120000});
   expect(statisticsPosts()).toHaveLength(beforeFigure);
-  await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "seeded synthetic images with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
+  await writeFile(path.join(output, "receipt.json"), JSON.stringify({recovery_bootstrap: !!resume, scope: "corners of public wells with real Fiji/API/browser; independent-unit arithmetic and editable export acceptance; no biological validation", workspace, job: job.id, revision: job.revision_id, counts: result.counts, comparisons: result.comparisons, replay, sizes, input_bytes: (await readFile(files[0])).length}, null, 2));
 });

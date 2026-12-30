@@ -262,7 +262,6 @@ SAVED_WITH_FILES = {
     "stains": (lambda client, wid: make_field(client, wid, client_upload_id="10000000-0000-4000-8000-000000000001"), fields, "fields"),
     "ome": (lambda client, wid: upload_ome(client, wid, OME), fields, "fields"),
     "older": (older_image, fields, "fields"),
-    "sample": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS), fields, "fields"),
     "table": (numbers, tables, "tables"),
 }
 

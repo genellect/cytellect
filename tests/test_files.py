@@ -492,8 +492,6 @@ REGISTRATIONS = {
     "stains": (make_field, fields, ["ch0.tif", "channel-actin.npy", "labels.npy", "labels.tif"]),
     "ome": (lambda client, wid: upload_ome(client, wid, OME), fields, ["channel-c1.npy", "channel-c2.npy", "ome.tif"]),
     "older": (older_image, fields, ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif"]),
-    "samples": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS), fields,
-                ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif", "ncl.npy", "ncl.tif", "synthetic-truth.npz"]),
     "table": (lambda client, wid: client.post(f"/v1/workspaces/{wid}/tables", headers=HEADERS, files={
         "file": ("table.csv", content(), "text/csv")}), tables, ["input.csv", "table.json"]),
 }

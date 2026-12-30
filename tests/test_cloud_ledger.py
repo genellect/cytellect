@@ -12,13 +12,15 @@ from cytellect_api.db import (
     Store,
     direct_jobs_waiting,
     direct_refusal,
+    fields,
     jobs,
     usage_ledger,
 )
 from cytellect_api.workspace_runs import run_view
-from fake_containers import cloud, do, job, step, workspace
+from cytellect_api.workspace_selection import selection_at, write_selection
+from fake_containers import analysis, cloud, do, job, step, workspace
 from sqlalchemy import event, update
-from test_cloud_job_queue import NOW, PLACES, cancel, claim, finish, row, start, taken
+from test_cloud_job_queue import CELLS, NOW, PLACES, cancel, claim, finish, reading, row, start, taken
 
 ONE = ledger.worst_usd("cpu", 280 + 180 + 60)  # The most that the analysis of one image can cost: its container starts, works and is waited for.
 MOST = ledger.worst_usd("cpu", 280 + 540 + 60)  # And that of any other job of these tests.
@@ -50,6 +52,16 @@ def test_54_jobs_leave_54_rows_that_are_settled(store):
     assert handed == len(found) == 54 and {(one["state"], one["seconds"], one["lab_id"], one["workspace_id"], one["month"]) for one in found} == {
         ("settled", 1.0, "lab", wid, "1970-01")}
     assert spent(store) == pytest.approx(54 * ledger.UNIT_USD_PER_SECOND["cpu"]) and len({one["job_id"] for one in found}) == 54
+
+
+def test_the_start_of_a_container_with_a_gpu_is_reserved_and_counted_as_well(store):
+    wid = workspace(store, "lab")
+    step(store, wid, config=CELLS)
+    [one] = claim(store)
+    assert one.pool == "gpu" and spent(store) == pytest.approx((280 + 180 + 60) * ledger.UNIT_USD_PER_SECOND["gpu"])
+    start(store, one)
+    do(store, ledger.settle, one.attempt, one.stage, NOW + 270, 270.0)  # 100 seconds to load the model, and 170 for the job
+    assert spent(store) == pytest.approx(270 * ledger.UNIT_USD_PER_SECOND["gpu"])
 
 
 def test_what_a_stage_can_cost_is_reserved_and_becomes_what_it_cost(store):
@@ -193,6 +205,31 @@ def test_a_probe_takes_a_job_that_the_budget_can_pay_for(store):
     for jid, handed in ((large, 1.0), (small, 2.0)):
         do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == jid).values(waiting="workers", handed=handed)))
     assert taken(claim(store, probe=True, budget=ONE)) == [small] and row(store, large, "waiting") == "workers"
+
+
+def test_a_changed_reading_waits_for_the_budget_beside_another_import_of_the_workspace(store):
+    """One is read at a time, and each says why it waits."""
+    wid = workspace(store, "lab")
+    held, changed = reading(store, wid, 1.0), reading(store, wid, 2.0)
+    assert claim(store, budget=0.0) == [] and {row(store, jid, "waiting") for jid in (held, changed)} == {"budget"}
+    [one] = claim(store)
+    assert one.job == held and claim(store) == [] and row(store, changed, "waiting") is None
+    assert start(store, one) and finish(store, one) and taken(claim(store)) == [changed]
+
+
+def test_a_correction_that_waited_for_the_budget_is_adopted_with_no_screen_open(store):
+    wid = workspace(store, "lab")
+    config = {"field_ids": ["image"], "analysis_kind": "region-2d", "recipe": {"source": "manual", "region_set_id": "cell"}}
+    before = analysis(store, wid, config, "succeeded", {"measured": ["image"], "masks": {}, "failures": {}})
+    after = analysis(store, wid, {**config, "reuse_revision": before})
+    do(store, lambda conn: conn.execute(fields.insert().values(id="image", workspace_id=wid, metadata={}, image_info={}, position=1)))
+    do(store, write_selection, wid, {"version": 3, "entries": [{"id": "image", "field_id": "image", "revision_id": before, "exclusion_reason": None}]})
+    jid = job(store, wid, kind="analysis", rid=after, payload={"adopt": {"field_id": "image", "corrected": before, "target": "cell", "targets": {}}})
+    assert claim(store, budget=0.0) == [] and row(store, jid, "waiting") == "budget"
+    [one] = claim(store, budget=MOST)
+    assert start(store, one) and finish(store, one, outcome={"measured": ["image"], "masks": {}, "failures": {}})
+    adopted = do(store, selection_at, wid)
+    assert (adopted["version"], adopted["entries"][0]["revision_id"]) == (4, after)
 
 
 def test_jobs_that_only_wait_for_their_turn_no_longer_wait_for_the_budget(store):

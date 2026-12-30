@@ -3,11 +3,9 @@
 import json
 import secrets
 import time
-from contextlib import ExitStack
 from typing import Annotated, Literal
 
 import numpy as np
-import tifffile
 from cytellect_analysis import options
 from cytellect_analysis.contracts import (
     AnalysisRequest,
@@ -29,12 +27,11 @@ from cytellect_analysis.display_contracts import (
     PREVIEW_PNG_RESPONSE,
     PreviewDisplayMetadata,
 )
-from cytellect_analysis.images import read_tiff, render_preview_with_display, sha256
+from cytellect_analysis.images import read_tiff, render_preview_with_display
 from cytellect_analysis.masks import contours
 from cytellect_analysis.plan_adoption import adopt_plan
 from cytellect_analysis.planning import CandidateId, PlanInput
 from cytellect_analysis.review import unresolved_nucleolar_failures
-from cytellect_analysis.synthetic import synthetic_field
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -86,6 +83,7 @@ from .principal import Principal, make_principal
 from .proposals import register_proposal_routes
 from .region_cohorts import register_region_cohort_routes
 from .region_comparisons import register_region_comparison_routes
+from .region_corrections import register_region_correction_routes
 from .region_partitions import register_region_partition_routes
 from .regions import is_region, register_region_routes
 from .registration import holds_other_workflow, receive, refusing
@@ -93,9 +91,20 @@ from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
-from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
+from .views import (
+    AddressesRequest,
+    ArrivedRequest,
+    FieldView,
+    FileAddresses,
+    FileLink,
+    JobView,
+    MasksView,
+    RevisionView,
+    SessionView,
+    WorkspaceView,
+)
 from .workspace_runs import register_workspace_run_routes
-from .workspace_selection import register_workspace_selection_routes
+from .workspace_selection import edit_to_adopt, give_up_edit, register_workspace_selection_routes
 
 
 class InviteInput(BaseModel):
@@ -145,9 +154,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         expose_headers=[PREVIEW_DISPLAY_HEADER],
     )
     principal = make_principal(store, settings)
-    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The Web service will
-    # log it (W22 of the cloud migration plan).
+    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The second with an error
+    # that the answer does not name. The Web service logs both (cloud/logs.py); here nobody does.
     api.state.refused = lambda wid: None
+    api.state.failed = lambda request, error: None
     api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal,
                        refused=lambda wid: api.state.refused(wid))
     attempts: dict[str, list[float]] = {}
@@ -171,13 +181,17 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = await call_next(request)
         # These two come from another middleware (upload_guard.py); an endpoint's are answered before they get here.
         except HTTPException as error:
+            if error.status_code >= 500:
+                api.state.failed(request, error.__cause__ or error)
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
         except DataError:
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
-        except CommitUnanswered:
+        except CommitUnanswered as error:
+            api.state.failed(request, error)
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception as error:
             # Never send exception details or request payloads to public logs.
+            api.state.failed(request, error)
             full = ended_by_full_disk(store, error)
             response = JSONResponse({"detail": "disk_full" if full else "internal_error"}, status_code=413 if full else 500)
         response.headers["Cache-Control"] = "no-store"
@@ -195,6 +209,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         read."""
         if error.__cause__ is not None and ended_by_full_disk(store, error.__cause__):
             error = HTTPException(413, "disk_full")
+        if error.status_code >= 500:
+            api.state.failed(request, error.__cause__ or error)
         return await http_exception_handler(request, error)
 
     @api.exception_handler(RequestValidationError)
@@ -207,12 +223,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
 
     @api.exception_handler(CommitUnanswered)
-    async def unanswered(_request, _error):
+    async def unanswered(request, error):
         """Sent again, a request with a key of its own finds what the first one saved."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(ValueError)
-    async def invalid_input(_request, _error):
+    async def invalid_input(request, error):
+        api.state.failed(request, error)
         return JSONResponse({"detail": "invalid_analysis_input"}, status_code=422)
 
     def owner(request: Request):
@@ -277,7 +295,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return {
             "status": "ok",
             "version": "0.1.0",
-            "demo": settings.demo,
             "fiji_configured": bool(settings.fiji_executable),
         }
 
@@ -322,7 +339,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.get("/v1/session", response_model=SessionView)
     def session(who: Owner):
-        return {"authenticated": True, **settings.retention_policy, "demo": settings.demo}
+        return {"authenticated": True, **settings.retention_policy}
 
     @api.delete("/v1/session")
     def logout(request: Request, response: Response, who: Owner):
@@ -425,8 +442,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         channel_roles: str = Form('["dapi","ncl","gfp"]'),
     ):
         workspace(wid, who)
-        if settings.demo:
-            raise HTTPException(403, "demo_accepts_synthetic_only")
         try:
             md = FieldMetadata.model_validate_json(metadata)
         except ValidationError:
@@ -489,71 +504,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 saved = dict(c.execute(select(fields).where(fields.c.id == fid)).mappings().one())
             draft.keep()
             return saved
-
-    @api.post("/v1/workspaces/{wid}/synthetic", status_code=201)
-    def synthetic(wid: str, who: Owner):
-        workspace(wid, who)
-        rows = []
-        generated_bytes = 0
-        drafts = []
-        with ExitStack() as opened:
-            # The images are complete before the write transaction opens; a refusal inside it removes them again.
-            for i in range(6):
-                fid = uid()
-                draft = opened.enter_context(store.files.draft(wid, "fields", fid))
-                drafts.append(draft)
-                folder = draft.folder
-                channels, nuclei, nucleoli = synthetic_field(i)
-                inputs = {}
-                for role, array in channels.items():
-                    np.save(folder / f"{role}.npy", array, allow_pickle=False)
-                    tifffile.imwrite(folder / f"{role}.tif", array)
-                    size = (folder / f"{role}.tif").stat().st_size
-                    inputs[role] = {"sha256": sha256(folder / f"{role}.tif"), "bytes": size}
-                    generated_bytes += size
-                np.savez_compressed(folder / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
-                md = FieldMetadata(
-                    condition="Control" if i % 2 == 0 else "Treatment",
-                    experimental_unit=f"replicate-{i // 2 + 1}",
-                    sample=f"sample-{i}",
-                    acquisition_date=f"batch-{i // 2 + 1}",
-                    pair=f"pair-{i // 2 + 1}",
-                    pixel_size_um=0.25,
-                )
-                info = {
-                    "shape": [256, 256],
-                    "dtype": "uint16",
-                    "legacy": False,
-                    "inputs": inputs,
-                    "axes": "YX",
-                    "channel_mapping": ["dapi", "ncl", "gfp"],
-                    "channel_roles": ["dapi", "ncl", "gfp"],
-                }
-                rows.append(dict(id=fid, workspace_id=wid, metadata=md.model_dump(), image_info=info, synthetic=True))
-            require_disk(store)
-            for draft in drafts:
-                draft.publish()
-            with store.transaction() as c:
-                current = c.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
-                touch(c, wid)
-                if holds_other_workflow(c, wid, region=False):
-                    raise HTTPException(409, "workflow_kind_mismatch")
-                check_room(settings, current, generated_bytes)
-                first = next_position(c, wid)
-                for index, row in enumerate(rows):
-                    c.execute(fields.insert().values(**row, position=first + index))
-                c.execute(
-                    update(workspaces)
-                    .where(workspaces.c.id == wid)
-                    .values(bytes=current["bytes"] + generated_bytes)
-                )
-            for draft in drafts:
-                draft.keep()
-        return {
-            "field_ids": [row["id"] for row in rows],
-            "synthetic": True,
-            "background_polygon": [[0, 0], [15, 0], [15, 15], [0, 15]],
-        }
 
     @api.get("/v1/fields/{fid}/preview", response_class=Response, responses=PREVIEW_PNG_RESPONSE)
     def preview(
@@ -825,7 +775,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
-    def child_revision(parent, config):
+    def child_revision(parent, config, adopt=None):
+        """`adopt`: the field that uses the new revision once it is there."""
         rid = uid()
         with store.transaction() as conn:
             w = (
@@ -847,7 +798,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {}, config)
+            payload = {"adopt": edit_to_adopt(conn, parent, adopt)} if adopt else {}
+            jid = queue(conn, w["id"], rid, "analysis", payload, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
@@ -985,8 +937,6 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         from cytellect_analysis.numerical_csv import parse_numeric_csv, table_design
 
         workspace(wid, who)
-        if settings.demo:
-            raise HTTPException(403, "demo_accepts_synthetic_only")
         content = file.file.read(8 * 1024**2 + 1)
         if len(content) > 8 * 1024**2:
             raise HTTPException(413, "table_size_limit")
@@ -1106,7 +1056,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                 c.execute(
                     update(revisions).where(revisions.c.id == j["revision_id"]).values(state="cancelled")
                 )
-        return {"cancelled": bool(result.rowcount)}
+            given_up = not result.rowcount and give_up_edit(c, jid)
+        return {"cancelled": bool(result.rowcount) or given_up}
 
     register_job_result_routes(api, store, owner, job_record)
 
@@ -1147,6 +1098,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             "sample-summary.csv": "text/csv",
             "observations.csv": "text/csv",
             "pair-ledger.csv": "text/csv",
+            "positive-limits.csv": "text/csv",
+            "positive-nuclei.csv": "text/csv",
             "unit-ledger.csv": "text/csv",
             "source-fields.csv": "text/csv",
             "excluded-failed-fields.csv": "text/csv",
@@ -1203,6 +1156,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     register_region_routes(api, store, settings, owner, workspace, revision,
                            field_record, queue, touch, child_revision)
+    register_region_correction_routes(api, store, settings, owner, revision, touch)
     register_descriptive_routes(api, store, owner, revision, queue)
     register_region_comparison_routes(api, store, owner, revision, queue, job_record)
     register_nucleus_table_routes(api, store, owner, revision)
@@ -1224,11 +1178,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_import_routes(api, store, settings, owner, workspace, touch)
-    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink)
+    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink, AddressesRequest, FileAddresses, ArrivedRequest)
     if settings.runtime == "cloud":
         from .cloud.app import install
+        from .cloud.arrivals import connect_arrival_routes
         from .cloud.links import register_link_routes
 
         install(api, settings, store)
         register_link_routes(api, store, owner, job_artifact)
+        connect_arrival_routes(api, store, owner, workspace, touch)
     return api

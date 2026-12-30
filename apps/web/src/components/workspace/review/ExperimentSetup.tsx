@@ -6,8 +6,9 @@ import {experimentHeading,statusChips,summaryCounts,type SummaryField} from "@/l
 import {fieldsText,runDatesText,settingsLine,type SettingsComparison} from "@/lib/workspace/acquisition";
 import type {ShowcaseDataset} from "@/lib/showcase";
 import {StrataEditor} from "./StrataEditor";
+import {MoveFields} from "./MoveFields";
 import {UnassignedFields} from "./UnassignedFields";
-import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion} from "@/lib/workspace/assignment-suggestions";
+import {mergeSuggestions,suggestAssignments,suggestedGroups,type Suggestion,type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
 import {FieldImage} from "./FieldImage";
 import styles from "./experiment-setup.module.css";
 
@@ -17,6 +18,8 @@ export interface SetupField extends SummaryField {label:string;preview?:string;p
   acquiredOn?:string|null}
 export interface AddTarget {groupId:string;runId:string;sample:string|null}
 interface Props {
+  /** What the names tell apart and the groups do not, read from all images. */
+  unused?:readonly UnusedMarks[];
   design:ExperimentDesign|null;
   fields:SetupField[];
   busy:boolean;
@@ -43,7 +46,7 @@ function uniqueRunLabel(date:string,taken:string[]){const used=new Set(taken.map
 
 /** Chooses one screen (describe one group) or two screens (compare two groups), then
  * groups, independent runs and samples before images are added (requirements E-01–E-08). */
-export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[],settings=null}:Props){
+export function ExperimentSetup({unused=[],design,fields,busy,readOnly,onSave,onAdd,onOpenField,onCsv,onNext,source,loading=false,aiSuggestions=[],settings=null}:Props){
   const [draft,setDraft]=useState<ExperimentDesign|null>(design);
   const [labels,setLabels]=useState<Record<string,string>>({});
   const [runDate,setRunDate]=useState(today());
@@ -84,7 +87,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
     <h1>実験デザイン</h1>
     <p>実験デザインに合わせて画面の数を選びます。1 画面は後から 2 画面に拡張できます。</p>
     {(()=>{const proposed=mergeSuggestions(suggestAssignments(null,fields.map(field=>({id:field.id,label:field.label,paths:field.paths??[]}))),aiSuggestions,fields.map(field=>field.id));const groups=suggestedGroups(proposed),runs=new Set(proposed.map(value=>value.runLabel));
-      return groups.length>0&&<p className={styles.pending} role="status">{proposed.some(value=>value.source==="ai")?"割付の案":"フォルダーからの案"}：{groups.length} 群（{groups.join("、")}） · 実験回 {runs.size}</p>;})()}
+      return groups.length>0&&<p className={styles.pending} role="status">{proposed.some(value=>value.source==="ai")?"割付の案":"名前からの案"}：{groups.length} 群（{groups.join("、")}） · 実験回 {runs.size}</p>;})()}
     <div className={styles.choices}>
       <button className={styles.choiceCard} disabled={busy||readOnly} onClick={()=>choose("single")}><strong>1 画面</strong><span>1 群の記述</span><small>核の大きさや数の分布を実験回ごとに示します。検定はしません。</small></button>
       <button className={styles.choiceCard} disabled={busy||readOnly} onClick={()=>choose("pair")}><strong>2 画面</strong><span>2 群の比較</span><small>対照と処理（例：WT と変異体、溶媒と薬剤）を、同じ実験回で対にして比較します。</small></button>
@@ -128,6 +131,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       <span><FieldIcon/><strong>{counts.fields}</strong> 視野</span><Arrow/>
       <span><RunIcon/><strong>{counts.runs}</strong> 実験回<small>（n = {counts.runs}）</small></span>
     </p>{!readOnly&&settings&&<p className={styles.recorded}>{settingsLine(settings,ids=>fieldsText(ids,groupOf))}</p>}</>}
+    {!readOnly&&assigned.size>0&&<MoveFields unused={unused} design={draft} fields={fields.filter(field=>assigned.has(field.id))} locked={locked} onSave={save}/>}
     <div className={styles.grid} style={{gridTemplateColumns:`minmax(200px,270px) repeat(${draft.groups.length},minmax(0,1fr))`}} role="table" aria-label="群と実験回">
       <div role="row" className={styles.row}>
         {/* The same n as the status and the figure, hidden with them while the fields are still loading. */}
@@ -183,7 +187,7 @@ export function ExperimentSetup({design,fields,busy,readOnly,onSave,onAdd,onOpen
       {runs.some(run=>run.performed_on===runDate)&&<small>同じ日の別の実験回は「{uniqueRunLabel(runDate,runs.map(run=>run.label))}」として追加します。</small>}
     </div>}
     <StrataEditor design={draft} locked={locked} readOnly={readOnly} onSave={save}/>
-    {unassigned.length>0&&<UnassignedFields design={draft} locked={locked} onSave={save} onOpenField={onOpenField} aiSuggestions={aiSuggestions}
+    {unassigned.length>0&&<UnassignedFields design={draft} all={fields.map(field=>({id:field.id,paths:field.paths??[]}))} locked={locked} onSave={save} onOpenField={onOpenField} aiSuggestions={aiSuggestions}
       fields={unassigned.map(field=>({id:field.id,label:field.label,preview:field.preview,paths:field.paths??[],channels:field.channels??[]}))}/>}
     {(issues.length>0||error)&&<ul className={styles.issues} aria-label="割り当ての不足">
       {error&&<li role="alert">{error}</li>}

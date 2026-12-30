@@ -142,7 +142,11 @@ def test_a_statement_that_is_wrong_in_one_point_opens_nothing_and_nobody_is_told
     given = {**{name: (text,) for name, text in wrong_statements().items()}, "the same twice": (statement(begins=NOW),) * 2,
              "a right one and a wrong one": (statement(begins=NOW), "a.b.c"), "a wrong one and a right one": ("a.b.c", statement(begins=NOW))}
     assert [name for name, stated in given.items() if answer(*stated) != nobody] == []
-    assert capfd.readouterr() == ("", "") and {record.name for record in caplog.records} <= {"asyncio", "httpx"}  # The test's own.
+    written = capfd.readouterr()
+    # A line for each request, and all of the refused ones say the same.
+    lines = [{name: value for name, value in json.loads(line).items() if name not in ("time", "ms", "request_id")} for line in written.out.splitlines()]
+    assert len(lines) == len(given) + 2 and all(line == lines[1] and "lab_id" not in line for line in lines[1:])
+    assert written.err == "" and {record.name for record in caplog.records} <= {"asyncio", "httpx"}  # The test's own.
 
 
 def test_every_character_of_a_statement_counts():
@@ -244,7 +248,10 @@ def answered(app, browser, *, headers=None, cookies=None):
 
 # What answers a request that does not say who asks, and with which status. A route that joins one of these lists needs a reason:
 # whoever finds the address can ask it.
-SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200}  # Asked by the machines that watch the service.
+# Asked by the machines that watch the service. The third names its caller by another token (test_cloud_maintenance.py), and the
+# analysis containers show a ticket (test_cloud_worker_routes.py).
+SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200, ("POST", "/v1/internal/maintenance/tick"): 403,
+           **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "reading", "finish")}}
 INVITED = {("GET", "/v1/health"): 200, ("POST", "/v1/invitations/redeem"): 422}  # An invitation says who asks.
 OPEN_ROUTES = {
     "server": INVITED,
@@ -331,10 +338,10 @@ def test_a_long_request_is_read_to_its_end_only_with_a_statement(tmp_path):
 
 
 def test_the_layer_lies_around_all_that_ask_who_it_is(tmp_path):
-    """Inside the one that numbers the request, so that a line of the log about a statement would have the number. Outside the one
+    """Inside the one that writes the line of the request, which has its number and the laboratory. Outside the one
     that hands jobs over, which only sees requests of people who are known."""
     layers = [layer.cls.__name__ for layer in service(tmp_path).user_middleware]
-    assert layers == ["Numbered", "IdentityLayer", "HandsOver", "BaseHTTPMiddleware", "UploadGuardMiddleware", "CORSMiddleware"]
+    assert layers == ["Numbered", "Requests", "IdentityLayer", "HandsOver", "BaseHTTPMiddleware", "UploadGuardMiddleware", "CORSMiddleware"]
 
 
 # The laboratory
@@ -374,7 +381,7 @@ def test_a_request_for_the_work_of_another_laboratory_is_told_and_answered_as_be
     # By its number, by that of something in it, and with an upload.
     asked = [("GET", f"/v1/workspaces/{wid}", {}), ("DELETE", f"/v1/workspaces/{wid}", {}), ("GET", "/v1/fields/f/preview", {}), ("GET", "/v1/revisions/r", {}),
              ("POST", "/v1/jobs/j/cancel", {}), ("POST", "/v1/tables/t/statistics", {"json": {"baseline": "a", "comparisons": [["b", "a"]]}}),
-             ("POST", f"/v1/workspaces/{wid}/tables", UPLOAD), ("POST", f"/v1/workspaces/{wid}/region-fields", UPLOAD)]
+             ("POST", f"/v1/workspaces/{wid}/tables", UPLOAD)]
     for method, path, body in asked:
         assert answers(stranger.request(method, path, **body)) == NOT_FOUND, path
     assert told == [wid] * len(asked) and app.state.store.one(jobs, id="j")["state"] == "queued"

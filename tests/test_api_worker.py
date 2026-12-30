@@ -1,10 +1,14 @@
+import os
 import time
+from dataclasses import replace
 
+import pytest
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import jobs
 from cytellect_worker.main import cleanup, process_one
 from fastapi.testclient import TestClient
+from first_release import CORNER, GFP, public_wells
 
 HEADERS = {"origin": "http://test", "x-cytellect-request": "1"}
 
@@ -35,24 +39,37 @@ def test_ownership_is_enforced_without_leaking_existence(tmp_path):
     assert second.get(f"/v1/workspaces/{workspace['id']}").status_code == 404
 
 
-def test_synthetic_analysis_worker_vertical_slice(tmp_path):
+def analysed_wells(tmp_path, fiji, *wells):
+    """Real wells, sent, analysed by the worker's own child process, and read again as the screen does."""
     client, app, settings = authenticated(tmp_path)
-    workspace = client.post("/v1/workspaces", json={"title": "synthetic"}, headers=HEADERS).json()
-    created = client.post(f"/v1/workspaces/{workspace['id']}/synthetic", headers=HEADERS)
-    assert created.status_code == 201
-    ids = created.json()["field_ids"]
-    backgrounds = {field_id: {"polygon": [[0, 0], [15, 0], [15, 15], [0, 15]], "confirmed": True} for field_id in ids}
-    queued = client.post(f"/v1/workspaces/{workspace['id']}/analyses", json={"backgrounds": backgrounds}, headers=HEADERS)
+    wid = client.post("/v1/workspaces", json={"title": "wells"}, headers=HEADERS).json()["id"]
+    ids = public_wells(client, wid, wells)
+    queued = client.post(f"/v1/workspaces/{wid}/analyses", headers=HEADERS,
+                         json={"recipe": GFP, "backgrounds": dict.fromkeys(ids, CORNER)})
     assert queued.status_code == 202
-    assert process_one(app.state.store, settings)
+    assert process_one(app.state.store, replace(settings, fiji_executable=fiji))
+    assert app.state.store.one(jobs, id=queued.json()["job_id"])["state"] == "succeeded"
     revision_id = queued.json()["revision_id"]
-    revision = client.get(f"/v1/revisions/{revision_id}").json()
-    assert revision["state"] == "succeeded"
-    report = client.get(f"/v1/revisions/{revision_id}/measurements").json()
-    assert len(report["cells"]) == 54
+    assert client.get(f"/v1/revisions/{revision_id}").json()["state"] == "succeeded"
+    return ids, client.get(f"/v1/revisions/{revision_id}/measurements").json()
+
+
+@pytest.mark.fiji
+def test_analysis_worker_vertical_slice(tmp_path):
+    fiji = os.environ.get("CYTELLECT_FIJI_EXECUTABLE")
+    if not fiji:
+        pytest.skip("Real Fiji runtime not configured; this check has NOT passed")
+    ids, report = analysed_wells(tmp_path, fiji, "A12")
     assert report["field_failures"] == []
-    stored = app.state.store.one(jobs, id=queued.json()["job_id"])
-    assert stored["state"] == "succeeded"
+    # As many as fixtures/public/baseline holds of this well.
+    assert [row["field_id"] for row in report["cells"]] == ids * 225
+
+
+def test_without_fiji_every_field_says_so_and_none_gets_an_outline(tmp_path):
+    ids, report = analysed_wells(tmp_path, "", "A01", "A06")
+    assert report["field_failures"] == [
+        {"field_id": fid, "reason": "fiji_not_configured", "category": "ValueError"} for fid in ids]
+    assert report["cells"] == []
 
 
 def test_cleanup_revokes_expired_workspace_files(tmp_path):

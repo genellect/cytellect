@@ -53,9 +53,16 @@ from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_field, model_validator
+from sqlalchemy import Text, and_, cast, or_, select
 
 from .acquisition import current_report, read_missing_records
-from .db import fields
+from .db import (
+    fields,
+    jobs,
+    revisions,
+    row_order,
+    rows_by_id,
+)
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution
 from .region_enqueue import enqueue_region, validate_region_request
@@ -64,6 +71,7 @@ from .registration import OmeInput, receive_field
 from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
+from .workspace_selection import selection_at, still_adopted
 
 
 class RegionFieldView(BaseModel):
@@ -83,6 +91,31 @@ class RegionFieldView(BaseModel):
     @property
     def axis_note(self) -> str | None:
         return None if self.image_info.reading is None else axis_note(self.image_info.reading.model_dump())
+
+
+class WaitingEdit(BaseModel):
+    """A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
+    not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
+    outlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for."""
+    job_id: str
+    revision_id: str
+    corrected_revision_id: str
+    field_id: str
+    target: str | None
+    state: Literal["queued", "running", "kept"]
+    waiting: str | None
+    operation: Literal["add", "replace", "delete", "merge", "split", "exclude"]
+    ids: list[int]
+    polygon: list[tuple[float, float]]
+
+
+def what_was_corrected(config, corrected) -> dict:
+    """Of a revision that a correction makes. One without an edit of outlines leaves out regions that the one it corrects has."""
+    if edit := config.get("region_edit"):
+        return {key: edit[key] for key in ("operation", "ids", "polygon")}
+    before = {(one["field_id"], one["region_id"]) for one in corrected["exclusions"]}
+    return {"operation": "exclude", "polygon": [], "ids": [one["region_id"] for one in config["exclusions"]
+                                                           if one["region_id"] is not None and (one["field_id"], one["region_id"]) not in before]}
 
 
 def is_region(value):
@@ -182,14 +215,27 @@ def drawing_original(series):
 
 
 @closing_files()
-def outlines(store, path):
-    """The outlines of a saved label image for the screen. Where the picture of a large field shows several pixels as one,
+def outlines(store, path, only=None):
+    """The outlines of a saved label image for the screen, or of the regions `only`. Where the picture of a large field shows several pixels as one,
     they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
     depends on how long they are, which nobody knows before."""
     with store.files.taking(None):
         labels = np.load(path, allow_pickle=False, mmap_mode="r")
         by = reduction(labels.shape)
-        return contours(labels, int(1.4 * by) if by > 1 else 1)
+        return contours(labels, int(1.4 * by) if by > 1 else 1, only)
+
+
+def field_result(store, rev, field_id):
+    """One field of a saved result as the screen gets it: its validated report, with the field's current pixel size, and the
+    measurement settings that the revision recorded. Plain JSON."""
+    report = current_report(store, rev, read_json(store.files.get(rev["result_dir"], "measurements.json")), field_id)
+    typed = region_report_from_json(json.dumps(report))
+    config = rev["config"]
+    validate_region_report_policy(typed, config)
+    return {"report": json.loads(typed.model_dump_json()),
+            "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
+                       "backgrounds": config.get("backgrounds", {}),
+                       "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -411,22 +457,19 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
-        report = current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)
-        typed = region_report_from_json(json.dumps(report))
-        validate_region_report_policy(typed, rev["config"])
+        require_result(store, rev)
+        result = field_result(store, rev, field_id)
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
             masks = {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
-                     "metadata": report.get("field_masks", {}).get(field_id)}
-        config = rev["config"]
+                     "metadata": result["report"].get("field_masks", {}).get(field_id)}
         # Plain JSON already: FastAPI's own walk over every row and outline takes longer than all of the above.
-        return JSONResponse({"report": json.loads(typed.model_dump_json()), "masks": masks,
-                             "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
-                                        "backgrounds": config.get("backgrounds", {}),
-                                        "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
+        return JSONResponse({**result, "masks": masks})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
-    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
+    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner, adopt: bool = False):
+        """`adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
+        is closed by then, unless it uses other ones than those of this revision."""
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -441,10 +484,11 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
         config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json"))
-        return child_revision(parent, config)
+        return child_revision(parent, config, body.field_id if adopt else None)
 
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
-    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner):
+    def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner, adopt: bool = False):
+        """`adopt`: as for `region-edits`, of a revision of one field."""
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.recipe.model_dump(mode="json") != parent["config"]["recipe"]:
@@ -464,7 +508,25 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             inherit_plan_resolution(config, parent["config"])
         bind_revision_plan(config, workspace(parent["workspace_id"], who).get("analysis_plan"),
                            parent_config=parent["config"])
-        return child_revision(parent, config)
+        return child_revision(parent, config, parent["config"]["field_ids"][0] if adopt else None)
+
+    @api.get("/v1/workspaces/{wid}/waiting-edits", response_model=list[WaitingEdit])
+    def waiting_edits(wid: str, who: Owner):
+        """The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first."""
+        workspace(wid, who)
+        with store.read() as conn:
+            found = conn.execute(select(jobs.c.id, jobs.c.revision_id, jobs.c.payload, jobs.c.state, jobs.c.waiting).where(
+                jobs.c.workspace_id == wid, jobs.c.kind == "analysis",
+                or_(jobs.c.state.in_(["queued", "running"]), and_(jobs.c.state == "succeeded", cast(jobs.c.payload, Text).contains('"kept"'))),
+            ).order_by(*row_order(jobs))).all()
+            edits = [(job, job.payload["adopt"]) for job in found if job.payload.get("adopt")]
+            selection = selection_at(conn, wid) if any(edit.get("kept") for _, edit in edits) else None
+            configs = {rid: found["config"] for rid, found in rows_by_id(conn, revisions, [
+                rid for job, edit in edits for rid in (job.revision_id, edit["corrected"])], revisions.c.config).items()}
+        return [{"job_id": job.id, "revision_id": job.revision_id, "corrected_revision_id": edit["corrected"], "field_id": edit["field_id"],
+                 "target": edit["target"], "state": "kept" if edit.get("kept") else job.state, "waiting": job.waiting if job.state == "queued" else None,
+                 **what_was_corrected(configs[job.revision_id], configs[edit["corrected"]])}
+                for job, edit in edits if not edit.get("kept") or still_adopted(selection, edit)]
 
     @api.post("/v1/revisions/{rid}/region-metadata", status_code=202)
     def metadata(rid: str, body: Checked[RegionMetadataEdit], who: Owner):

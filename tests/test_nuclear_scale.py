@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import tifffile
 from cytellect_analysis.nuclear_scale import (
     TARGET_DIAMETER_PX,
     automatic_detection_max_side,
@@ -18,37 +19,69 @@ from cytellect_worker import regions
 from test_region_nuclear_worker import detected_labels, nuclear_fields
 from test_region_worker import execute
 
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
+# The registered nuclear images, all that there were on 2026-12-28: the diameter that nuclear-size/1.1.0 estimates, and the
+# longer side of the copy that is searched for nuclei, None where that is the image itself. Results saved with 1.1.0 are
+# calculated again with these. They do not say that an estimate is right: those of very-wide-nucleus and embryo are far from
+# what people drew (86 px, cut by the edge, and 13 px), and the planes without nuclei have an estimate, too. Later protocols
+# are for those (test_nuclear_detection.py).
+ESTIMATES = {
+    "bbbc013/A01-dapi.tif": (21.41, None),
+    "bbbc013/A06-dapi.tif": (21.76, None),
+    "bbbc013/A12-dapi.tif": (21.41, None),
+    "bbbc039/image/IXMtest_A09_s1_*.tif": (35.18, None),
+    "bbbc039/image/IXMtest_A12_s7_*.tif": (37.42, None),
+    "bbbc039/image/IXMtest_A16_s2_*.tif": (35.90, None),
+    "bbbc039/image/IXMtest_A22_s8_*.tif": (32.23, None),
+    "bbbc039/image/IXMtest_B02_s9_*.tif": (31.27, None),
+    "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif": (57.71, 444),
+    "nuclear-size/chromocentres-24h.tif": (71.64, 286),
+    "nuclear-size/chromocentres-48h.tif": (115.60, 177),
+    "nuclear-size/counted-photons.tif": (17.95, None),
+    "nuclear-size/embryo.tif": (371.92, 137),
+    "nuclear-size/empty-plane-3.tif": (211.90, 64),
+    "nuclear-size/empty-plane-6.tif": (142.06, 72),
+    "nuclear-size/glow-without-nuclei.tif": (73.34, 380),
+    "nuclear-size/jpeg-blocks.tif": (11.06, None),
+    "nuclear-size/muscle-band.tif": (63.95, 625),
+    "nuclear-size/noisy-plane-10.tif": (100.36, 102),
+    "nuclear-size/noisy-plane-12.tif": (94.80, 108),
+    "nuclear-size/one-small-nucleus.tif": (15.31, None),
+    "nuclear-size/organoid.tif": (264.27, 77),
+    "nuclear-size/touching-wide-nuclei.tif": (114.35, 135),
+    "nuclear-size/very-wide-nucleus.tif": (54.04, 98),
+    "nuclear-size/wide-nuclei.tif": (221.56, 88),
+    "nuclear-size/wide-nucleus.tif": (121.60, 97),
+}
 
-def textured_nuclei(side, radius, centres, seed=0):
-    """Bright textured disks (chromatin-like specks and dark holes) with bright debris outside."""
-    rng = np.random.default_rng(seed)
-    y, x = np.mgrid[:side, :side]
-    image = rng.normal(8, 2, (side, side))
-    for cy, cx in centres:
-        disk = (y - cy) ** 2 + (x - cx) ** 2 <= radius ** 2
-        image[disk] = 120 + rng.normal(0, 25, int(disk.sum()))
-        hole = (y - cy - radius // 3) ** 2 + (x - cx) ** 2 <= (radius // 5) ** 2
-        image[hole] = 40
-    for cy, cx in rng.integers(0, side, (30, 2)):
-        image[max(0, cy - 2):cy + 2, max(0, cx - 2):cx + 2] = 250
-    return np.clip(image, 0, 255).astype(np.uint8)
+
+def test_every_registered_image_keeps_its_estimate_and_the_size_of_its_copy():
+    found = {}
+    for name in ESTIMATES:
+        path, = PUBLIC.glob(name)
+        image = tifffile.imread(path)
+        record = estimate_nuclear_diameter(image)
+        assert record["protocol"] == "nuclear-size/1.1.0" and record["missing_reason"] is None
+        side = automatic_detection_max_side(image.shape, record["diameter_px"])
+        found[name] = (pytest.approx(record["diameter_px"], abs=0.02), side)
+        # Wide nuclei are searched for in a copy where they have the target size, and small ones are never enlarged.
+        assert side == (None if record["diameter_px"] <= TARGET_DIAMETER_PX else pytest.approx(
+            max(64, max(image.shape) * TARGET_DIAMETER_PX / record["diameter_px"]), abs=0.5))
+    assert found == ESTIMATES
 
 
-def test_large_nuclei_are_measured_and_get_a_detection_copy_at_the_target_size():
-    centres = [(400, 400), (400, 1200), (1200, 400), (1200, 1200), (800, 1600)]
-    image = textured_nuclei(2000, 150, centres)
-    record = estimate_nuclear_diameter(image)
-    assert record["protocol"] == "nuclear-size/1.1.0" and record["missing_reason"] is None
-    assert record["diameter_px"] == pytest.approx(300, rel=0.08)
-    side = automatic_detection_max_side(image.shape, record["diameter_px"])
-    assert side == round(2000 * TARGET_DIAMETER_PX / record["diameter_px"])
+@pytest.mark.parametrize("name", ["wide-nucleus", "wide-nuclei", "one-small-nucleus", "touching-wide-nuclei"])
+def test_the_estimate_is_near_the_size_that_people_drew(name):
+    """Of the six registered images with drawn outlines, these four. The other two are far off (ESTIMATES)."""
+    with np.load(PUBLIC / "nuclear-size/detections.npz") as saved:
+        areas = np.sort(np.bincount(saved[f"{name}/drawn"].ravel())[1:])
+    # The nucleus that half of all nuclear pixels are reached with: pieces at the edge of the crop hardly count.
+    drawn = 2 * np.sqrt(areas[np.searchsorted(areas.cumsum(), areas.sum() / 2)] / np.pi)
+    estimate = estimate_nuclear_diameter(tifffile.imread(PUBLIC / f"nuclear-size/{name}.tif"))["diameter_px"]
+    assert estimate == pytest.approx(drawn, rel=0.15)
 
 
-def test_small_nuclei_are_never_enlarged_and_bounds_hold():
-    image = textured_nuclei(400, 10, [(50 + 60 * i, 50 + 60 * j) for i in range(5) for j in range(5)])
-    record = estimate_nuclear_diameter(image)
-    assert record["diameter_px"] == pytest.approx(20, rel=0.2)
-    assert automatic_detection_max_side(image.shape, record["diameter_px"]) is None
+def test_the_copy_has_bounds():
     assert automatic_detection_max_side((4000, 4000), 4000.0) == 64
     assert automatic_detection_max_side((4000, 4000), 50.0) == 2048
     assert automatic_detection_max_side((100, 100), None) is None
@@ -82,7 +115,6 @@ BACKGROUND_FIELD = Path(__file__).resolve().parents[1] / "fixtures/public/nuclea
 
 
 def background_field():
-    import tifffile
     return tifffile.imread(BACKGROUND_FIELD)
 
 

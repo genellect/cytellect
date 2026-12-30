@@ -2,6 +2,7 @@ import { test, expect, type Page, type APIResponse } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { openCorners, typePolygon, wellCorners } from "./well-corners";
 
 const root=path.resolve(__dirname,"../../..");
 const api=process.env.CYTELLECT_TEST_API_ORIGIN||"http://localhost:8000";
@@ -26,12 +27,6 @@ async function createWorkspace(page:Page,title:string){
 }
 async function waitJob(page:Page,id:string){
  await expect.poll(async()=>{const job=await json(await page.request.get(`${api}/v1/jobs/${id}`));if(["failed","cancelled"].includes(job.state))throw new Error(`Test job failed: ${job.error}`);return job.state;},{timeout:600000,intervals:[1000,2000,3000]}).toBe("succeeded");
-}
-async function polygon(page:Page,points:string){
- const details=page.locator("details").filter({has:page.locator("summary",{hasText:"座標から多角形を指定"})});
- if(!await details.evaluate(element=>(element as HTMLDetailsElement).open))await details.locator("summary").click();
- await page.getByLabel("頂点（x,y を空白または改行で区切る）").fill(points);
- await page.getByRole("button",{name:"座標を反映",exact:true}).click();
 }
 
 test("successive public-image fields retain explicit experiment metadata but reset file and channel confirmation",async({page})=>{
@@ -59,7 +54,7 @@ test("successive public-image fields retain explicit experiment metadata but res
  await expect(page.getByRole("button",{name:"条件を固定して全視野を解析",exact:true})).toBeDisabled();
  await page.getByRole("button",{name:"背景を設定 →",exact:true}).click();
  await expect(page.getByRole("button",{name:/背景を確定/})).toBeVisible();
- await polygon(page,"1,1 4,1 4,4 1,4");await page.getByRole("button",{name:"背景を確定 · 4 点",exact:true}).click();
+ await typePolygon(page,"1,1 4,1 4,4 1,4");await page.getByRole("button",{name:"背景を確定 · 4 点",exact:true}).click();
  await expect(page.getByRole("button",{name:"この視野で試す",exact:true})).toBeEnabled();
  await expect(page.getByRole("button",{name:"条件を固定して全視野を解析",exact:true})).toBeDisabled();
  await upload.locator(":scope > summary").click();await page.getByRole("button",{name:"実験情報をクリア",exact:true}).click();
@@ -67,24 +62,24 @@ test("successive public-image fields retain explicit experiment metadata but res
  expect(errors).toEqual([]);
 });
 
-test("edited representative masks survive batch expansion and re-detection requires an explicit confirmation",async({page})=>{
+test("edited representative masks survive batch expansion and re-detection requires an explicit confirmation",async({page},info)=>{
  const errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));
  const workspace=await createWorkspace(page,"Representative field reuse regression");
- const fixture=await mutation(page,"/synthetic",()=>page.getByRole("button",{name:"合成データで試す",exact:true}).click());
+ const ids=await openCorners(page,api,workspace,wellCorners(python,info.outputPath("inputs")));
  const trial=await mutation(page,"/analyses",()=>page.getByRole("button",{name:"この視野で試す",exact:true}).click());await waitJob(page,trial.job_id);
  await expect(page.getByRole("button",{name:"現在のマスクで条件を更新",exact:true})).toBeVisible();
  await page.getByLabel("修正対象",{exact:true}).selectOption("nuclei");await page.getByRole("button",{name:"削除",exact:true}).click();
  await page.getByLabel("対象ID（複数はカンマ区切り）").fill("1");
  const edited=await mutation(page,"/edits",()=>page.getByRole("button",{name:"選択した領域を削除・再測定",exact:true}).click());await waitJob(page,edited.job_id);
- const editedMasks=await json(await page.request.get(`${api}/v1/revisions/${edited.revision_id}/fields/${fixture.field_ids[0]}/masks`));
+ const editedMasks=await json(await page.request.get(`${api}/v1/revisions/${edited.revision_id}/fields/${ids[0]}/masks`));
  expect(editedMasks.nuclei.some((nucleus:{id:number})=>nucleus.id===1)).toBe(false);
  await expect(page.getByTestId("batch-scope")).toContainText("1 視野の修正済み領域を保持し、残り 5 視野を検出");
  const submitted=page.waitForRequest(r=>r.url().endsWith("/analyses")&&r.method()==="POST");
  const batch=await mutation(page,"/analyses",()=>page.getByRole("button",{name:"条件を固定して全視野を解析",exact:true}).click());
  expect((await submitted).postDataJSON()).toMatchObject({reuse_revision:edited.revision_id,field_ids:null});await waitJob(page,batch.job_id);
- const batchMasks=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/fields/${fixture.field_ids[0]}/masks`));expect(batchMasks).toEqual(editedMasks);
+ const batchMasks=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/fields/${ids[0]}/masks`));expect(batchMasks).toEqual(editedMasks);
  const batchRevision=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}`));expect(batchRevision.config.field_ids).toHaveLength(6);
- const report=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/measurements`));expect(report.invalidated_nucleoli).toContain(fixture.field_ids[0]);expect(report.cells.some((cell:{field_id:string;nucleus_id:number})=>cell.field_id===fixture.field_ids[0]&&cell.nucleus_id===1)).toBe(false);
+ const report=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/measurements`));expect(report.field_failures).toEqual([]);expect(report.invalidated_nucleoli).toContain(ids[0]);expect(report.cells.some((cell:{field_id:string;nucleus_id:number})=>cell.field_id===ids[0]&&cell.nucleus_id===1)).toBe(false);
  await expect(page.getByTestId("batch-scope")).toContainText("6 視野の修正済み領域を保持");
  await page.getByLabel("平滑化 σ / px",{exact:true}).fill("0.5");
  let requested=0;page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/analyses"))requested++;});
@@ -95,8 +90,8 @@ test("edited representative masks survive batch expansion and re-detection requi
  await page.getByRole("button",{name:"この視野で試す",exact:true}).click();await expect(confirmation).toContainText("選択中の1視野を再検出");expect(requested).toBe(0);
  const confirmed=page.waitForRequest(r=>r.url().endsWith("/analyses")&&r.method()==="POST");
  const redetected=await mutation(page,"/analyses",()=>confirmation.getByRole("button",{name:"再検出して解析",exact:true}).click());
- expect((await confirmed).postDataJSON()).toMatchObject({reuse_revision:null,field_ids:[fixture.field_ids[0]],recipe:{smoothing_sigma_px:0.5}});await waitJob(page,redetected.job_id);
- const oldMasks=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/fields/${fixture.field_ids[0]}/masks`));expect(oldMasks).toEqual(editedMasks);
+ expect((await confirmed).postDataJSON()).toMatchObject({reuse_revision:null,field_ids:[ids[0]],recipe:{smoothing_sigma_px:0.5}});await waitJob(page,redetected.job_id);
+ const oldMasks=await json(await page.request.get(`${api}/v1/revisions/${batch.revision_id}/fields/${ids[0]}/masks`));expect(oldMasks).toEqual(editedMasks);
  await expect(page.locator("tbody tr")).not.toHaveCount(0);
  const dir=process.env.CYTELLECT_SCREENSHOT_DIR;if(dir){fs.mkdirSync(dir,{recursive:true});await page.screenshot({path:path.join(dir,"guided-workbench-desktop.png"),fullPage:true});}
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

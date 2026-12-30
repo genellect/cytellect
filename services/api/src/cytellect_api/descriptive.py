@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException
 
 from .analysis_spec import require_preview_strata, require_source_strata
 from .channel_gates import require_gate_source
+from .db import statistics_under_way
 from .files import STORAGE_FAULTS
 from .regions import is_region, require_compartment_revision
 from .request_body import Checked
@@ -77,5 +78,6 @@ def register_descriptive_routes(api, store, owner, revision, queue):
         with store.transaction() as conn:
             if rev["config"].get("analysis_kind") == "region-2d":
                 require_source_strata(conn, rev)
-            jid = queue(conn, rev["workspace_id"], rid, "statistics", body.model_dump(mode="json"))
+            payload = body.model_dump(mode="json")
+            jid = statistics_under_way(conn, rid, payload) or queue(conn, rev["workspace_id"], rid, "statistics", payload)
         return {"job_id": jid}

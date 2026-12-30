@@ -408,6 +408,7 @@ now:
 | `format_not_read_yet` | No reader knows it (3DHISTECH `.mrxs`, Zarr, HEIC, films) |
 | `archive`, `password` | A 7z, RAR or tar file, or a ZIP with a password |
 | `not_an_image`, `not_received` | A text or a document; a file that has not arrived whole |
+| `too_much_at_once` | Only in the Web service: more was chosen than one container has room for. The other files are read |
 
 ### What was tried, and what is left
 
@@ -546,7 +547,7 @@ agreement within a field, the four-channel limit and the workspace's field and
 byte limits stay with registration. The route has the field upload's
 authentication, Origin/CSRF, body and time limits before parsing, a concurrency limit
 of its own (two inspections per API process, counted apart from registrations) and
-its 256 MiB file limit, and refuses demo installations. It saves no database row and no file: the bytes go
+its 256 MiB file limit. It saves no database row and no file: the bytes go
 to a fresh folder under the private `tmp` directory under a fixed name, which is
 removed before the answer, whatever the outcome. The file name is not read.
 
