@@ -361,6 +361,7 @@ export const messages:Record<string,string> = {
  replace_requires_one_label:"描き直す領域を 1 つだけ選んでください。",
  split_requires_one_label:"分ける領域を 1 つだけ選んでください。",
  label_id_exhausted:"領域の番号が上限に達したため、これ以上は追加できません。",
+ region_exclusion_requires_ids_and_reason:"除外する領域と理由を指定してください。",
  region_unknown_excluded_object:"測定から除外した領域がなくなる編集は保存できません。先に、その領域の除外を元に戻してください。",
  region_stale_mask_revision:"領域の版が更新されています。最新の領域を確認してから修正してください。",
  region_background_overlaps_measured_regions:"背景ROIが測定領域と重なっています。信号を含まない場所に背景を描き直してください。",
