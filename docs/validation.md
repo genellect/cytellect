@@ -278,6 +278,23 @@ six wrong ones have a DAPI name, which comes first; the others are two views of 
 orders of the same two properties were no better (21 to 23, 47 to 54); none was fitted. It is a first guess to be corrected with
 「核の色」, and no result.
 
+A colour picture (RGB) is drawn for the eye, and nuclei are drawn blue. So, on 2026-12-30, its likely colour is blue where the pixels are in
+doubt, unless blue has less than a quarter of the contrast of the strongest colour. The rule was decided before it was counted; the limit
+was added after the first count, which gave blue for the trace that a JPEG leaves in an empty blue. Right without and with the rule:
+
+| Images | Without | With |
+|---|---|---|
+| All 6 colour pictures of the varied public images that show nuclei and name no stain | 4 | 6 |
+| 63 fields of two plates, drawn as TIFF: nuclei blue | 53 | 62 |
+| the same, nuclei red or green, blue empty | 53 | 53 |
+| the same, nuclei red, blue the other stain | 53 | **31** |
+| the same as JPEG (quality 60): nuclei blue | 50 | 62 |
+| the same as JPEG, nuclei red or green, blue empty | 50, 52 | **46, 47** |
+| the same as JPEG, nuclei red, blue the other stain | 51 | **30** |
+
+The two that it adds are two views of one specimen. It is wrong more often where somebody draws nuclei in another colour than blue. What the
+pixels are sure of is not touched, and all colours are shown until the outlines are used, so that a wrong guess can be seen.
+
 ## One place or several
 
 Names such as `WT_c1` and `WT_c2` can mean two stains of one field or two coverslips. The import asks the pixels

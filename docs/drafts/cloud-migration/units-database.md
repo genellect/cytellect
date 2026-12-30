@@ -475,7 +475,7 @@
 
 1. 消す（クラウド）。1 つの取引で、`deleted = True`、`trashed = 今`、`purge_after = 今 + CYTELLECT_TRASH_DAYS × 86400` にし、待っている仕事と動いている仕事、動いている実行を `cancelled` にする。取り消した仕事が `analysis` なら、版（`revisions.state`）も `cancelled` にする（戻した後に「実行中」のまま残り、やり直しも断られるのを防ぐため）。応答は `{"access_revoked": true, "files": "trash", "purge_after": …}`。`deleted` を使うのは、いまのすべての窓口、`claim`、`finish` が、これを見て断るため。PC 版は、いまのまま `trashed` を空にし、`cleanup` が消す。
 2. `CYTELLECT_TRASH_DAYS` は 14 以上（足りなければ `cloud_setting_invalid`）。保管先の削除の防止が 14 日なので、これより短いと消せない。
-3. `workspaces.updated` を、`touch`、`finish_in`（`originals-compress` を除く）、作成、名前の変更、復元で書く。一覧の並びと、変わった解析だけのバックアップ（K19）が使う。PC 版でも書く。
+3. `workspaces.updated` を、`touch`、`finish_in`（`originals-compress` を除く）、作成、名前の変更、復元で書く。一覧の並びと、変わった解析だけのバックアップ（K19）が使う。PC 版でも書く。いまの一覧は、列が空なので、画像、仕事、版、実行、AI の答えの新しさから読む時に求める（`Store.last_used`、2026-12-30）。「消すまで残す」設定では、設定だけを保存した時刻が分からない。この作業で列を書いたら、`last_used` をなくす。前からある解析の列は、移行の時に `last_used` の値で埋める。
 4. `trash.purge(store, deletions, wid, now)` は `purges.state` の順に進む。
 
    | `state` | すること | 次 |
@@ -537,13 +537,13 @@
 
 **目的** 画面（W10 の画面の作業）が使う 3 つの窓口を足す。
 
-**いまの動き** 一覧は `GET /v1/workspaces`（`app.py:309`）だけ。名前は作る時にしか決められない。`WorkspaceView`（`views.py:36`）に、消した日や更新した日はない。
+**いまの動き** 一覧は `GET /v1/workspaces`（`app.py:309`）だけ。名前は作る時にしか決められない。`WorkspaceView`（`views.py:36`）に、消した日はない。`updated` は、一覧だけが、読む時に求めて返す（2026-12-30、[W09-1](units-web.md#w09-1-ログイン最初の画面アカウント)）。
 
 **変えるもの** `api/views.py`、`api/app.py`（一覧と名前）、`api/cloud/app.py`（復元）、作り直した `packages/contracts/openapi.json` と `web/lib/generated.ts`。
 
 **仕様**
 
-1. `WorkspaceView` に `updated`、`trashed`、`purge_after`、`created_by` を足す（どれも空でよい）。
+1. `WorkspaceView` に `trashed`、`purge_after`、`created_by` を足す（どれも空でよい）。`updated` は、K16-1 が書く列の値を、一覧のほかの答えでも返す。
 2. `GET /v1/workspaces?state=active|trash`（既定 `active`、ほかの値は 422）。`active` はいまと同じ中身と順。`trash` は、`trashed` があり `purge_after` が今より後のものを、消した日の新しい順。PC 版では、いつも空の一覧を返す。
 3. `PATCH /v1/workspaces/{wid}`、本文 `{"title": …}`（前後の空白を除いて 1〜100 文字。作成と同じ。ほかのキーは 422）。取引の中で生きていることを確かめ、`title` と `updated` を書き、`WorkspaceView` を返す。後から保存した名前が残る（版の確認はしない）。
 4. `POST /v1/workspaces/{wid}/restore`（クラウドだけで登録）。同じ持ち主で、`trashed` があり、`purge_after` が今より後で、`purges` に行がない時だけ、`deleted = False`、`trashed` と `purge_after` を空にする。違えば 404 `workspace_not_found`。取り消した仕事は戻さない。確定の後に `restore` の記録を書く。

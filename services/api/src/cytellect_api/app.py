@@ -356,11 +356,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
 
     @api.get("/v1/workspaces", response_model=list[WorkspaceView])
     def list_workspaces(who: Owner):
-        return [
-            store.workspace_view(r)
-            for r in store.rows(workspaces, owner=who)
-            if store.workspace_is_live(r)
-        ]
+        with store.read():
+            used = store.last_used(who, settings.retention_seconds)
+            return [
+                store.workspace_view(r) | {"updated": used[r["id"]]}
+                for r in store.rows(workspaces, owner=who)
+                if store.workspace_is_live(r)
+            ]
 
     @api.post("/v1/workspaces", status_code=201, response_model=WorkspaceView)
     def new_workspace(body: Checked[WorkspaceInput], who: Annotated[Principal, Depends(principal)]):

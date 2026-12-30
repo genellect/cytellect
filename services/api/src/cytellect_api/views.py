@@ -42,6 +42,8 @@ class WorkspaceView(BaseModel):
     active_revision: str | None
     bytes: int
     analysis_plan: AdoptedPlan | None = None
+    # In the list alone: when the workspace was last worked in (Store.last_used).
+    updated: float | None = None
 
 
 def _default_channel_roles() -> list[Literal["dapi", "ncl", "gfp"]]:

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import axe from "axe-core";
 import { expect, test, type Page } from "@playwright/test";
 import { storageOf, type Storage } from "./imports";
+import { start } from "./screens";
 
 /** Three public fields of BBBC013 in two stains, three times each. A byte behind the end of a TIFF makes it another file with the same image.
  * They lie on the disk, as those of a researcher: chosen again they have the same time of their last change. */
@@ -29,7 +30,7 @@ test.beforeEach(async ({ context, page }) => {
   await page.goto("/login/?next=%2Fworkspace%2F");
   await page.getByRole("link", { name: "Google でログイン" }).click();
   await page.getByRole("link", { name: "suzuki@example.ac.jp" }).click();
-  await expect(page.getByRole("heading", { name: "画像をここに入れる" }).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
+  await expect(start(page).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
 });
 const images = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
 const add = (page: Page, files = FILES) => page.locator("input[type=file]:not([webkitdirectory]):not([accept*=csv])").first().setInputFiles(files);

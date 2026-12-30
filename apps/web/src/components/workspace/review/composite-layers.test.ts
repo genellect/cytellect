@@ -63,6 +63,23 @@ describe("the stains merged for a requested measure (#317 D5)", () => {
     const all = compositeLayers(field);
     expect(compositeLayers(field, ["eu5"])[0].color).toBe(all[2].color);
   });
+  it("shows all stains while the nuclear one is a guess that no name tells, four at most", () => {
+    const unnamed = (id: string, role: ReviewChannel["role"]): ReviewChannel => ({id, label: id, stain: null, role});
+    const guessed = {channels: [unnamed("c1", "measure"), unnamed("c2", "nuclear"), unnamed("c3", "unused"), unnamed("c4", "measure"), unnamed("c5", "measure"), unnamed("c6", "measure")]};
+    expect(overlayChannels(guessed, null)).toEqual(["c2", "c1", "c4", "c5"]);
+    // Its outlines are used: it is known. So it is where its name says it.
+    expect(overlayChannels({...guessed, nuclearChannelId: "c2"}, null)).toEqual(["c2", "c1"]);
+    expect(overlayChannels({channels: [unnamed("c1", "measure"), {...channel("DAPI", "nuclear")}, unnamed("c4", "measure")]}, null)).toEqual(["DAPI", "c1"]);
+    // A requested measure still shows what it reads.
+    expect(overlayChannels(guessed, {metric: "mean", region_set_id: "nuclei", channel_id: "c4"})).toEqual(["c2", "c4"]);
+  });
+  it("draws the red, green and blue of a picture in their own colours, whichever shows the nuclei", () => {
+    const rgb = (nuclear: string) => compositeLayers({channels: ["red", "green", "blue"].map(id => ({id, label: id, stain: null, role: id === nuclear ? "nuclear" as const : "measure" as const})), previews: previews("red", "green", "blue")}).map(({color}) => color);
+    expect(rgb("green")).toEqual(["#ff5a4d", "#4fd36a", "#3f86ff"]);expect(rgb("blue")).toEqual(rgb("green"));
+    // Beside a nuclear stain of another name no two are blue, and none is green twice.
+    const colours = compositeLayers({channels: [channel("dapi", "nuclear"), channel("cy5", "measure"), channel("green", "measure"), channel("blue", "measure")], previews: previews("dapi", "cy5", "green", "blue")}).map(({color}) => color);
+    expect(colours[0]).toBe("#3f86ff");expect(new Set(colours).size).toBe(4);
+  });
   it("falls back to every stain when none of the chosen stains is shown", () => {
     expect(merged(["missing"])).toEqual(["hoechst", "npm1", "eu5"]);
   });

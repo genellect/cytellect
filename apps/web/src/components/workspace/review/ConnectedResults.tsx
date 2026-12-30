@@ -4,6 +4,7 @@
 
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
+import {noteFigures} from "@/lib/seen-figures";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
 import {noRegionsLabel} from "@/lib/region-types";
 import {formatValue,type Job} from "@/lib/types";
@@ -268,6 +269,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const includeRaw=!!held&&rawExport?.revision===held.revision&&rawExport.included;
   const renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
   useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
+    noteFigures(workspace,jobs);
     // One entry per result: a result redrawn many times does not push the others out, and is read once.
     const completed=savedResultJobs(jobs).slice(0,200);
     const read=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
@@ -470,7 +472,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     const started=Date.now(),wait=(ms?:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
     const job=await followJob({request,wait},workspace,id,step.telling(text),()=>comparisonPollDelay(Date.now()-started));
     if(!job)throw new Error("保存された処理が見つかりません。");if(job.state!=="succeeded")throw new Error(job.error||"処理が中止されました。");
-    return job;
+    noteFigures(workspace,[job]);return job;
   }
   async function classifyForResults(){
     if(lock.current||disabled||busy||beside.gate||!channelGate||!sources.length||missing||!ledgerReady)return;
