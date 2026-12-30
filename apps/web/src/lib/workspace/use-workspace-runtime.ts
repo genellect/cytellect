@@ -446,20 +446,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
     if(settingUp&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
-    const place=state.data?.workspaceId;
+    const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(detectionRunning&&!detects){
-      const before=stops;publish({waiting:operation});
+      publish({waiting:operation});
       // A message sent meanwhile is answered first: what it was asked about does not change under it.
       while(background||asking||arranging){const running:Promise<unknown>|null=background??asking??arranging;await running?.catch(()=>undefined);if(background===running)background=null;}
       publish({waiting:""});
-      // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
-      if(stops!==before&&analyses(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     }
     // New images can settle something again while this waited, such as their places in a design that was just made.
     if(settingUp&&way!=="setup"){while(settingUp)await settingUp.run.catch(()=>undefined);if(state.data?.workspaceId!==place)throw new Error(SWITCHED);}
+    // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
+    if(stops!==pressed&&analyses(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
     pressedBefore=stops;publish({busy:true,error:errorAt(way),operation});

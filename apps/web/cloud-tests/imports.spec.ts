@@ -122,7 +122,8 @@ test("images whose reading waits for the budget say so and until when, at the st
   await add(page, FILES.slice(2, 4)); await named;
   await looked();
   // Nobody has to wait for it: once the detection has let go of the image that is there, all can be done with it. Nothing runs
-  // the detection here (scripts/cloud_stack.py), so it goes on until it is stopped.
+  // the detection here (scripts/cloud_stack.py), so it goes on until it is stopped. What is saved before it can be stopped, too, and does not end it.
+  await expect(page.getByText(/核(?:を検出中|の検出を開始中)/).first()).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "実行を中止" }).click();
   await expect(page.getByRole("button", { name: "入力" }).first()).toBeEnabled();
   await expect(page.getByText(why)).toBeVisible();

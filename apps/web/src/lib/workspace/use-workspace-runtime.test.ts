@@ -231,6 +231,17 @@ describe("functional workspace runtime",()=>{
       expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
       await runtime.acceptRun("nuclei");expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);
     });
+    it("実行を中止 ends an analysis that was chosen while a design is saved beside the detection",async()=>{
+      const {runtime,adapter,detection,begin,finish,startWorkspaceRun,writeSpecification,written}=await detecting();begin();
+      Object.assign(adapter,{cancelWorkspaceRun:vi.fn(async()=>undefined)});
+      let save:()=>void=()=>undefined;const saving=new Promise<void>(resolve=>{save=resolve;}),write=writeSpecification.getMockImplementation()!;
+      let writing=false;writeSpecification.mockImplementation(async(...value)=>{writing=true;await saving;return write(...value);});
+      const saved=runtime.saveExperiment(design("A"));await vi.waitFor(()=>expect(writing).toBe(true));
+      const run=runtime.run("nuclei").catch(error=>String(error));
+      runtime.stop();save();finish();await Promise.all([saved,detection.catch(()=>undefined)]);
+      expect(await run).toContain("処理を中止しました");expect(written()).toEqual(["A"]);
+      expect(startWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().busy).toBe(false);
+    });
     it("is saved once the run exists, which is bound to the settings that it starts from",async()=>{
       const {runtime,detection,begin,finish,written}=await detecting(),saved=runtime.saveExperiment(design("A"));
       await new Promise(resolve=>setTimeout(resolve,10));expect(written()).toEqual([]);
