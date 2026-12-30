@@ -394,7 +394,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // The cards of the list keep one handler, so that a change elsewhere draws none of them again.
   const latestOpen=useRef<(id:string)=>void>(()=>undefined);useLayoutEffect(()=>{latestOpen.current=openField;});
   const openCard=useCallback((id:string)=>latestOpen.current(id),[]);
-  function openField(id:string,ch?:string){if(editing)return;setPreviewRequest(null);++sourceRequest.current;setHistorical(null);setSelected(id);
+  function openField(id:string,ch?:string){if(editing)return;setPreviewRequest(null);++sourceRequest.current;setHistorical(null);byItself.current=null;setSelected(id);
     // Side by side, a field chosen in the list brings its own run into the two panes.
     const fieldRun=experiment?.fields?.[id]?.run_id;if(fieldRun)setPairRun(fieldRun);
     if(ch)setStain({channel:ch,field:id});setRegion(undefined);setCompare(false);if(target==="cell"&&r.settings.cellDefinition?.source!=="cellpose"&&!fields.find(value=>value.id===id)?.results.cell&&!busy)void act(()=>r.run("cell",id));}
@@ -633,7 +633,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
       if(!chosen.length&&!unopened.length)return;
       if(mode!=="image"&&mode!=="experiment")setMode("image");
       // The image on screen stays while others come.
-      if(field)setSelected(field.id);
+      if(field){byItself.current=null;setSelected(field.id);}
       chosenLast.current="";
       await imports.add(chosen,key=>{chosenLast.current=key;if(!target)return;
         const there=imports.getSnapshot().items.find(value=>value.key===key)?.view?.fields.map(value=>value.field_id)??[];

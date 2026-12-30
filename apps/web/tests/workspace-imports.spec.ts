@@ -67,6 +67,24 @@ test("the image on the screen stays when others come, also when the list of the 
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+for(const [how,keep] of [
+  ["is opened by the researcher",async(page:Page)=>{await cards(page).filter({hasText:"0"}).first().click();}],
+  ["stands there when more files are added",async(page:Page)=>{await page.getByTestId("file-input").setInputFiles([chosenFile("B.czi")]);}],
+] as const)test(`an image whose nuclei nobody knows, and that ${how}, does not give way to one whose nuclei are known`,async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}}),{service}=state;
+  service.until=1;
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi"].map(name=>chosenFile(name)));
+  // The page itself shows the first image, and asks about it.
+  const shown=page.getByRole("region",{name:"核の画像",exact:true});
+  await expect(cards(page)).toHaveCount(1);await expect(shown).toBeVisible();
+  await keep(page);
+  service.until=Infinity;
+  await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
+  await page.waitForTimeout(500);await expect(shown).toBeVisible();
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("an image whose nuclei nobody knows holds no other back: it is asked about where it is opened, also while the others are looked at",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}});
   let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
