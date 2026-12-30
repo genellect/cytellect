@@ -29,7 +29,7 @@ test.beforeEach(async ({ context, page }) => {
   await page.goto("/login/?next=%2Fworkspace%2F");
   await page.getByRole("link", { name: "Google でログイン" }).click();
   await page.getByRole("link", { name: "suzuki@example.ac.jp" }).click();
-  await expect(page.getByRole("heading", { name: "画像をここに入れる" }).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
+  await expect(page.getByRole("heading", { name: "新しい解析" }).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
 });
 const images = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
 const add = (page: Page, files = FILES) => page.locator("input[type=file]:not([webkitdirectory]):not([accept*=csv])").first().setInputFiles(files);

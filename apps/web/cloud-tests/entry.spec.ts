@@ -40,7 +40,7 @@ async function signOut(page: Page) {
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 }
-const START = "画像をここに入れる";
+const START = "新しい解析";
 /** The image of the analysis that has come from the two files. */
 const added = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
 /** Drops the folder EdU_inhibitor with the images on the start, and waits for the analysis screen to send them. */
@@ -150,17 +150,10 @@ test("an account without a laboratory is told so, and leaves no address behind",
   await expect(page.getByText("鈴木研究室")).toBeVisible();
 });
 
-test("the first start takes a folder anywhere on the page; from then on the analyses are cards", async ({ page }) => {
+test("the first start takes a folder anywhere on the page; from then on the analyses stand beside it", async ({ page }) => {
   await signIn(page, SUZUKI);
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
   await expectAccessible(page);
-  await page.getByRole("button", { name: "できあがりの例を開く" }).click();
-  await expect(page.getByRole("dialog", { name: "画像 1 枚あたりの核の数" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "画像 1 枚あたりの核の数" })).toBeFocused();
-  await expectAccessible(page);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "できあがりの例を開く" })).toBeFocused();
-
   await dropFolder(page);
   await expect(page).toHaveURL(/\/workspace\/\?id=[\w-]+$/);
   await expect(added(page)).toBeVisible();
@@ -168,13 +161,16 @@ test("the first start takes a folder anywhere on the page; from then on the anal
 
   await page.goto("/");
   const card = page.getByRole("link", { name: "EdU_inhibitor" });
-  await expect(card).toContainText("画像 1 枚、今日");
+  await expect(card).toContainText("今日画像 1 枚");
   await expect(card).toHaveAttribute("href", `/workspace/?id=${id}`);
-  // Until there is a figure, the card shows the image.
-  await expect(card.locator("img")).toHaveJSProperty("complete", true);
+  // Until there is a figure, the sheet shows the image, its two stains in their colours.
+  await expect(card.locator("i")).toHaveCount(2);
+  const across = async (what: string) => Math.round((await card.locator(what).first().boundingBox())!.width);
+  expect(await across("i")).toBe(await across("strong") + await across("strong + span") + 48);
   await expectAccessible(page);
-  // A new analysis begins with its images, not with the last analysis.
-  await page.getByRole("link", { name: "新しい解析" }).click();
+  // A new analysis stands beside the others, at both addresses.
+  await page.goto("/workspace/");
+  await expect(card).toBeVisible();
   await expect(page.getByRole("heading", { name: START })).toBeVisible();
   // Another laboratory has its own.
   await signOut(page);
@@ -216,7 +212,7 @@ test("a tab of the person before neither shows nor sends anything once somebody 
   await asleep.bringToFront();
   // It becomes the new person's tab, with nothing of the one before.
   await expect(asleep).toHaveURL(/:\d+\/$/);
-  await expect(asleep.getByRole("heading", { name: before ? "解析" : START, exact: true })).toBeVisible();
+  await expect(asleep.getByRole("heading", { name: START, exact: true })).toBeVisible();
   expect(await keptNames(asleep)).not.toContain("A01");
   expect(await analyses()).toBe(before);
 });
@@ -457,7 +453,7 @@ test("the analysis screen that cannot be fetched keeps the images, and opens wit
   await expect(added(page)).toBeVisible();
 });
 
-test("a card that could not be read says nothing untrue and is read again; a wide figure takes two columns", async ({ page }) => {
+test("a sheet that could not be read is read again; a figure of many groups takes the whole width", async ({ page }) => {
   await signIn(page, YAMADA, "/account/");
   const figure = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="200" viewBox="0 0 ${width} 200"><rect width="${width}" height="200" fill="#ccc"/></svg>`;
   let lost = true;
@@ -465,27 +461,22 @@ test("a card that could not be read says nothing untrue and is read again; a wid
   await page.route("**/v1/workspaces/*/*", route => {
     const [id, what] = route.request().url().split("/").slice(-2);
     if (lost) return route.abort();
-    return route.fulfill({ json: what === "analysis-spec" ? { spec: null } : what === "jobs" && id !== "empty" ? [{ id, kind: "statistics", state: "succeeded", created: 1 }] : [] });
+    return route.fulfill({ json: what === "analysis-spec" ? { spec: null } : what === "channel-assignments" ? { assignments: [] } : what === "jobs" && id !== "empty" ? [{ id, kind: "statistics", state: "succeeded", created: 1 }]
+      : what === "region-fields" && id !== "empty" ? [{ id, image_info: { shape: [9, 9], channels: [{ channel_id: "dapi", label: "DAPI", stain: "DAPI" }] } }] : [] });
   });
+  await page.route("**/v1/region-fields/*/preview?*", route => route.fulfill({ contentType: "image/svg+xml", body: figure(200) }));
   await page.route("**/v1/jobs/*/files/figure.svg", route => route.fulfill({ contentType: "image/svg+xml", body: figure(route.request().url().includes("wide") ? 800 : 270) }));
   const failed = page.waitForEvent("requestfailed");
   await page.goto("/");
   await failed;
   await expect(page.getByRole("link", { name: "usual" })).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(page.getByText("図：なし")).toHaveCount(0);
+  // Nothing untrue is said of it meanwhile.
+  await expect(page.getByText("画像 0 枚")).toHaveCount(0);
   lost = false;
   await expect(page.getByRole("listitem").locator("img")).toHaveCount(2);
-  const none = page.getByText("図：なし");
-  await expect(none).toHaveCount(1);
-  const size = async (id: string) => (await page.getByRole("listitem").filter({ hasText: id }).boundingBox())!;
-  await expect.poll(async () => Math.round((await size("wide")).width - 2 * (await size("usual")).width)).toBe(16);
-  expect(Math.abs((await size("wide")).height - (await size("usual")).height)).toBeLessThan(2);
-  // In the middle of its place.
-  const off = await none.evaluate(place => { const words = document.createRange(); words.selectNodeContents(place); const a = words.getBoundingClientRect(), b = place.getBoundingClientRect(); return [a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2].map(Math.abs); });
-  expect(Math.max(...off)).toBeLessThan(2);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(async () => (await size("wide")).width).toBe((await size("usual")).width);
+  await expect(page.getByText("画像 0 枚")).toHaveCount(1);
+  const width = async (id: string) => (await page.getByRole("link", { name: id }).locator("img").boundingBox())!.width;
+  await expect.poll(async () => Math.round(await width("wide") - await width("usual"))).toBe(236);
 });
 
 test("a sign-in over another one ends the session before it, also when both were begun side by side", async ({ page, context }) => {

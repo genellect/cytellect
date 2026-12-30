@@ -24,7 +24,8 @@
 /* A sentence begins a line of its own where it does not fit behind the one before. */
 .problem span{display:inline-block}
 .waiting{padding:20px}
-.waiting .second{margin-top:12px}
+.waiting>.sheet{display:grid;justify-items:start;gap:12px;max-width:480px;padding:20px}
+.waiting .problem{margin:0}
 
 /* A new analysis. */
 .new{display:flex;flex-direction:column;height:100%;padding:20px}
@@ -58,6 +59,8 @@
 .plate [data-dose]{fill:var(--ink);font-weight:500}
 .example p{margin-top:12px;color:var(--quiet);font-size:13px}
 
+.example a{display:inline-flex;align-items:center;min-height:44px}
+
 /* The analyses. */
 .home{padding:20px}
 .head{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:44px;margin:-8px 0 8px}
@@ -69,16 +72,17 @@
 .media{--high:236px;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;height:var(--high);background:#000}
 .media[data-empty]{background:#e9ecf0}
 /* A figure stands beside its image; one of many groups needs the whole width. */
-.media:has(img){grid-template-columns:var(--high);gap:0;border-bottom:1px solid var(--line);background:#fff}
+.media:has(img){gap:0;border-bottom:1px solid var(--line);background:#fff}
+.media:not([data-wide]):has(.picture+img){grid-template-columns:var(--high)}
 .media img{width:100%;height:100%;min-height:0;padding:10px 14px;object-fit:contain}
-.media[data-wide]{grid-template-columns:none}
 .media[data-wide] .picture{display:none}
 /* The stains of an image, each in its colour, as light on light. */
 .picture{position:relative;isolation:isolate;background:#000}
 .picture i{position:absolute;inset:0;mask:center/cover luminance;mix-blend-mode:screen}
 .caption{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px 14px;color:var(--quiet)}
 .caption strong{color:var(--ink);font-size:15px;font-weight:600;overflow-wrap:anywhere}
-.caption b{color:var(--pressed);font-weight:500;text-align:right}
+.caption>:nth-child(even){text-align:right}
+.caption b{color:var(--pressed);font-weight:500}
 /* The bundled Japanese typeface holds the characters of the screens. A name can have others, and is set in one face as a whole. */
 .name{font-family:Inter,"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif}
 
@@ -156,4 +160,4 @@
   .light{height:calc(100dvh - 286px);min-height:160px}
 }
 /* Four names side by side need the width of a phone. On less, the wavelengths give way. */
-@media(max-width:359px){.light span{display:none}}
+@media(max-width:359px){.light{padding-top:28px}.light span{display:none}}

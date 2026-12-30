@@ -22,10 +22,10 @@ export const AccountLink = ({from}: {from: string}) => <a className={styles.barL
 /** Something has to come before the screen can show. `held`: the images dropped
  * meanwhile, which it keeps; `problem`: they could not be read. */
 export function Waiting({text = "読み込み中…", error, held = 0, problem, onRetry}: {text?: string; error?: string; held?: number; problem?: string; onRetry?: () => void}) {
-  return <div className={styles.page}><Bar/><main className={styles.waiting}>
-    {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<p><button className={styles.second} onClick={onRetry}>再接続</button></p></> : <p role="status">{text}</p>}
+  return <div className={styles.page}><Bar/><main className={styles.waiting}><div className={error || held || problem ? styles.sheet : undefined}>
+    {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<button className={styles.second} onClick={onRetry}>再接続</button></> : <p role="status">{text}</p>}
     {held > 0 && <p role="status">受け取り：{held}</p>}
-    <Problem text={problem}/></main></div>;
+    <Problem text={problem}/></div></main></div>;
 }
 export const Problem = ({text}: {text?: string}) => <div role="alert">{text && <p className={styles.problem}>{text}</p>}</div>;
 
