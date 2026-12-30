@@ -35,6 +35,12 @@ async function mutation(page:Page,suffix:string,action:()=>Promise<void>){
  expect(response.ok(),await response.text()).toBeTruthy();
  return response.json();
 }
+/** The revision is on the screen: the header names its number. The service has answered before that, and until then a tick or an edit is
+ * meant for the revision before it. */
+async function onScreen(page:Page,workspace:string,revision:string){
+ const made=(await json(await page.request.get(api+`/v1/workspaces/${workspace}/revisions`)) as {id:string;created:number}[]).toSorted((a,b)=>a.created-b.created);
+ await expect(page.getByText(new RegExp(`視野 · 解析版 ${made.findIndex(({id})=>id===revision)+1} ·`))).toBeVisible();
+}
 test("invite → detect → edit → remeasure → statistics → export",async({page},info)=>{
  const errors:string[]=[];page.on("pageerror",e=>errors.push(e.message));
  console.log("phase: login");
@@ -60,7 +66,7 @@ test("invite → detect → edit → remeasure → statistics → export",async(
  await expect(page.getByRole("button",{name:"輪郭を保存・再測定 · 4 点",exact:true})).toBeEnabled();
  console.log("phase: saving ROI");
  const edit=await mutation(page,"/edits",()=>page.getByRole("button",{name:/輪郭を保存・再測定/}).click());
- await waitJob(page,edit.job_id);
+ await waitJob(page,edit.job_id);await onScreen(page,workspace.id,edit.revision_id);
  const editReport=await json(await page.request.get(api+`/v1/revisions/${edit.revision_id}/measurements`));
  const firstManual=editReport.manual_rois[0];
  const rawManual=page.locator("details").filter({has:page.locator("summary",{hasText:"手動ROIの測定値"})});
@@ -69,18 +75,16 @@ test("invite → detect → edit → remeasure → statistics → export",async(
  const rawNucleoli=page.locator("details").filter({has:page.locator("summary",{hasText:"核小体候補ごとの測定値"})});
  await rawNucleoli.locator("summary").click();
  await expect(rawNucleoli.locator("tbody tr").first().locator("td").nth(3)).not.toHaveText("—");
- await expect(page.getByRole("button",{name:"↶ Undo"})).toBeEnabled();
- await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());
- await expect(page.getByRole("button",{name:"↷ Redo"})).toBeEnabled();
- await mutation(page,"/current",()=>page.getByRole("button",{name:"↷ Redo"}).click());
+ await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());await onScreen(page,workspace.id,analysis.revision_id);
+ await mutation(page,"/current",()=>page.getByRole("button",{name:"↷ Redo"}).click());await onScreen(page,workspace.id,edit.revision_id);
  // Create a second branch from the original revision; Redo must return to this branch.
- await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());
+ await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());await onScreen(page,workspace.id,analysis.revision_id);
  await typePolygon(page,"8,25 23,25 23,40 8,40");
- const branch=await mutation(page,"/edits",()=>page.getByRole("button",{name:/輪郭を保存・再測定/}).click());await waitJob(page,branch.job_id);
- await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());
+ const branch=await mutation(page,"/edits",()=>page.getByRole("button",{name:/輪郭を保存・再測定/}).click());await waitJob(page,branch.job_id);await onScreen(page,workspace.id,branch.revision_id);
+ await mutation(page,"/current",()=>page.getByRole("button",{name:"↶ Undo"}).click());await onScreen(page,workspace.id,analysis.revision_id);
  const redoRequest=page.waitForRequest(r=>r.url().endsWith("/current")&&r.method()==="POST");
  await mutation(page,"/current",()=>page.getByRole("button",{name:"↷ Redo"}).click());
- expect((await redoRequest).postDataJSON().revision_id).toBe(branch.revision_id);
+ expect((await redoRequest).postDataJSON().revision_id).toBe(branch.revision_id);await onScreen(page,workspace.id,branch.revision_id);
  await page.getByLabel("領域、背景、対象選別、失敗・除外理由を確認済み").check();
  await mutation(page,"/review",()=>page.getByRole("button",{name:"品質確認を完了",exact:true}).click());
  await page.getByRole("button",{name:/02 統計解析/}).click();
@@ -126,7 +130,7 @@ test("invite → detect → edit → remeasure → statistics → export",async(
  await page.getByRole("button",{name:"削除",exact:true}).click();
  await page.getByLabel("対象ID（複数はカンマ区切り）").fill("1");
  const nuclearEdit=await mutation(page,"/edits",()=>page.getByRole("button",{name:"選択した領域を削除・再測定",exact:true}).click());
- await waitJob(page,nuclearEdit.job_id);
+ await waitJob(page,nuclearEdit.job_id);await onScreen(page,workspace.id,nuclearEdit.revision_id);
  await expect(page.getByText(/核の修正により 1 視野/)).toBeVisible();
  await page.getByLabel("平滑化 σ / px",{exact:true}).fill("0.5");
  await page.getByLabel("除外理由",{exact:true}).fill("Excluded by the test");
