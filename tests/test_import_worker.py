@@ -49,6 +49,8 @@ def stack(heights=4, side=20, colours=1):
 
 
 class Lab:
+    keeps = False  # the files of images that are gone and on which nothing was measured
+
     def __init__(self, client, store, wid):
         self.client, self.store, self.wid, self.number = client, store, wid, 0
 
@@ -214,8 +216,8 @@ def test_another_way_to_read_takes_the_place_of_the_fields_and_keeps_what_was_sa
             "statistics": {"field_metadata": {new["one"]["id"]: {"condition": "DMSO"}}}}
         assert {row.replaced_by for row in conn.execute(select(replaced_fields))} == {new["one"]["id"], new["two"]["id"]}
     # A result that was saved with an old image still shows it. Of one that nothing was measured on, no copy is kept.
-    assert [bench.client.get(f"/v1/region-fields/{old[name]['id']}/preview?channel_id=c1").status_code for name in ("one", "two")] == [200, 404]
-    assert {path.name for path in (bench.store.root / "workspaces" / bench.wid / "fields").iterdir()} == {row["id"] for row in (*new.values(), old["one"])}
+    assert [bench.client.get(f"/v1/region-fields/{old[name]['id']}/preview?channel_id=c1").status_code for name in ("one", "two")] == [200, 200 if bench.keeps else 404]
+    assert bench.keeps or {path.name for path in (bench.store.root / "workspaces" / bench.wid / "fields").iterdir()} == {row["id"] for row in (*new.values(), old["one"])}
     # Files of that form that are added later are read in the same way, so that one comparison never mixes two readings.
     late = bench.read(bench.choose([("late.tif", stack()[0])])["id"])
     assert late["fields"][0]["form"] == view["fields"][1]["form"] and bench.fields()["late"]["image_info"]["reading"]["heights"]["mode"] == "plane"

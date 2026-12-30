@@ -16,6 +16,7 @@ Cytellect 独自のコードと、自作の画像・図・動画・3D 素材は�
 | Docker 版 | 利用者の環境でビルドする。計算ワーカーのイメージには、ビルド時に取得した Fiji、Cellpose の実行環境、`cpsam_v2` の重みが入る |
 | GPU イメージ（GHCR） | Cellpose の実行環境、`cpsam_v2` の重み、`engines/cellpose`（`LICENSE.cellpose.txt` を含む） |
 | Web サービスの API のイメージ（`cytellect-cloud-api` と、試験を足した `cytellect-cloud-check`。GHCR で公開する。準備中） | Debian 12、Python 3.12、lock の依存パッケージと、任意の依存 `cloud`（PostgreSQL のドライバー `psycopg`、LGPL-3.0）の公式の配布物を、改変せずに含む。Fiji、Cellpose、学習済みの重みは含めない。`/app/THIRD_PARTY_NOTICES.txt` に、すべての部品の版、ライセンス、その版ちょうどのソースの場所を書く。パッケージが中に持つ C のライブラリは、ライセンスと、それが求める場合のソースの場所を書く（[下の節](#web-サービスの-api-のイメージ)） |
+| Web サービスの解析のイメージ（`cytellect-cloud-worker`。非公開。準備中） | API のイメージと同じ Python と依存パッケージに、公式の配布元から取得した Fiji（JDK とプラグインを含む）を足す。Cellpose の実行環境と学習済みの重みは含めない。Fiji の GPL の部品を含むため、公開の場所に置かない |
 
 イメージや配布物を配る場合は、実際に組み立てた内容に対して著作権・ライセンスの表示を保持する。GPL・LGPL のコンポーネントを含む場合は、それらが求める対応するソースと再リンクの手段を用意する（Windows 版のインストーラーは次の節、Web サービスの API のイメージはその後の節のとおり）。
 
@@ -226,6 +227,7 @@ Cytellect's own code and our own images, figures, videos and 3D assets are licen
 | Docker release | Built on the user's machine. The worker image contains Fiji, the Cellpose runtime and the `cpsam_v2` weights obtained at build time |
 | GPU image (GHCR) | The Cellpose runtime, the `cpsam_v2` weights and `engines/cellpose` (including `LICENSE.cellpose.txt`) |
 | Images of the Web service's API (`cytellect-cloud-api`, and `cytellect-cloud-check` with the tests added; public on GHCR; in preparation) | Unmodified official distributions of Debian 12, Python 3.12, the locked Python packages and the optional extra `cloud` (the PostgreSQL driver `psycopg`, LGPL-3.0). No Fiji, Cellpose or pretrained weights. `/app/THIRD_PARTY_NOTICES.txt` lists every component with its version, license and the place of the source of exactly that version; the C libraries inside the packages with their license, and with the place of the source where it requires one ([below](#images-of-the-web-services-api)) |
+| Image of the Web service's analysis containers (`cytellect-cloud-worker`; private; in preparation) | The Python and packages of the API image, and Fiji (with its JDK and plugins) from its official sources. No Cellpose runtime and no model weights. It is not put in a public place, as Fiji holds components under the GPL |
 
 When distributing an image or package, retain the copyright and license notices of what was actually assembled, and provide corresponding source and relinking materials where included GPL/LGPL components require them (for the Windows installer, as in the next section; for the images of the Web service's API, as in the one after it).
 

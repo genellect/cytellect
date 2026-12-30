@@ -166,6 +166,19 @@ replaced_fields = Table(
     Column("said", JSON),
     Index("ix_replaced_fields_workspace_id", "workspace_id"),
 )
+# Of the Web service, empty on a PC: images that a container has read, and that take the place of others at the end of the reading
+# (cloud/reading.py). Their files are stored, so that whoever goes on with the reading has them. `request`: what was asked for when they
+# were read, `picture`: which one of the import each is, `found`: what else the end has to know of it.
+waiting_fields = Table(
+    "waiting_fields",
+    meta,
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    Column("request", String, nullable=False),
+    Column("picture", String, nullable=False),
+    Column("found", JSON, nullable=False),
+    Index("ix_waiting_fields_workspace_id", "workspace_id"),
+    Index("uq_waiting_fields_picture", "import_id", "picture", unique=True),
+)
 # The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
 # `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
 # reading that ends finds there whether more was asked meanwhile. `listed` counts the changes of the list of files, `version`
@@ -225,12 +238,13 @@ jobs = Table(
     Column("error", String),
     Column("result_dir", String),
     # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
-    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
-    # place in a workspace run.
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), how long one
+    # run may take (of an import alone: for the others the stage and the images say it), and its place in a workspace run.
     Column("lab_id", String),
     Column("pool", String),
     Column("stage", String),
     Column("images", Integer),
+    Column("run_seconds", Integer),
     Column("run_created", Float),
     Column("run_field", Integer),
     Column("run_step", Integer),
@@ -538,14 +552,18 @@ def direct_refusal(conn, workspace_id) -> str | None:
 
 def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None, *, finished=None):
     """Makes a job: nothing else does. An analysis comes with the `config` of its revision. `finished`: the `id`, the `lease` and the
-    `result_dir` of one that a request has done itself (region_corrections.py), so that no worker gets it. The Web service finds out here, once, what
-    its queue has to know of the job."""
+    `result_dir` of one that a request has done itself (region_corrections.py), so that no worker gets it. The Web service finds out here, once,
+    what its queue has to know of the job."""
     job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
            "created": time.time(), "attempts": 0}
     if settings.runtime == "cloud":
         from .cloud.job_queue import facts
 
-        job |= facts(conn, workspace_id, kind, payload, config)
+        job |= facts(conn, workspace_id, kind, payload, config, revision_id)
+        if finished is None and job["pool"] == "gpu" and not settings.gpu_containers:
+            from fastapi import HTTPException
+
+            raise HTTPException(409, "gpu_detection_unavailable")
     if finished is not None:
         job |= {**finished, "state": "succeeded", "lease_until": 0, "attempts": 1}
     conn.execute(jobs.insert().values(**job))

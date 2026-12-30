@@ -45,6 +45,7 @@ def image():
 def detectors(image, monkeypatch):
     states = {str(nucleus): "candidate" if (image.nucleoli[image.nuclei == nucleus] > 0).any() else "no_candidate" for nucleus in region_boxes(image.nuclei)}
     monkeypatch.setattr(regions, "detect_nuclei", lambda *_, **__: (image.nuclei.copy(), {"engine": "saved outlines"}))
+    monkeypatch.setattr(regions, "detect_cellpose", lambda *_, **__: (image.nuclei.copy(), {"engine": "saved outlines"}))
     monkeypatch.setattr(regions, "detect_compartments", lambda *, nuclei, **_: (
         {"nucleoli": image.nucleoli.copy(), "nucleoplasm": np.where(image.nucleoli, 0, nuclei)}, {"nucleolar_states": states}))
     monkeypatch.setenv("CYTELLECT_FAST_PATHS", SWITCHES[1])
@@ -85,6 +86,8 @@ class Page:
                  "nuclear_channel_id": "dna", "defining_channel_id": "gfp", "nuclear_revision_id": self.at.get("nuclei")}
         recipe = ({"version": "1.1.0", "region_set_id": "nuclei", "label": "nuclei", "source": "stardist_nuclear", "defining_channel_id": "dna",
                    "nuclear_stain_confirmed": True} if target == "nuclei" else
+                  regions.RegionCellposeRecipe(defining_channel_id="gfp", nuclear_revision_id=self.at["nuclei"], nuclear_channel_id="dna").model_dump(mode="json")
+                  if target == "cell" else
                   regions.RegionCompartmentRecipe(**{key: value for key, value in stain.items() if key not in ("version", "source")}, **(
                       {"nucleolar_revision_id": self.at["nucleoli"]} if target == "nucleoplasm" else {})).model_dump(mode="json"))
         policy = POLICIES[self.measurement]
@@ -238,6 +241,16 @@ def test_corrected_nuclei_drop_what_was_made_from_them(page):
     said = page.correct("nuclei", *replacing(page))
     assert said["dropped"] == [{"target": target, "revision_id": before[target]} for target in ("nucleoli", "nucleoplasm")]
     assert [result["target"] for result in said["results"]] == ["nuclei"] and page.entry()["target_revisions"] == page.at
+
+
+def test_corrected_cells_stay_adopted_and_so_do_cells_beside_corrected_nuclei(image, tmp_path):
+    """Cells that Cellpose found (here they are given the outlines of the nuclei)."""
+    page = Page(Workspace(tmp_path), image, targets=("nuclei", "cell"))
+    said = page.correct("cell", *replacing(page, "cell"))
+    assert [result["target"] for result in said["results"]] == ["cell"] and not said["dropped"]
+    cells = page.at["cell"]
+    assert not page.correct("nuclei", *replacing(page))["dropped"]
+    assert page.at["cell"] == cells and page.entry()["target_revisions"] == page.at
 
 
 def test_a_correction_queues_nothing_and_waits_for_nothing(nuclei):

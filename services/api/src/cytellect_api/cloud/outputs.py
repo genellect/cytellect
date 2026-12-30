@@ -26,6 +26,7 @@ from .objects import Objects, run_key
 # An experiment has as many images as there is room for, and a comparison takes over the outlines of all of them. So many files can
 # be named in one request of a container, and their addresses in one answer (contracts.md, section 6.4).
 MOST_FILES = 40_000
+LARGEST_BODY = 8 * 1024**2  # of a request of a container (worker_routes.py)
 MOST_BYTES = 512 * 1024**2  # of all files of a result as they are kept, without its ZIPs
 LARGEST_ZIP = 4 * 1024**3
 # An export can be made again at any time, and it may hold the originals once more. It can be saved for so many days after it was made.
@@ -63,7 +64,13 @@ KINDS = {
 }
 
 
+# What the detection on a GPU leaves for the stage after it: the answers, and the codes of the images that it failed for. There may be none.
+ANSWERS = Kind(r"gpu/[0-9a-f]{64}\.(npz|json)", needed=())
+
+
 def _kind(kind: str, stage: str | None) -> Kind | None:
+    if stage == "gpu":
+        return ANSWERS if kind == "analysis" else None
     return KINDS.get(kind) if stage in (None, "main") else None
 
 
@@ -109,7 +116,7 @@ def kept_files(kind: str, stage: str | None, output: Path) -> list[str]:
                 found.append(name)
             elif path.is_symlink() or not re.fullmatch(known.left_out, name):
                 raise ValueError("output_not_allowed")
-    if not {*known.needed} <= {*found} or not _named(kind, output) <= {*found}:
+    if not {*known.needed} <= {*found} or known is not ANSWERS and not _named(kind, output) <= {*found}:
         raise ValueError("output_missing")
     return sorted(found)
 

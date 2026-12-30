@@ -10,17 +10,20 @@ import numpy as np
 from pydantic import Field, FiniteFloat, TypeAdapter, model_validator
 
 from .cellpose_engine import (
+    RECORDED,
     CellposeDetectorSpec,
     NclCellposeDetectorSpec,
     NclParentCellposeDetectorSpec,
+    answers_of_all,
     detect_cellpose,
+    recording,
 )
 from .contracts import Recipe
 from .field_bands import band_rows, in_bands, label_areas, let_go, scratch_plane
 from .masks import label_pairs, validate_label_array, validate_labels
 from .measurement import normalize_nucleolar_states
 from .ncl_objects import NclObjectDetector, detect_ncl_objects
-from .nuclear_parts import Part, detect_by_parts, needs_parts
+from .nuclear_parts import Part, detect_by_parts, needs_parts, nuclear_parts
 from .nucleolar_detector_v2 import (
     NucleolarDetectorV20,
     NucleolarDetectorV21,
@@ -29,6 +32,7 @@ from .nucleolar_detector_v2 import (
 )
 from .pixel_values import Brightness, is_plane
 from .regions import RegionModel, _array_hash, plane_hash
+from .steps import step_done
 
 
 class NucleolarDetectorSpec(RegionModel):
@@ -205,6 +209,13 @@ def detect_compartments(
                 return inside({role: np.array(image[part.window]) for role, image in channels.items()}, part.nuclei, folder)
 
             output_dir.mkdir(parents=True, exist_ok=True)
+            left: list[bool] = []
+            for number, part in enumerate(nuclear_parts(nuclei) if recording() else ()):
+                with answers_of_all(left):
+                    of_part(part, output_dir / f"part-{number + 1}")
+                step_done()
+            if left:
+                raise ValueError(RECORDED)
             nucleoli, info = detect_by_parts(nuclei, of_part, output_dir)
         else:
             nucleoli, info = inside(channels, nuclei, output_dir)

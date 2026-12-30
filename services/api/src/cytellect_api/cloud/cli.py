@@ -101,9 +101,19 @@ def check_direct(settings: Settings) -> None:
             raise NotReady("other_database")
 
 
+def check_workers(settings: Settings) -> None:
+    """Whether the analysis containers are placed, and this environment may ask for them. None is started."""
+    from .spawner import spawner_of
+
+    spawner = spawner_of(settings)
+    if spawner is None:
+        raise NotReady("modal_token_missing")
+    spawner.check()  # type: ignore[attr-defined]
+
+
 # What `check` asks, in this order. `--skip-workers` leaves out the part of that name, where there is one.
 CHECKS: tuple[tuple[str, Callable[[Settings], None]], ...] = (
-    ("settings", check_start), ("database", check_database), ("direct_database", check_direct))
+    ("settings", check_start), ("database", check_database), ("direct_database", check_direct), ("workers", check_workers))
 # Another writer can hold the lock for longer than the 10 seconds that a try waits. That is no fault of the settings.
 BUSY_TRIES = 3
 

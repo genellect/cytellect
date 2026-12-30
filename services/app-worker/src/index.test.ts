@@ -54,8 +54,13 @@ const pass = (milliseconds: number) => vi.advanceTimersByTimeAsync(milliseconds)
 const logged = (["log", "info", "warn", "error", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
 afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals();
-  // The entry writes nothing, in none of the situations below.
-  for (const spy of logged) expect(spy).not.toHaveBeenCalled();
+  // In all the situations below the entry writes lines of this form alone: nothing of an address, a cookie or a person.
+  const [log, ...others] = logged;
+  for (const spy of others) expect(spy).not.toHaveBeenCalled();
+  for (const [line] of log.mock.calls) {
+    expect(line).toMatch(/^\{"time":"[0-9TZ:.-]+","severity":"(WARNING|ERROR)","event":"request",("request_id":"[0-9a-f-]{36}",)?"route":"[a-z-]+","method":"[A-Z]+",("code":"[a-z_]+",)?"status":\d+,"ms":\d+\}$/);
+  }
+  log.mockClear();
 });
 
 type Answer = Response | Promise<Response>;
@@ -416,7 +421,7 @@ describe("a request to the API", () => {
 describe("the ways without a session", () => {
   it("let an analysis worker through with its ticket, and nothing else of the caller", async () => {
     const t = await entry();
-    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+    for (const name of ["start", "claim", "heartbeat", "outputs", "reading", "finish"]) {
       const path = `/v1/internal/worker/${name}`, authorization = "Bearer v1.e30.c2ln";
       expect((await t.post(path, { files: [] }, A, { authorization, "x-cytellect-identity": "forged" })).status).toBe(200);
       const { url, headers, body } = t.sent.at(-1)!;
@@ -722,8 +727,8 @@ describe("route", () => {
     }
   });
 
-  it("opens the five routes of the analysis workers to a POST with a ticket, and no other internal one", () => {
-    for (const name of ["start", "claim", "heartbeat", "outputs", "finish"]) {
+  it("opens the six routes of the analysis workers to a POST with a ticket, and no other internal one", () => {
+    for (const name of ["start", "claim", "heartbeat", "outputs", "reading", "finish"]) {
       const path = `/v1/internal/worker/${name}`;
       expect(route("POST", path, ticket)).toEqual({ to: "worker", ticket: "Bearer v1.e30.c2ln" });
       expect(route("GET", path, ticket)).toEqual(NOT_FOUND);
