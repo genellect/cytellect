@@ -55,7 +55,7 @@ FAILURES = {
     "lines": ("使った Z か時刻の番号が、画面の文では違う", "R4"),
     "apart": ("1 つの視野の色が、別々の視野になる", "F8"),
     "colours": ("色が、知らせずに落ちる", "R2"),
-    "invented": ("ファイルにない色が出る", "R2"),
+    "invented": ("ファイルより多い色が出る", "R2"),
     "z": ("Z が、知らせずに落ちる", "R2"),
     "t": ("時刻が、知らせずに落ちる", "R2"),
     "choice": ("Z か時刻を選び直せない", "R4"),
@@ -381,7 +381,7 @@ def readable(said: str | None) -> bool:
 def within(word: str, text: str) -> bool:
     """Whether a name is told by a text: as it is, as one of its words, or as a part that is long enough to be no accident ("D" is in DAPI)."""
     own, words = folded(word), [folded(one) for one in re.split(r"[\W_]+", text)]
-    return len(own) > 1 and (own in words or len(own) >= (3 if own.isalpha() else 2) and own in folded(text))
+    return bool(own) and own == folded(text) or len(own) > 1 and (own in words or len(own) >= (3 if own.isalpha() else 2) and own in folded(text))
 
 
 def own_part(name: str, others: list[str]) -> str:
@@ -644,12 +644,14 @@ class Way:
     def named(self, channels: list[dict], matched: dict[str, dict], colours: list[dict]) -> None:
         """No colour of the files is missing, and each is called what the list, the record of its file, red, green and blue, or the name
         of its file call it. Where nobody names it, it has its number, or a word of the file name that no other colour has."""
-        kept, missing, count = [one["marks"] for one in matched.values()], list[str](), 0
+        kept, missing, counts = [one["marks"] for one in matched.values()], list[str](), {0}
         for name in dict.fromkeys(one["path"] for one in colours):
             own = [one for one in colours if one["path"] == name]
             kind = one_colour([one["plane"] for one in own]) if len(own) == 3 else None
             kind = kind if own[0]["samples"] or kind == "equal" else None  # three planes without a name are one hue by accident only
-            count += 1 if kind in ("equal", "one_hue") else len(own)
+            # Nearly grey: whether the few pixels are a stain or the edge of a caption is for the list to say (`grey`).
+            unsure = kind == "one_hue" and min(float(one["plane"].max()) for one in own) >= 0.9 * max(float(one["plane"].max()) for one in own) and "grey" not in self.image
+            counts = {before + more for before in counts for more in ({1, len(own)} if unsure else {1 if kind in ("equal", "one_hue") else len(own)})}
             leading = max(own, key=lambda one: float(one["plane"].sum(dtype=np.float64)))
             for one in own:
                 one["leads"], one["kind"] = one is leading or kind == "equal", kind
@@ -658,9 +660,10 @@ class Way:
                     missing.append(f"{name} の {one['c'] + 1} 色目{'（' + '、'.join(one['names']) + '）' if one['names'] else ''}")
         if len(missing) > len(channels) - len(matched):  # else they are there, with other values
             self.fails("colours", "、".join(missing))
-        elif len(channels) != count:
-            self.fails("colours" if len(channels) < count else "invented", f"ファイルに {count} 色、製品に {len(channels)} 色")
-        files, words, before = [name for name, _ in self.files], Counter(plain(channel["label"]) for channel in channels), dict[str, int]()
+        elif len(channels) not in counts:
+            self.fails("colours" if len(channels) < min(counts) else "invented", f"ファイルに {min(counts)} 色、製品に {len(channels)} 色")
+        files, words, before = [name for name, _ in self.files], Counter(
+            word for channel in channels for word in {plain(channel["label"]), channel["stain"] or plain(channel["label"])}), dict[str, int]()
         for channel in channels:
             if (one := matched.get(channel["channel_id"])) is None:
                 continue
@@ -681,7 +684,7 @@ class Way:
                 shade, part = one["names"][0] if shades else "", part if one["leads"] or not shades else ""
                 expected, right = "、".join(filter(None, (shade, part))), all(shade and within(shade, word) or within(word, part) for word in said)
             else:
-                expected, alone = f"{one['c'] + 1} 色目", words[said[0]] == 1
+                expected, alone = f"{one['c'] + 1} 色目", all(words[word] == 1 for word in said)
                 right = all(folded(word) in (f"c{one['c'] + 1}", *map(folded, one["names"])) or alone and within(word, one["path"]) for word in said)
             if not right:
                 self.fails("names", f"{one['path']} の {one['c'] + 1} 色目（{expected}）が、製品では「{channel['label']}」{'（染色 ' + channel['stain'] + '）' if channel['stain'] and channel['stain'] != said[0] else ''}")

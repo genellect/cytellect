@@ -192,6 +192,31 @@ def test_a_wrong_stain_or_a_name_that_says_nothing_fails(through, monkeypatch, c
     assert kinds(through(LSM)[0]) == {"names"}
 
 
+def test_one_stain_for_every_colour_that_nobody_named_fails(through, films, tmp_path, monkeypatch):
+    path, whole = tmp_path / "a_DAPI.tif", variety_run.Way.named
+    tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, metadata={"axes": "CYX"})
+    assert through(path, **RGB)[0]["failures"] == []
+    monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, [
+        {**one, "label": f"c{number}", "stain": "DAPI"} for number, one in enumerate(channels, 1)], *more))
+    assert kinds(through(path, **RGB)[0]) == {"names"}  # the screen shows the stain: DAPI three times
+
+
+def test_a_right_name_may_have_one_letter():
+    assert all(variety_run.within(word, word) for word in ("A", "核", "DAPI"))
+    assert not variety_run.within("D", "DAPI") and not variety_run.within("", "")
+
+
+def test_a_few_coloured_pixels_on_grey_are_for_the_list_to_judge(through, tmp_path):
+    grey = (tifffile.imread(LSM)[0] >> 4).astype(np.uint8)
+    picture = np.stack([grey, grey, grey], axis=-1)
+    picture[:12, :12] = (120, 70, 20)
+    picture[-1, -1] = 255  # each of the three reaches the same top
+    path = tmp_path / "spot.tif"
+    tifffile.imwrite(path, picture, photometric="rgb")
+    assert through(path, **RGB)[0]["failures"] == []
+    assert kinds(through(path, **RGB, grey="the reason")[0]) == {"invented"}
+
+
 TWICE = """
 colours_of = importing.colours_of
 def other(*given, **named):
