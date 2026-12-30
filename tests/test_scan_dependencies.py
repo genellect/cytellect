@@ -13,12 +13,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tarfile
 import urllib.request
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))  # what the scanner imports
 SPEC = importlib.util.spec_from_file_location("scan_dependencies",
                                               Path(__file__).parents[1] / "scripts/scan_dependencies.py")
 assert SPEC and SPEC.loader
