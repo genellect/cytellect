@@ -868,9 +868,10 @@ that of `updated` in `GET /v1/workspaces`, which the API works out from the newe
 end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure
 that is newer than the one this person has seen: `lib/seen-figures.ts` remembers the newest finished figure that the analysis had while
 it was open and in sight (`cytellect.seen`, in this browser, per person, forgotten at the sign-out); without a record there is no dot. The
-search and the place in the list are kept in the entry of the browser's history. An analysis that began with images dropped here has an
-entry of its own: 「戻る」 shows the list, and the analysis goes on hidden in the same page, because its images are nowhere else until the
-service has them. While a page holds such images, its links to the list and to analyses open in it too. The bar has the same height as that of the analysis screen, which takes its name and its
+search and the place in the list are kept for 「戻る」 and a reload: in the tab's storage, per person and cleared as the rest is, while the
+entry of the browser's history has a number alone. An analysis that began with images dropped here has an
+entry of its own: 「戻る」 shows the list, and the analysis stays open behind it only until the service has its images, which are nowhere else
+before. Meanwhile the ways to the list, to analyses and to a new one do not leave the page. The bar has the same height as that of the analysis screen, which takes its name and its
 account link from `entry/Parts.tsx`, so that nothing in it moves when an analysis opens (2026-12-30、オーナーの判断).
 
 To work on these screens with everything behind them:
