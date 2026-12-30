@@ -158,7 +158,7 @@ test.describe("real files against the real API", () => {
     await expect(line(page)).toHaveText("画像を 1 枚追加", {timeout:120000});
     await expect(page.getByText("読み方：Z 3 枚：明るさは合計、輪郭は最大値")).toBeVisible();
     await page.getByRole("button", {name:"読み方を変える", exact:true}).click();
-    await page.getByRole("dialog", {name:"画像の読み方"}).getByRole("button", {name:"真ん中の 2 枚目だけを使う", exact:true}).click();
+    await page.getByRole("dialog", {name:"画像の読み方"}).getByRole("button", {name:"真ん中の 2 枚目だけを使う", exact:true}).click({timeout:120000}); // after the nuclei of the first reading are found
     await expect(page.getByText("読み方：Z 3 枚のうち、2 枚目")).toBeVisible({timeout:120000});await expect(cards(page)).toHaveCount(1);
     const [field, ...more] = await read<Array<{axis_note:string|null}>>(page, "region-fields");
     expect(more).toEqual([]);expect(field.axis_note).toBe("Z の 2 枚目");
