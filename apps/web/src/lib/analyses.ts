@@ -1,11 +1,14 @@
-/** The analyses of a laboratory as its first screen shows them: the newest first, each with its figure, groups and images. */
+/** The analyses of a laboratory as its first screen shows them: the newest first, each with its figure, images and groups. */
+import {compositeLayers, overlayChannels} from "@/components/workspace/review/composite-layers";
 import {fetchBlob, request} from "./api";
+import type {ChannelAssignments, ImportedField, WorkspaceRun} from "./workspace/api-adapter";
 import {intakePath} from "./workspace/dropped-files";
+import {reviewField} from "./workspace/review-preview";
+import {progressLine} from "./workspace/run-progress";
 
 export interface Analysis {id: string; title: string; created: number}
 interface Listed extends Analysis {deleted: boolean}
-interface ListedField {id: string; image_info: {channels: {channel_id: string}[]}}
-interface Saved {spec: {experiment?: {groups: {id: string}[]; fields?: Record<string, {group_id: string}>} | null} | null}
+interface Saved {spec: {experiment?: {fields?: Record<string, {group_id: string; run_id: string}>} | null} | null}
 interface ListedJob {id: string; kind: string; state: string; created: number}
 
 export async function listAnalyses(): Promise<Analysis[]> {
@@ -13,22 +16,47 @@ export async function listAnalyses(): Promise<Analysis[]> {
   return listed.filter(value => !value.deleted).sort((a, b) => b.created - a.created).map(({id, title, created}) => ({id, title, created}));
 }
 
-/** What a card shows of an analysis beside its name. `picture`: the newest figure, or before there is one, its first image; null
- * where there is neither, and "unread" when it did not come, so that nobody is told there is none. */
-export interface AnalysisFacts {groups: number; images: number; picture: {kind: "figure" | "image"; blob: Blob} | "unread" | null}
+/** An image is its stains, each a grey picture and its colour. */
+export type Picture = {url: string; color: string}[];
+/** What a sheet shows of an analysis beside its name: its newest figure with its first image, or before there is one, up to three
+ * of its images. `running`: how far the run is. `unread`: a picture did not come, so that it is asked for again. */
+export interface AnalysisFacts {groups: number; runs: number; images: number; running: string; figure: string; pictures: Picture[]; unread: boolean}
 /** The service has no such picture. An ended session, too many requests and a service or a connection that is down pass. */
 const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
+const DRAWN = ["statistics", "figure-render", "table-statistics"], TARGETS: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質", cell: "細胞ROI"};
+
+/** How far the detection is, in the words of the analysis screen; "" when none is under way. */
+export async function readProgress(id: string): Promise<string> {
+  const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`);
+  return run?.state === "queued" || run?.state === "running" ? progressLine(run, () => "", target => TARGETS[target] ?? target) : "";
+}
+
+/** Asks for the fields, the jobs, the saved settings and the stains; for the run while one is under way; then for the figure and
+ * the small picture of at most two stains of one image, or of three images. */
 export async function readFacts(id: string): Promise<AnalysisFacts> {
   const read = <T,>(what: string) => request<T>(`/v1/workspaces/${id}/${what}`);
-  const [fields, jobs, saved] = await Promise.all([read<ListedField[]>("region-fields"), read<ListedJob[]>("jobs"), read<Saved>("analysis-spec")]);
-  // The groups that hold images, as the researcher sees them in 「実験」.
-  const groups = new Set(Object.values(saved.spec?.experiment?.fields ?? {}).map(field => field.group_id)).size;
-  const facts = {groups, images: fields.length};
-  const drawn = jobs.filter(job => job.state === "succeeded" && ["statistics", "figure-render", "table-statistics"].includes(job.kind)).sort((a, b) => b.created - a.created)[0];
-  if (drawn) try {return {...facts, picture: {kind: "figure", blob: await fetchBlob(`/v1/jobs/${drawn.id}/files/figure.svg`)}};} catch (failure) {if (!gone(failure)) return {...facts, picture: "unread"};}
-  const first = fields[0], channel = first?.image_info.channels[0]?.channel_id;
-  if (channel) try {return {...facts, picture: {kind: "image", blob: await fetchBlob(`/v1/region-fields/${first.id}/preview?channel_id=${encodeURIComponent(channel)}&gain=1`)}};} catch (failure) {if (!gone(failure)) return {...facts, picture: "unread"};}
-  return {...facts, picture: null};
+  const [fields, jobs, saved, stains] = await Promise.all([read<ImportedField[]>("region-fields"), read<ListedJob[]>("jobs"), read<Saved>("analysis-spec"), read<ChannelAssignments>("channel-assignments")]);
+  const active = jobs.some(job => job.kind === "analysis" && ["queued", "running"].includes(job.state));
+  const drawn = jobs.filter(job => job.state === "succeeded" && DRAWN.includes(job.kind)).sort((a, b) => b.created - a.created)[0];
+  let unread = false;
+  const picture = async (path: string) => {
+    try {return URL.createObjectURL(await fetchBlob(path));} catch (failure) {if (!gone(failure)) unread = true; return "";}
+  };
+  const [running, figure] = await Promise.all([active ? readProgress(id) : "", drawn ? picture(`/v1/jobs/${drawn.id}/files/figure.svg`) : ""]);
+  // From one end to the other: the first images are often of one group.
+  const chosen = figure ? fields.slice(0, 1) : [...new Set([0, Math.floor((fields.length - 1) / 2), fields.length - 1])].flatMap(index => fields[index] ?? []);
+  const pictures = await Promise.all(chosen.map(async input => {
+    // The stains and their colours are those with which the image opens.
+    const field = reviewField(input, 0, stains), named = {...field, previews: Object.fromEntries(field.channels.map(channel => [channel.id, channel.id]))};
+    const layers = compositeLayers(named, overlayChannels(named, null)).slice(0, 2);
+    // One or two images are shown large.
+    const size = figure || chosen.length > 2 ? "small" : "reduced&low=0.2&high=99.8";
+    const read = await Promise.all(layers.map(async ({channel, color}) => ({url: await picture(`/v1/region-fields/${field.id}/preview?channel_id=${encodeURIComponent(channel)}&gain=1&size=${size}`), color: layers.length > 1 ? color : "#fff"})));
+    return read.filter(layer => layer.url);
+  }));
+  const placed = Object.values(saved.spec?.experiment?.fields ?? {}), count = (values: string[]) => new Set(values).size;
+  // The groups and runs that hold images, as the researcher sees them in 「実験」.
+  return {groups: count(placed.map(field => field.group_id)), runs: count(placed.map(field => field.run_id)), images: fields.length, running, figure, pictures: pictures.filter(layers => layers.length), unread};
 }
 
 /** 「今日」, 「12 月 24 日」, or with its year when that is another one. `created` is in seconds since 1970. */
@@ -38,7 +66,7 @@ export function dayText(created: number, now = new Date()): string {
   const text = `${day.getMonth() + 1} 月 ${day.getDate()} 日`;
   return day.getFullYear() === now.getFullYear() ? text : `${day.getFullYear()} 年 ${text}`;
 }
-export const factsText = ({groups, images}: Pick<AnalysisFacts, "groups" | "images">) => [...(groups ? [`${groups} 群`] : []), `画像 ${images} 枚`].join("、");
+export const factsText = ({groups, runs, images}: Pick<AnalysisFacts, "groups" | "runs" | "images">) => [...(groups ? [`${groups} 群`, `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("、");
 
 /** The name of a new analysis: the folder its images came in, else the day. */
 export function newTitle(files: readonly File[], now = new Date()): string {
