@@ -12,6 +12,9 @@ describe("what the files record, in words (genellect/cytellect#337)", () => {
     expect(settingsLine(settings({state: "partial", recorded_field_ids: ["a1", "a2"]}), where)).toBe("撮影設定：6 視野中 2 視野に記録");
     expect(settingsLine(settings({state: "different", differences: [exposure]}), where)).toBe("撮影設定：ActD の 3 視野だけ露光が違う");
     expect(differenceText(exposure, where)).toBe("ActD の 3 視野だけ露光が 500 ms（ほかは 1000 ms）");
+    const laser = {...exposure, item: "light_power", values: [{value: 2, field_ids: ["a1", "a2", "a3"]}, {value: 4, field_ids: ["b1", "b2", "b3", "b4"]}]};
+    expect(differenceText(laser, where)).toBe("ActD の 3 視野だけ光の強さが 2（ほかは 4）");
+    expect(differenceText({...laser, item: "scanned", values: [{value: false, field_ids: ["a1"]}, {value: true, field_ids: ["b1", "b2"]}]}, where)).toBe("ActD の 1 視野だけ顕微鏡の種類が カメラ（ほかは レーザー走査）");
   });
   it("names what keeps a test away, and what stands beside the values otherwise", () => {
     expect(resultAcquisition({settings: settings(), test_withheld: []}, where)).toEqual({alerts: [], note: "撮影設定は 6 視野で同じ（ファイルの記録）。"});

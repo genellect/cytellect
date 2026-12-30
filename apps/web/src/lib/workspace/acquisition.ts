@@ -1,7 +1,7 @@
 /** What the image files record about their acquisition, in words (genellect/cytellect#337). The comparison itself is the
  * API's (acquisition-record/1.0.0): the screen only names what it found. "The same settings in the records" is never
  * called comparable. */
-export interface SettingDifference {item: string; channel_id: string | null; values: Array<{value: number | string; field_ids: string[]}>}
+export interface SettingDifference {item: string; channel_id: string | null; values: Array<{value: number | string | boolean; field_ids: string[]}>}
 export interface SettingsComparison {state: "same" | "different" | "partial" | "absent"; field_count: number; recorded_field_ids: string[]; channel_ids?: string[]; differences: SettingDifference[]}
 export interface PixelSizes {state: SettingsComparison["state"]; field_count: number; known_field_ids: string[]}
 /** GET /v1/workspaces/{wid}/acquisition. */
@@ -9,10 +9,12 @@ export interface AcquisitionOverview {settings: SettingsComparison; channels: Re
 /** The acquisition a saved result holds; one calculated before the records were read has no `test_withheld`. */
 export interface ResultAcquisition {settings?: SettingsComparison | null; pixel_sizes?: PixelSizes; test_withheld?: string[]; field_batches?: Record<string, string | null>}
 
-const ITEMS: Record<string, string> = {exposure_ms: "露光", gain: "ゲイン", binning: "ビニング", detector: "カメラ", objective_na: "対物レンズの NA", objective_magnification: "対物レンズの倍率"};
+const ITEMS: Record<string, string> = {exposure_ms: "露光", gain: "ゲイン", digital_gain: "デジタルゲイン", binning: "ビニング", detector: "検出器", light_power: "光の強さ", pinhole_um: "ピンホール", scanned: "顕微鏡の種類", objective_na: "対物レンズの NA", objective_magnification: "対物レンズの倍率"};
 const rounded = (value: number) => Number(value.toPrecision(3));
-const valueText = (item: string, value: number | string) => typeof value === "string" ? value
-  : item === "exposure_ms" ? `${rounded(value)} ms` : item === "objective_magnification" ? `${rounded(value)} 倍` : String(rounded(value));
+const valueText = (item: string, value: number | string | boolean) => typeof value === "string" ? value
+  : typeof value === "boolean" ? (value ? "レーザー走査" : "カメラ")
+    : item === "exposure_ms" ? `${rounded(value)} ms` : item === "pinhole_um" ? `${rounded(value)} µm`
+      : item === "objective_magnification" ? `${rounded(value)} 倍` : String(rounded(value));
 
 /** 「撮影設定：18 視野で同じ」 below the images: one line for the whole workspace, whatever is on screen. `where` names the
  * fields that differ (「ActD の 3 視野」). */

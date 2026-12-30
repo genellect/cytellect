@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, model_validator
 
-from . import background_candidate
+from . import background_candidate, background_level
 from .field_bands import label_areas, let_go
 from .masks import region_boxes, validate_label_array
 from .measurement import corrected_values, limit_fraction, region_values
@@ -21,6 +21,7 @@ from .region_policy import (
     AutomaticBackgroundPolicy,
     MeasurementPolicy,
     RawIntensityPolicy,
+    finds_background,
 )
 from .region_policy import RegionMeasurementPolicy as RegionMeasurementPolicy
 from .regions import (
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 
 Digest64 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 PositiveInt = Annotated[int, Field(ge=1)]
+Count = Annotated[int, Field(ge=0)]
 ROWS_AT_ONCE = 4096  # rows of a table after which the pages of the planes that they were read from are let go
 SAFE_ERROR_CODES = frozenset({
     "region_area_only_backgrounds_forbidden", "region_measurement_protocol_mismatch",
@@ -196,8 +198,55 @@ class RawBackgroundProvenance(RegionModel):
     reason: Literal["raw_measurement_only"] = "raw_measurement_only"  # type: ignore[assignment]
 
 
+class _AutomaticRecord(BaseModel):
+    # Deliberately not RegionModel: RegionModel only admits confirmed=True,
+    # and this record must state that no person confirmed the background.
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always")
+
+
+class BackgroundLevelConstants(_AutomaticRecord):
+    block_px: int
+    perinuclear_margin_px: int
+    margin_metric: str
+    min_free_fraction: float
+    level_of_block: str
+    quantile_of_levels: float
+    quantile_method: str
+
+    @model_validator(mode="after")
+    def recorded_protocol_constants(self):
+        if self.model_dump() != background_level.CONSTANTS:
+            raise ValueError("background_level_constants_mismatch")
+        return self
+
+
+class BackgroundLevelProvenance(_AutomaticRecord):
+    """The level of the background of one colour (background_level.py), found in ``blocks_used`` of the blocks of the image."""
+    status: Literal["established", "not_established"]
+    background_source: Literal["automatic_level"] = "automatic_level"
+    confirmed: Literal[False] = False
+    algorithm: Literal["cytellect-background-level"] = "cytellect-background-level"
+    algorithm_version: Literal["2.0.0"] = "2.0.0"
+    constants: BackgroundLevelConstants
+    exclusion_mask_sha256: Digest64
+    additional_exclusion: bool
+    block_count: Count
+    blocks_used: Count
+    uniform_block_count: Count
+    level: FiniteFloat | None
+    reason: Literal["background_level_no_free_block", "background_level_saturated"] | None
+
+    @model_validator(mode="after")
+    def consistent_outcome(self):
+        established = self.status == "established"
+        if (established != (self.reason is None) or established != (self.level is not None) or established != (self.blocks_used > 0)
+                or self.blocks_used + self.uniform_block_count > self.block_count):
+            raise ValueError("background_level_provenance_inconsistent")
+        return self
+
+
 class ChannelProvenanceV3(ChannelProvenanceV2):
-    background: RawBackgroundProvenance  # type: ignore[assignment]
+    background: RawBackgroundProvenance | BackgroundLevelProvenance  # type: ignore[assignment]
 
 
 class RegionMeasurementRowV3(RegionMeasurementRowV2):
@@ -236,6 +285,13 @@ class RegionMeasurementTableV3(RegionMeasurementTableV2):
     rows: tuple[RegionMeasurementRowV3, ...]  # type: ignore[assignment]
 
     @model_validator(mode="after")
+    def background_as_the_policy_says(self):
+        for item in self.channel_provenance:
+            if self.measurement.mode == "raw_intensity" and isinstance(item.background, BackgroundLevelProvenance) != finds_background(self.measurement):
+                raise ValueError("region_measurement_protocol_mismatch")
+        return self
+
+    @model_validator(mode="after")
     def values_the_type_can_hold(self):
         types = {item.channel.channel_id: np.dtype(item.dtype) for item in self.channel_provenance}
         ends = {cid: (0.0 if kind.kind == "u" else -float(largest_value(kind)) - 1, float(largest_value(kind)))
@@ -250,12 +306,6 @@ class RegionMeasurementTableV3(RegionMeasurementTableV2):
 class RegionMeasurementSpecV4(RegionMeasurementSpecV2):
     measurement: AutomaticBackgroundPolicy  # type: ignore[assignment]
     protocol_version: Literal["4.0.0"] = "4.0.0"  # type: ignore[assignment]
-
-
-class _AutomaticRecord(BaseModel):
-    # Deliberately not RegionModel: RegionModel only admits confirmed=True,
-    # and this record must state that no person confirmed the background.
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always")
 
 
 class AutomaticBackgroundConstants(_AutomaticRecord):
@@ -283,7 +333,6 @@ class AutomaticBackgroundConstants(_AutomaticRecord):
 
 AutomaticBackgroundFailure = Literal["automatic_background_insufficient_tiles",
                                      "automatic_background_insufficient_coverage"]
-Count = Annotated[int, Field(ge=0)]
 
 
 class AutomaticBackgroundProvenance(_AutomaticRecord):
@@ -511,23 +560,25 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
                               background_exclusion: np.ndarray | None = None,
                               limits: Mapping[str, Limit] | None = None,
                               unchanged: Unchanged | None = None) -> RegionMeasurementTableType:
-    """``background_exclusion`` adds nonzero pixels (e.g. source nuclei) to the
-    automatic-background exclusion of protocol 4.0.0; other protocols refuse it. ``limits`` tells the saturated pixels
+    """``background_exclusion`` adds nonzero pixels (e.g. source nuclei) to what is left out of a background that is looked
+    for here (``finds_background``); the other policies refuse it. ``limits`` tells the saturated pixels
     (saturation.py); without it the values of the planes alone decide. ``unchanged`` is a saved table, from which the regions that were
     not touched are taken (region_corrections.py); the result is the same."""
     specification = _SPEC.validate_python(specification, strict=True)
+    if background_exclusion is not None and (not finds_background(getattr(specification, "measurement", None))
+            or not isinstance(background_exclusion, np.ndarray) or background_exclusion.shape != labels.shape):
+        raise ValueError("region_background_exclusion_invalid")
     if isinstance(specification, RegionMeasurementSpecV4):
         return _measure_automatic_background(channels, labels, background_masks, specification, background_exclusion,
                                              limits or limits_of_planes(channels, specification), unchanged)
-    if background_exclusion is not None:
-        raise ValueError("region_background_exclusion_invalid")
     if isinstance(specification, RegionMeasurementSpecV3):
         validate_area_backgrounds(specification.measurement, background_masks)
         limits = limits or limits_of_planes(channels, specification)
         head = _head(channels, labels, specification, limits, unchanged)
+        found = _background_levels(channels, labels, background_exclusion) if finds_background(specification.measurement) else {}
         rows = tuple(_with_saved(RegionMeasurementRowV3, _raw_rows(channels, labels, specification, limits, unchanged),
                                  specification, unchanged))
-        provenance = tuple(ChannelProvenanceV3(**{**p.model_dump(), "background": RawBackgroundProvenance()})
+        provenance = tuple(ChannelProvenanceV3(**{**p.model_dump(), "background": found.get(p.channel.channel_id, RawBackgroundProvenance())})
                            for p in head["channel_provenance"])
         return RegionMeasurementTableV3(**{**head, "channel_provenance": provenance}, measurement=specification.measurement,
                                         status="measured" if rows else "no_regions", rows=rows)
@@ -539,6 +590,17 @@ def measure_regions_versioned(channels: dict[str, np.ndarray], labels: np.ndarra
 
 _UNCORRECTED = {"mean_corrected": None, "median_corrected": None, "integrated_corrected": None,
                 "correction_missing_reason": "background_not_established"}
+
+
+def _background_levels(channels: dict[str, np.ndarray], labels: np.ndarray,
+                       background_exclusion: np.ndarray | None) -> dict[str, BackgroundLevelProvenance]:
+    regions = background_candidate.Occupied((labels,) if background_exclusion is None else (labels, background_exclusion))
+    sha256 = background_candidate.occupied_sha256(regions)
+    return {cid: BackgroundLevelProvenance(
+        status="not_established" if found.level is None else "established", constants=BackgroundLevelConstants.model_validate(background_level.CONSTANTS),
+        exclusion_mask_sha256=sha256, additional_exclusion=background_exclusion is not None, block_count=found.of,
+        blocks_used=found.blocks, uniform_block_count=found.uniform, level=found.level, reason=found.reason,
+    ) for cid, found in background_level.background_levels(channels, regions).items()}
 
 
 def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.ndarray,
@@ -554,9 +616,6 @@ def _measure_automatic_background(channels: dict[str, np.ndarray], labels: np.nd
     """
     validate_area_backgrounds(specification.measurement, background_masks)
     head = _head(channels, labels, specification, limits, unchanged)
-    if background_exclusion is not None and (
-            not isinstance(background_exclusion, np.ndarray) or background_exclusion.shape != labels.shape):
-        raise ValueError("region_background_exclusion_invalid")
     exclusion: background_candidate.Regions = background_candidate.Occupied((labels,) if background_exclusion is None else (labels, background_exclusion))
     bands = background_candidate.bands_of(labels.shape)
     near = None

@@ -13,7 +13,10 @@ SAID = 1
 TYPES_OF_IMAGES = 2
 # No mean of values on different scales (#417).
 MEANS_OF_ONE_SCALE = 3
-TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE)
+# A comparison 3.0.0 decides for all its images together how their brightness is compared (brightness.py), and names the values that were
+# taken with other settings.
+BRIGHTNESS = 4
+TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS)
 _TIME: ContextVar[int] = ContextVar("time_of_the_result", default=TIMES[-1])
 
 
@@ -27,6 +30,10 @@ def types_of_images() -> bool:
 
 def means_of_one_scale() -> bool:
     return _TIME.get() >= MEANS_OF_ONE_SCALE
+
+
+def brightness_decided() -> bool:
+    return _TIME.get() >= BRIGHTNESS
 
 
 @contextmanager

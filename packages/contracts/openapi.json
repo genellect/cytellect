@@ -1620,7 +1620,7 @@
     "/v1/workspaces/{wid}/acquisition": {
       "get": {
         "summary": "Acquisition",
-        "description": "What the workspace's files record, compared by the shared implementation the statistics use: the settings of\nevery channel together and of each channel, the pixel sizes, and each field's acquisition date.",
+        "description": "What the workspace's files record, compared by the shared implementation the statistics use: the settings of\nevery channel together, as comparisons 2.x weigh them, and of each channel, the pixel sizes, and each field's acquisition date.",
         "operationId": "acquisition_v1_workspaces__wid__acquisition_get",
         "parameters": [
           {
@@ -6717,6 +6717,25 @@
         ],
         "title": "AutomaticBackgroundProvenance"
       },
+      "AxisTick": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "at"
+        ],
+        "title": "AxisTick"
+      },
       "Background": {
         "properties": {
           "polygon": {
@@ -6750,6 +6769,154 @@
           "polygon"
         ],
         "title": "Background"
+      },
+      "BackgroundLevelConstants": {
+        "properties": {
+          "block_px": {
+            "type": "integer",
+            "title": "Block Px"
+          },
+          "perinuclear_margin_px": {
+            "type": "integer",
+            "title": "Perinuclear Margin Px"
+          },
+          "margin_metric": {
+            "type": "string",
+            "title": "Margin Metric"
+          },
+          "min_free_fraction": {
+            "type": "number",
+            "title": "Min Free Fraction"
+          },
+          "level_of_block": {
+            "type": "string",
+            "title": "Level Of Block"
+          },
+          "quantile_of_levels": {
+            "type": "number",
+            "title": "Quantile Of Levels"
+          },
+          "quantile_method": {
+            "type": "string",
+            "title": "Quantile Method"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "block_px",
+          "perinuclear_margin_px",
+          "margin_metric",
+          "min_free_fraction",
+          "level_of_block",
+          "quantile_of_levels",
+          "quantile_method"
+        ],
+        "title": "BackgroundLevelConstants"
+      },
+      "BackgroundLevelProvenance": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "established",
+              "not_established"
+            ],
+            "title": "Status"
+          },
+          "background_source": {
+            "type": "string",
+            "const": "automatic_level",
+            "title": "Background Source",
+            "default": "automatic_level"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "const": false,
+            "title": "Confirmed",
+            "default": false
+          },
+          "algorithm": {
+            "type": "string",
+            "const": "cytellect-background-level",
+            "title": "Algorithm",
+            "default": "cytellect-background-level"
+          },
+          "algorithm_version": {
+            "type": "string",
+            "const": "2.0.0",
+            "title": "Algorithm Version",
+            "default": "2.0.0"
+          },
+          "constants": {
+            "$ref": "#/components/schemas/BackgroundLevelConstants"
+          },
+          "exclusion_mask_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Exclusion Mask Sha256"
+          },
+          "additional_exclusion": {
+            "type": "boolean",
+            "title": "Additional Exclusion"
+          },
+          "block_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Block Count"
+          },
+          "blocks_used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Blocks Used"
+          },
+          "uniform_block_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Uniform Block Count"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "background_level_no_free_block",
+                  "background_level_saturated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "constants",
+          "exclusion_mask_sha256",
+          "additional_exclusion",
+          "block_count",
+          "blocks_used",
+          "uniform_block_count",
+          "level",
+          "reason"
+        ],
+        "title": "BackgroundLevelProvenance",
+        "description": "The level of the background of one colour (background_level.py), found in ``blocks_used`` of the blocks of the image."
       },
       "Body_import_table_v1_workspaces__wid__tables_post": {
         "properties": {
@@ -6976,6 +7143,148 @@
           "ch0"
         ],
         "title": "Body_upload_region_field_v1_workspaces__wid__region_fields_post"
+      },
+      "BrightnessAxis": {
+        "properties": {
+          "edges": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "minItems": 2,
+            "title": "Edges"
+          },
+          "ticks": {
+            "items": {
+              "$ref": "#/components/schemas/AxisTick"
+            },
+            "type": "array",
+            "title": "Ticks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "edges",
+          "ticks"
+        ],
+        "title": "BrightnessAxis",
+        "description": "The common axis of the histograms: ``edges`` are the brightnesses at the ends of its bins, which are drawn equally wide."
+      },
+      "BrightnessDecision": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "brightness/1.0.0",
+            "title": "Version",
+            "default": "brightness/1.0.0"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "above_background",
+              "as_recorded"
+            ],
+            "title": "Basis"
+          },
+          "without_background": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Without Background"
+          },
+          "crowded": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Crowded"
+          },
+          "exposures": {
+            "items": {
+              "$ref": "#/components/schemas/ExposureTaken"
+            },
+            "type": "array",
+            "title": "Exposures"
+          },
+          "exposure_ms": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Ms"
+          },
+          "exported": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Exported"
+          },
+          "stacks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StacksTaken"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "images": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "$ref": "#/components/schemas/ImageBrightness"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Images"
+          },
+          "settings_left": {
+            "items": {
+              "$ref": "#/components/schemas/SettingLeft"
+            },
+            "type": "array",
+            "title": "Settings Left"
+          },
+          "comparable": {
+            "type": "boolean",
+            "title": "Comparable"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "basis",
+          "without_background",
+          "exposures",
+          "exposure_ms",
+          "exported",
+          "stacks",
+          "images",
+          "settings_left",
+          "comparable"
+        ],
+        "title": "BrightnessDecision"
       },
       "Calibration2D": {
         "properties": {
@@ -7319,6 +7628,63 @@
               }
             ],
             "title": "Detector"
+          },
+          "digital_gain": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digital Gain"
+          },
+          "light_power": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Light Power"
+          },
+          "pinhole_um": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinhole Um"
+          },
+          "scanned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingsBefore"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8151,7 +8517,15 @@
             "title": "Missing Pixels"
           },
           "background": {
-            "$ref": "#/components/schemas/RawBackgroundProvenance"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RawBackgroundProvenance"
+              },
+              {
+                "$ref": "#/components/schemas/BackgroundLevelProvenance"
+              }
+            ],
+            "title": "Background"
           }
         },
         "additionalProperties": false,
@@ -9308,12 +9682,18 @@
               "units_not_compared",
               "units_without_value",
               "images_without_unit",
+              "one_population",
+              "control_without_nuclei",
+              "limit_unconfirmed",
+              "few_positive",
               "threshold_types_differ",
               "storage_differs",
               "nuclear_stains_differ",
               "settings_differ",
               "settings_differ_in_units",
               "settings_differ_in_part",
+              "exported_pictures",
+              "exposure_differs",
               "pixel_sizes_differ",
               "pixel_sizes_differ_in_part",
               "days_differ",
@@ -9357,6 +9737,39 @@
               }
             ],
             "title": "Fields"
+          },
+          "limit_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "control",
+                  "undivided"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit From"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
           }
         },
         "additionalProperties": false,
@@ -9365,7 +9778,7 @@
           "code"
         ],
         "title": "ComparisonNote",
-        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of\ndifferent stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false)."
+        "description": "One line beside the figure. The screen writes the words; the facts are here.\n\n``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.\n``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.\n``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of\ndifferent stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than\nthe control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).\n``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a\npart differs, and they are compared.\n``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.\n``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without\nthem (``compared`` of their unit is false).\n``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and\nnegative ones, and ``limit_from`` says where their limit is from (\"undivided\": the researcher set it).\n``control_without_nuclei``: the group that was named as the control without the first antibody (``conditions``) holds no nucleus\nwith this stain, and says nothing. ``limit_unconfirmed``: the limits between positive and negative nuclei were found in one experiment alone, or in experiments\nwhose brightness cannot be compared: dark nuclei can have been divided among themselves, and the histogram shows it. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which\nhave one limit) is positive, or none (0); they lie in these ``images``, those with the most first. ``exported_pictures``: so many ``fields`` are pictures\nmade for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another\nexposure than the others; what the brightness does about it is in ``BrightnessDecision``."
       },
       "ComparisonRecord": {
         "properties": {
@@ -11310,12 +11723,50 @@
               }
             ]
           },
+          "brightness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrightnessDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nucleus_ledger": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Nucleus Ledger"
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/ComparedChange"
             },
             "type": "array",
             "title": "Changes"
+          },
+          "without_other_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WithoutOtherSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "record": {
             "anyOf": [
@@ -11780,6 +12231,32 @@
         ],
         "title": "ExploratoryGfpGateFilter",
         "type": "object"
+      },
+      "ExposureTaken": {
+        "properties": {
+          "exposure_ms": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Exposure Ms"
+          },
+          "field_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Field Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exposure_ms",
+          "field_ids"
+        ],
+        "title": "ExposureTaken"
       },
       "FieldAssignment": {
         "properties": {
@@ -12342,7 +12819,7 @@
       },
       "FieldSummarySelection": {
         "additionalProperties": false,
-        "description": "One observation per field: nucleus counts and positivity among adopted nuclei.\n\nPositivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0\nor exploratory gfp-gate/3.0.0) with keep=\"positive\"; the gate channel is the\nchannel that is judged, whatever its stain.",
+        "description": "One observation per field: nucleus counts and positivity among adopted nuclei.\n\nPositivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0\nor exploratory gfp-gate/3.0.0) with keep=\"positive\"; the gate channel is the\nchannel that is judged, whatever its stain. In a comparison 3.0.0 the limits can\nfollow from the brightness of the compared nuclei (positive-nuclei/1.0.0).",
         "properties": {
           "source": {
             "const": "field-summary",
@@ -12382,6 +12859,9 @@
               },
               {
                 "$ref": "#/components/schemas/ChannelGateFilter"
+              },
+              {
+                "$ref": "#/components/schemas/PositiveNucleiFilter"
               },
               {
                 "type": "null"
@@ -13162,6 +13642,50 @@
         ],
         "title": "HeightsRead",
         "description": "The planes along Z. In a projection the values are the sum of the planes used and the outlines come from their\nlargest value; of one plane both are the same. ``middle``: the file does not say what its planes are, so the one in the\nmiddle is used and nothing is put together."
+      },
+      "ImageBrightness": {
+        "properties": {
+          "background": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background"
+          },
+          "background_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "unit"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background From"
+          },
+          "factor": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Factor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "background",
+          "background_from",
+          "factor"
+        ],
+        "title": "ImageBrightness",
+        "description": "What becomes of the measured values of one image: (value - background) * factor."
       },
       "ImageInfo": {
         "properties": {
@@ -14187,6 +14711,60 @@
         "title": "LegacySelection",
         "type": "object"
       },
+      "LiveBrightness": {
+        "properties": {
+          "basis": {
+            "type": "string",
+            "enum": [
+              "above_background",
+              "as_recorded"
+            ],
+            "title": "Basis"
+          },
+          "without_background": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Without Background"
+          },
+          "crowded": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crowded"
+          },
+          "exposure_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "basis",
+          "without_background",
+          "crowded",
+          "exposure_ms"
+        ],
+        "title": "LiveBrightness",
+        "description": "How the brightness was compared, in short; what is said beside the figure stands in ``notes``."
+      },
       "LiveChange": {
         "properties": {
           "group_a": {
@@ -14365,6 +14943,36 @@
             },
             "type": "array",
             "title": "Legend"
+          },
+          "brightness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveBrightness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "without_other_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WithoutOtherSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivePositive"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14386,7 +14994,10 @@
           "saturated_fields",
           "p_value",
           "notes",
-          "legend"
+          "legend",
+          "brightness",
+          "without_other_settings",
+          "positive"
         ],
         "title": "LiveComparison"
       },
@@ -14408,6 +15019,9 @@
               "anyOf": [
                 {
                   "$ref": "#/components/schemas/LiveComparison"
+                },
+                {
+                  "$ref": "#/components/schemas/LiveUndivided"
                 },
                 {
                   "type": "string"
@@ -14823,6 +15437,47 @@
         "title": "LiveMeasure",
         "description": "What is measured, and the choices a researcher can make about its test (RegionComparisonRequestV3)."
       },
+      "LiveNuclei": {
+        "properties": {
+          "image": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Image"
+          },
+          "region": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Region"
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "boolean"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image",
+          "region",
+          "positive"
+        ],
+        "title": "LiveNuclei",
+        "description": "Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether\nit is positive (None as long as that is not known). Only the last changes with the slider."
+      },
       "LiveOmnibus": {
         "properties": {
           "method": {
@@ -14891,6 +15546,161 @@
         "title": "LivePoints",
         "description": "Every value shown, column by column: the unit and the image by their place in ``units`` and ``images``."
       },
+      "LivePositive": {
+        "properties": {
+          "shift": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift"
+          },
+          "axis": {
+            "$ref": "#/components/schemas/BrightnessAxis"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/LivePositiveUnit"
+            },
+            "type": "array",
+            "title": "Units"
+          },
+          "nuclei": {
+            "$ref": "#/components/schemas/LiveNuclei"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shift",
+          "axis",
+          "units",
+          "nuclei"
+        ],
+        "title": "LivePositive"
+      },
+      "LivePositiveUnit": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
+          "nuclei": {
+            "type": "integer",
+            "title": "Nuclei"
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive"
+          },
+          "limit": {
+            "type": "number",
+            "title": "Limit"
+          },
+          "limit_at": {
+            "type": "number",
+            "title": "Limit At"
+          },
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "divided": {
+            "type": "boolean",
+            "title": "Divided"
+          },
+          "found_from": {
+            "type": "string",
+            "enum": [
+              "own",
+              "all_units",
+              "control",
+              "undivided"
+            ],
+            "title": "Found From"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "conditions",
+          "nuclei",
+          "positive",
+          "limit",
+          "limit_at",
+          "counts",
+          "divided",
+          "found_from"
+        ],
+        "title": "LivePositiveUnit",
+        "description": "The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis."
+      },
+      "LiveUndivided": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "const": "positive_nuclei_not_divided",
+            "title": "Reason",
+            "default": "positive_nuclei_not_divided"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "positive": {
+            "$ref": "#/components/schemas/LivePositive"
+          },
+          "other_stains": {
+            "items": {
+              "$ref": "#/components/schemas/OtherStain"
+            },
+            "type": "array",
+            "title": "Other Stains"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "images",
+          "positive",
+          "other_stains",
+          "notes"
+        ],
+        "title": "LiveUndivided",
+        "description": "The answer about positive nuclei whose nuclei make one population in an experiment (\"undivided\" in ``positive.units``): whether\nall of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are\nthere; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same."
+      },
       "LiveUnit": {
         "properties": {
           "condition": {
@@ -14927,6 +15737,10 @@
           "compared": {
             "type": "boolean",
             "title": "Compared"
+          },
+          "other_settings": {
+            "type": "boolean",
+            "title": "Other Settings"
           }
         },
         "additionalProperties": false,
@@ -14938,7 +15752,8 @@
           "value",
           "observations",
           "images",
-          "compared"
+          "compared",
+          "other_settings"
         ],
         "title": "LiveUnit"
       },
@@ -18378,6 +19193,192 @@
         "type": "object",
         "title": "PlotSpec"
       },
+      "PositiveDecision": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "positive-nuclei/1.0.0",
+            "title": "Version",
+            "default": "positive-nuclei/1.0.0"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift"
+          },
+          "measured": {
+            "type": "boolean",
+            "title": "Measured"
+          },
+          "one_limit": {
+            "type": "boolean",
+            "title": "One Limit"
+          },
+          "units": {
+            "items": {
+              "$ref": "#/components/schemas/PositiveUnit"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Units"
+          },
+          "axis": {
+            "$ref": "#/components/schemas/BrightnessAxis"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shift",
+          "measured",
+          "one_limit",
+          "units",
+          "axis"
+        ],
+        "title": "PositiveDecision"
+      },
+      "PositiveNucleiFilter": {
+        "additionalProperties": false,
+        "description": "The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are\ncompared, so only a comparison 3.0.0 can ask for them.",
+        "properties": {
+          "gate_protocol": {
+            "const": "positive-nuclei/1.0.0",
+            "title": "Gate Protocol",
+            "type": "string"
+          },
+          "channel_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shift"
+          },
+          "negative_control": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Negative Control"
+          }
+        },
+        "required": [
+          "gate_protocol",
+          "channel_id"
+        ],
+        "title": "PositiveNucleiFilter",
+        "type": "object"
+      },
+      "PositiveUnit": {
+        "properties": {
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
+          "nuclei": {
+            "type": "integer",
+            "title": "Nuclei"
+          },
+          "positive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive"
+          },
+          "limit": {
+            "type": "number",
+            "title": "Limit"
+          },
+          "found": {
+            "type": "number",
+            "title": "Found"
+          },
+          "zero": {
+            "type": "number",
+            "title": "Zero"
+          },
+          "found_from": {
+            "type": "string",
+            "enum": [
+              "own",
+              "all_units",
+              "control",
+              "undivided"
+            ],
+            "title": "Found From"
+          },
+          "divided": {
+            "type": "boolean",
+            "title": "Divided"
+          },
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "limit_at": {
+            "type": "number",
+            "title": "Limit At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit",
+          "conditions",
+          "nuclei",
+          "positive",
+          "limit",
+          "found",
+          "zero",
+          "found_from",
+          "divided",
+          "counts",
+          "limit_at"
+        ],
+        "title": "PositiveUnit",
+        "description": "The limit of one experiment or animal, and its histogram on the axis that all of them share."
+      },
       "PrimaryOutcome": {
         "properties": {
           "version": {
@@ -18926,7 +19927,10 @@
         "properties": {
           "version": {
             "type": "string",
-            "const": "1.1.0",
+            "enum": [
+              "1.1.0",
+              "1.3.0"
+            ],
             "title": "Version"
           },
           "mode": {
@@ -18941,7 +19945,8 @@
           "version",
           "mode"
         ],
-        "title": "RawIntensityPolicy"
+        "title": "RawIntensityPolicy",
+        "description": "Raw values, the same in both versions. 1.3.0 also records the level of the background of every colour\n(background_level.py), which is subtracted from none of them: a comparison decides that for all its images."
       },
       "ReadingChange": {
         "properties": {
@@ -25122,6 +26127,140 @@
         "title": "SetAside",
         "description": "A picture that was found and is not a field, because another one shows the same, or because it is none to measure. `instead`: it\nwas added later and shows what others show that were there before; they leave when it is used."
       },
+      "SettingLeft": {
+        "properties": {
+          "item": {
+            "type": "string",
+            "enum": [
+              "exposure_ms",
+              "gain",
+              "digital_gain",
+              "binning",
+              "detector",
+              "light_power",
+              "pinhole_um",
+              "scanned",
+              "objective_na",
+              "objective_magnification",
+              "storage",
+              "exported",
+              "stack",
+              "planes",
+              "step_um",
+              "depth_um"
+            ],
+            "title": "Item"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/SettingValue"
+            },
+            "type": "array",
+            "minItems": 2,
+            "title": "Values"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item",
+          "values"
+        ],
+        "title": "SettingLeft",
+        "description": "A recorded setting that differs between the images and that the brightness is not corrected for."
+      },
+      "SettingValue": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Value"
+          },
+          "field_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "title": "Field Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value",
+          "field_ids"
+        ],
+        "title": "SettingValue"
+      },
+      "SettingsBefore": {
+        "properties": {
+          "exposure_ms": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposure Ms"
+          },
+          "gain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gain"
+          },
+          "binning": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binning"
+          },
+          "detector": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detector"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SettingsBefore",
+        "description": "The four settings of a colour as they were read before 2026-12-25."
+      },
       "ShownSummary": {
         "properties": {
           "heading": {
@@ -25292,6 +26431,39 @@
         ],
         "title": "SizedNuclearRecipe",
         "description": "Nuclei detected at the size at which they explain the image, with up to three detections (nuclear-size/1.2.0).\n\nA given ``nucleus_diameter_px`` (original pixels) takes the place of the estimate from the image."
+      },
+      "StacksTaken": {
+        "properties": {
+          "planes": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Planes"
+          },
+          "step_um": {
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0.0
+            },
+            "type": "array",
+            "title": "Step Um"
+          },
+          "per_um": {
+            "type": "boolean",
+            "title": "Per Um"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "planes",
+          "step_um",
+          "per_um"
+        ],
+        "title": "StacksTaken",
+        "description": "The stacks among the images: the numbers of their planes and the distances of these, where they are known."
       },
       "StatisticsDraft": {
         "properties": {
@@ -26346,6 +27518,32 @@
         ],
         "title": "ValueRange",
         "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
+      },
+      "WithoutOtherSettings": {
+        "properties": {
+          "units": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Units"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ComparedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "units",
+          "changes"
+        ],
+        "title": "WithoutOtherSettings",
+        "description": "What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were\nthemselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no\nvalue for is absent."
       },
       "WithoutPicture": {
         "properties": {

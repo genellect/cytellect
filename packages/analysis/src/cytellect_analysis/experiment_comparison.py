@@ -155,7 +155,7 @@ class _Figure:
             sides = [[(unit, self.runs[third][run]) for run, unit in self.runs[group].items() if run in self.runs[third]] for group in (a, b)]
             if min(map(len, sides)) >= enough and all(self.taken.joins([own for own, _ in side], [other for _, other in side]) for side in sides):
                 (first, left), (second, right) = (tuple(zip(*side, strict=True)) for side in sides)
-                if types_of_images() and not self.taken.on_one_threshold([*first, *left, *second, *right]):
+                if types_of_images() and not self.taken.on_one_threshold([*first, *left, *second, *right], True):
                     continue
                 found.append(Compared(first, second, True, self.scale, (left, right)))
         return max(found, key=lambda own: (own.size, len(own.first) + len(own.second)), default=None)

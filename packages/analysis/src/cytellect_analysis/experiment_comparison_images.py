@@ -1,7 +1,8 @@
 """How the images of a comparison 3.0.0 were taken: whether two groups can be compared by what the files record, and what the
 figure says about it. Definitions: docs/methods.md, "Group comparison 3.0.0".
 
-Nothing is normalised or left out here. What no file records is not known, and is said where only some groups have a record.
+Nothing is normalised or left out here: brightness.py says which settings are left after a brightness was made comparable, and
+only these arrive here. What no file records is not known, and is said where only some groups have a record.
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .acquisition_record import completed_records
-from .older_results import said_now
+from .older_results import brightness_decided, said_now
 
 if TYPE_CHECKING:
     from .experiment_comparison import Compared, Unit
@@ -53,14 +54,19 @@ class Taken:
     def __init__(self, images: Mapping[tuple[str, str], Collection[str]] | None = None, ways: Mapping[str, Sequence[Way]] | None = None,
                  recorded: Mapping[str, Collection[str]] | None = None, *, raw: bool = True,
                  exposures: Mapping[str, float] | None = None, one_threshold: bool = True,
-                 threshold_types: Mapping[str, str] | None = None):
+                 threshold_types: Mapping[str, str] | None = None, limits: Mapping[str, Any] | None = None):
         """``images``: those of every value, by its group and its name. ``ways``: for every respect the ways in which images can
         differ. ``recorded``: the images whose file records anything in a respect. ``raw``: whether the values are numbers as the
         file holds them, a brightness, so that those of different types (8 and 16 bits, or fractions) have no common unit. ``exposures``: the exposure time of the images
         whose file records it, where the values grow with it (not among the ``ways``); None where they do not, or were divided by it. ``one_threshold``: whether a
         threshold that decides which nuclei are compared means the same in all images that share it. ``threshold_types``: for one that was
-        given by hand the type of numbers of every image in its colour; it means the same where that is one type."""
+        given by hand, or that every experiment has of its own, the type of numbers of every image in its colour; it means the same where
+        that is one type. ``limits``: which threshold every image is judged by, where every experiment has one of its own, found from all its images."""
         self.one_threshold, self.threshold_types = one_threshold, threshold_types or {}
+        self.limits: dict[Any, list[str]] = defaultdict(list)
+        for fid, limit in (limits or {}).items():
+            self.limits[limit].append(fid)
+        self._limit_of = limits or {}
         self.images, self.recorded, self.raw, self.exposures = images or {}, recorded or {}, raw, exposures or {}
         # A way in which no two images differ says nothing.
         self.ways = {code: [way for way in own if len(set(way.values())) > 1] for code, own in (ways or {}).items()}
@@ -76,9 +82,17 @@ class Taken:
         """The types of numbers that the images behind a value hold, and the stains of their nuclei: each a unit of its own."""
         return frozenset((code, way[fid]) for code in UNITS for way in self.ways.get(code, ()) for fid in self._pictures([unit]) if fid in way)
 
-    def on_one_threshold(self, units: Iterable[Unit]) -> bool:
-        """Whether the threshold means the same in the images behind these values."""
-        return self.one_threshold and len({self.threshold_types[fid] for fid in self._pictures(units) if fid in self.threshold_types}) < 2
+    def on_one_threshold(self, units: Iterable[Unit], within: bool = False) -> bool:
+        """Whether the threshold means the same in the images behind these values; ``within`` the experiments, where each has one of its
+        own, in every one of them."""
+        pictures = self._pictures(units)
+        if self.limits:
+            # The images of further groups in an experiment helped to find its threshold.
+            own = [self.limits[limit] for limit in {self._limit_of[fid]: None for fid in pictures if fid in self._limit_of}]
+            judged = own if within else [[fid for fids in own for fid in fids]]
+        else:
+            judged = [pictures]
+        return self.one_threshold and all(len({self.threshold_types[fid] for fid in fids if fid in self.threshold_types}) < 2 for fids in judged)
 
     def on_one_scale(self, units: Iterable[Unit], codes: Collection[str] = UNITS) -> bool:
         """Whether these values can stand beside each other: no brightnesses of images that hold different types of numbers, or of
@@ -131,6 +145,24 @@ class Taken:
         """The experiments, of those that hold both groups, in which these were taken so differently that they are named."""
         return [name for name, longer, more in self._by_experiment(codes, first, second)
                 if abs(longer) > math.log1p(NAMED_EXPOSURE) + SAME or _part(more) > NAMED_MIXTURE + SAME]
+
+    def unlike_most(self, code: str, units: Sequence[Unit]) -> list[Unit]:
+        """Those of these independent values whose images were taken in another way than most, by as much as an experiment is named for,
+        or at all where none differs so much. Every value counts alike; of two ways that are as usual as each other the first one
+        stands for most."""
+        read, off = self._read([code], [units]), dict[Any, tuple[float, float]]()
+        times = [math.log(time) for unit in units if (time := read[unit][0])]
+        time = max(times, key=lambda one: sum(abs(one - other) <= math.log1p(NAMED_EXPOSURE) + SAME for other in times), default=0.0)
+        whole = defaultdict[Any, float](float)
+        for unit in units:
+            for kind, part in read[unit][1].items():
+                whole[kind] += part
+        usual = max(whole, key=lambda kind: round(whole[kind], 9), default=None)
+        for unit in units:
+            own, mixture = read[unit]
+            off[unit] = abs(math.log(own) - time) if own else 0.0, 1 - mixture.get(usual, 0.0) if mixture else 0.0
+        return [unit for unit in units if off[unit][0] > math.log1p(NAMED_EXPOSURE) + SAME or off[unit][1] > NAMED_MIXTURE + SAME] or [
+            unit for unit in units if max(off[unit]) > SAME]
 
     def _on_average(self, codes: Collection[str], first: Sequence[Unit], second: Sequence[Unit], within: bool) -> Callable[[Any], tuple[float, float]]:
         """By how much the exposure time of the first group is longer over all values (as a logarithm), and which part of its images has
@@ -193,7 +225,7 @@ class Taken:
         """Why two groups cannot be compared: other types of numbers, other stains of the nuclei, or images taken so differently in more than one experiment that
         their difference can come from it. None where they can. ``ratios``: whether the changes within experiments are ratios, which do
         not depend on the scale of each experiment."""
-        if not self.on_one_threshold([*first, *second]):
+        if not self.on_one_threshold([*first, *second], within):
             return THRESHOLD
         for code in UNITS:
             if self.ways.get(code) and not (self.same_types(first, second, within, [code]) and (ratios or self.on_one_scale([*first, *second]))):
@@ -222,9 +254,18 @@ class Taken:
         return self.same_types(group, third, True) and not self.apart((SETTINGS, PIXELS), group, third)
 
 
+def _otherwise(taken: Taken, own: Compared, runs: Collection[str]) -> list[Unit]:
+    """The values that a difference in a part of the settings concerns: in the named experiments (``runs``) those of both groups; of
+    independent ones those that were taken in another way than most."""
+    values = [*own.first, *own.second]
+    return [unit for unit in values if str(unit.block) in runs] if own.within else taken.unlike_most(SETTINGS, values)
+
+
 def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callable[[str, str], Compared], wanted: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
     """What the figure says about how the groups of its ``wanted`` differences were taken, the weightiest first: a ``code``, the
-    groups concerned (``conditions``), those they differ from (``others``) and the experiments in which they do (``units``)."""
+    groups concerned (``conditions``), those they differ from (``others``) and the experiments in which they do (``units``).
+    ``values``: where a part of the settings differs, the values that it concerns, by group and name (``_otherwise``). They are
+    drawn hollow and can be left out."""
     groups, found = list(of), list[dict[str, Any]]()
     for code in (*MATTERS, DAYS):
         items: dict[tuple[str, tuple[str, ...], tuple[str, ...]], list[str]] = defaultdict(list)
@@ -246,8 +287,12 @@ def differences(taken: Taken, of: Mapping[str, Sequence[Unit]], compared: Callab
         # Groups that differ in the same way from the same others share a sentence.
         for (name, units, group), others in against.items():
             items[name, units, tuple(others)].append(group)
-        found += [{"code": name, "conditions": own, "others": list(others), "units": list(units)}
-                  for (name, units, others), own in sorted(items.items(), key=lambda item: item[0][0] != code)]
+        for (name, units, whom), members in sorted(items.items(), key=lambda item: item[0][0] != code):
+            item: dict[str, Any] = {"code": name, "conditions": members, "others": list(whom), "units": list(units)}
+            if name in (SETTINGS + "_in_units", SETTINGS + "_in_part") and brightness_decided():
+                item["values"] = [*map(list, sorted({(unit.group, unit.unit) for a in members for b in whom for unit in _otherwise(taken, compared(a, b), units)}))]
+                item["units"] = item["units"] or sorted({name for _, name in item["values"]})
+            found.append(item)
     for code, images in taken.recorded.items():
         # Groups without any record beside groups that have one: whether they were taken alike cannot be read.
         known = [group for group in groups if any(fid in images for unit in of[group] for fid in taken.images[group, unit.unit])]
@@ -267,3 +312,8 @@ def shifts(taken: Taken, compared: Callable[[str, str], Compared], wanted: Itera
             items = [{"condition": group, "other": other, **item} for item in taken.shifted(first, second, own.within, own.why)]
             found += [item for item in items if item not in found]
     return found
+
+
+def with_other_settings(found: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    """The values, by group and name, that ``differences`` names because a part of the settings differs."""
+    return {(group, name) for item in found for group, name in item.get("values", ())}

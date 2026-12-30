@@ -20,8 +20,14 @@ from .acquisition_record import SCALES_MAY_DIFFER
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
+from .experiment_comparison_text import (
+    SETTING_NAMES,
+    above_background,
+    brightness_methods,
+    over_units,
+    positive_methods,
+)
 from .experiment_comparison_text import methods as experiment_comparison_methods
-from .experiment_comparison_text import over_units
 from .experiment_strata import stratum_methods_lines
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
@@ -106,7 +112,7 @@ def _label(source, ja=False):
     label = labels[metric.removesuffix("_corrected")][ja]
     if channel:
         label = f"{channel['label']}: {label}"
-    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") else ""
+    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") or above_background(source) else ""
     suffix = ", ".join(s for s in (correction, source["unit"]) if s)
     return f"{label}\n({suffix})"
 
@@ -139,13 +145,10 @@ def estimate_lines(estimates, result=None):
     return lines
 
 
-_SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning", "detector": "detector",
-                  "objective_na": "objective NA", "objective_magnification": "objective magnification"}
-
-
-def acquisition_line(axis, acquisition, *, scales=True):
+def acquisition_line(axis, acquisition, *, scales=True, decided=False):
     """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``scales``: also that the
-    images may lie on different scales, where no other sentence says so."""
+    images may lie on different scales, where no other sentence says so. ``decided``: what was done about the settings is said on its
+    own (3.0.0)."""
     if "test_withheld" not in acquisition:
         return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
                 "comparability is researcher-confirmed, not established by the software.")
@@ -155,14 +158,14 @@ def acquisition_line(axis, acquisition, *, scales=True):
         recorded = f"{len(settings['recorded_field_ids'])} of {settings['field_count']} fields"
         found.append({"same": f"the image files of all {settings['field_count']} fields record the same acquisition settings",
                       "different": "the image files record different "
-                                   + ", ".join(dict.fromkeys(_SETTING_NAMES[row["item"]] for row in settings["differences"])),
+                                   + ", ".join(dict.fromkeys(SETTING_NAMES[row["item"]] for row in settings["differences"])),
                       "partial": f"the acquisition settings are recorded for {recorded}",
                       "absent": "the image files record no acquisition settings"}[settings["state"]])
     if sizes["state"] == "different":
         found.append("the pixel size differs between images")
     return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
                                        if found or sizes["state"] == "same" else "the pixel size is not known for every image")
-            + ". The settings were read from the files; no intensity normalization was applied."
+            + ". The settings were read from the files" + ("." if decided else "; no intensity normalization was applied.")
             + (f" {SCALES_MAY_DIFFER}" if scales and acquisition.get("scales_may_differ") else ""))
 
 
@@ -221,8 +224,10 @@ def common_statistics_methods(result):
         elif source["metric"].startswith("area_"):
             lines.append(f"{axis} counts original mask pixels" +
                          (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
-        else:
+        elif not (pooled and source["brightness"]):
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
+        if pooled:
+            lines.extend([*brightness_methods(source), *positive_methods(source)])
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
         lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
@@ -231,7 +236,7 @@ def common_statistics_methods(result):
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                          f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled))
+        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled, decided=pooled and source["brightness"] is not None))
     if pooled:
         return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:
@@ -295,6 +300,11 @@ def _tables(result):
     if result["analysis_kind"] == "region-association":
         tables["associations"] = result["associations"]
     else:
+        if result.get("positive"):
+            # Every nucleus that was judged, and the limits that it was judged by.
+            tables["positive-nuclei"] = result["nucleus_ledger"]
+            tables["positive-limits"] = [{key: ", ".join(value) if key == "conditions" else value for key, value in own.items() if key not in ("counts", "limit_at")}
+                                         for own in result["positive"]["units"]]
         tables["comparisons"] = result["comparisons"]
         tables["omnibus"] = [result["omnibus"]] if result["omnibus"] else []
         estimates = result.get("estimates")

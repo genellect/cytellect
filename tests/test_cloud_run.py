@@ -13,6 +13,7 @@ from cytellect_api.db import Store, jobs, revisions, workspaces
 from cytellect_worker.child import _run_job
 from cytellect_worker.cloud.bundle_store import FOLDER, BundleFiles
 from cytellect_worker.cloud.run import _keep_only, run_bundle
+from cytellect_worker.main import process_one
 from cytellect_worker.supervision import SIGN, AnalysisSession
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
@@ -36,6 +37,22 @@ def test_an_analysis_that_was_made_days_ago_is_done(tmp_path, analysed):
     ended = run_bundle(tmp_path / "container", work_of(store, job))
     assert ended.error is None and ended.outcome["measured"] == store.one(revisions, id=job["revision_id"])["config"]["field_ids"]
     assert ended.peak_rss_mb > 50 and json.loads((ended.output / "measurements.json").read_text(encoding="utf-8"))["field_failures"] == []
+
+
+def test_the_level_of_the_background_is_recorded_beside_raw_values_as_on_a_pc(tmp_path):
+    """Measurement policy 1.3.0, which the runs of a new analysis have."""
+    client, app, settings = authenticated(tmp_path / "service")
+    wid = client.post("/v1/workspaces", json={"title": "w"}, headers=HEADERS).json()["id"]
+    request = {**region_request(make_field(client, wid).json()["id"]), "backgrounds": {}, "confirmed_channel_ids": [],
+               "measurement": {"version": "1.3.0", "mode": "raw_intensity"}}
+    queued = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json=request)
+    assert queued.status_code == 202, queued.text
+    store = app.state.store
+    ended = run_bundle(tmp_path / "container", work_of(store, store.one(jobs, id=queued.json()["job_id"])))
+    assert ended.error is None and process_one(store, settings)
+    (there,), (here,) = (json.loads((folder / "measurements.json").read_text(encoding="utf-8"))["field_tables"].values() for folder in (
+        ended.output, store.safe_path(store.one(revisions, id=queued.json()["revision_id"])["result_dir"])))
+    assert there == here and all(own["background"]["background_source"] == "automatic_level" for own in there["channel_provenance"])
 
 
 def test_a_session_does_the_next_job_in_the_same_process_and_nothing_stays_of_the_one_before(tmp_path, analysed):

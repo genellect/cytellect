@@ -391,6 +391,7 @@ export const messages:Record<string,string> = {
  comparison_estimates_single_contrast_required:"対照と処理の差は、2 群の比較が 1 組のときだけ計算します。比較する組を 1 つにしてください。",
  descriptive_field_coverage_mismatch:"採用した視野と測定結果が一致しません。解析版を再確認してください。",
  no_valid_selected_measurements:"選択した指標に有効な測定値がありません。領域・対象選別・欠測理由を確認してください。",
+ positive_nuclei_not_divided:"陽性と陰性に分かれない。スライダーで境目を決める。",
  figure_log_requires_positive_values:"対数軸には0以下の値を表示できません。線形軸を使用してください。",
  figure_x_range_invalid:"横軸の範囲を確認してください。",
  figure_numeric_x_requires_scatter:"横軸の数値設定は散布図でのみ使用できます。",

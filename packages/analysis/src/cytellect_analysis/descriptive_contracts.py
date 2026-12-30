@@ -18,6 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .channel_gate_contracts import ChannelGateFilter
 from .contracts import PlotSpec, StrictModel
 from .experiment_strata import StratumRecord
+from .positive_nuclei_contracts import PositiveNucleiFilter
 from .regions import Id
 from .statistical_methods import StatisticalMethodsTemplate
 
@@ -258,22 +259,29 @@ class FieldSummarySelection(StrictModel):
 
     Positivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0
     or exploratory gfp-gate/3.0.0) with keep="positive"; the gate channel is the
-    channel that is judged, whatever its stain.
+    channel that is judged, whatever its stain. In a comparison 3.0.0 the limits can
+    follow from the brightness of the compared nuclei (positive-nuclei/1.0.0).
     """
     source: Literal["field-summary"]
     version: Literal["1.0.0"] = FIELD_SUMMARY_VERSION
     region_set_id: Id
     metric: FieldSummaryMetric
-    positivity: GfpFilter | ChannelGateFilter | None = Field(default=None, json_schema_extra=_omit_default)
+    positivity: GfpFilter | ChannelGateFilter | PositiveNucleiFilter | None = Field(default=None, json_schema_extra=_omit_default)
 
     @model_validator(mode="after")
     def positivity_for_positive_metrics(self):
         positive = self.metric.startswith("positive_")
         if positive != (self.positivity is not None):
             raise ValueError("field_summary_positivity_mismatch")
-        if self.positivity is not None and not isinstance(self.positivity, ChannelGateFilter) and self.positivity.keep != "positive":
+        if getattr(self.positivity, "keep", "positive") != "positive" and not isinstance(self.positivity, ChannelGateFilter):
             raise ValueError("field_summary_positivity_keep_positive_required")
         return self
+
+
+def positive_nuclei_of(selection) -> PositiveNucleiFilter | None:
+    """The nuclei to be judged by the limits of their experiments, when a selection asks for that."""
+    judged = getattr(selection, "positivity", None)
+    return judged if isinstance(judged, PositiveNucleiFilter) else None
 
 
 class CompartmentSummarySelectionV11(_OptionalGate):
@@ -322,6 +330,12 @@ class DescriptiveRequest(StrictModel):
     selection: DescriptiveSelection
     group_by: Literal["field"] = "field"
     plot: DescriptivePlot = Field(default_factory=DescriptivePlot)
+
+    @model_validator(mode="after")
+    def positive_nuclei_are_compared(self):
+        if positive_nuclei_of(self.selection) is not None:
+            raise ValueError("positive_nuclei_comparison_3_required")
+        return self
 
 
 class DescriptiveFigurePolicy(StrictModel):

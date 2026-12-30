@@ -1,4 +1,5 @@
 """Source-bound, explicitly adopted common statistics; v1 dispatch is untouched."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pandas as pd
@@ -22,8 +23,8 @@ from .comparison_estimates import comparison_estimates
 from .compartment_observations import LOG2, acquisition_reviews, compartment_comparison_source
 from .compartment_observations import SAFE_ERROR_CODES as COMPARTMENT_ERRORS
 from .compartment_review import compartment_missing_summary, confirmed_policy
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection
-from .field_summary_source import exploratory_positivity, prepare_field_summary_observations
+from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, positive_nuclei_of
+from .field_summary_source import exploratory_positivity, nuclear_source, prepare_field_summary_observations
 from .gfp_selection import SAFE_ERROR_CODES as GFP_GATE_ERRORS
 from .gfp_selection import gate_of, gate_record_key, gate_source_observations, gate_warnings, threshold_types
 from .nuclear_features import reads_no_stain
@@ -43,7 +44,7 @@ SAFE_ERROR_CODES = COMPARISON_ERRORS | COMPARTMENT_ERRORS | GFP_GATE_ERRORS | CH
     "common_statistics_omnibus_required", "common_statistics_omnibus_contrast_mismatch",
     "common_statistics_independent_association_required", "common_statistics_distinct_metrics_required",
     "common_statistics_matched_region_set_required", "common_statistics_pooling_confirmation_required",
-    "common_statistics_result_required",
+    "common_statistics_result_required", "positive_nuclei_not_divided",
     "common_statistics_matched_gfp_selection_required", "common_statistics_matched_intensity_policy_required",
     "common_statistics_matched_channel_selection_required",
     "common_statistics_matched_observations_required",
@@ -143,8 +144,8 @@ def _counts(prepared, conditions, paired=False):
 
 def _lost_their_pair(before, now, request) -> list[str]:
     """The images of the experiments that held all groups, and do not any more since images without the stain were left out."""
-    if request.version == "3.0.0" or getattr(request.design, "kind", None) != "paired":
-        return []  # (3.0.0 uses an experiment for the groups that it holds.)
+    if getattr(request.design, "kind", None) != "paired":
+        return []
 
     def groups(snapshot):
         held: dict[str | None, set[str]] = {}
@@ -172,23 +173,42 @@ def _of_one_colour(calculate, report, config, request, selections, by_field, fea
     return {**result, "source_fingerprint": source_fingerprint(report, config), **({"other_stains": aside} if aside else {})}
 
 
+def comparison_source(report, config, request: RegionComparisonRequestV3, summaries=None, nuclear=None, shapes=None, features=None):
+    """What a comparison 3.0.0 reads of a saved analysis (``experiment_comparison_result.Source``): most of its work, which
+    another test or another limit between positive and negative nuclei does not need again."""
+    from .experiment_comparison_result import read_source
+
+    held, own, aside = of_one_colour(report, config, [request.selection])
+    if aside:
+        fields = own["field_snapshot"]
+        summaries, shapes = of_fields(summaries, fields), of_fields(shapes, fields)
+        features = features and {key: of_fields(values, fields) for key, values in features.items()}
+    if (judged := positive_nuclei_of(request.selection)) is None:
+        observed = _observed(held, own, request, summaries, nuclear, shapes, features)
+    else:  # Which nuclei are positive follows from the brightness of all of them.
+        nuclear_source(held)
+        nuclei = RegionSelection(source="region", region_set_id=request.selection.region_set_id, channel_id=judged.channel_id, metric="mean")
+        observed = (*_source(held, own, SimpleNamespace(selection=nuclei)), None)
+    return replace(read_source(held, own, request, observed), fingerprint=source_fingerprint(report, config), other_stains=aside)
+
+
 def analyze_region_comparison(report, config, request, summaries=None, nuclear=None, shapes=None, features=None):
     """``summaries`` (field -> compartment-summary.json) is required only for a
     compartment-summary selection; region selections ignore it. ``shapes`` (field ->
     nucleus -> nucleolar shape) is required only for nucleolar eccentricity. ``nuclear`` is the
     bound adopted nuclear source for a GFP nucleus filter on a nucleoplasm revision
     (a nuclear revision is its own source)."""
-    third = (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0"
-    request = (RegionComparisonRequestV3 if third else RegionComparisonRequestV2).model_validate(request)
+    if (request.get("version") if isinstance(request, dict) else request.version) == "3.0.0":
+        from .experiment_comparison_result import compare_source
+
+        request = RegionComparisonRequestV3.model_validate(request)
+        return compare_source(comparison_source(report, config, request, summaries, nuclear, shapes, features), request)
+    request = RegionComparisonRequestV2.model_validate(request)
     return _of_one_colour(lambda held, own, summaries, shapes, features: _compared(held, own, request, summaries, nuclear, shapes, features),
                           report, config, request, [request.selection], [summaries, shapes], features)
 
 
 def _compared(report, config, request, summaries, nuclear, shapes, features):
-    if request.version == "3.0.0":
-        from .experiment_comparison_result import analyze_experiment_comparison
-
-        return analyze_experiment_comparison(report, config, request, _observed(report, config, request, summaries, nuclear, shapes, features))
     if request.test != "none" and exploratory_positivity(request.selection):
         # A threshold not fixed by a negative control can be moved after seeing the values:
         # the positive count and fraction are described (test "none"), never tested.

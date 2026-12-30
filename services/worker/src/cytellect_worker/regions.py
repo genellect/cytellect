@@ -58,7 +58,7 @@ from cytellect_analysis.region_contracts import (
 from cytellect_analysis.region_corrections import Unchanged, unchanged_regions
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecType, measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
-from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
 from cytellect_analysis.saturation import limits_of, limits_of_unchanged
 from cytellect_analysis.saved_files import statistics_files
@@ -723,7 +723,6 @@ def run_region_analysis(store, settings, job, output, *, revision: dict | None =
                 measurement=request.measurement,
             )
             _make_room(labels, len(channels), settings)
-            automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
             earlier = (correction.replaced or parent) if correction is not None and fast("corrections") else None
             unchanged = None if earlier is None else _unchanged(
@@ -731,7 +730,7 @@ def run_region_analysis(store, settings, job, output, *, revision: dict | None =
             limits = (None if not intensities else limits_of(image_info, channels, outlines) if unchanged is None
                       else limits_of_unchanged(unchanged.planes, outlines))
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None,
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None,
                                               limits=limits, unchanged=unchanged)
             if (summary_inputs is None and isinstance(recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)

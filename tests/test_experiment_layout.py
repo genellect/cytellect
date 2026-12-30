@@ -159,7 +159,7 @@ def test_a_second_cell_line_takes_nothing_from_the_comparison_of_the_first():
         report, config = comparison_fixture(tuple((f"f{index}", [values[group, line][unit % 3]]) for index, (group, unit, line) in enumerate(places)))
         for fid, own in field_metadata(saved).items():
             config["field_snapshot"][f"{fid}0"]["metadata"] = own.model_dump(mode="json")
-        selection = comparison_request().model_dump(mode="json")["selection"]
+        selection = comparison_request(metric="mean").model_dump(mode="json")["selection"]
         return analyze_region_comparison(report, config, {"mode": "region-experimental-unit", "version": "3.0.0", "selection": selection, **comparison_of(saved)})
 
     both, alone = compared((0, 1)), compared((0,))

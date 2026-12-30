@@ -112,6 +112,9 @@ const message = (error:unknown) => error instanceof ApiError ? errorMessage(erro
 const fingerprint = (value:unknown):string => JSON.stringify(value,(_,item) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 // The API stores an absent nucleolar parent and an absent nucleus diameter as null; the client omits them.
 const comparableRecipe = (recipe:Recipe) => Object.fromEntries(Object.entries(recipe).filter(([key,value])=>value!==null||!["nucleolar_revision_id","nucleus_diameter_px"].includes(key)));
+/** Raw values are the same in every version of their measurement, and the API measures an analysis in the version that it holds
+ * (region_enqueue.raw_version_of). So settings that differ in the version alone are the same, as for the API (same_detection_spec). */
+const unversioned = (spec:Record<string,unknown>|null|undefined) => spec && {...spec,measurement:(spec.measurement as {mode?:string}|null|undefined)?.mode ?? null};
 export const sameRuntimeRecipe = (a:Recipe,b:Recipe) => fingerprint(comparableRecipe(a)) === fingerprint(comparableRecipe(b));
 
 /** Legacy marker records store an unused sigma; display the operation actually replayed. */
@@ -513,7 +516,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function persistSpecification(target:ReviewTarget,wanted=()=>true){
     const spec=currentSpecification(target);
-    if(!specificationDirty&&fingerprint(specification.spec)===fingerprint(spec))return;
+    if(!specificationDirty&&fingerprint(unversioned(specification.spec))===fingerprint(unversioned(spec)))return;
     const choice=requestedChoice,id=workspace(),saved=await writeSpecification(id,{version:specification.version,spec});
     // Another workspace opened meanwhile keeps its own settings, and an answer that came too late changes nothing.
     if(state.data?.workspaceId!==id)return;
@@ -531,7 +534,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const of=[state.settings,state.processing,specification.spec,state.assignments];
     // The conditions are the same for every field, and asked for by every card of the list.
     if(!conditions||conditions.of.some((value,position)=>value!==of[position])){const detection:Record<string,unknown>={...specification.spec};for(const key of [...READING_ONLY,"channel_assignment_version"])delete detection[key];
-      conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:detection}),stains:new Map()};}
+      conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:unversioned(detection)}),stains:new Map()};}
     let stains=conditions.stains.get(field);if(stains===undefined){stains=fingerprint(effectiveChannelAssignments(state.assignments,field));conditions.stains.set(field,stains);}
     return `${conditions.text}\n${stains}\n${Object.entries(currentTargets.get(field)??{}).map(([target,value])=>`${target}:${value?.result.revision}`).sort().join()}`;}
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;

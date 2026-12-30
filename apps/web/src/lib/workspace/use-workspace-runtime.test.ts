@@ -642,6 +642,19 @@ describe("functional workspace runtime",()=>{
     await runtime.saveSettings("nuclei");expect(runtime.specification()).toMatchObject({version:1,spec:{target:"nuclei",channel_assignment_version:1,settings:{nuclearProbability:.71},measurement:{mode:"raw_intensity"}}});
     runtime.setSettings(value=>({...value,nuclearProbability:.2}));await runtime.reload();expect(runtime.getSnapshot().settings.nuclearProbability).toBe(.71);
   });
+  it("takes settings that differ in the version of raw values alone for the same, and keeps the candidates",async()=>{
+    const settings=defaultRuntimeSettings(),before={version:"1.1.0" as const,mode:"raw_intensity" as const};
+    const {runtime,writeSpecification}=fixture(false,{version:7,spec:{channel_assignment_version:1,target:"nuclei",settings,processing:null,measurement:before}});
+    await runtime.load("w");await runtime.saveSettings("nuclei");
+    expect(writeSpecification).not.toHaveBeenCalled();  // Nothing was changed.
+    await runtime.preview("f1","nuclei");expect(runtime.candidateResult("f1","nuclei")).toBeDefined();
+    // Another background saved, and the first one again: written anew, in the version of today.
+    runtime.setSettings(value=>({...value,background:"automatic"}));await runtime.saveSettings("nuclei");
+    expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
+    runtime.setSettings(value=>({...value,background:"raw"}));await runtime.saveSettings("nuclei");
+    expect(runtime.specification().spec?.measurement).toEqual({version:"1.3.0",mode:"raw_intensity"});
+    expect(runtime.candidateResult("f1","nuclei")).toBeDefined();
+  });
   it("blocks stale cross-tab assignments before analysis submission",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");adapter.getChannelAssignments.mockResolvedValue({version:2,assignments:[]});
     await expect(runtime.run("nuclei","f1")).rejects.toThrow("染色設定");expect(adapter.run).not.toHaveBeenCalled();
