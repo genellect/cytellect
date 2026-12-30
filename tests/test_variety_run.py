@@ -309,3 +309,37 @@ def test_the_places_that_are_outlined_do_not_overlap():
         assert 0 < top < bottom < shape[0] and 0 < left < right < shape[1] and height == shape[0]
         assert start < end <= left or right < start < end == shape[1]
         assert plane[top:bottom, left:right].any()
+
+
+@pytest.fixture
+def chooses(through, monkeypatch):
+    """The image with a screen that takes the colour of this number for the nuclei; None: it asks. The stains of the image are three."""
+    def go(number: int | None, **facts):
+        whole = variety_run.screen
+        monkeypatch.setattr(variety_run, "screen", lambda **asked: {field["id"]: "" if number is None else field["image_info"]["channels"][number]["channel_id"]
+                                                                    for field in asked["fields"]} if "fields" in asked else whole(**asked))
+        return through(LSM, **facts)
+    return go
+
+
+def test_a_guess_that_is_not_the_colour_of_the_list_fails_also_without_fiji(chooses):
+    record, said = chooses(1, nuclei=0)
+    assert kinds(record) == {"nuclear_colour"} and [one["verdict"] for one in record["chosen"]] == ["wrong"]
+    assert record["chosen"][0]["listed"] != record["chosen"][0]["colour"] and "違う 1 点（T1）" in said and "| 核の色の推測が外れる | " in said
+
+
+def test_the_colour_of_the_list_passes(chooses):
+    record, said = chooses(0, nuclei=0)
+    assert record["failures"] == [] and [one["verdict"] for one in record["chosen"]] == ["right"] and "一覧と同じ 1 点、違う 0 点" in said
+
+
+def test_a_choice_where_the_list_knows_no_nuclei_is_recorded_and_no_failure(chooses):
+    record, said = chooses(2)
+    assert record["failures"] == [] and record["answer"] == "outline" and "一覧に核の色がない 1 点：T1" in said
+    assert [(one["verdict"], one["listed"]) for one in record["chosen"]] == [("unknown", None)] and record["chosen"][0]["colour"]
+
+
+@pytest.mark.parametrize("facts", [{}, {"nuclei": 0}])
+def test_a_question_before_the_image_fails_whether_or_not_the_list_knows_the_answer(chooses, facts):
+    record, said = chooses(None, **facts)
+    assert kinds(record) == {"asked"} and record["chosen"] == [] and "尋ねる：1 点（T1）" in said
