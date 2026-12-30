@@ -264,9 +264,18 @@ The public demo replays recorded answers and keeps the requests it was recorded 
 
 A field may lie in several files: one for each colour, plane or time. `planOf` (`import-plan.ts`) reads from the names of the
 chosen files which of them belong together, and the plan goes to the server with them ([plan](drafts/open-any-image/plan.md),
-section 2.1). It decides nothing about whether a file is used: every file that may hold an image is sent and opened, one that the
-plan does not name is read by itself, and the server takes a planned field apart when its files hold more than one colour or have
-another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain.
+section 2.1). It decides nothing about whether a file is used: every file that may hold an image is sent and opened, one that
+the plan does not name is read by itself, and the server takes a planned field apart when its files hold more than one colour
+or have another size. A single file is in the plan when its name says a colour (`A01_DAPI`), for that colour and its stain.
+The server uses it when the file holds one colour, or, for a stain with a known name (DAPI, GFP; not EdU), when one of red,
+green and blue shows nearly all. A file of several colours keeps what it calls them itself, or c1, c2: its name may list
+stains of which only one is known here, and in another order than the file has them. The stain still tells which files hold
+the same colours (`called` in `colour_identity.py`): unnamed colours go together by their order only where the files name the
+same one, also with those of an analysis read before 2026-12-30, which were called after the file. Where another stain keeps
+them apart, the way in which the image was read says so. A file called DAPI and one called Hoechst stay apart in this way, too: nobody
+knows which of their colours is the stain. Another light, another number of a detector or of colours keeps them apart as well.
+An added image takes the roles of such colours from the images before it. A stain goes with the role only when a person entered it or the
+record of a file says it, never when it came from the name of a file.
 
 Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
 colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a

@@ -2995,6 +2995,8 @@ export interface components {
              * @default false
              */
             acquisition_saturation_confirmed: boolean;
+            /** Of File */
+            of_file?: string | null;
         };
         /** CohortSource */
         CohortSource: {
@@ -3046,7 +3048,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            matched: "new" | "apart" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -4379,6 +4381,7 @@ export interface components {
             form: string;
             /** Colours */
             colours: components["schemas"]["ColourRead"][];
+            resolution?: components["schemas"]["ResolutionRead"] | null;
             heights?: components["schemas"]["HeightsRead"] | null;
             times?: components["schemas"]["TimesRead"] | null;
             /**
@@ -6419,6 +6422,8 @@ export interface components {
              * @default false
              */
             acquisition_saturation_confirmed: boolean;
+            /** Of File */
+            of_file?: string | null;
             /**
              * Identity Source
              * @enum {string}
@@ -8840,6 +8845,16 @@ export interface components {
             /** Exclusions */
             exclusions?: components["schemas"]["Exclusion"][] | null;
             plan_resolution?: components["schemas"]["PlanResolution"] | null;
+        };
+        /**
+         * ResolutionRead
+         * @description What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used.
+         */
+        ResolutionRead: {
+            /** Size */
+            size: number;
+            /** Unit */
+            unit?: string | null;
         };
         /** ReviewInput */
         ReviewInput: {

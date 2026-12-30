@@ -975,10 +975,14 @@ class Reading:
                     if words is not None and shows is not None:
                         # The stain in the name of a picture is the one of red, green and blue that shows nearly all there is.
                         colour.written, colour.stain = (words.colour, words.stain) if place == shows else (None, None)
-                    elif words is not None:
-                        # Of three colours that one file has, nobody knows which one is the stain in its name.
-                        colour.written = " ".join(filter(None, (words.colour, colour.said.name if len(colours) > 1 else None))) or None
-                        colour.stain = words.stain if len(colours) == 1 else None
+                    elif words is not None and len(colours) == 1:
+                        colour.written, colour.stain = words.colour, words.stain
+                    elif words is not None and len(views) > 1 and colour.said.name:
+                        # A name says one thing, and nobody knows of which colour of its file: that one may be named after several stains, of
+                        # which only one is known, and in another order. Among several files it still tells them apart: "DAPI Red".
+                        colour.written = " ".join(filter(None, (words.colour, colour.said.name)))
+                    elif words is not None and words.colour and ((said := Colour(words.colour)).stain or said.shade):  # and does not only count (ch00)
+                        colour.called = " ".join(filter(None, (words.colour, colour.said.name)))  # Colour.called
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
@@ -1102,6 +1106,7 @@ class Reading:
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in source.files(settings)],
             "format": opened.format or "不明", **reader_of(opened), "place_um": [float(value) for value in place] if place else None, "form": seen.form,
             "colours": written.colours,
+            "resolution": {"size": picture.resolution[0], "unit": picture.resolution[1]} if picture.resolution and not picture.pixel_size_um else None,
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
@@ -1365,10 +1370,13 @@ def named(own: str, position: str | None = None) -> str:
 def evidence_of(colour: Taken) -> tuple[Colour, str]:
     """What is known of a colour, and from where: from its file, or from the name of its file when that says more."""
     own = said_of(replace(colour.said, name=plain_text(colour.said.name) or None, dye=plain_text(colour.said.dye) or None))
-    if own.stain or own.transmitted or not (colour.written or colour.stain):
+    if own.stain or own.transmitted:
+        return own, "ome_metadata" if own.name or own.dye else "unresolved"
+    own = replace(own, called=colour.called)
+    if not (colour.written or colour.stain):
         return own, "ome_metadata" if own.name or own.dye else "unresolved"
     named_ = said_of(Channel(name=colour.written, dye=colour.stain))
-    return replace(named_, excitation_nm=own.excitation_nm, emission_nm=own.emission_nm), "filename"
+    return replace(named_, excitation_nm=own.excitation_nm, emission_nm=own.emission_nm, called=colour.called), "filename"
 
 
 def specification(name: str, said: Colour, source: str, number: int) -> dict[str, Any]:
@@ -1380,7 +1388,8 @@ def specification(name: str, said: Colour, source: str, number: int) -> dict[str
     if stain and word and not re.fullmatch(r"(?:dapi|hoechst|draq)\W*\d*", stain, re.I):
         stain = word  # "SD DAPI", "DAPI (dsDNA bound)": the label keeps the whole of it
     label = text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
-    return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved"}
+    return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved",
+            **({"of_file": said.called[:120]} if said.called else {})}
 
 
 def none_of(file: File, problem: NoPicture, index: bool = False) -> dict[str, Any]:

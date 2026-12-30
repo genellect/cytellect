@@ -20,7 +20,7 @@ import {throughTheSample, type ReviewField} from "./review-preview";
 
 export interface SetupChannel {id: string; label: string; stain: string | null; role: "nuclear" | "measure" | "unused" | null; stainSource?: string;
   /** By what the service knows that it is the colour of this ID (colour_identity.py). A place or a number among the colours is no evidence. */
-  matched?: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position"}
+  matched?: "new" | "apart" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position"}
 export interface SetupField {id: string; label: string; channels: SetupChannel[]; paths: string[];
   /** The channel of adopted nuclei saved before channel assignments existed (counts as a recorded nuclear stain). */
   nuclearChannelId?: string; excluded?: boolean; reference?: boolean;
@@ -230,6 +230,13 @@ function byTheirPixels(images: readonly SetupField[]): Array<{proposed: string; 
   }
   return [...found.values()];
 }
+/** The stain of a colour that another image may take with its role: what a person entered, or what the record of the file says. What comes from
+ * the name of a file is said of that file alone, and can be that of any of its colours (GFP, GFP (2)). */
+function lendable(before: SetupField, id: string): string | null {
+  const name = nameOf(before.channels.find(channel => channel.id === id)), own = (before.file ?? before.channels).find(channel => channel.id === id);
+  const ofTheFile = own?.stainSource === "filename" ? own.stain || own.label : null;
+  return name && (!ofTheFile || folded(name) !== folded(ofTheFile)) ? name : null;
+}
 /** `ready`: the images before it with the same channels. Null: there is nothing to save or to ask. */
 function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearItem | null {
   const known = field.channels.filter(nuclearStain);
@@ -241,7 +248,10 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearIt
   const chosen = mostly((alike.length ? alike : ready).map(before => nuclearOf(before) ?? "")), same = (channel: SetupChannel) => ready.some(before => sameStain(channel, before.channels.find(other => other.id === channel.id)));
   if (chosen === "" && known.every(same)) return null;
   /** What the images before say of a colour without a name, as far as it is known to be the same one. */
-  const lentTo = (channel: SetupChannel) => nameOf(channel) ? null : theirs(channel.id, alike.length ? alike : channel.matched === "wavelength" || channel.matched === "shade" ? ready : []);
+  const lentTo = (channel: SetupChannel) => {
+    const from = alike.length ? alike : channel.matched === "wavelength" || channel.matched === "shade" ? ready : [];
+    return nameOf(channel) ? null : {role: theirs(channel.id, from).role, stain: mostly(from.map(before => lendable(before, channel.id)))};
+  };
   const against = known.length === 1 ? contradicted(field, known[0], ready, alike) : undefined;
   // None of these colours shows nuclei, whatever they are called.
   if (against === "") return null;

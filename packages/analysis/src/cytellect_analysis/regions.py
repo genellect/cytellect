@@ -55,12 +55,18 @@ class RegionModel(BaseModel):
         return value
 
 
+# The stain in the name of a file with several colours. Nobody knows which of them it is, so it is the name of none; it tells them from
+# those of a file whose name has another stain (colour_identity.py, one_colour.py).
+OfFile = Annotated[Label | None, Field(exclude_if=lambda value: value is None)]
+
+
 class ChannelDefinition(RegionModel):
     channel_id: Id
     label: Label
     stain: Label | None = None
     acquisition_saturation_value: SaturationValue | None = None
     acquisition_saturation_confirmed: bool = False
+    of_file: OfFile = None
 
     @field_validator("label", "stain")
     @classmethod
@@ -83,6 +89,7 @@ class ChannelSpec(RegionModel):
     identity_confirmed: Literal[True]
     acquisition_saturation_value: SaturationValue | None = None
     acquisition_saturation_confirmed: bool = False
+    of_file: OfFile = None
 
     @field_validator("label", "stain")
     @classmethod

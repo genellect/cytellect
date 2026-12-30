@@ -115,6 +115,7 @@ colour of every image belongs to exactly one class, so the answer does not depen
 | has a part of a name: a dye, a line or a shade alone ("488", "Green"), or a target without its dye ("NPM1") | the one name of the analysis that it can be a part of, where there is exactly one, and none of the images holds both; else a class of its own |
 | has no name ("CH2", "c1") | that of the same place (its ID) in the images that were taken alike: as many colours, the nuclei under the same ID. If exactly one name is recorded for that place, it is that name |
 | has the name of another colour of its image | its place decides, as without a name |
+| has no name, and its file has several colours and a stain in its name (`of_file`) | as if all colours of the file had that name: its place decides, and only among images whose files name the same stain. The name is shown for none of them |
 
 - A request names a channel ID. It stands for the nuclei where it shows them in most images, else for the class that most images have under that ID;
   of equal numbers the first in the order of the images on the screen (`image_order`). Images that were left out decide nothing.
@@ -1156,7 +1157,10 @@ and Fiji (their unit with the resolution; pixels per centimetre where the TIFF s
 MetaXpress (their own records). The resolution of a TIFF alone is not one: it is mostly the 72 dpi of a screen or the 300 dpi of
 a print. Neither is a value below 1 nm, above 100 µm,
 or of exactly such a resolution (300 dpi is 84.67 µm), which Fiji writes when it saves such a file as OME-TIFF. The images of one field, one per stain, have to agree within 0.1%; otherwise none is
-used. A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
+used. Where a TIFF records no size and its resolution amounts to one that a microscope may have, the way in which the image was read
+names that value and says that no size is recorded; nothing is calculated with it. Of public files with such a value, one had the size
+of a pixel in it and another that of a pixel of the camera. Nothing is said of a resolution of a screen or a print (one of those above,
+or a whole number of dots per inch or per centimetre, up to 2,400 per inch). A size the file records is used as it is (`calibration.source: "file"`), and can be entered or changed for
 one field or all (`source: "entered"`) before or after the measurement. An area in µm² is the saved pixel count times the
 pixel's area, so nothing is measured again: only the areas in µm² change. A saved result keeps the size it was calculated
 with, and a new calculation uses the current one. Requests 1.0.0, 1.1.0 and 2.0.0 and their saved results keep their
