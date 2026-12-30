@@ -8,7 +8,7 @@
  * where every image is known by the hash of its file. */
 
 import {cpSync} from "node:fs";
-import {NeverAtRest} from "./flow-shape.mjs";
+import {HeldBack, NeverAtRest} from "./flow-shape.mjs";
 
 /** The words the screen shows while something is still going on. */
 const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始|取り込み|読み取り)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
@@ -94,7 +94,10 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     || !!workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).some(job => ["queued", "running"].includes(job.state));
   const settle = async () => {
     for (let calm = 0; calm < 3; calm = await working() ? 0 : calm + 1) {
-      if (Date.now() > until) throw new NeverAtRest();
+      if (Date.now() > until) {
+        const waits = workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).find(job => job.state === "queued" && job.waiting);
+        throw waits ? new HeldBack(`サービスが仕事を待たせている（${waits.waiting}）`) : new NeverAtRest();
+      }
       await page.waitForTimeout(300);
     }
   };

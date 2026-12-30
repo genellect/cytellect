@@ -5,7 +5,7 @@
     python3 scripts/variety.py draw --count 30 --seed 7
     uv run python scripts/variety.py run --here --images <where fetch put them> --output <outside the checkout> [--id …] [--ci]
     uv run python scripts/variety.py run --api http://127.0.0.1:8001 --invite <code> --images … --output …
-    uv run python scripts/variety.py run --api https://app.example --session-file <outside the checkout> --at-once 4 --images … --output …
+    uv run python scripts/variety.py run --api https://app.example --session-added --at-once 4 --images … --output …
     uv run python scripts/variety.py report --output <that of run>
     uv run python scripts/variety.py estimate --output <that of a run with a few images>
 
@@ -273,6 +273,7 @@ def main(arguments=None) -> int:
     running.add_argument("--invite")
     running.add_argument("--local", action="store_true", help="--api is an installed Windows edition")
     running.add_argument("--session-file", type=Path, help="holds the session of somebody who is signed in to the Web service at --api; or the variable CYTELLECT_WEB_SESSION does")
+    running.add_argument("--session-added", action="store_true", help="the proxy of the development environment adds the session to every request for the host of --api (docs/varied-images.md)")
     running.add_argument("--at-once", type=int, default=1, help="images at the same time")
     running.add_argument("--again", action="store_true", help="also the images that have a record in the output folder")
     running.add_argument("--images", type=Path, required=True)

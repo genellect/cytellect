@@ -4,6 +4,9 @@ files go straight to the storage, as those of the screens do (apps/web/src/lib/w
 The session is whatever the browser of a signed-in person holds. It comes from the variable CYTELLECT_WEB_SESSION or from a file outside
 the checkout, never from the command line, which other programs see. It is sent to the one address that was given and to no other, over
 https or to this computer, and is neither printed nor written down.
+
+Or no program here has it at all: with --session-added the proxy of the development environment adds it to every request for that one
+host (a network secret, the header Cookie), after the request has left this computer.
 """
 from __future__ import annotations
 
@@ -23,16 +26,28 @@ from cytellect_showcase import build
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIABLE, COOKIE = "CYTELLECT_WEB_SESSION", "__Host-cytellect-session"
+ADDED = "CYTELLECT_WEB_SESSION_ADDED"  # tells the browser of flow-researcher.mjs that the session comes on the way
 HERE = ("localhost", "127.0.0.1")
 TRIES, WAITS = 5, (1, 2, 4, 8)  # seconds
 GOOD_SECONDS = 14 * 60  # for which an address of the storage is used; the storage takes it for 15 minutes
 PIECE = 1024 * 1024  # bytes of a file that are read at once
+AGAIN = (429, 502, 503, 504)  # who answers so cannot answer now, and has done nothing
 HELD = {"budget", "paused", "lab_images"}  # why jobs wait for longer than their turn, for days if need be
 
 
 class Away(Exception):
     """The service does not answer, does not know the session any more, or holds its jobs back: that says nothing of an image, and the
     run ends there. It can be started again and goes on with the next one."""
+
+
+def without_addresses(text: str) -> str:
+    """For a record: an address of the storage names the account and is signed."""
+    return re.sub(r"\bhttps?:/*[^\s\"'<>）」]+", "（住所）", text)
+
+
+def known(version: str) -> bool:
+    """Whether a version names one state of the product: a commit, with a mark for what was edited since."""
+    return re.fullmatch(r"[0-9a-f]{40}(\+[0-9a-f]{8})?", version) is not None
 
 
 def safe(url: str) -> bool:
@@ -42,15 +57,21 @@ def safe(url: str) -> bool:
 
 
 class Session(httpx.Auth):
-    """Goes with a request to `origin`; one to any other address is not sent at all."""
+    """Goes with a request to `origin`; one to any other address is not sent at all. `value` None: it is added on the way."""
 
-    def __init__(self, origin: str, value: str):
+    def __init__(self, origin: str, value: str | None):
         parts = urlsplit(origin)
         if not safe(origin) or parts.path.strip("/") or parts.query or parts.username:
             raise SystemExit("A session goes to an address such as https://app.example or http://localhost:8970, and to no other kind")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        if value is None and parts.scheme != "https":
+            raise SystemExit("A session is added on the way to an address with https alone")
+        if value is not None and not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
             raise SystemExit("What was given is not a session")  # and what it is is not said
         self.origin, self._value, self._place = f"{parts.scheme}://{parts.netloc}", value, httpx.URL(origin)
+
+    @property
+    def added(self) -> bool:
+        return self._value is None
 
     def __repr__(self) -> str:
         return "Session()"
@@ -59,23 +80,29 @@ class Session(httpx.Auth):
         there, place = request.url, self._place
         if (there.scheme, there.host, there.port) != (place.scheme, place.host, place.port):
             raise SystemExit("A request would have taken the session to another address")
-        request.headers["cookie"] = f"{COOKIE}={self._value}"
+        request.headers.pop("cookie", None)
+        if self._value is not None:
+            request.headers["cookie"] = f"{COOKIE}={self._value}"
         yield request
 
     def environment(self) -> dict[str, str]:
         """For the browser of flow-researcher.mjs, which holds the same rule."""
-        return {VARIABLE: self._value}
+        return {ADDED: "1"} if self._value is None else {VARIABLE: self._value}
 
 
-def given(origin: str, file: Path | None) -> Session | None:
-    """The session from outside, or None where there is none. Programs that are started later do not get the variable."""
-    value = os.environ.pop(VARIABLE, "")
+def given(origin: str, file: Path | None, added: bool = False) -> Session | None:
+    """The session from outside, or None where nobody speaks of one. Programs that are started later do not get the variable."""
+    value = os.environ.pop(VARIABLE, None)
+    if added:
+        if value is not None or file is not None:
+            raise SystemExit("A session is given, or added on the way: not both")
+        return Session(origin, None)
     if file is not None:
         file = file.expanduser().resolve()
         if file.is_relative_to(ROOT):
             raise SystemExit("The file of the session must be outside the checkout")
         value = file.read_text(encoding="utf-8")
-    return Session(origin, value.strip()) if value else None
+    return None if value is None else Session(origin, value.strip())  # an empty one is a mistake, and is refused
 
 
 # --- what a run asks of the service --------------------------------------------------------------------------------------
@@ -84,7 +111,8 @@ def given(origin: str, file: Path | None) -> Session | None:
 class Meter:
     """What one image has asked of the service. A change of a job that lies between two looks counts as half-way between them: taken at the
     later one, every job would be half a second too long. A job that is found running at the first look began just before it, when it was
-    asked for; one that no look found running counts from the look before. The ledger of the service is right, and this is near it."""
+    asked for; one that no look found running counts from the look before. A job is `running` from when it is handed to a container: where one
+    has to start for it, the start is in these seconds, as it is in those of the ledger, which is right where the two differ."""
     part: str = "import"
     requests: int = 0
     sent: int = 0  # bytes, those of the files among them
@@ -107,9 +135,9 @@ class Meter:
     def said(self) -> dict[str, Any]:
         kinds: dict[str, dict[str, Any]] = {}
         for job in self.jobs.values():
-            kind = kinds.setdefault(job["kind"], {"count": 0, "seconds": 0.0})
+            kind, seconds = kinds.setdefault(job["kind"], {"count": 0, "seconds": 0.0, "longest": 0.0}), job.get("ended", job["asked"]) - job.get("running", job["asked"])
             kind["count"] += 1
-            kind["seconds"] = round(kind["seconds"] + job.get("ended", job["asked"]) - job.get("running", job["asked"]), 1)
+            kind["seconds"], kind["longest"] = round(kind["seconds"] + seconds, 1), max(kind["longest"], round(seconds, 1))
         return {"requests": self.requests, "sent": self.sent, "received": self.received, "jobs": kinds}
 
 
@@ -155,7 +183,9 @@ class WebApi(build.Api):
         for wait in (*WAITS, None):
             try:
                 answer = self.client_get(*given, **named)
-                if answer.status_code not in (429, 502, 503, 504):
+                if answer.status_code == 401:
+                    raise Away("the session has ended")
+                if answer.status_code not in AGAIN:
                     return answer
                 why = f"{answer.status_code}"
             except httpx.TransportError as problem:
@@ -167,6 +197,8 @@ class WebApi(build.Api):
     def _check(self, response, expected=(200, 201, 202)):
         if response.status_code == 401:
             raise Away("the session has ended")
+        if response.status_code in AGAIN:
+            raise Away(f"the service does not answer ({response.status_code})")
         return super()._check(response, expected)
 
     def post(self, path: str, body: Any = None, **kwargs):
@@ -186,8 +218,20 @@ class WebApi(build.Api):
         url = self.get(f"/v1/jobs/{job}/files/{name}/link")["url"]
         if not safe(url):
             raise ValueError("an address without https")
-        answer = self.storage.get(url)
-        answer.raise_for_status()
+        for wait in (*WAITS, None):
+            try:
+                answer = self.storage.get(url)
+                if answer.status_code not in AGAIN:
+                    break
+                why = f"{answer.status_code}"
+            except httpx.TransportError as problem:
+                why = type(problem).__name__
+            if wait is not None:
+                time.sleep(wait)
+        else:
+            raise Away(f"the storage does not answer ({why})")
+        if not answer.is_success:
+            raise build.ApiError(f"the storage gives no {name}: {answer.status_code}")
         return answer.content
 
     def send_files(self, place: str, files: list[Path]) -> None:
@@ -240,12 +284,16 @@ class WebApi(build.Api):
 
 def web_api(session: Session) -> WebApi:
     api = WebApi(session)
-    if api.client.get("/v1/auth/web/me").status_code != 200:
-        raise SystemExit("The service does not know this session: sign in again")
+    try:
+        api.get("/v1/auth/web/me")
+    except (Away, build.ApiError) as problem:
+        raise SystemExit(f"The service does not take this session: {without_addresses(str(problem))}" + (
+            ". Is it saved as a network secret of this environment, for this host?" if session.added else "")) from None
     return api
 
 
-def held_back(jobs: list[dict[str, Any]]) -> None:
-    """Ends the run where the service holds its jobs back: nobody waits for a new month."""
-    if why := Counter(job["waiting"] for job in jobs if job["state"] == "queued" and job.get("waiting") in HELD):
+def held_back(jobs: list[dict[str, Any]], late: bool = False) -> None:
+    """Ends the run where the service holds its jobs back: nobody waits for a new month. `late`: the time for the jobs is over, and no
+    reason is good any more, not even that all containers are taken."""
+    if why := Counter(job["waiting"] for job in jobs if job["state"] == "queued" and (job.get("waiting") in HELD or late and job.get("waiting"))):
         raise Away(f"the service holds its jobs back ({why.most_common(1)[0][0]})")

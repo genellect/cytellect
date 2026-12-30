@@ -209,6 +209,34 @@ def test_a_session_reaches_the_browser_and_no_file(played, tmp_path):
     assert not any(b"of nobody" in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
 
 
+def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(yard.__file__).parent))
+    import web_service
+
+    versions, played = [], []
+    monkeypatch.setattr(web_service, "web_api", lambda session: SimpleNamespace(version=lambda: versions.pop(0)))
+    monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
+
+    def play(listed, experiment, args, cache, session):
+        played.append(args.version)
+        path = cache / "records" / args.view / f"{experiment['id']}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": experiment["id"], "events": [], "broken": "…", "seconds": 1, "measured": "2026-12-30", "version": args.version}), encoding="utf-8")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(yard, "play", play)
+    run = ["run", "--cache", str(tmp_path), "--origin", "https://app.example", "--session-added", "--id", "F09"]
+    versions[:] = ["1" * 40, "1" * 40]
+    assert yard.main(run) == 0 and played == ["1" * 40]
+    versions[:] = ["1" * 40, "2" * 40]
+    with pytest.raises(SystemExit, match="another version now"):
+        yard.main(run)
+    assert not (tmp_path / "records/workspace/F09.json").exists()
+    versions[:] = ["development", "development"]
+    yard.main(run)
+    assert played[-1].startswith("development (")  # not put together with those of another run
+
+
 def test_what_was_seen_before_the_time_was_over_is_kept(played):
     for needs, ended in ((1, ["terminate"]), (2, ["terminate", "kill"])):
         assert [event["op"] for event in played(needs=needs)["events"]] == ["choose"]

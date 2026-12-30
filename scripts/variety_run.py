@@ -251,21 +251,27 @@ def product(args) -> Iterator[Any]:
             if api.ending.is_set():
                 raise web_service.Away("the run was stopped")
             if time.monotonic() > end:
+                web_service.held_back(jobs, late=True)
                 raise Broken("stopped", f"{JOB_SECONDS} 秒で終わらない")
             time.sleep(0.3 if args.here else 1)
 
     build.drain, build.log = wait, lambda *said: None
     with tempfile.TemporaryDirectory(prefix="variety-", dir=args.output, ignore_cleanup_errors=True) as work:
         if not args.here:
-            if (session := web_service.given(args.api, args.session_file)) is not None:
+            if (session := web_service.given(args.api, args.session_file, args.session_added)) is not None:
                 api = web_service.web_api(session)
-                version = api.version()
+                now = api.version
             else:
                 import baseline  # beside this file
 
                 api, version = baseline.open_server(args, Path(work))
                 web_service.counted(api.client)
-            api.failed, api.engine, api.ending, api.version_of = [], True, threading.Event(), f"{version} at {hashlib.sha256(args.api.encode()).hexdigest()[:12]}"
+
+                def now() -> str:
+                    return version  # an edition says no more of itself
+
+            place = hashlib.sha256(args.api.encode()).hexdigest()[:12]
+            api.failed, api.engine, api.ending, api.version_now = [], True, threading.Event(), lambda: f"{now()} at {place}"
             yield api
             return
         from cytellect_worker.main import cleanup, start_slots
@@ -277,7 +283,8 @@ def product(args) -> Iterator[Any]:
         web_service.counted(api.client)
         import flow_yardsticks  # beside this file: which state of the checkout this is
 
-        api.engine, api.tidy, api.ending, api.version_of = bool(fiji), lambda: cleanup(store), threading.Event(), flow_yardsticks.version()
+        state = f"{flow_yardsticks.version()} here"
+        api.engine, api.tidy, api.ending, api.version_now = bool(fiji), lambda: cleanup(store), threading.Event(), lambda: state
         try:
             yield api
         finally:
@@ -335,7 +342,8 @@ def saved_labels(api, space, revision: str, fid: str) -> np.ndarray:
         content = api.zip_of(job, "analysis.zip")
     else:
         answer = api.client.get(f"/v1/jobs/{job}/files/analysis.zip")
-        answer.raise_for_status()
+        if answer.status_code != 200:
+            raise build.ApiError(f"analysis.zip: {answer.status_code}")
         content = answer.content
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         return np.load(io.BytesIO(archive.read(f"masks/{fid}/labels.npy")), allow_pickle=False)
@@ -452,6 +460,7 @@ class Way:
         self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
 
     def fails(self, kind: str, said: str) -> None:
+        said = web_service.without_addresses(said)
         if {"kind": kind, "said": said} not in self.failures:
             self.failures.append({"kind": kind, "said": said})
 
@@ -731,11 +740,13 @@ class Way:
             self.unchecked.append("核の検出：Fiji がない")
             return
         known = None if at is None else next((cid for cid, one in matched.items() if one["number"] == at), None)
-        if proposed and proposed != known:
+        if at is not None and not colours:
+            self.unchecked.append("核の色：ファイルの色を、別の読み手で確かめていない")
+        elif proposed and proposed != known:
             self.fails("nuclear_colour", f"「{proposed}」を核とした。一覧では{f' {at + 1} 色目' if at is not None else '、核の色はない'}")
         nuclear = proposed or known
         if not nuclear:
-            if self.image["expect"]["answer"] == "automatic":
+            if self.image["expect"]["answer"] == "automatic" and at is None:
                 self.unchecked.append("核の検出：どの色が核かを、画面が尋ねる。一覧にも答えがない")
             return
         space.assignments_version = self.api.put(f"/v1/workspaces/{space.wid}/channel-assignments", {"version": space.assignments_version, "assignments": [
@@ -875,6 +886,8 @@ def run(args, images: list[dict]) -> int:
             record = Way(api, image, files, args.output).go()
             if api.failed:
                 raise api.failed[0]
+            if api.version_now() != version:
+                raise web_service.Away("the service has another version now: give another folder")
         except BaseException:
             api.ending.set()  # the others under way end, too, and none is begun
             raise
@@ -885,9 +898,10 @@ def run(args, images: list[dict]) -> int:
                 api.tidy()
 
     with alone(args.output), product(args) as api:
-        if results.is_file() and (state.read_text(encoding="utf-8") if state.is_file() else None) != api.version_of:
-            raise SystemExit("The output folder holds the results of another state of the product: give another folder")
-        state.write_text(api.version_of, encoding="utf-8")
+        version = api.version_now()
+        if results.is_file() and not (web_service.known(version.split()[0]) and state.is_file() and state.read_text(encoding="utf-8") == version):
+            raise SystemExit("The output folder holds the results of another state of the product, or of one that cannot be told: give another folder")
+        state.write_text(version, encoding="utf-8")
         left_behind(api, args.output / "open")
         with ThreadPoolExecutor(args.at_once) as together:
             under_way = [together.submit(one, api, image) for image in images if image["id"] not in done]
@@ -900,13 +914,15 @@ def run(args, images: list[dict]) -> int:
                 if sys.exc_info()[0] is not None:
                     api.ending.set()
                     together.shutdown(cancel_futures=True)
+                if left := len([*(args.output / "open").glob("*")]):
+                    print(f"{left} analyses could not be deleted. The next run into this folder deletes them", flush=True)
     sheets(args.output)
     ran = [record for ident, record in newest(results).items() if record["answer"] != "absent" and ident in {image["id"] for image in images}]
     if not ran:  # nothing is known of the product then
         print(f"{error}NOTHING WAS CHECKED: none of the {len(images)} images is there", flush=True)
         return len(images)
     failed = sum(bool(record["failures"]) for record in ran)
-    print(f"{len(ran)} of {len(images)} images ran, {failed} with a failure", flush=True)
+    print(f"{len(ran)} of {len(images)} images ran, {failed} with a failure, {sum(bool(record['unchecked']) for record in ran)} with something that was not checked (`report` says what)", flush=True)
     return failed
 
 
@@ -943,47 +959,47 @@ def report(catalog: dict, output: Path) -> str:
 
 
 def estimate(catalog: dict, output: Path) -> str:
-    """What the whole list would ask of the service, from the images that have run: those of one answer are taken as alike. The higher number
-    takes the longest job of each kind for every one. In dollars at the price that the service calculates with (cloud/ledger.py)."""
+    """What the whole list would ask of the service, from the images that have run: those from which the list expects the same answer are taken
+    as alike, whatever came out. The higher number takes the longest job of each kind for every one. In dollars at the price that the service
+    calculates with (cloud/ledger.py)."""
     from cytellect_api.cloud.ledger import UNIT_USD_PER_SECOND
 
-    measured: dict[str, list[dict]] = {}
-    for record in newest(output / "results.jsonl").values():
-        if "asked_of_service" in record:
-            measured.setdefault(record["answer"], []).append(record["asked_of_service"])
-    longest = {kind: max(own["jobs"][kind]["seconds"] / own["jobs"][kind]["count"] for owns in measured.values() for own in owns if kind in own["jobs"])
-               for kind in {kind for owns in measured.values() for own in owns for kind in own["jobs"]}}
-    kinds, unknown, total = dict[str, list[float]](), 0, Counter[str]()
-    for answer, count in Counter(image["expect"]["answer"] for image in catalog["images"]).items():
-        owns = measured.get(answer, [])
-        if not owns:
-            unknown += count
-            continue
-        for what in ("requests", "sent", "received"):
-            total[what] += round(count * sum(own[what] for own in owns) / len(owns))
-        for kind in longest:
-            jobs, seconds = (count * sum(own["jobs"].get(kind, {what: 0})[what] for own in owns) / len(owns) for what in ("count", "seconds"))
-            own = kinds.setdefault(kind, [0, 0, 0])
-            kinds[kind] = [own[0] + jobs, own[1] + seconds, own[2] + jobs * longest[kind]]
-    total["sent"] = sum(file["bytes"] for image in catalog["images"] for file in image["files"])  # that is known
-    said = [f"{sum(map(len, measured.values()))} 点から見積もった、一覧の {len(catalog['images']) - unknown} 点", "", "| 仕事 | 回数 | 秒（平均から） | 秒（いちばん長いものから） |", "|---|---|---|---|",
-            *(f"| {kind} | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |" for kind, (jobs, low, high) in sorted(kinds.items()))]
-    jobs, low, high = (sum(values) for values in zip(*kinds.values(), strict=True))
+    results, measured, alike = newest(output / "results.jsonl"), dict[str, list[dict]](), dict[str, list[dict]]()
+    for image in catalog["images"]:
+        alike.setdefault(image["expect"]["answer"], []).append(image)
+        if own := results.get(image["id"], {}).get("asked_of_service"):
+            measured.setdefault(image["expect"]["answer"], []).append(own)
+    if not any(own["jobs"] for owns in measured.values() for own in owns):
+        return "見積もれない：動かした画像がない"
+    longest: dict[str, float] = {}
+    for own in (own for owns in measured.values() for own in owns):
+        for kind, jobs in own["jobs"].items():
+            longest[kind] = max(longest.get(kind, 0), jobs["longest"])
+    kinds, total = {kind: [0.0, 0.0, 0.0] for kind in sorted(longest)}, Counter[str]()
+    for answer, owns in measured.items():
+        images = alike[answer]
+        total["images"] += len(images)
+        total["sent"] += sum(file["bytes"] for image in images for file in image["files"])  # that is known
+        for what in ("requests", "received"):
+            total[what] += round(len(images) * sum(own[what] for own in owns) / len(owns))
+        for kind, row in kinds.items():
+            jobs, seconds = (len(images) * sum(own["jobs"].get(kind, {what: 0})[what] for own in owns) / len(owns) for what in ("count", "seconds"))
+            for at, more in enumerate((jobs, seconds, jobs * longest[kind])):
+                row[at] += more
+    said = [f"{sum(map(len, measured.values()))} 点から見積もった、一覧の {total['images']} 点", "", "| 仕事 | 回数 | 秒（平均から） | 秒（いちばん長い 1 件から） |", "|---|---|---|---|",
+            *(f"| {kind} | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |" for kind, (jobs, low, high) in kinds.items())]
+    jobs, low, high = (sum(row[at] for row in kinds.values()) for at in range(3))
     price = UNIT_USD_PER_SECOND["cpu"]
-    said += [f"| 合計 | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |", "", f"台の費用：{low * price:.2f}〜{high * price:.2f} ドル（1 秒 {price:.8f} ドル）。台が起きる時間と、次を待つ時間は、入っていない",
-             f"依頼 {total['requests']:,} 回、送る {total['sent'] / 1e6:,.0f} MB、受け取る {total['received'] / 1e6:,.0f} MB"]
-    if any("nuclei" in own["jobs"] for owns in measured.values() for own in owns):
-        import flow_yardsticks  # beside this file
-
-        experiments = flow_yardsticks.load()["experiments"]
-        fields = sum(len(flow_yardsticks.fields(experiment)) for experiment in experiments)
-        seconds = [own["jobs"]["nuclei"]["seconds"] / own["jobs"]["nuclei"]["count"] for owns in measured.values() for own in owns if "nuclei" in own["jobs"]]
-        said.append(f"{len(experiments)} 通りの実験（scripts/flow_yardsticks.py）は、別に、核の検出 {fields} 回で {fields * sum(seconds) / len(seconds):,.0f} 秒。取り込み、比較、図は数えていない")
-    if unknown:
-        said.append(f"見積もれない {unknown} 点：同じ答えの画像を、まだ動かしていない（{'、'.join(ANSWERS[answer] for answer in ('automatic', 'outline', 'part', 'aside') if answer not in measured)}）")
+    said += [f"| 合計 | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |", "",
+             f"台の費用：{low * price:.2f}〜{high * price:.2f} ドル（CPU の台、1 秒 {price:.8f} ドル）。台が起きる時間は、動かした所で起きた分が、もう秒に入っている。仕事の後に台が待つ時間は、入っていない。"
+             "この道具が頼む検出は Fiji で、GPU を使わない。GPU の仕事は見積もらない",
+             f"依頼 {total['requests']:,} 回、送る {total['sent'] / 1e6:,.0f} MB、受け取る {total['received'] / 1e6:,.0f} MB",
+             "20 通りの実験（scripts/flow_yardsticks.py）は、画像の大きさが違うので、ここからは見積もらない"]
+    if left := [answer for answer in ANSWERS if answer in alike and answer not in measured]:
+        said.append(f"見積もれない {sum(len(alike[answer]) for answer in left)} 点：同じ答えになるはずの画像を、まだ動かしていない（{'、'.join(ANSWERS[answer] for answer in left)}）")
     return "\n".join(said)
 
 
 def arguments(**given) -> SimpleNamespace:
     """What `run` needs of the command line, for the tests."""
-    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "at_once": 1, "again": False, **given})
+    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "session_added": False, "at_once": 1, "again": False, **given})

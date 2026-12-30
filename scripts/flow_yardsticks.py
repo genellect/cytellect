@@ -4,7 +4,7 @@ Cytellect.
     uv run python scripts/flow_yardsticks.py check
     uv run python scripts/flow_yardsticks.py build --cache <outside the checkout> [--id F09 …]
     uv run python scripts/flow_yardsticks.py run --cache <outside the checkout> --invitation <code> [--id F09 …]
-    uv run python scripts/flow_yardsticks.py run --cache … --origin https://app.example --session-file <outside the checkout>
+    uv run python scripts/flow_yardsticks.py run --cache … --origin https://app.example --session-added
     uv run python scripts/flow_yardsticks.py judge --cache <outside the checkout>
     uv run python scripts/flow_yardsticks.py table <results.json>
 
@@ -291,6 +291,7 @@ def main(arguments: list[str] | None = None) -> int:
         if name == "run":
             command.add_argument("--origin", default="http://localhost:3000")
             command.add_argument("--invitation", default="", help="the code `dev.py serve` prints; needed once")
+            command.add_argument("--session-added", action="store_true", help="the proxy of the development environment adds the session to every request for the host of --origin (docs/varied-images.md)")
             command.add_argument("--session-file", type=Path, help="holds the session of somebody who is signed in to the Web service at --origin; or the variable CYTELLECT_WEB_SESSION does")
             command.add_argument("--minutes", type=float, default=15, help="the longest one experiment may take; after that the product has failed")
             command.add_argument("--keep", action="store_true", help="leave the built files in the cache and the workspaces in the product")
@@ -320,18 +321,26 @@ def main(arguments: list[str] | None = None) -> int:
         return 0
     # What takes a session with it needs the environment of the product, and nothing else here does.
     session = None
-    if args.session_file or os.environ.get("CYTELLECT_WEB_SESSION"):
+    if args.session_added or args.session_file or "CYTELLECT_WEB_SESSION" in os.environ:
         import web_service
 
-        session = web_service.given(args.origin, args.session_file)
+        session = web_service.given(args.origin, args.session_file, args.session_added)
     local = urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
     try:  # A local address is never asked through a proxy.
         urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else [])).open(args.origin, timeout=60).close()
     except OSError as error:
-        raise SystemExit(f"No Cytellect answers at {args.origin} ({error}); start one first, see CONTRIBUTING.md") from None
-    args.version = web_service.web_api(session).version() if session else version()
+        raise SystemExit(f"No Cytellect answers at the address of --origin ({type(error).__name__}); start one first, see CONTRIBUTING.md") from None
+    args.version, service = version(), None
+    if session:
+        service = web_service.web_api(session)
+        says = args.version = service.version()
+        if not web_service.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
+            args.version = f"{says} ({datetime.datetime.now().isoformat(timespec='seconds')})"
     for experiment in chosen:
         record = play(listed, experiment, args, cache, session)
+        if service is not None and service.version() != says:
+            (cache / "records" / args.view / f"{experiment['id']}.json").unlink(missing_ok=True)
+            raise SystemExit(f"The service has another version now: {experiment['id']} is not recorded. Run it again")
         print(json.dumps(judged([experiment], {experiment["id"]: record})[0], ensure_ascii=False), flush=True)
     print(table(results(listed, cache, args.view, args.version), listed))
     return 0
