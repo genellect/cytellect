@@ -350,6 +350,33 @@ test("images added to a cell of the experiment stand there as they come, also wh
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("an image taken out of its group stays out when the page never heard that it was put there",async({page,context})=>{
+  const state=await importWorkspace(page,context,{find:()=>stained});state.service.until=1;
+  await open(page,"/workspace");
+  const views=page.getByRole("navigation",{name:"作業の切替"}),design=()=>state.specification.spec!.experiment!;
+  await views.getByRole("button",{name:"実験",exact:true}).click();await page.getByRole("button",{name:/^2 画面/}).click();
+  await expect.poll(()=>state.specification.spec?.experiment?.groups.length).toBe(2);
+  // While the others still come, a name is typed: its saving takes the place of the first image along. The service saves both, and its
+  // answer is lost with the page.
+  let lost=false;
+  await page.route("**/analysis-spec",async route=>{
+    if(route.request().method()==="PUT"&&!lost&&Object.keys(route.request().postDataJSON().spec?.experiment?.fields??{}).length)route.fulfill=async()=>{lost=true;};
+    return route.fallback();});
+  let label=design().groups.find(group=>group.id!==design().control_group_id)!.label;const cell=()=>page.getByRole("cell").filter({hasText:label}).first();
+  const chooser=page.waitForEvent("filechooser");await cell().getByRole("button",{name:"画像を追加",exact:true}).click();
+  await (await chooser).setFiles(["1.czi","2.czi"].map(name=>chosenFile(name)));
+  await expect(cell()).toContainText("1 視野");label="ActD";const name=page.getByLabel("群の名前").last();await name.fill(label);await name.press("Tab");
+  await expect.poll(()=>lost).toBe(true);expect(Object.keys(design().fields??{})).toEqual(["field-1"]);
+  await page.reload();await views.getByRole("button",{name:"実験",exact:true}).click();
+  await expect(cell()).toContainText("1 視野");await cell().getByRole("button",{name:"1 の割り当てを外す",exact:true}).click();
+  await expect.poll(()=>Object.keys(design().fields??{})).toEqual([]);
+  state.service.until=Infinity;
+  await expect.poll(()=>Object.keys(design().fields??{})).toEqual(["field-2"]);await page.waitForTimeout(1000);expect(Object.keys(design().fields??{})).toEqual(["field-2"]);
+  // Also after the page is read once more.
+  await page.reload();await expect(cards(page)).toHaveCount(2);await page.waitForTimeout(1000);expect(Object.keys(design().fields??{})).toEqual(["field-2"]);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("an image that is taken out of its group stays out, also right after its folders placed it there",async({page,context},testInfo)=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),root=testInfo.outputPath("images");
   for(const [index,folder] of ["Rep1/DMSO","Rep1/ActD"].flatMap(folder=>[folder,folder]).entries()){mkdirSync(join(root,folder),{recursive:true});writeFileSync(join(root,folder,`${index+1}.tif`),"image");}
