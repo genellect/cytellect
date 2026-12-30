@@ -3,6 +3,9 @@ import json
 
 import numpy as np
 import pytest
+import tifffile
+from cytellect_analysis.background_candidate import Occupied, occupied_sha256
+from cytellect_analysis.background_level import NO_FREE_BLOCK, background_levels
 from cytellect_analysis.region_measurement_v2 import (
     RegionMeasurementSpecV3,
     measure_regions_versioned,
@@ -16,6 +19,7 @@ from cytellect_api.storage import read_json
 from cytellect_worker.main import process_one
 from cytellect_worker.regions import run_region_analysis
 from test_api_worker import HEADERS, authenticated
+from test_background_candidate import PUBLIC
 from test_region_api import tiff_bytes
 
 
@@ -47,6 +51,44 @@ def test_raw_values_keep_unknown_background_and_original_pixels():
         region_table_from_json(table.model_dump_json().replace('"protocol_version":"3.0.0"', '"protocol_version":"2.0.0"'))
     with pytest.raises(ValueError, match="backgrounds_forbidden"):
         measure_regions_versioned({"ch1": image}, labels, {"ch1": labels == 0}, spec)
+
+
+def test_policy_1_3_0_adds_the_level_of_the_background_and_changes_no_value():
+    """Two stains of a registered public image with the nuclei that were saved for it."""
+    channels = {stain: tifffile.imread(PUBLIC / f"bbbc013/A01-{stain}.tif") for stain in ("dapi", "gfp")}
+    with np.load(PUBLIC / "baseline/outlines.npz") as saved:
+        nuclei = saved["bbbc013/A01/nuclei"]
+    half = np.where(nuclei % 2, nuclei, 0)
+
+    def measure(version, labels, extra=None):
+        return measure_regions_versioned(channels, labels, {}, RegionMeasurementSpecV3(
+            measurement=RawIntensityPolicy(version=version, mode="raw_intensity"), field_id="f1", analysis_revision_id="r1",
+            region_set=RegionSetSpec(region_set_id="nuclei", label="Nuclei", mask_revision_id="m1", source="imported"),
+            channels=tuple(ObservedChannelSpec(channel_id=cid, label=cid, identity_source="unresolved") for cid in channels)), background_exclusion=extra)
+
+    earlier, table = measure("1.1.0", nuclei), measure("1.3.0", nuclei)
+    assert table.rows == earlier.rows and table.protocol_version == earlier.protocol_version == "3.0.0"
+    levels = background_levels(channels, nuclei)
+    for entry in table.channel_provenance:
+        found, record = levels[entry.channel.channel_id], entry.background
+        assert (record.status, record.confirmed, record.level, record.reason) == ("established", False, found.level, None)
+        assert (record.block_count, record.blocks_used, record.uniform_block_count) == (found.of, found.blocks, found.uniform)
+        assert record.exclusion_mask_sha256 == occupied_sha256(nuclei > 0) and not record.additional_exclusion
+    # Nuclei that are not among the regions are no background, either.
+    beside = measure("1.3.0", half, nuclei)
+    assert [entry.background.level for entry in beside.channel_provenance] == [levels[cid].level for cid in channels]
+    assert all(entry.background.additional_exclusion for entry in beside.channel_provenance)
+    assert background_levels(channels, Occupied((half, nuclei))) == levels
+    # An image without a free place has a reason, and no background of zero.
+    record, _ = (entry.background for entry in measure("1.3.0", np.ones_like(nuclei)).channel_provenance)
+    assert (record.status, record.level, record.blocks_used, record.reason) == ("not_established", None, 0, NO_FREE_BLOCK)
+    assert region_table_from_json(table.model_dump_json()) == table and region_table_from_json(earlier.model_dump_json()) == earlier
+    for wrong in (table.model_dump_json().replace('"version":"1.3.0"', '"version":"1.1.0"'), earlier.model_dump_json().replace('"version":"1.1.0"', '"version":"1.3.0"'),
+                  table.model_dump_json().replace('"status":"established"', '"status":"not_established"')):
+        with pytest.raises(ValueError):
+            region_table_from_json(wrong)
+    with pytest.raises(ValueError, match="region_background_exclusion_invalid"):
+        measure("1.1.0", half, nuclei)
 
 
 def test_workspace_raw_api_preserves_evidence_and_automatic_review_state(tmp_path, monkeypatch):

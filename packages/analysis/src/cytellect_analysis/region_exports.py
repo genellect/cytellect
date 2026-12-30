@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import tifffile
 
+from . import background_level
 from .background_candidate import Occupied, occupied_sha256
 from .compartment_review import recipe_in
 from .exports import environment
@@ -50,6 +51,7 @@ from .region_contracts import (
     scientific_specification,
 )
 from .region_measurement_v2 import measure_regions_versioned
+from .region_policy import finds_background
 from .regions import SATURATION_RULE, SaturationRecord, _array_hash
 from .roi import write_rois
 from .saturation import Limit, saturated_pixels, saved_limits
@@ -405,9 +407,13 @@ def _region_methods(config, report, provenance):
               "Storage-limit and confirmed acquisition-saturation fractions are distinct; unknown limits remain missing."),
              *_saturation_lines(report), ""]
     if raw_only:
-        lines[4] = "Methods template 1.3.0; region measurement protocol 3.0.0."
+        lines[4] = f"Methods template {'1.5.0' if finds_background(request.measurement) else '1.3.0'}; region measurement protocol 3.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]
-        lines.append("Raw mean, midpoint median and pixel sum use unchanged source pixels. No background has been established; corrected values remain null (background_not_established).")
+        lines.append("Raw mean, midpoint median and pixel sum use unchanged source pixels. "
+                     + ("The level of the background was found for every field and channel and recorded "
+                        f"({background_level.ALGORITHM} {background_level.PROTOCOL_VERSION}); it is not subtracted from these values, and corrected values remain null (background_not_established)."
+                        if finds_background(request.measurement) else
+                        "No background has been established; corrected values remain null (background_not_established)."))
     if request.measurement is not None and request.measurement.mode == "automatic_background":
         lines[4] = "Methods template 1.4.0; region measurement protocol 4.0.0."
         lines = [line for line in lines if not line.startswith("For each channel, a user-confirmed ROI")]
@@ -605,13 +611,18 @@ def _recompute_statistics(report, config, result, dependencies=None, provenance=
     """A saved result, calculated again: by the rules of today, or by those of its time if it was saved before (older_results.py)."""
     today = _calculate_statistics(report, config, result, dependencies, provenance, features)
     if _matches(result, today):
-        return today
+        return _as_written(result, today)
     for time in reversed(TIMES[:-1]):
         with as_before(time):
             older = _calculate_statistics(report, config, result, dependencies, provenance, features)
         if _matches(result, older):
-            return older
+            return _as_written(result, older)
     return today
+
+
+def _as_written(saved, calculated):
+    """Without the parts that are empty and that the saved result does not know."""
+    return {key: value for key, value in calculated.items() if key in saved}
 
 
 def _matches(saved, calculated) -> bool:
@@ -735,7 +746,7 @@ def build_region_bundle(destination: Path, *, report, config, provenance, mask_f
     from .region_export_dependencies import inputs
     _, _, background_exclusions = inputs(dependencies, report, config)
     for fid, table in report["field_tables"].items():
-        if table["protocol_version"] == "4.0.0":
+        if finds_background(request.measurement):
             labels = np.load(mask_files[fid], allow_pickle=False, mmap_mode="r")
             extra = background_exclusions.get(fid)
             excluded = occupied_sha256(Occupied((labels,) if extra is None else (labels, extra)))
@@ -1035,8 +1046,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
         table = measure_regions_versioned(channels, labels, backgrounds, scientific_specification(
             field_id=fid, revision_id=report["revision_id"], mask_revision_id=mask_record["mask_revision_id"],
             recipe=recipe_in(request.recipe, (report.get("nuclear_channels") or {}).get(fid)), image_info=info, measurement=request.measurement,
-        ), background_exclusion=background_exclusions.get(fid)
-           if request.measurement is not None and request.measurement.mode == "automatic_background" else None,
+        ), background_exclusion=background_exclusions.get(fid) if finds_background(request.measurement) else None,
            limits=saved_limits(report["field_tables"][fid], info, channels, saturated))
         tables[fid] = table.model_dump(mode="json")
         if fid in dependencies:

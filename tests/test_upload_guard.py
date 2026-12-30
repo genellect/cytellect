@@ -49,7 +49,7 @@ def context(auth=True, extra=(), route="fields"):
 
 
 def settings():
-    return SimpleNamespace(cookie_name="session", demo=False, max_upload_bytes=None, runtime="local")
+    return SimpleNamespace(cookie_name="session", max_upload_bytes=None, runtime="local")
 
 
 async def invoke(app, scope, chunks=()):
@@ -99,7 +99,7 @@ def test_rejects_before_first_body_read(case, expected, route):
     assert status(messages) == expected and reads == 0 and guard.active == 0
 
 
-@pytest.mark.parametrize("case,expected", [("no-session", 401), ("oversized-header", 413), ("demo", 403)])
+@pytest.mark.parametrize("case,expected", [("no-session", 401), ("oversized-header", 413)])
 def test_intake_inspection_is_guarded_like_a_field_upload_without_a_workspace(case, expected):
     store = AuthStore()
     # The inspection names no workspace, so a missing one is no reason to refuse it.
@@ -107,9 +107,7 @@ def test_intake_inspection_is_guarded_like_a_field_upload_without_a_workspace(ca
     scope = context(auth=case != "no-session") | {"path": "/v1/intake/inspect"}
     if case == "oversized-header":
         scope["headers"].append((b"content-length", str(257 * 1024**2 + 1).encode()))
-    configured = settings()
-    configured.demo = case == "demo"
-    guard = UploadGuardMiddleware(never_called, store, configured)
+    guard = UploadGuardMiddleware(never_called, store, settings())
     messages, reads = asyncio.run(invoke(guard, scope))
     assert status(messages) == expected and reads == 0 and guard.active == 0
 
@@ -342,15 +340,6 @@ def test_private_tmp_is_explicit_even_if_tempfile_was_previously_cached(tmp_path
     assert tempfile.gettempdir() == str(directory)
     assert Path(os.environ["MPLCONFIGDIR"]) == directory / "matplotlib"
     assert (directory / "matplotlib").is_dir()
-
-
-@pytest.mark.parametrize("route", ["fields", "region-fields", "region-fields/ome", "tables"])
-def test_demo_mode_rejects_every_upload_before_first_body_read(route):
-    demo = settings()
-    demo.demo = True
-    guard = UploadGuardMiddleware(never_called, AuthStore(), demo)
-    messages, reads = asyncio.run(invoke(guard, context(route=route)))
-    assert status(messages) == 403 and reads == 0 and guard.active == 0
 
 
 def test_every_route_that_accepts_a_file_is_guarded(tmp_path):

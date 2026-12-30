@@ -39,7 +39,6 @@ REGISTRATION = (
 REMOVED_ROUTES = (
     ("POST", "/v1/invitations/redeem"),
     ("DELETE", "/v1/session"),
-    ("POST", "/v1/workspaces/{wid}/synthetic"),
     ("POST", "/v1/workspaces/{wid}/fields"),
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"),
     *REGISTRATION,

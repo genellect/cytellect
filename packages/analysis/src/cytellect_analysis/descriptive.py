@@ -399,6 +399,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
             feature_values[fid] = nuclear_features.bind(by_field[fid], selector.metric, region_areas)
             field["nuclear_features"] = nuclear_features.provenance(by_field[fid])
     observations = []
+    places = {fid: _metadata(field_snapshot[fid]) for fid in tables}
     for (fid, rid), row in sorted(objects.items()):
         reason = exclusions.get((fid, None)) or exclusions.get((fid, rid))
         if feature_values:
@@ -410,7 +411,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         observations.append({"observation_id": json.dumps([fid, selector.region_set_id, rid], separators=(",", ":")),
                              "field_id": fid, "region_id": rid, "region_set_id": selector.region_set_id,
                              "mask_revision_id": row.mask_revision_id, "analysis_revision_id": row.analysis_revision_id,
-                             "channel_id": row.channel_id if selector.channel_id is not None else None, **_metadata(field_snapshot[fid]),
+                             "channel_id": row.channel_id if selector.channel_id is not None else None, **places[fid],
                              "value": value, "excluded": bool(reason),
                              "exclusion_reason": reason, "gate_selected": True,
                              "missing_reason": value_reason if value is None else None})

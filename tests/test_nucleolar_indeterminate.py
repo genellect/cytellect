@@ -22,7 +22,7 @@ from scipy import ndimage as ndi
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def synthetic_field(textured=True):
+def label_arrays(textured=True):
     """Synthetic (合成): two square parents; parent 1 carries a 6 x 6 block (1.6% of it, above its 99th percentile)
     and a 3 x 3 block raised by 800 code units, parent 2 none.
 
@@ -56,7 +56,7 @@ def independent_snr(marker, nuclei, parent):
 
 
 def test_low_contrast_parent_is_indeterminate_with_a_reason_and_its_candidates_are_not_adopted():
-    nuclei, dapi, marker = synthetic_field()
+    nuclei, dapi, marker = label_arrays()
     labels, info = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22())
     states, thresholds = info["nucleolar_states"], info["nucleolar_thresholds"]
     snr2, noise = independent_snr(marker, nuclei, 2)
@@ -75,14 +75,14 @@ def test_low_contrast_parent_is_indeterminate_with_a_reason_and_its_candidates_a
 
 
 def test_the_rule_compares_contrast_with_noise_not_with_the_nucleolar_signal_itself():
-    nuclei, dapi, marker = synthetic_field()
+    nuclei, dapi, marker = label_arrays()
     snr, _ = independent_snr(marker, nuclei, 1)
     # A k just above the parent's ratio makes it indeterminate; just below keeps it.
     _, above = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22(minimum_contrast_snr=snr * 1.001))
     _, below = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22(minimum_contrast_snr=snr * 0.999))
     assert above["nucleolar_states"][1] == "indeterminate" and below["nucleolar_states"][1] == "candidate"
     # A kept parent's objects are those of 2.1.0: no object is cut for its brightness.
-    nuclei, dapi, marker = synthetic_field(textured=False)
+    nuclei, dapi, marker = label_arrays(textured=False)
     labels, _ = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22())
     old, _ = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV21())
     assert np.array_equal(labels[nuclei == 1] > 0, old[nuclei == 1] > 0) and (labels[nuclei == 1] > 0).any()
@@ -104,7 +104,7 @@ def test_minimum_area_is_physical_only_with_a_calibration_and_never_below_4_px()
 
 
 def test_calibrated_minimum_removes_the_4_px_object_and_is_recorded():
-    nuclei, dapi, marker = synthetic_field(textured=False)
+    nuclei, dapi, marker = label_arrays(textured=False)
     labels, info = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22(minimum_contrast_snr=1e-9))
     small = labels[19, 41]
     assert small and 4 <= int((labels == small).sum()) < 11 and info["minimum_area"]["px"] == 4
@@ -116,7 +116,7 @@ def test_calibrated_minimum_removes_the_4_px_object_and_is_recorded():
 
 
 def test_earlier_protocols_ignore_the_calibration_and_replay_unchanged():
-    nuclei, dapi, marker = synthetic_field()
+    nuclei, dapi, marker = label_arrays()
     plain, plain_info = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV21())
     calibrated, info = detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV21(), pixel_area_um2=0.026)
     assert np.array_equal(plain, calibrated) and info == plain_info
@@ -124,7 +124,7 @@ def test_earlier_protocols_ignore_the_calibration_and_replay_unchanged():
 
 
 def test_compartments_keep_indeterminate_parents_missing_never_zero():
-    nuclei, dapi, marker = synthetic_field(textured=False)
+    nuclei, dapi, marker = label_arrays(textured=False)
     masks, info = detect_compartments({"dapi": dapi, "ncl": marker}, nuclei, NucleolarDetectorV22().model_dump(),
                                       Path("unused"), "", pixel_area_um2=0.1625 * 0.1625)
     assert info["nucleolar_states"][2] == "indeterminate"
@@ -225,6 +225,6 @@ def test_2_2_0_physical_minimum_stays_inside_2_2_0():
     assert "minimum_area_um2" not in detector
     assert effective_minimum_area(NucleolarDetectorV22(), 0.1625 * 0.1625)["px"] == 11
     with pytest.raises(ValueError, match="nucleolar_area_range_invalid"):
-        nuclei, dapi, marker = synthetic_field(textured=False)
+        nuclei, dapi, marker = label_arrays(textured=False)
         detect_nucleoli_v2(dapi, marker, nuclei, NucleolarDetectorV22(maximum_area_px=20), pixel_area_um2=0.01)
 

@@ -28,7 +28,7 @@ const METRICS = {area_px: "nuclear_area", area_um2: "nuclear_area", mean: "nucle
 /** What a line beside the figure speaks of (ABOUT of flow-shape.mjs), and the number in it: of the images or runs it speaks of. The first that
  * fits counts. A sentence that fits none is reported as unknown: the product has a new one, and it belongs here. */
 const LINES = [
-  ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|ビニング|カメラ|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
+  ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|デジタルゲイン|ビニング|検出器|光の強さ|ピンホール|顕微鏡の種類|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
   ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
   ["pixels", /画素の大きさが違う/],
   ["saturation", /飽和/],

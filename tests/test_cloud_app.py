@@ -208,7 +208,7 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
     *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
     # test_cloud_identity.py has the other key sets that are refused.
     *(("production", "CYTELLECT_IDENTITY_KEYS", value) for value in ("a-secret", "{}", '{"keys": []}')),
-    *(("production", name, value) for name in ("CYTELLECT_DEMO", "CYTELLECT_DESKTOP_OWNER") for value in ("true", "True")),
+    *(("production", "CYTELLECT_DESKTOP_OWNER", value) for value in ("true", "True")),
 ])
 def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(
         run, tmp_path, monkeypatch, command, environment, name, value):
@@ -309,10 +309,10 @@ def test_the_calculations_do_not_know_where_they_run():
 ASKED_BY_CONTAINERS = ("start", "claim", "heartbeat", "outputs", "reading", "finish")  # services/app-worker/src/route.ts lets these through
 
 
-def test_the_service_has_the_routes_of_the_pc_version_but_eight(tmp_path):
+def test_the_service_has_the_routes_of_the_pc_version_but_seven(tmp_path):
     here, there = create_app(Settings(tmp_path / "pc")), service(tmp_path / "service")
     removed = {("POST", "/v1/invitations/redeem"): 404, ("DELETE", "/v1/session"): 405,
-              ("POST", "/v1/workspaces/{wid}/synthetic"): 404, ("POST", "/v1/workspaces/{wid}/fields"): 405,
+              ("POST", "/v1/workspaces/{wid}/fields"): 405,
               ("PUT", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): 405, ("POST", "/v1/intake/inspect"): 404,
               ("POST", "/v1/workspaces/{wid}/region-fields"): 405, ("POST", "/v1/workspaces/{wid}/region-fields/ome"): 404}
     assert operations(here) - operations(there) == set(removed)
@@ -558,7 +558,7 @@ def test_the_service_starts_as_a_process_while_its_database_is_stopped(tmp_path,
     try:
         for _ in range(600):
             try:
-                assert get("/v1/health") == (200, {"status": "ok", "version": "0.1.0", "demo": False, "fiji_configured": False}, COMMIT)
+                assert get("/v1/health") == (200, {"status": "ok", "version": "0.1.0", "fiji_configured": False}, COMMIT)
                 break
             except urllib.error.URLError:
                 assert process.poll() is None, process.communicate()[0]

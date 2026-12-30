@@ -97,3 +97,4 @@
 @container results (max-width:759.98px){.resultGrid[data-figure-first][data-columns="2"]>div:last-child{order:-1;position:static}}
 /* A notice above the results stays in view however far the figure is scrolled: a save can fail from there too (#347). */
 .noticesAbove{position:sticky;top:-20px;z-index:3;margin:-20px -20px 12px;padding:8px 20px;background:#fafbfc}.noticesAbove>p{margin:0}
+.root .unusedChange{border:0;background:none;min-height:24px;padding:2px 4px;color:#1757b6;text-decoration:underline;text-underline-offset:3px;font-size:13px}

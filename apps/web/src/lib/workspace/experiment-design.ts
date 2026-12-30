@@ -150,6 +150,11 @@ export function assignEach(design:ExperimentDesign, places:ReadonlyArray<readonl
   return {...design, fields} as ExperimentDesign;
 }
 
+/** Takes images out of their groups, thousands in one step. */
+export function unassignFields(design:ExperimentDesign, fieldIds:readonly string[]):ExperimentDesign {
+  const out = new Set(fieldIds);
+  return {...design, fields:Object.fromEntries(Object.entries(design.fields ?? {}).filter(([id]) => !out.has(id)))} as ExperimentDesign;
+}
 export function unassignField(design:ExperimentDesign, fieldId:string):ExperimentDesign {
   const fields = {...(design.fields ?? {})};
   delete fields[fieldId];

@@ -198,7 +198,14 @@ def same_values(old: dict, new: dict, place: str, report: Report) -> None:
     for key in left:
         if key in right:
             walk(left[key], right[key], f"{place} {key}", "", MEASURED, report)
-    walk({key: value for key, value in old.items() if key != "rows"}, new, place, "", MEASURED, report)
+    # Raw values that said that nothing looked for a background, and beside which its level is recorded now (measurement
+    # policy 1.3.0): the level is an addition, and so is what is said of it. A record of a detection alone has no backgrounds.
+    levels = {cid for cid, record in (new.get("backgrounds") or {}).items() if (record or {}).get("background_source") == "automatic_level"}
+    said = {key: value for key, value in old.items() if key != "rows"}
+    if "backgrounds" in said:
+        said["backgrounds"] = {cid: {} if cid in levels and (record or {}).get("reason") == "raw_measurement_only" else record
+                               for cid, record in said["backgrounds"].items()}
+    walk(said, new, place, "", MEASURED, report)
 
 
 def overlap(old, new) -> dict:
@@ -475,24 +482,24 @@ def conclusion_command(args) -> int:
 # The CSV files the product saves. Any other file is "other": neither its name nor its column names are printed.
 KINDS = frozenset("""associations comparisons compartment-missing counts differences estimates estimates-groups
     estimates-runs excluded-failed-fields experimental-units field-outcomes field-summary graphical-summary missingness
-    model-coefficients model-predictions nucleus-table columns observations omnibus pair-ledger plot-data region-partition
-    regions repeat-trend sample-summary selection sensitivity-comparisons sensitivity-counts sensitivity-status
-    source-fields unit-ledger unit-summary""".split())
+    model-coefficients model-predictions nucleus-table columns observations omnibus pair-ledger plot-data positive-limits
+    positive-nuclei region-partition regions repeat-trend sample-summary selection sensitivity-comparisons
+    sensitivity-counts sensitivity-status source-fields unit-ledger unit-summary""".split())
 # The number columns of those files. Any other column is printed by its position: its name may be that of a group.
-COLUMNS = frozenset("""acquisition_saturation_fraction area_px area_um2 background_median bandwidth bin_left bin_right
+COLUMNS = frozenset("""acquisition_saturation_fraction area_px area_um2 background_median bandwidth bin_left bin_right brightness
     ci_high ci_low coefficient complete_pairs confidence_level control corrected_k corrected_log2_k count
     degrees_of_freedom difference effect estimate excluded excluded_fields excluded_nucleoli excluded_observations
-    experimental_units explicitly_excluded_units fields gate_selected gate_unselected gfp_gate_maximum
+    experimental_units explicitly_excluded_units fields found gate_selected gate_unselected gfp_gate_maximum
     gfp_gate_threshold grid_points input_fields input_observations input_rows input_units integrated
-    integrated_corrected largest_nucleolus_area_px largest_nucleolus_fraction max maximum mean mean_corrected median
+    integrated_corrected largest_nucleolus_area_px largest_nucleolus_fraction limit max maximum mean mean_corrected measured median
     median_corrected min minimum missing missing_fraction missing_metric_selected missing_observations n n_a n_b n_units
     nuclei nucleolar_area_fraction nucleolar_area_px nucleolar_area_um2 nucleolar_circularity nucleolar_count
     nucleolar_eccentricity nucleus_area_px nucleus_area_um2 observations p_holm p_value pair pixel_size_x_um
-    pixel_size_y_um q1 q3 ratio raw_k raw_log2_k reference_area_px reference_area_um2 reference_corrected_integrated
+    pixel_size_y_um positive q1 q3 ratio raw_k raw_log2_k reference_area_px reference_area_um2 reference_corrected_integrated
     reference_corrected_mean reference_raw_integrated reference_raw_mean resolved run sample samples scale sd selected_fields
     selected_observations selected_rows standard_error statistic storage_limit_fraction target_area_px target_area_um2
     target_corrected_integrated target_corrected_mean target_raw_integrated target_raw_mean treatment units value
-    whisker_high whisker_low""".split())
+    whisker_high whisker_low zero""".split())
 
 
 def as_number(text: str | None) -> float | None:

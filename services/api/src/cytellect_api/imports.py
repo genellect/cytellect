@@ -475,8 +475,6 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
     def add_import(wid: str, body: Checked[ImportRequest], who: Owner):
         """Announce the files that were chosen. The same `client_import_id` with the same files gives the same import."""
         workspace(wid, who)
-        if settings.demo:
-            raise HTTPException(403, "demo_uploads_disabled")
         asked = body.model_dump(mode="json", exclude={"client_import_id"})
         fingerprint = hashlib.sha256(json.dumps(asked, sort_keys=True).encode("ascii")).hexdigest()
 

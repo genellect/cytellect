@@ -7,8 +7,10 @@ from cytellect_analysis.acquisition_record import (
     AcquisitionRecord,
     compare_settings,
     dates_disjoint,
+    light_on,
     pixel_sizes,
     record_from_ome,
+    scanned_by,
 )
 from cytellect_analysis.common_statistics import analyze_region_association, analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import RegionAssociationRequest, RegionComparisonRequestV2
@@ -61,6 +63,58 @@ def test_settings_that_are_not_described_for_each_channel_are_nobodys():
     for record in (one, more):
         assert {name: (channel.binning, channel.detector) for name, channel in record.channels.items()} == {"c1": (None, None), "c2": (None, None)}
         assert (record.channels["c1"].exposure_ms, record.channels["c2"].exposure_ms) == (1000, 5.007)  # Each names its channel.
+
+
+# A scanned image as OME describes it, with the time of the whole image where an exposure would stand.
+SCANNED = """<OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06"><Instrument ID="Instrument:0"><Detector ID="Detector:0"/></Instrument>
+<Image ID="Image:0"><Pixels SizeC="1"><Channel AcquisitionMode="LaserScanningConfocalMicroscopy" PinholeSize="95.5" PinholeSizeUnit="µm" EmissionWavelength="519">
+<LightSourceSettings ID="LightSource:0" Attenuation="0.9" Wavelength="405"/><LightSourceSettings ID="LightSource:1" Attenuation="{kept}" Wavelength="488"/>
+<DetectorSettings ID="Detector:0" Voltage="{voltage}"/></Channel><Plane TheC="0" ExposureTime="{time}" ExposureTimeUnit="ms"/></Pixels></Image></OME>"""
+
+
+def scan(kept=0.75, voltage=738, time=1000):
+    return record_from_ome(ElementTree.fromstring(SCANNED.format(kept=kept, voltage=voltage, time=time)), ["c1"]).model_dump(mode="json")
+
+
+def test_a_scanned_image_has_a_gain_a_laser_and_a_pinhole_and_no_exposure():
+    assert scan()["channels"]["c1"] == {
+        "exposure_ms": None, "gain": 738, "binning": None, "detector": None, "light_power": 25, "pinhole_um": 95.5, "scanned": True,
+        "before": {"exposure_ms": 1000, "gain": None, "binning": None, "detector": None}}
+    # A record without what is read since then keeps its bytes.
+    assert list(AcquisitionRecord(channels={"c1": {"exposure_ms": 5}}).model_dump()["channels"]["c1"]) == ["exposure_ms", "gain", "binning", "detector"]
+
+
+def test_scanned_images_are_compared_by_what_their_light_depends_on():
+    def found(*records):
+        return compare_settings({f"f{index}": {"acquisition": record} for index, record in enumerate(records)}, ["c1"])
+    # The time of the image is no setting: twice the lines take twice as long.
+    same = found(scan(), scan(time=2000))
+    assert (same["state"], same["recorded_field_ids"]) == ("same", ["f0", "f1"])
+    other = found(scan(), scan(kept=0.5), scan(voltage=600))
+    assert other["state"] == "different" and [(row["item"], [value["value"] for value in row["values"]]) for row in other["differences"]] == [
+        ("gain", [600, 738]), ("light_power", [25, 50])]
+    # Half a percent more voltage is three percent more signal. What a microscope writes for the 650 V that were set is not.
+    assert found(scan(voltage=650), scan(voltage=653.5))["state"] == "different" and found(scan(voltage=650.006), scan(voltage=649.986))["state"] == "same"
+    # Whether an image was scanned was not recorded before: what was the same setting then is the same when it is replayed.
+    earlier = [{"channels": {"c1": {"exposure_ms": None, "gain": gain, "binning": None, "detector": None}}} for gain in (650, 653.5)]
+    assert found(*earlier)["differences"] == []
+    camera = {**scan(), "channels": {"c1": {"exposure_ms": 100, "gain": 738, "scanned": False}}}
+    assert ("scanned", [False, True]) in [(row["item"], [value["value"] for value in row["values"]]) for row in found(scan(), camera)["differences"]]
+
+
+@pytest.mark.parametrize(("kind", "scanned"), [
+    ("LaserScanningConfocalMicroscopy", True), ("LSM", True), ("MultiPhotonMicroscopy", True), ("Widefield Fluorescence, Laser Scan Confocal", True),
+    ("Brightfield, Laser Scan Confocal", True), ("WideField", False), ("Widefield Fluorescence, Spinning Disk Confocal", False), ("SlitScanConfocal", False),
+    ("SPIM", False), ("Brightfield", None), ("Other", None), ("", None), (None, None)])
+def test_the_kind_of_microscope_by_its_name(kind, scanned):
+    assert scanned_by(kind) is scanned
+
+
+@pytest.mark.parametrize(("lines", "seen", "power"), [
+    ({405: 5}, None, 5), ({405: 5, 561: 2}, 580, 2), ({405: 5, 561: 2}, 460, 5), ({405: 5, 561: 2}, None, None), ({}, 500, None)])
+def test_the_line_that_lit_a_colour(lines, seen, power):
+    """Of several it is the longest one below the light that the detector sees."""
+    assert light_on(lines, seen) == power
 
 
 def infos(*exposures, date="2021-12-01"):
@@ -120,6 +174,34 @@ def with_records(exposures, dates=None):
         field["image_info"]["acquisition"] = record
         field["metadata"]["acquisition_date"] = None
     return report, config
+
+
+def paired_days(*channels):
+    """Three days that hold both groups, each with how its images were taken."""
+    report, config = with_records(1000.0)
+    for fid, field in config["field_snapshot"].items():
+        field["image_info"]["acquisition"]["channels"]["actin"] = channels[int(fid[1:])]
+        field["metadata"]["pair"] = f"r{fid[1:]}"
+    return report, config
+
+
+def test_settings_that_are_read_since_take_no_p_value_from_a_comparison_2():
+    """Comparisons 2.x have none when any setting differs, also between days that hold both groups. They keep to what they knew."""
+    request, plain = recorded(paired=True, test="paired-t"), {"exposure_ms": None, "gain": 700.0, "binning": None, "detector": None}
+    usual = analyze_region_comparison(*paired_days(plain, plain, plain), request)
+    assert usual["acquisition"]["test_withheld"] == [] and usual["comparisons"][0]["p_value"] == pytest.approx(.0202, abs=1e-4)
+    laser = [{**plain, "light_power": power, "pinhole_um": 60.0 + power, "scanned": True} for power in (2.0, 2.0, 2.5)]
+    # A Nikon file: 1 stood for the voltage, and the time of the image for an exposure. One of the days was imported before.
+    before = {"exposure_ms": 1000.0, "gain": 1.0, "binning": None, "detector": None}
+    nikon = [{**plain, "gain": gain, "scanned": True, "before": before} for gain in (103.0, 90.0)]
+    lsm = [{**plain, "gain": gain, "scanned": True, "before": dict.fromkeys(before)} for gain in (849.0, 660.0, 849.0)]
+    for channels, same in ((laser, True), ([*nikon, before], None), (lsm, None)):
+        found = analyze_region_comparison(*paired_days(*channels), request)
+        assert found["comparisons"] == usual["comparisons"] and found["acquisition"]["test_withheld"] == [] and found["acquisition"]["settings"]["differences"] == []
+        assert not same or found["acquisition"] == usual["acquisition"]
+    # A comparison 3.0.0 weighs all of them.
+    infos = {str(index): {"acquisition": {"channels": {"actin": own}}} for index, own in enumerate(laser)}
+    assert [row["item"] for row in compare_settings(infos, ["actin"])["differences"]] == ["light_power"] and compare_settings(infos, ["actin"], before=True)["differences"] == []
 
 
 def test_same_records_are_tested_without_any_statement_or_typed_date():

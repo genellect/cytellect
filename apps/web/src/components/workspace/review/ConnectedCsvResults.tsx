@@ -11,7 +11,7 @@ import {useSteps,type Step} from "./held-steps";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
 import {AxisControls,axisPlotOptions,emptyAxis,type AxisState} from "./AxisControls";
 import {RunChoice,runsName} from "./RunChoice";
-import {controlGroup} from "@/lib/workspace/automatic-setup";
+import {controlGroup} from "@/lib/workspace/channel-words";
 import {runDatesText} from "@/lib/workspace/acquisition";
 import type {RunPreparation} from "@/lib/workspace/experiment-design";
 import {formatNumber,formatP} from "@/lib/result-summary";

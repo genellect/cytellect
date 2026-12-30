@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "0bb7c21011a19d36afb4283a1edaacd916ef44274264a89257f7e30b3d879c12",
+    "sha256": "d257e3efd44616142b108fb03903b4599a508b708ae2bb4a0ccd551ca1ce4d87",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "28a8b6e596b9ff06be2d65bd6a73064bfb13430d5becc07f3341571fd343ad82",
+    "sha256": "889e62cafb0441f05d2f7b149975a51482aafb915767e49643af50d0f7633859",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },

@@ -14,7 +14,12 @@ from fractions import Fraction
 import numpy as np
 import pytest
 from comparison_rules import Rules
-from cytellect_analysis import experiment_comparison_result, experiment_comparison_text, field_summary_source
+from cytellect_analysis import (
+    experiment_comparison_brightness,
+    experiment_comparison_result,
+    experiment_comparison_text,
+    field_summary_source,
+)
 from cytellect_analysis.acquisition_record import imaged_area_way, taken_alike
 from cytellect_analysis.common_statistics import analyze_region_comparison
 from cytellect_analysis.common_statistics_contracts import (
@@ -40,7 +45,7 @@ from statsmodels.stats.oneway import anova_oneway
 from test_compartment_observations import compartment_fixture
 from test_region_comparison import comparison_fixture, comparison_request
 
-SELECTION = comparison_request().model_dump(mode="json")["selection"]
+SELECTION = comparison_request(metric="mean").model_dump(mode="json")["selection"]
 GATE = {"version": "1.1.0", "gate_protocol": "gfp-gate/3.0.0", "gfp_channel_id": "actin", "method": "manual", "threshold": 10.0, "keep": "positive"}
 
 
@@ -473,7 +478,7 @@ def test_an_experiment_without_any_cell_is_named():
 
 
 def gains(config, by_field):
-    """What the files record: a setting that nothing makes up for."""
+    """What the files record: a setting that nothing makes up for. Exposures: test_experiment_comparison_brightness.py."""
     for fid, field in config["field_snapshot"].items():
         field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"gain": by_field(fid)}}}
 
@@ -485,16 +490,28 @@ def test_an_experiment_with_other_settings_is_compared_within_itself():
     assert result["p_value"]["shown"] and result["notes"] == []
 
 
+@pytest.fixture
+def no_background(monkeypatch):
+    """As where no background was found: then no value is divided by its exposure (test_experiment_comparison_brightness.py)."""
+    monkeypatch.setattr(experiment_comparison_brightness, "recorded_background", lambda provenance: None)
+
+
 def test_groups_taken_differently_are_named_and_not_taken_out():
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
     gains(config, lambda fid: 200.0 if fid == "drug1" else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and [(note["code"], note["units"]) for note in result["notes"]] == [("settings_differ_in_units", ["p1"])]
     assert result["counts"][1]["experimental_units"] == 3
+    # Both values of the experiment are named, and what the change would be without it.
+    assert [row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]] == ["p1", "p1"]
+    assert result["without_other_settings"]["units"] == ["p1"] and result["acquisition"]["units_with_other_settings"] == ["p1"]
+    without = analyze_region_comparison(*measured({"DMSO": [1, 3.5], "drug": [4, 9]}, control="DMSO"))
+    assert [row["change"]["value"] for row in result["without_other_settings"]["changes"]] == pytest.approx([row["change"]["value"] for row in without["changes"]])
     # Without one experiment in which the groups were taken alike, the difference may be that of the settings: it has no size either.
     gains(config, lambda fid: 200.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["reason"] == "settings_differ" and result["comparisons"] == [] and len(result["unit_summary"]) == 6
+    assert result["without_other_settings"] is None and not any(row["other_settings"] for row in result["unit_summary"])
     assert result["changes"][0]["change"] is None and result["changes"][0]["mean_a"] == pytest.approx(6)
     # What does not depend on brightness is compared all the same.
     size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
@@ -511,7 +528,11 @@ def test_settings_are_judged_by_the_images_that_are_compared():
     # One of the four values taken otherwise: compared, and said.
     gains(config, lambda fid: 100.0 if fid != "drug3" else 400.0)
     result = analyze_region_comparison(report, config, asked)
-    assert result["p_value"]["shown"] and [(note["code"], note["conditions"]) for note in result["notes"]] == [("settings_differ_in_part", ["drug"])]
+    assert result["p_value"]["shown"] and [(note["code"], note["conditions"], note["units"]) for note in result["notes"]] == [
+        ("settings_differ_in_part", ["drug"], ["drug3"])]
+    # That one was taken in another way than most, and can be left out.
+    assert [row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]] == ["drug3"]
+    assert result["without_other_settings"]["changes"][0]["mean_a"] == pytest.approx(6) and result["changes"][0]["mean_a"] == pytest.approx(6.25)
     # A group with one experiment, taken differently, says nothing about the others; it is drawn, so it is named.
     report, config, asked = measured({**values, "other": [3]}, shared=False, control="DMSO")
     gains(config, lambda fid: 400.0 if fid.startswith("other") else 100.0)
@@ -1078,7 +1099,7 @@ def test_settings_matter_beyond_a_tenth_of_the_exposure_or_a_quarter_of_the_imag
     assert traded[0] == [] and traded[1][0]["code"] == SETTINGS
 
 
-def test_what_differs_on_average_is_said_where_it_withholds_nothing(tmp_path):
+def test_what_differs_on_average_is_said_where_it_withholds_nothing(tmp_path, no_background):
     """The drug was exposed 4% longer in every experiment: too little to withhold the P value, and in the direction of the difference."""
     for percent, said in ((4, "On average the exposure time of drug was 4% longer than that of DMSO."), (-3, "On average the exposure time of drug was 3% shorter than that of DMSO."), (1, None)):
         report, config, asked = measured({"DMSO": [10, 12, 9], "drug": [20, 25, 17]}, control="DMSO")
@@ -1122,7 +1143,7 @@ def test_settings_that_differ_by_chance_make_values_spread_and_no_difference():
         assert bool(rows) == other_way and [(item["code"], len(item["units"])) for item in said] == [("settings_differ_in_units" if other_way else SETTINGS, 4)]
 
 
-def test_the_exposure_does_not_count_for_a_ratio_of_two_brightnesses():
+def test_the_exposure_does_not_count_for_a_ratio_of_two_brightnesses(no_background):
     report, config, summaries = compartment_fixture()
     asked = {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": ["A", "B"], "control": "A",
              "selection": {"source": "compartment-summary", "version": "1.0.0", "region_set_id": "nucleoplasm", "metric": "log2_nucleoplasm_over_nucleolus", "channel_id": "ncl"}}

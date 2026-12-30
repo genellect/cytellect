@@ -125,9 +125,9 @@
 **いまの動き** `analysis/synthetic.py` が、楕円を並べた 3 色の画像を作る。`POST /v1/workspaces/{wid}/synthetic` が 6 視野を登録し、前の画面のボタン「合成データで試す」が呼ぶ。`CYTELLECT_DEMO` を付けると、この画像だけを受け付ける。試験と `scripts/container_smoke.py` の 12 個のファイルが、この画像を使っている。
 
 **変えるもの**
-- 消す：上の窓口、ボタン、`analysis/synthetic.py`、`CYTELLECT_DEMO`（`config.py`、`upload_guard.py`、`compose.yaml`、コード `demo_accepts_synthetic_only`）。
-- 残す：DB の列 `fields.synthetic`。前に作った解析を読むため。
-- 試験は、公開の実画像か、計算の照合に使う最小の数値の配列に替える。替えられない試験は、何を確かめていたかを PR に書いて消す。
+- 消す：上の窓口、ボタン、`analysis/synthetic.py`、`CYTELLECT_DEMO`（`config.py`、`upload_guard.py`、`imports.py`、`local.py`、`compose.yaml`、答えの `demo`、コード `demo_accepts_synthetic_only` と `demo_uploads_disabled`）。計算機が作り物の画像の正解の輪郭（`synthetic-truth.npz`）を読む所と、そのためだけの核小体の検出（`masks.py` の `detect_nucleoli`）。
+- 残す：DB の列 `fields.synthetic` と、前の画面の「合成」の表示。前に作った解析を読むため。前に作った画像をもう一度解析すると、ほかの画像と同じく Fiji が輪郭を引く。
+- 試験は、公開の実画像か、計算の照合に使う最小の数値の配列に替える。替えられない試験は、何を確かめていたかを PR に書いて消す。前の形式の解析に渡す画像と輪郭は `tests/first_release.py` と `apps/web/tests/well-corners.ts` に置く。リポジトリに置ける NCL の実画像がないので、2 つ目の染色が要る所だけ、等しい間隔の四角の数値を使う。
 
 **試験** `git grep -n synthetic_field` が何も出さない。替えた試験が、守っていた処理を外すと落ちる（替える前と同じ数だけ確かめる）。
 

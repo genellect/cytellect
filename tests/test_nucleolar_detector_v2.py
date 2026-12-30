@@ -5,22 +5,22 @@ from cytellect_analysis.nucleolar_detector_v2 import NucleolarDetectorV20, detec
 from cytellect_analysis.region_contracts import RegionCompartmentRecipe
 
 
-def disk(shape, cy, cx, r):
+def square(shape, cy, cx, r):
     y, x = np.ogrid[:shape[0], :shape[1]]
-    return (y - cy) ** 2 + (x - cx) ** 2 <= r * r
+    return np.maximum(abs(y - cy), abs(x - cx)) <= r
 
 
 def field():
+    """合成: two squares as nuclei, with squares of another number inside, for the arithmetic of the definitions."""
     shape = (120, 240)
     nuclei = np.zeros(shape, np.uint32)
-    nuclei[disk(shape, 60, 60, 40)] = 1
-    nuclei[disk(shape, 60, 180, 40)] = 2
+    nuclei[square(shape, 60, 60, 40)] = 1
+    nuclei[square(shape, 60, 180, 40)] = 2
     dapi = np.full(shape, 10, np.uint16)
     dapi[nuclei > 0] = 1000
-    holes = disk(shape, 50, 50, 8) | disk(shape, 72, 75, 6) | disk(shape, 60, 180, 9)
+    holes = square(shape, 50, 50, 8) | square(shape, 72, 75, 6) | square(shape, 60, 180, 9)
     dapi[holes] = 300
-    # Nucleus 1 is unstressed: NCL is enriched in the holes. Nucleus 2 is stressed:
-    # NCL has left its nucleolus, which is now NCL-poor, yet still a DNA-poor hole.
+    # The second stain is higher in the holes of nucleus 1, and lower in that of nucleus 2, as after NCL has left.
     ncl = np.full(shape, 5, np.uint16)
     ncl[nuclei == 1] = 200
     ncl[(nuclei == 1) & holes] = 900
@@ -44,23 +44,23 @@ def test_dapi_poor_without_holes_is_no_candidate_and_uniform_is_indeterminate():
     dapi[holes] = 1000
     labels, info = detect_nucleoli_v2(dapi, None, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0))
     assert not labels.any() and info["nucleolar_states"] == {1: "indeterminate", 2: "indeterminate"}
-    dapi[disk(dapi.shape, 60, 60, 3)] = 990
+    dapi[square(dapi.shape, 60, 60, 3)] = 990
     _, info = detect_nucleoli_v2(dapi, None, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0))
     assert info["nucleolar_states"][1] == "no_candidate"
 
 
 def test_rim_exclusion_ignores_dark_nuclear_edges():
     nuclei, dapi, _, holes = field()
-    edge = (nuclei == 1) & ~disk(dapi.shape, 60, 60, 38)
+    edge = (nuclei == 1) & ~square(dapi.shape, 60, 60, 38)
     dapi[edge] = 200
-    labels, _ = detect_nucleoli_v2(dapi, None, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0, rim_exclusion_px=4))
+    labels, _ = detect_nucleoli_v2(dapi, None, nuclei, NucleolarDetectorV20(smoothing_sigma_px=0, rim_exclusion_px=4, minimum_solidity=0))
     assert not (labels > 0)[edge].any()
     assert (labels > 0)[holes & (nuclei == 1)].all()
 
 
 def test_size_and_solidity_filters_apply():
     nuclei, dapi, _, _ = field()
-    params = NucleolarDetectorV20(smoothing_sigma_px=0, minimum_area_px=150)
+    params = NucleolarDetectorV20(smoothing_sigma_px=0, minimum_area_px=200)  # The squares have 289 and 169 px.
     labels, info = detect_nucleoli_v2(dapi, None, nuclei, params)
     assert info["nucleolar_thresholds"][1]["candidates"] == 1
     with pytest.raises(ValueError):
@@ -87,7 +87,7 @@ def test_detect_compartments_derives_nucleoplasm_from_dapi_poor_nucleoli_without
     assert np.array_equal(masks["nucleoli"] > 0, holes & (nuclei > 0))
     assert np.array_equal(masks["nucleoplasm"] > 0, (nuclei > 0) & ~holes)
     assert info["compartment_status"] == "complete" and info["nuclear_detection_performed"] is False
-    # The stressed nucleus (2): nucleoplasm NCL exceeds nucleolar NCL, measured from original pixels.
+    # Nucleus 2: nucleoplasm NCL exceeds nucleolar NCL, measured from original pixels.
     assert ncl[masks["nucleoplasm"] == 2].mean() > ncl[(masks["nucleoli"] > 0) & (nuclei == 2)].mean()
 
 

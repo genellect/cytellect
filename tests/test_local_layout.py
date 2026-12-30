@@ -16,10 +16,10 @@ import zipfile
 import numpy as np
 import tifffile
 from cytellect_analysis.images import sha256
-from cytellect_api.db import attempts, fields, jobs
+from cytellect_api.db import attempts, jobs
 from cytellect_worker.main import process_one
 from cytellect_worker.supervision import AnalysisSession
-from sqlalchemy import update
+from first_release import CORNER, analyse, number_outlines
 from test_api_worker import HEADERS, authenticated
 from test_common_statistics_api import common_request
 from test_csv import content
@@ -29,7 +29,7 @@ NUMBER = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 # The record. A number (UUID) is written as a symbol in the order it was made: W workspace, F field, T table and A the
 # attempt of a job: A1 analysis, A2 edit, A3 cohort, A4 statistics, A5 figure, A6 export, A7 publication package,
-# A8 table, A9 legacy analysis.
+# A8 table, A9 legacy analysis. A9 is given its outlines and runs in the process of the test, without the status file.
 IMPORTED_FIELDS = ("F1", "F2", "F3", "F4")
 STATISTICS = """comparisons.csv counts.csv experimental-units.csv field-summary.csv figure-caption.md figure-data.json
     figure.pdf figure.png figure.svg graphical-summary.csv methods.md observations.csv plot-data.csv result.json
@@ -43,9 +43,8 @@ PLACES = {
     "workspaces/W1/fields/F1/previews": ["<key>.json", "<key>.png"],
     "workspaces/W1/fields/F5": ["channel-c1.npy", "channel-c2.npy", "ome.tif"],
     "workspaces/W1/tables/T1": ["input.csv", "table.json"],
-    "workspaces/W2/fields/F6": ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif", "ncl.npy", "ncl.tif",
-                                "synthetic-truth.npz"],
-    **{f"runs/A{attempt}": ["status.json"] for attempt in range(1, 10)},
+    "workspaces/W2/fields/F6": ["dapi.npy", "dapi.tif", "gfp.npy", "gfp.tif", "ncl.npy", "ncl.tif"],
+    **{f"runs/A{attempt}": ["status.json"] for attempt in range(1, 9)},
     **{f"runs/A{attempt}/output": ["measurements.json", "provenance.json"] for attempt in (1, 2, 3, 9)},
     **{f"runs/A{attempt}/output/{field}": ["background-marker.npy", "labels.npy"]
        for attempt in (1, 2, 3) for field in IMPORTED_FIELDS},
@@ -109,7 +108,7 @@ def files_below(root, symbols):
     return found
 
 
-def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory):
+def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory, monkeypatch):
     client, app, settings = authenticated(tmp_path)
     store, session, symbols, sent = app.state.store, AnalysisSession(), {}, {}
 
@@ -132,10 +131,10 @@ def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory):
             sent[f"workspaces/{symbols[field['workspace_id']]}/fields/{symbols[field['id']]}/{slot}.tif"] = body
         return field["id"]
 
-    def run(url, **request):
+    def run(url, worker=lambda *place: process_one(*place, session), **request):
         """Queue one job, run it as the worker does, and name its attempt. The database holds where its result is."""
         queued = post(url, **request)
-        assert process_one(store, settings, session)
+        assert worker(store, settings)
         job = store.one(jobs, id=queued["job_id"])
         attempt = made("A", store.one(attempts, job_id=job["id"])["id"])
         assert (job["state"], job["result_dir"]) == ("succeeded", f"runs/{attempt}/output"), (url, job["error"])
@@ -177,7 +176,7 @@ def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory):
         register(f"workspaces/{wid}/region-fields/ome", {"ome": tiff(
             np.stack([np.full((12, 12), value, np.uint8) for value in (5, 6)]), ome=True, metadata={"axes": "CYX"})})
 
-        # Fields of the first releases: fixed roles, and masks from the outlines a synthetic field brings along.
+        # Fields of the first releases: fixed roles, and masks from outlines that the test gives.
         wid = workspace()
         fid = register(f"workspaces/{wid}/fields", {role: tiff(np.full((16, 16), value, np.uint16))
                                                    for role, value in (("dapi", 4), ("ncl", 2), ("gfp", 1))},
@@ -185,11 +184,8 @@ def test_saved_files_keep_their_names_and_bytes(tmp_path, tmp_path_factory):
                                                 "acquisition_date": "batch-1"})})
         nuclei, nucleoli = np.zeros((2, 16, 16), np.uint32)
         nuclei[5:11, 5:11] = nucleoli[7:9, 7:9] = 1
-        np.savez(store.root / "workspaces" / wid / "fields" / fid / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
-        with store.transaction() as conn:
-            conn.execute(update(fields).where(fields.c.id == fid).values(synthetic=True))
-        run(f"workspaces/{wid}/analyses", json={"backgrounds": {
-            fid: {"confirmed": True, "polygon": [[0, 0], [3, 0], [3, 3], [0, 3]]}}})
+        number_outlines(monkeypatch, nuclei, nucleoli)
+        run(f"workspaces/{wid}/analyses", analyse, json={"backgrounds": {fid: CORNER}})
     finally:
         session.stop()
         client.close()
