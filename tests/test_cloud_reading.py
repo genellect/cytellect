@@ -13,7 +13,6 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
-import psutil
 import pytest
 import test_import_worker as on_a_pc
 import uvicorn
@@ -40,6 +39,7 @@ from test_cloud_arrivals import put
 from test_cloud_runner import QUICK, Lossy, alone
 from test_cloud_worker_routes import Tickets
 from test_import_worker import CLIENT_ID, FORMATS, stack, tiff
+from test_supervision import ended
 
 
 class Client:
@@ -925,7 +925,10 @@ runner.time.sleep(60)
     done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=40)
     assert done.returncode == 1, done.stderr
     child = int(done.stdout)
-    assert not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+    deadline = time.monotonic() + 5  # the signal has been sent; the system ends the process in its own time
+    while not ended(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ended(child)
 
 
 def test_the_program_reads_an_import_with_its_ticket_alone(web, tmp_path):
