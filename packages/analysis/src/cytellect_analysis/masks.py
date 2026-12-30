@@ -4,10 +4,11 @@ from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as ndi
-from skimage import draw, measure
+from skimage import measure
 
 from .contracts import MaskEdit
-from .field_bands import band_rows, in_bands, label_areas, let_go, scratch_plane
+from .field_bands import band_rows, label_areas, let_go, scratch_plane
+from .outline_pixels import outline_pixels
 
 Window = tuple[slice, slice]
 
@@ -21,25 +22,7 @@ def polygon_window(shape, polygon) -> tuple[Window, np.ndarray]:
         raise ValueError("polygon_outside_image")
     if abs(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1))) <= 1e-10:
         raise ValueError("degenerate_polygon")
-    if in_bands(shape) and in_bands(tuple(int(side) for side in np.ptp(p, axis=0))):
-        return _large_window(shape, p)
-    rows, columns = draw.polygon(p[:, 1] - 0.5, p[:, 0] - 0.5, shape)
-    if not len(rows):
-        raise ValueError("empty_polygon")
-    window = (slice(int(rows.min()), int(rows.max()) + 1), slice(int(columns.min()), int(columns.max()) + 1))
-    mask = np.zeros((window[0].stop - window[0].start, window[1].stop - window[1].start), dtype=bool)
-    mask[rows - window[0].start, columns - window[1].start] = True
-    return window, mask
-
-
-def _large_window(shape, p: np.ndarray) -> tuple[Window, np.ndarray]:
-    """The same for an outline around a large part of a field: ``draw.polygon`` gives two numbers for every pixel inside."""
-    left, top = (int(side) for side in p.min(axis=0))
-    right, bottom = (min(side, int(np.ceil(end)) + 1) for side, end in zip((shape[1], shape[0]), p.max(axis=0), strict=True))
-    mask = np.zeros((bottom - top, right - left), dtype=bool)
-    for rows in band_rows(mask.shape, 2 ** 22):
-        inside = draw.polygon(p[:, 1] - 0.5 - top - rows.start, p[:, 0] - 0.5 - left, mask[rows].shape)
-        mask[rows][inside] = True
+    (top, left), mask = outline_pixels(p[:, 1] - 0.5, p[:, 0] - 0.5, shape)
     used = [np.flatnonzero(mask.any(axis=axis)) for axis in (1, 0)]
     if not len(used[0]):
         raise ValueError("empty_polygon")

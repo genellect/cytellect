@@ -980,7 +980,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 - `web/lib/workspace/api-adapter.ts`：`correctRegions`。いまの `editMask`（`:439`）と `correct`（`:420`）は、切り替えが切れている時のために残す。
 - `web/lib/workspace/use-workspace-runtime.ts`：`editMask`、`correct`、`travel`（元に戻す、やり直す）。
 - `web/components/workspace/review/ReviewImageCanvas.tsx`、`ConnectedWorkspace.tsx:1138-1139`、`PairStage.tsx:189-190`：保存中の輪郭の表示。
-- `api/views.py` の `SessionView` と `api/app.py:292`、`api/local.py:220-228`：`corrections`（真偽。`fast("corrections")` の値）。`web/lib/api.ts`：`channel_assignments_changed` の文。
+- `api/views.py` の `SessionView` と `api/app.py:292`、`api/local.py:220-228`：`corrections`（真偽。`fast("corrections")` の値）。`web/lib/api.ts`：`busy_try_again` の文（いまは Web サービスの `cloud-messages.ts` だけにある）。`channel_assignments_changed` の文は、もうある。
 
 **仕様**
 1. 切り替え。解析を開く時に読む `GET /v1/session` の `corrections` が真の時だけ、新しい道を使う。偽か、項目がなければ、いまの道を使う。
@@ -992,7 +992,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
    - 画像、ほかの視野、設定は読み直さない。`refresh` を呼ばない。
 4. 保存を押したら、次の描画で、描いた線を閉じた輪郭として見せる（線の種類は、採用済みと区別する破線）。`delete` と `merge` は、対象の輪郭を薄くする。変わる視野の数字の横に「更新中」を出す。
 5. 応答が来たら 4 を実際の輪郭に替える。断られたら 4 を消し、描いた線を編集中の状態に戻す。文は、409 が「別の画面で内容が変わりました。再読み込みしてください。」（ボタン「再読み込み」）、ほかは、いまの「保存できませんでした。描画は保持しています。」。
-6. 応答が届かなかった時は、もう一度送る前に採用状態と版を読む。採用中の版の親が送った版で、記録された修正が送ったものと同じなら（`exclude` の時は、`config.exclusions` に送った番号があれば）、保存できたとみなす。
+6. 応答が届かなかった時と 503 の時は、同じ依頼をそのまま、もう一度送る。1 回目が保存できていれば、API は何も増やさず、同じ応答を返す（K13-2）。
 7. 元に戻す、やり直す：控えてある前の結果を使い、`POST …/selection` を 1 回だけ送る。応答の採用状態に残らない対象は「未測定」にする。
 8. 1 つの保存が終わるまで、次の保存は始めない（いまの `exclusive` のまま）。
 
