@@ -192,6 +192,10 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
     assert "the sum of its planes times their distance" in legend
 
 
+def typed(name):
+    return {"plane_types": {"edu": name}}
+
+
 WIDE, SMALL = {"value_ranges": {"edu": {"smallest": 100, "background": 100, "largest": 900}}}, {"recorded_bits": {"edu": 8}}
 
 
@@ -207,6 +211,17 @@ WIDE, SMALL = {"value_ranges": {"edu": {"smallest": 100, "background": 100, "lar
     ((np.uint16, 10, {}), (np.uint32, 10, {}), True),
     ((np.uint32, 10, {}), (np.float32, 10, {}), True),  # whole numbers and fractions
     ((np.uint32, 10, {}), (np.float64, 10, {}), True),  # whatever the second was, it was none of 16 bits
+    # Stored with fractions, because it stands beside a colour of them: 16 bits, a detector of 12, and 8 bits.
+    ((np.float64, 10, {"recorded_bits": {"edu": 16}}), (np.float32, 10, {}), True),
+    ((np.float64, 10, {"recorded_bits": {"edu": 12}}), (np.float32, 10, {}), True),
+    ((np.float32, 10, SMALL), (np.float32, 10, WIDE), True),
+    ((np.float32, 10, SMALL), (np.uint16, 10, SMALL), False),
+    ((np.float64, 10, {"recorded_bits": {"edu": 15}}), (np.int32, 10, {}), False),  # whole numbers with a sign
+    # Imported since the type of the planes is recorded.
+    ((np.float64, 10, typed("int32")), (np.float32, 10, {**WIDE, **typed("float32")}), True),
+    ((np.float64, 10, typed("int32")), (np.float64, 10, typed("uint32")), True),
+    ((np.float64, 10, typed("uint16")), (np.uint32, 10, typed("uint16")), False),
+    ((np.float32, 10, typed("float32")), (np.float64, 10, typed("float64")), False),
 ])
 def test_the_type_of_a_sum_makes_no_difference_that_its_planes_need_not_have(first, second, differ):
     """The planes of all images span the same depth, so that nothing but their type can differ."""

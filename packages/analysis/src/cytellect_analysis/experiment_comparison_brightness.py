@@ -11,7 +11,7 @@ from typing import Any, get_args
 
 import numpy as np
 
-from .acquisition_record import image_type, number_type
+from .acquisition_record import image_type, number_type, plane_type
 from .brightness import (
     BrightnessDecision,
     BrightnessImage,
@@ -50,16 +50,19 @@ def free_share(provenance: Mapping[str, Any]) -> float | None:
 
 def _types(kind: str, info: Mapping[str, Any], channel_id: str, planes: int) -> list[str]:
     """In which types the file of an image can hold one colour (acquisition_record.number_type). ``kind``: that of the measured values,
-    which for a sum of ``planes`` is wider than its own. Several types have sums of one: 32-bit planes and fractions both end in float64.
-    What was recorded of the planes when they were added tells which it was: the bits of whole numbers up to 16, the range of fractions."""
+    which for a sum of ``planes`` is wider than its own. An image that was imported before its own type was recorded says the bits of
+    whole numbers up to 16 and the range of fractions, or neither. Several types have sums of one then: 32-bit planes and fractions
+    both end in float64."""
     if planes == 1:
         return [image_type(kind, info, channel_id)]
+    if own := plane_type(info, channel_id):
+        return [own]
     if (info.get("value_ranges") or {}).get(channel_id):
         return ["fractions"]
-    held = [own for name in get_args(SampleType) if type_of_sum(own := np.dtype(name), planes) == kind] or [np.dtype(kind)]
     if bits := (info.get("recorded_bits") or {}).get(channel_id):
-        held = [own for own in held if own.itemsize <= 2 and 8 * own.itemsize - (own.kind == "i") >= bits] or held
-    return list(dict.fromkeys(number_type(own.name, bits if own.kind == "u" else None) for own in held))
+        return [{7: "int8", 15: "int16"}.get(bits, "uint8" if bits <= 8 else "uint16")]
+    held = [name for name in get_args(SampleType) if type_of_sum(np.dtype(name), planes) == kind] or [kind]
+    return list(dict.fromkeys(map(number_type, held)))
 
 
 def _read(field: Mapping[str, Any], channel_id: str) -> tuple[Mapping[str, Any], ImageSettings, list[str]]:

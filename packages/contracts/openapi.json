@@ -22311,6 +22311,32 @@
             "type": "object",
             "title": "Value Ranges"
           },
+          "plane_types": {
+            "patternProperties": {
+              "^[A-Za-z0-9_-]+$": {
+                "type": "string",
+                "enum": [
+                  "uint8",
+                  "uint16",
+                  "int8",
+                  "int16",
+                  "int32",
+                  "uint32",
+                  "int64",
+                  "uint64",
+                  "float16",
+                  "float32",
+                  "float64"
+                ]
+              }
+            },
+            "propertyNames": {
+              "maxLength": 80,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Plane Types"
+          },
           "reading": {
             "anyOf": [
               {
