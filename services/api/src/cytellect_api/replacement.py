@@ -207,7 +207,7 @@ def carry_over(conn, wid: str, moves: Moves, rows: Mapping[str, Any], back: Mapp
         workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.state.in_(["queued", "running"]))
         .order_by(workspace_analysis_runs.c.created, workspace_analysis_runs.c.id)).mappings().all() if any(step["field_id"] in moves.heirs for step in run["steps"])]
     before = {"selection": selection_at(conn, wid), "assignments": assignments_at(conn, wid)} if under_way else {}
-    unchanged = {run["id"]: same_for_fields(run, before["selection"], before["assignments"]) is None for run in under_way}
+    unchanged = {run["id"]: same_for_fields(run, before["selection"], before["assignments"], conn=conn) is None for run in under_way}
 
     def save(table, **values) -> None:
         conn.execute(update(table).where(table.c.workspace_id == wid).values(**values))

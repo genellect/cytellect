@@ -375,6 +375,15 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter}=fixture(false);await runtime.load("w");await runtime.run("cell","f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.run.mock.calls[0][2]).toMatchObject({source:"manual",version:"1.0.0",region_set_id:"cell"});
   });
+  it("keeps the nuclei that wait to be adopted when cells are drawn, and not when other nuclei are adopted",async()=>{
+    const {runtime,adopted,recipe,revisions}=fixture();await runtime.load("w");runtime.setSettings(value=>({...value,nuclearProbability:.7}));await runtime.saveSettings("nuclei");await runtime.reload();await runtime.preview("f1","nuclei");
+    const found=runtime.candidateResult("f1","nuclei")?.revision;expect(found).toBeDefined();
+    // Another window, or a correction that waited, adopts them.
+    revisions.set("cells",{...recipe,source:"manual",region_set_id:"cell"});adopted.set("cell",result("cells"));await runtime.reload();expect(runtime.currentResult("f1","cell")??runtime.resultRecipe("f1","cell")).toBeDefined();
+    expect(runtime.candidateResult("f1","nuclei")?.revision).toBe(found);
+    revisions.set("newer",recipe);adopted.set("nuclei",result("newer"));await runtime.reload();
+    expect(runtime.candidateResult("f1","nuclei")).toBeUndefined();
+  });
   it("refuses stale drawing identity and persists edit undo/redo through revision adoption",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
     await expect(runtime.editMask("f1","nuclei","stale","add",[[1,1],[2,1],[2,2]])).rejects.toThrow("解析版");expect(adapter.editMask).not.toHaveBeenCalled();
@@ -1136,6 +1145,22 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     expect(startWorkspaceRun).toHaveBeenLastCalledWith("w",expect.objectContaining({field_ids:["f3"],purpose:"measurement"}));
     expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual(["measure"]);
     expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2");
+  });
+  it.each(["accept","measure"] as const)("keeps the candidates of cells for their own conditions when nuclei of the same images are adopted: %s",async way=>{
+    const {runtime,adapter,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f3")]),start=startWorkspaceRun.getMockImplementation()!;
+    const cells={id:"cells",workspace_id:"w",spec_version:1,target:"cell",state:"succeeded",created:1,updated:1,
+      steps:[step({id:"region-2d",version:"1.0.0",source:"manual",region_set_id:"cell",label:"細胞ROI",defining_channel_id:"c4"} as Recipe,"f3","succeeded",{target:"cell",revision_id:"rev-cells"})]} as Run;
+    startWorkspaceRun.mockImplementation(async(w,body)=>(body as {target?:string}).target==="cell"?cells:await start(w,body));
+    const wait=(adapter as unknown as {waitWorkspaceRun:(w:string,id:string)=>Promise<Run>}),waited=wait.waitWorkspaceRun;wait.waitWorkspaceRun=async(w,id)=>id==="cells"?cells:await waited(w,id);
+    await runtime.load("w");await runtime.preview("f3","cell");
+    expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells");
+    if(way==="accept"){await runtime.preview("f3","nuclei");await runtime.acceptRun("nuclei");}else await runtime.run("nuclei",["f3"]);
+    expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual([way==="accept"?"preview":"measure"]);
+    expect(runtime.candidateResult("f3","nuclei")).toBeUndefined();
+    // The saved target is part of the conditions: asked for cells again, the screen has them while the run starts.
+    expect(runtime.candidateResult("f3","cell")).toBeUndefined();
+    startWorkspaceRun.mockImplementation(()=>new Promise(()=>{}));void runtime.preview("f3","cell").catch(()=>undefined);
+    await vi.waitFor(()=>expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells"));
   });
   it("says why a run cannot be adopted instead of offering it: a failed field, a background region, a change since",async()=>{
     const failed=three(recipe=>[step(recipe,"f1"),step(recipe,"f2"),step(recipe,"f3","failed")],"failed");

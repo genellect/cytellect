@@ -12,6 +12,7 @@ import {listed, paths, type ExpectedField, type Names} from "./name-patterns.fix
  */
 type Row = [source: string, names: Names, colours?: string];
 const STUDIES: Row[] = [
+  ["S-BIAD1169, five channels as ZEN exports them", ["S6_DMSO/Snap-180-Bild-Export-02_<c1|c2|c3|c4|c5|+c1-5>.tif", "S6_V1/Snap-186-Bild-Export-08_<c1|c2|c3|c4|c5|+c1-5>.tif"], "c1 · c2 · c3 · c4 · c5"],
   ["idr0002, scanR", "A1--W00001--P00001--Z~00000~--T^00000|00001^--<Cy3|eGFP>.tif", "Cy3 · eGFP"],
   ["idr0003, scanR", "A1--W00001--P0000{1|2}--Z~00000~--T^00000^--<Cherry|GFP|Transmitted>.tif", "Cherry · GFP · Transmitted"],
   ["idr0009, scanR", "--W0000{1|2}--P00001--Z~00000~--T^00000^--<dapi|pm-647|vsvg-cfp>.tif", "dapi · pm-647 · vsvg-cfp"],
@@ -36,6 +37,11 @@ const STUDIES: Row[] = [
   ["S-BIAD3018, proteins of a figure", "figure 3g_Delta F508-CFTR{_ARF1-Q71L|}_<CFTR|HA|SNX27|+Merged>.TIF", "CFTR · HA · SNX27"],
   ["S-BIAD3275, the stain glued to the number of the field", "Cc{1|2}<DAPI|EdU|+merge>.tif", "DAPI · EdU"],
   ["S-BIAD3275, a marker with a number of its own", "Cneuron_ki{1|2}<DAPI|TUBB3>.tif", "DAPI · TUBB3"],
+  // A folder for each image, with files called by nothing but what they show.
+  ["S-BIAD1261, a folder for each slice (apart in the first run)", "2019.10.01/OGD/Hippo MMF 30 {1|2|3}/<dapi|pi>.tif", "dapi · pi"],
+  ["S-BIAD746, a folder for each patient (apart in the first run)", ["Figure 1N-BC patient tumor samples/{#3 TNBC|#5 ER+|#6 TNBC}/<DAPI|EglN1|TOM20>.tif", "Figure 1N-BC patient tumor samples/#4 ER+/<DAPI |EglN1|TOM20>.tif"], "DAPI · EglN1 · TOM20"],
+  ["S-BIAD2957, a folder for each animal (apart in the first run)", "{202502171301_Somatosensory_CBA-CAJ_P12_Mouse1|202502101247_Somatosensory_CBA-CAJ_P18_Mouse2}/<dapi|polyt>.png", "dapi · polyt"],
+  ["S-BIAD473, a folder for each matrix, with sections of the same proteins (two colours in the first run)", ["Fig 5C/{Ecad Matri|Ecad noMatri|FN Matri}/<Actin|DAPI|Ecad|PAR3>.tif", "Fig 5C/{Ecad Matri|Ecad noMatri|FN Matri}/XZ PAR3.tif", "Fig 5C/FN Matri/FN Matri {RGB|XZ}.tif"], "Actin · DAPI · Ecad · PAR3"],
   // One colour, or none that the names tell.
   ["S-BIAD1498, stains of the sample and one channel", "channelhoechst_gfp_seq0001c1xy0{1|2}t^01|02|03^.tif", "c1"],
   ["S-BIAD634, images and masks of the same names", "{groundtruth|rawimages}/Ganglioneuroblastoma_{0|1|2}.tif"],
@@ -184,6 +190,15 @@ const ORDINARY: Row[] = [
   ["two series of the same samples, written in two ways", ["WT_{1|2}_<DAPI|GFP>.tif", "<ch00|ch01> WT-{1|2}.tif"]],
   ["a word beside a dye is a colour", "slide{1|2}_<DAPI|CD3|FoxP3>_20x.tif", "DAPI · CD3 · FoxP3"],
   ["histone marks", "{WT|KO}_<DAPI|H3K4me1|H3K9me3>.tif", "DAPI · H3K4me1 · H3K9me3"],
+  ["a folder for each image, with files called by their marker alone", "{WT|KO}_{1|2}/<DAPI|GFAP|Iba1>.tif", "DAPI · GFAP · Iba1"],
+  ["one such folder", "WT_1/<DAPI|GFAP|Iba1>.tif", "DAPI · GFAP · Iba1"],
+  ["such folders inside those of the conditions, with a merged picture", "{WT|KO}/{1|2}/<DAPI|p-ERK|ERK|+merge>.tif", "DAPI · p-ERK · ERK"],
+  ["such folders, brightfield, and markers of two words", "{B02|B03|C02}/<BF|E-cadherin|HA tag|NOX>.tif", "BF · E-cadherin · HA tag · NOX"],
+  ["such folders, a name with a blank at its end, and one that is also an animal", "{WT|KO}/<DAPI|GFAP |FISH>.tif", "DAPI · GFAP · FISH"],
+  ["such folders of planes", "{WT|KO}/z~01|02~/<DAPI|Iba1>.tif", "DAPI · Iba1"],
+  ["such folders, a second picture of one marker, and what was made of another", ["{WT|KO}/<DAPI|GFAP|Iba1>.tif", "{WT|KO}/{GFAP-2|Iba1 zoom|mask|overview}.tif"], "DAPI · GFAP · Iba1"],
+  ["such folders, with a picture called like the folder", ["mouse A/<DAPI|GFAP>.tif", "mouse B/<DAPI|GFAP>.tif", "mouse A/mouse A.tif", "mouse B/mouse B.tif"], "DAPI · GFAP"],
+  ["such folders, and a figure elsewhere", ["{WT|KO}/<DAPI|PI|+merge>.tif", "figure/{WT|KO|cortex|liver}.tif"], "DAPI · PI"],
   ["the nuclei beside the antibody", "対照{1|2}_<核|抗体>.tif", "核 · 抗体"],
   ["the same in English", "{ctrl|drug}{1|2}_<nuc|ab>.tif", "nuc · ab"],
   ["the same in one word more", "s{1|2}_<nuclei|antibody>.tif", "nuclei · antibody"],
@@ -193,6 +208,12 @@ const ORDINARY: Row[] = [
   ["what the antibody is against", "{対照|処理}_{1|2}_<核染色像|NPM1抗体>.tif", "核染色像 · NPM1抗体"],
   ["the first antibody and the second", "{WT|KO}{1|2}_<Nucleus|1st Ab|2nd Ab>.tif", "Nucleus · 1st Ab · 2nd Ab"],
   ["the same in Japanese", "p{1|2}_<核|1次抗体|2次抗体>.tif", "核 · 1次抗体 · 2次抗体"],
+  ["the light and its name, as MetaXpress writes them", "A3 {NI|SARS} 488 phall 647 dapi {1|2}_<w1LED Cy5|w2LED GFP|w4LED Dapi>.TIF", "Cy5 · GFP · Dapi"],
+  ["cells that express a protein, in two colours of which one is called like it", "{GFP|mCherry}_{1|2}_<DAPI|GFP>.tif", "DAPI · GFP"],
+  ["the nuclei beside a protein that nobody knows", "{WT|KO}_{1|2}_<核|53BP1>.tif", "核 · 53BP1"],
+  ["the same in a folder for each image", "{WT|KO}{1|2}/<核|抗体>.tif", "核 · 抗体"],
+  ["the same with proteins", "{WT|KO}{1|2}/<核染色|GFAP|Iba1>.tif", "核染色 · GFAP · Iba1"],
+  ["nuclei beside drawings", "s{1|2}_{Nucleus|Axon|Ground_Truth}.tif"],
   ["nuclei of two treatments", "nuclei_{ab|drug}.tif"],
   ["antibodies that were tried", "{antibody|control}_{1|2}.tif"],
   ["antibodies by themselves", "{抗体|二次抗体}_{1|2}.tif"],
@@ -255,6 +276,13 @@ const ORDINARY: Row[] = [
   ["a protein with a number", "{WT|KO}_<DAPI|TP53>.tif", "DAPI · TP53"],
   ["sizes of a voxel", "Brain_pxl_z_{1.72|2.58}.tif"],
   ["second images", "cell_{T1-1|T1-2|T2-1|T2-2}.tif"],
+  ["samples in the folder of a dye, one of them a control", "{day1|day2}/{DAPI|control|drug}.tif"],
+  ["places in the folder of a dye, counted from the first", "{WT|KO}/{DAPI|cortex1|cortex2}.tif"],
+  ["places in the folder of a dye, one in each", ["WT/{DAPI|cortex1}.tif", "KO/{DAPI|cortex2}.tif"]],
+  ["panels, cells, a channel and signs in the folder of a dye", "{WT|KO}/{DAPI|A|B|C2|cells|mouseA|mouseB|field|細胞|GFAP+|GFAP-}.tif"],
+  ["a word that stands beside a dye in some folders only", ["{WT|KO}/{DAPI|PI}.tif", "KD/PI.tif"]],
+  ["a word of two pieces beside a dye, once only", "WT/{DAPI|left cortex|HA tag}.tif"],
+  ["a word beside a protein, which may be the sample", "{1|2}/{GFP|KRAS}.tif"],
   // Different fields, conditions and positions are never joined.
   ["numbers", ["WT_{1|2|3}.tif", "KO_1.tif"]],
   ["conditions", ["control.tif", "treated.tif"]],
@@ -344,16 +372,22 @@ const SAMPLES: Row[] = [
   ["controls, and channels as Leica writes them", "{C1|C2}-{1|2}-<ch00|ch01>.tif", "ch00 · ch01"],
   ["lines, and channels as Leica writes them", "{GFP|mCherry}_{01|02}_<ch00|ch01>.tif", "ch00 · ch01"],
   ["conditions in folders called like a stain", "{HeLa GFP|HeLa mCherry}/{01|02}_<BF|fluo>.tif", "BF · fluo"],
+  ["lines in folders that hold a folder for each image", "{GFP|mCherry}/{1|2}/<DAPI|LC3>.tif", "DAPI · LC3"],
+  ["animals numbered like laser lines, in folders that hold a folder for each image", "{350|470}/{1|2}/<DAPI|LC3>.tif", "DAPI · LC3"],
+  ["stains in folders that hold a folder for each condition, and a merged picture there", ["<DAPI|GFP>/{WT|KO}/{1|2}.tif", "GFP/WT/DAPI_GFP_merge.tif"], "DAPI · GFP"],
   ["two stains and a picture named after both", "<GFP|RFP|+GFP-RFP>.tif", "GFP · RFP"],
+  // Proteins beside a part that holds a dye say what the cells express.
+  ["every sample with every stain", "{GFP|RFP}_<DAPI|GFP|RFP>_1.tif", "DAPI · GFP · RFP"],
+  ["lines and their stains", "{GFP|mCherry}_{01|02}_<DAPI|p65>.tif", "DAPI · p65"],
+  ["lines and a stain written like a position", "{GFP|mCherry}_1_<DAPI|S6>.tif", "DAPI · S6"],
+  ["lines and a histone mark", "{GFP|mCherry}_<DAPI|H3K4me1>.tif", "DAPI · H3K4me1"],
+  ["lines in folders, and their stains", "{GFP|mCherry}/<DAPI|IL-1a>_0{1|2}.tif", "DAPI · IL-1a"],
+  ["lines in folders, and their stains, one image each", "{GFP|mCherry}/<DAPI|LC3>.tif", "DAPI · LC3"],
+  ["the merged pictures of two samples beside their stains", "{GFP|RFP}_{1|2}_<DAPI|LC3|+merge>.tif", "DAPI · LC3"],
   // Either part could be the colour.
-  ["every sample with every stain", "{GFP|RFP}_{DAPI|GFP|RFP}_1.tif"],
   ["single-stain controls", "{DAPI|GFP|RFP}_{DAPI|GFP|RFP}_1.tif"],
   ["single-stain controls and laser lines", "{DAPI|GFP}_{405|488}_{1|2}.tif"],
   ["lines in transmitted light", "{GFP|mCherry}_{01|02}_{BF|GFP}.tif"],
-  ["lines and their stains", "{GFP|mCherry}_{01|02}_{DAPI|p65}.tif"],
-  ["lines and a stain written like a position", "{GFP|mCherry}_1_{DAPI|S6}.tif"],
-  ["lines and a histone mark", "{GFP|mCherry}_{DAPI|H3K4me1}.tif"],
-  ["lines in folders, and their stains", "{GFP|mCherry}/{DAPI|IL-1a}_0{1|2}.tif"],
   ["animals in folders, numbered like laser lines", "{350|470}/{DAPI|LC3}.tif"],
   ["stains that a title lists", "DAPI-GFP-RFP_A01_{GFP|RFP}.tif"],
   ["lines and their structures", "{GFP|mCherry}_{01|02}_{nuclei|actin}.tif"],
@@ -368,7 +402,6 @@ const SAMPLES: Row[] = [
   ["samples in one stain", "{GFP|RFP}_{1|2}_DAPI.tif"],
   ["samples in one structure", "{GFP|RFP}_{1|2}_actin.tif"],
   ["the merged pictures of two samples", "{GFP|RFP}_{1|2}_merge.tif"],
-  ["the merged pictures of two samples beside their stains", "{GFP|RFP}_{1|2}_{DAPI|LC3|merge}.tif"],
   // A number belongs to the word it counts, and a folder is a colour only by its whole name.
   ["slides of one stain each", "{slide 1 GFP|slide 2 RFP}/0{1|2}.tif"],
   ["slides of one stain each, in the file names", "{slide 1 GFP|slide 2 RFP}_0{1|2}.tif"],
@@ -411,7 +444,11 @@ const SAMPLES: Row[] = [
   ["chambers of a slide", "slide1_c{1|2|3|4|5|6|7|8}.tif"],
   ["a row of wells on two plates", "plate{1|2}_C{01|02|03|04|05|06|07|08|09|10|11|12}.tif"],
   ["clones with two digits", "{WT|KO}_c{01|02|03}.tif"],
-  ["wells of two slides", "s{1|2}_C{01|02}.tif"],
+  ["wells of a row that goes on", "plate_C{01|02|03|04|05|06}.tif"],
+  ["wells of a row that begins later", "plate_C{03|04}.tif"],
+  ["wells beside those of another row, written in another way", ["plate_C{01|02}.tif", "B{01|02}_x_{1|2}.tif"]],
+  ["wells that other names call so", ["x_C{01|02}.tif", "C{01|02}_f{1|2}_DAPI.tif"]],
+  ["rows and columns", "plate_r02-C{01|02|03}.tif"],
   ["experiments, each with a colour", ["Ex1_GFP_{1|2}.tif", "Ex2_RFP_{1|2}.tif"]],
   ["experiments as folders", ["Ex1/GFP_{1|2}.tif", "Ex2/RFP_{1|2}.tif"]],
   ["embryos", ["Em1_DAPI_{1|2}.tif", "Em2_GFP_{1|2}.tif"]],
@@ -463,7 +500,7 @@ describe("what a plan says", () => {
     expect(names("{-1|1}_A01_<DAPI|GFP>.tif")).toEqual(["-1_A01", "1_A01"]);
     expect(names("TimePoint_^1|2^/ZStep_~1|2~/A01_s1_w<1|2>.TIF")).toEqual(["A01_s1"]);
     // Signs belong to the word they stand at.
-    expect(names("{Dox-|-Dox|-_-_1|+_-_1}_<DAPI|GFP>.tif")).toEqual(["Dox-", "-Dox", "-_-_1", "+_-_1"]);
+    expect(names("{Dox-|-Dox|-_-_1|--_1|+_-_1}_<DAPI|GFP>.tif")).toEqual(["Dox-", "-Dox", "-_-_1", "--_1", "+_-_1"]);
     expect(names("WT - <DAPI|GFP>.tif")).toEqual(["WT"]);
     expect(names("--W00001--P00001--<dapi|pm-647>.tif")).toEqual(["W00001--P00001"]);
     // Nothing in common but the colours.
@@ -524,14 +561,19 @@ describe("what a plan says", () => {
   });
   it("says where the files of a field may be samples as well as colours", () => {
     const sure = (pattern: Names) => (plan(...paths(pattern)) as Array<{files: unknown[]; sure?: boolean}>).filter(({files}) => files.length > 1).map(field => field.sure ?? true);
-    // Coverslips, clones or controls; two lines; a word that nobody knows.
-    for (const open of ["{WT|KO}_<c1|c2|c3>.tif", "{day1|day2}_<C1|C2>.tif", "{A01|A02}_<w1|w2>.tif", "<C1|C2>-exp.tif", "<GFP|RFP>_{1|2}.tif", "<tdTomato|GFP>/section{1|2}.tif", "<nuclei|actin>_{1|2}.tif", "<DAPI|KRAS>_{1|2}.tif",
+    // Channels or wells (#284); coverslips, clones or controls; two lines; a word that nobody knows.
+    for (const open of ["BBBC007-a9-<C01|C02>.tif", "s{1|2}_<C01|C02>.tif", "{WT|KO}_{1|2}_<C01|C02|C03|C04|C05>.tif", "{WT|KO}_<c1|c2|c3>.tif", "{day1|day2}_<C1|C2>.tif", "{A01|A02}_<w1|w2>.tif", "<C1|C2>-exp.tif", "<GFP|RFP>_{1|2}.tif", "<tdTomato|GFP>/section{1|2}.tif", "<nuclei|actin>_{1|2}.tif", "<DAPI|KRAS>_{1|2}.tif", "WT_1/<DAPI|GFAP|Iba1>.tif", "{WT|KO}/<DAPI|GFP|Iba1>.tif",
       // Chambers of a slide, slides, and images of a database.
       "<Channel 1|Channel 2>/{1|2}.tif", "<ch1|ch2>_{1|2}.tif", "<1_DAPI|2_GFP>_{a|b|c}.tif", ["cell_5af20a10-82ae-48fa-ac50-7ae8ac3aa544_GFP.tif", "cell_eaeea614-51ed-43b3-a4ff-088730911e4c_DAPI.tif"]]) expect(new Set(sure(open)), String(open)).toEqual(new Set([false]));
     for (const plain of ["{1|2}_<DAPI|GFP>.tif", "{1|2}_<BF|GFP>.tif", "{WT|KO}_<ch00|ch01>.tif", "{A01|A02}_s1_<w1|w2>.tif", "exp{1|2}_<z1c1|z1c2>.tif", "exp{1|2}_T0001_Z0001_<C01|C02>.tif", "r01c0{1|2}f01p01-<ch1|ch2>sk1fk1fl1.tiff", "exp{1|2}_<w1DAPI|w2GFP>.tif", "<DAPI|GFP>/{1|2}.tif",
       "{1|2}_<CH1|CH2|CH4>.tif", "{1|2}_<ch1|ch2>_z01.tif", "x{1|2}_time1_pos1_<ch1|ch2>_frame000001_Nz12.tif", "<ch00|ch01>/{1|2}.tif", ["A01_s1_w1164FBEEF-F77C-4892-86F5-72D0160D4FB2.tif", "A01_s1_w2364FBEEF-F77C-4892-86F5-72D0160D4FB2.tif"]]) expect(new Set(sure(plain)), String(plain)).toEqual(new Set([true]));
     // The planes of one colour leave nothing open, whatever is called so.
     expect(sure("WT_GFP_z~01|02|03~.tif")).toEqual([true]);
+  });
+  it("takes the files of a folder for the stains of one image only as far as a panel goes", () => {
+    const words = (count: number) => Array.from({length: count}, (_, at) => `x/${"abcdefghij"[Math.floor(at / 10)]}${"klmnopqrst"[at % 10]}q.tif`);
+    expect(plan("x/DAPI.tif", ...words(40)).map(({files}) => files.length)).toEqual([41]);
+    expect(plan("x/DAPI.tif", ...words(80))).toEqual(plan("x/DAPI.tif"));
   });
   it("tells folders of the same name apart by the order of their files, or not at all", () => {
     const files = paths("img/A0{1|2}_<DAPI|GFP>.tif");

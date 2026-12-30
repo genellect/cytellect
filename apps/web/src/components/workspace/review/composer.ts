@@ -29,11 +29,12 @@ export const ADDING_NOTE = "画像の追加が終わりしだい送ります";
 
 /** What becomes of a text that waits (#347). It never outlives the opening or the adding: once that ends it is sent, or it
  * only says why not. */
-export function heldSend(state: {same: boolean; failed: boolean; available: boolean; opening: boolean; free: boolean; adding?: boolean}): "keep" | "drop" | "send" | "explain" {
+export function heldSend(state: {same: boolean; failed: boolean; available: boolean; opening: boolean; free: boolean; adding?: boolean; heldBack?: boolean}): "keep" | "drop" | "send" | "explain" {
   if (!state.same || !state.available) return "drop";
   // An error on the way, such as a connection that ended for a moment, does not end the adding.
   if (state.adding) return "keep";
-  if (state.failed) return "drop";
+  // Nor does it go without the images that it waited for, when the service holds their reading back: the line beside it says why.
+  if (state.failed || state.heldBack) return "drop";
   return state.opening ? "keep" : state.free ? "send" : "explain";
 }
 

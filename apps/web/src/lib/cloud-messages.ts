@@ -73,7 +73,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   archive_empty: "終わった解析がありません。",
   archive_too_large: "画像の合計が大きいため、まとめてダウンロードできません。",
 
-  service_budget_exhausted: "サービス全体の今月の枠を使い切りました。再開日：{日付}",
+  service_budget_exhausted: "今月の計算枠（全利用者の合計）を使い切りました。再開日：{日付}",
   lab_limit_reached: "今月の枠を使い切りました。再開日：{日付}",
   lab_storage_full: "保管の容量がいっぱいです。使わない解析を消すと、続けられます。",
   // The refusal does not say until when, so the contract's sentence stands without its date.
@@ -112,13 +112,29 @@ export function cloudMessage(code: string, date = ""): string | undefined {
  * notice with the way back in (entry/Parts.tsx). "" in the other editions. */
 export const SESSION_ENDED = cloudMessage("session_required") ?? "";
 
-/** Why the service holds back a step of a run, or a job (`waiting`, contracts.md 6.2). */
-export const WAITING_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {} : {
-  budget: "待機中：サービス全体の今月の枠",
-  paused: "待機中：点検",
-  workers: "待機中：解析の計算機に接続できません。つながると、自動で始まります。",
-  storage: "待機中：画像の保管先に接続できません。つながると、自動で始まります。",
+/** Why the service holds back a step of a run, or a job (`waiting`, contracts.md 6.2): what a line says, and what goes on behind it where
+ * there is room. {日付}: the first day of the next month, when the budget begins anew. `service`: a run, whose steps the service starts one
+ * after the other. `screen`: a result, a figure or a file, whose parts the open page asks for one after the other. `correction`: a whole
+ * sentence, for a line that has said what was saved. */
+type Waits = "service" | "screen" | "correction";
+const WAITING: Readonly<Record<string, {line: string} & Record<Waits, string>>> = !WEB_SERVICE ? {} : {
+  budget: {line: "待機中：今月の計算枠", service: "（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも {日付}）。",
+    screen: "（全利用者の合計）を使い切りました。枠が戻ると、この画面で続けます（遅くとも {日付}）。",
+    correction: "今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも {日付}）。"},
+  paused: {line: "待機中：点検", service: "中です。終わると、自動で始まります。", screen: "中です。終わると、この画面で続けます。", correction: "点検中のため、終わると自動で測定します。"},
+  workers: {line: "待機中：解析の計算機に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
+    correction: "解析の計算機に接続できないため、つながると自動で測定します。"},
+  storage: {line: "待機中：画像の保管先に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
+    correction: "画像の保管先に接続できないため、つながると自動で測定します。"},
 };
+export const WAITING_MESSAGES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(WAITING).map(([reason, {line}]) => [reason, line]));
+/** The whole of the reason that a line names; the line itself where it names none. */
+export function waitingInFull(line: string, what: Waits = "service", now = new Date()): string {
+  const reason = Object.values(WAITING).find(({line: start}) => line.includes(start));
+  if (!reason) return line;
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));  // The month of the budget is counted in UTC.
+  return `${what === "correction" ? "" : reason.line}${reason[what]}`.replace("{日付}", `${next.getMonth() + 1}月${next.getDate()}日`);
+}
 
 /** What the Web service's screens say about the AI: usable, stopped, or not to be read. Nothing about it is the
  * researcher's to set up, and nothing is said while its state is being read. */

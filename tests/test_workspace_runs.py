@@ -9,12 +9,12 @@ from cytellect_api import region_enqueue, workspace_runs
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
 from cytellect_api.channel_assignments import effective_assignments, entries_of
-from cytellect_api.db import Store, jobs, revisions, rows_by_id, workspace_analysis_runs
+from cytellect_api.db import Store, jobs, revisions, rows_by_id, workspace_analysis_runs, workspace_selections
 from cytellect_api.workspace_runs import _earlier_steps, adoption, advance_workspace_runs
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from region_bundles import unpacked
-from sqlalchemy import event
+from sqlalchemy import event, update
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 from test_region_cohorts import finish_analysis
@@ -522,6 +522,70 @@ def test_background_pending_preview_cannot_be_adopted_as_confirmed_measurement(t
         == "confirmed_roi"
     )
     assert client.get(f"/v1/workspaces/{wid}/selection").json()["entries"][0]["revision_id"] is None
+
+
+def test_a_field_that_was_corrected_since_keeps_its_outlines_and_the_others_are_adopted(growing):
+    growing.add(2, 3, 4)
+    run, late = growing.start(2, 3, 4), growing.start(3)
+    growing.finish()
+    growing.ask("POST", f"runs/{late}/accept")  # Another window, or a correction, was faster for the third.
+    newer = {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}
+    accepted = growing.ask("POST", f"runs/{run}/accept")
+    [kept] = accepted["kept"]
+    now = {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}
+    assert accepted["state"] == "adopted" and now[kept] == newer[kept] is not None and growing.adopted() == {2, 3, 4}
+    # An answer that was lost is asked for again.
+    assert growing.ask("POST", f"runs/{run}/accept")["kept"] == [kept] == growing.ask("GET", f"runs/{run}")["kept"]
+
+
+@pytest.mark.parametrize(("ran", "changed", "earlier", "keeps"), [
+    ("nuclei", "cell", True, False), ("nuclei", "cell", False, False), ("nuclei", "nucleoli", True, True), ("nuclei", "nucleoli", False, True),
+    ("cell", "nuclei", True, False), ("cell", "nuclei", False, False), ("cell", "cell", False, True)])
+def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing, ran, changed, earlier, keeps):
+    """Cells stand alone; nuclei, nucleoli and nucleoplasm are made from one another."""
+    growing.add(2)
+    fid, store = growing.fields[2], growing.app.state.store
+
+    def row():
+        return next(entry for entry in growing.ask("GET", "selection")["entries"] if entry["field_id"] == fid)
+
+    def draw(target):
+        """Another window adopts outlines of this target."""
+        recipe = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"},
+                  "cell": {"source": "manual", "region_set_id": "cell"},
+                  "nucleoli": {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "region_set_id": "nucleoli",
+                               "nuclear_revision_id": row().get("target_revisions", {}).get("nuclei"), "nuclear_channel_id": "c0"}}[target]
+        with store.transaction() as conn:
+            conn.execute(revisions.insert().values(id=f"drawn-{target}", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0,
+                                                   config={"field_ids": [fid], "recipe": recipe}))
+        selection = growing.ask("GET", "selection")
+        next(entry for entry in selection["entries"] if entry["field_id"] == fid)["revision_id"] = f"drawn-{target}"
+        growing.ask("POST", "selection", selection)
+
+    if earlier:
+        draw("nuclei")
+        with store.transaction() as conn:
+            conn.execute(update(revisions).where(revisions.c.id == "drawn-nuclei").values(id="earlier-nuclei"))
+            selections = store.one(workspace_selections, workspace_id=growing.wid)["entries"]
+            conn.execute(update(workspace_selections).values(entries=json.loads(json.dumps(selections).replace("drawn-nuclei", "earlier-nuclei"))))
+    # A run whose results are there, as it began: before the other window.
+    with store.transaction() as conn:
+        found = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"},
+                 # Found by Cellpose while the earlier nuclei were adopted.
+                 "cell": {"source": "cellpose_cell", "region_set_id": "cell", "nuclear_revision_id": "earlier-nuclei", "nuclear_channel_id": "c0"}}[ran]
+        conn.execute(revisions.insert().values(id="found", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0, config={"field_ids": [fid], "recipe": found}))
+    version = growing.save_conditions()
+    run = growing.ask("POST", "runs", {"request_id": "run", "spec_version": version, "target": "nuclei", "field_ids": [fid]}, status=202)["id"]
+    with store.transaction() as conn:
+        steps = [{"field_id": fid, "target": ran, "state": "succeeded", "revision_id": "found", "job_id": None, "error": None}]
+        conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run).values(state="succeeded", target=ran, steps=steps))
+    if changed == "nucleoli" and not earlier:
+        draw("nuclei")
+    draw(changed)
+    before = row()["target_revisions"]
+    accepted = growing.ask("POST", f"runs/{run}/accept")
+    assert accepted.get("kept") == ([fid] if keeps else None)
+    assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
 def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
@@ -1231,14 +1295,18 @@ def test_cells_found_by_cellpose_survive_a_run_of_nuclei_and_statistics(growing,
     found = run("cell")
     assert found["target_revisions"] == {"nuclei": nuclei, "cell": found["revision_id"]} and len(asked) == 1
     growing.ask("POST", "current", {"revision_id": found["revision_id"]})
-    edit = growing.client.post(f"/v1/revisions/{found['revision_id']}/region-edits", headers=HEADERS, json={
+    edit = growing.client.post(f"/v1/revisions/{found['revision_id']}/region-edits?adopt=true", headers=HEADERS, json={
         "field_id": fid, "region_set_id": "cell", "operation": "delete", "ids": [2], "polygon": [],
         "expected_mask_revision_id": found["revision_id"]})
     assert edit.status_code == 202, edit.text
-    growing.finish()
     corrected = edit.json()["revision_id"]
-    assert choose(corrected) == {"nuclei": nuclei, "cell": corrected}
-    # 統計 of the nuclei uses the nuclei; the corrected cells stay, and are read with them.
+    [waiting] = growing.ask("GET", "waiting-edits")
+    assert (waiting["target"], waiting["state"], waiting["corrected_revision_id"]) == ("cell", "queued", found["revision_id"])
+    # 統計 of the nuclei while the correction waits: it is adopted all the same.
+    assert choose(nuclei) == {"nuclei": nuclei, "cell": found["revision_id"]}
+    growing.finish()
+    assert row()["target_revisions"] == {"nuclei": nuclei, "cell": corrected} and growing.ask("GET", "waiting-edits") == []
+    # The corrected cells stay, and are read with the nuclei.
     assert choose(nuclei) == {"nuclei": nuclei, "cell": corrected}
     assert {(result["revision_id"], result["regions"]) for result in growing.ask("GET", "adopted-results")} == {(nuclei, 1), (corrected, 1)}
     # The same conditions again find the corrected cells in use: nothing is detected.

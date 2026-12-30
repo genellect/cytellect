@@ -301,6 +301,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し、取り込み）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
 - `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
 - 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。試すのは、前に渡した時刻（`handed`）がいちばん古いもの。毎回別の仕事になるので、その仕事だけの理由でだめなものが 1 つあっても、ほかの仕事は待ち続けない。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
+- 取り込みの答え（`GET …/imports`）も、読む仕事が待つ理由を、同じ値で `waiting` に入れる。
 - `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
 
 ### 6.3 票
@@ -481,7 +482,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `stored_file_damaged` | 500、結果 | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed` | 500、結果 | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `bundle_incomplete`、`bundle_file_damaged`、`compression_failed`、`output_missing`、`output_not_allowed`、`cellpose_answer_missing` | 結果 | 解析を続けられませんでした。もう一度実行してください。 |
-| `service_budget_exhausted` | 429 | サービス全体の今月の枠を使い切りました。再開日：{日付} |
+| `service_budget_exhausted` | 429 | 今月の計算枠（全利用者の合計）を使い切りました。再開日：{日付} |
 | `lab_limit_reached` | 429 | 今月の枠を使い切りました。再開日：{日付}（日付は `GET /v1/usage` の `resets`） |
 | `lab_storage_full` | 413 | 保管の容量がいっぱいです。使わない解析を消すと、続けられます。 |
 | `lab_closing` | 403 | この研究室の利用は終わりました。{日付} まで、見ることと書き出しができます。（W07-3） |

@@ -106,9 +106,55 @@ export const isProcessing = (text: string) => PROCESSING.test(plain(text));
  * in the image. */
 export const CARRIER = /^(?:cells|mice|rats|animals|embryos|larvae|worms|flies|fish|pups|clones|colonies|organoids|spheroids|tumou?rs|tissues?|blood|beads|lines?|strains?|groups?|cages?|light|leds?|flowers?|petals?|leaf|leaves|seeds?|fruits?)$/i;
 
-/** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts). */
-export const CONTROL_WORDS: ReadonlySet<string> = new Set(["untreated", "dmso", "vehicle", "control", "ctrl", "ctl", "cont", "wt", "wildtype", "mock", "sicontrol", "sictrl", "sinc",
-  "shcontrol", "shctrl", "scramble", "scrambled", "solvent", "対照", "対照群", "未処理", "無処理", "溶媒", "野生\u578b", "コントロール"]);
+/** What was not done to a sample, or what it has not (untreated, nontargeting, noncancer): beside those to which it was, it is the control. */
+const NOT_SO = ["treated", "infected", "stimulated", "transfected", "transduced", "injected", "injured", "irradiated", "induced", "exposed", "affected", "diseased", "diabetic", "cancer", "tumor", "tumour", "targeting"];
+/** Words for a sample as it is without a disease or a lack. */
+const STATES = ["healthy", "normal", "normoxia", "normoxic", "naive", "na\u00efve", "\u5065常", "正常"];
+/** Words that mean a control group (also for the runs and groups that folder names give, automatic-setup.ts): only those that hardly ever
+ * mean anything else. HC is the healthy control, the hippocampus and hydrocortisone. */
+const CONTROL_WORDS: ReadonlySet<string> = new Set([...STATES, "control", "ctrl", "ctl", "cont", "wt", "wildtype", "dmso", "vehicle", "emptyvector", "solvent", "saline", "pbs", "mock", "sham", "scramble", "scrambled", "scr",
+  ...["si", "sh", "sg"].flatMap(kind => ["control", "ctrl", "cntrl", "con", "nc", "nt", "neg", "scr"].map(own => kind + own)), ...NOT_SO.flatMap(word => [`un${word}`, `non${word}`]),
+  "siluc", "shluc", "対照", "コントロール", "陰性対照", "陰性コントロール", "ネガティブコントロール", "ネガコン", "空ベクター", "通常食", "普通食", "標準食", "野生\u578b", "未処理", "無処理", "無\u523a\u6fc0", "未\u523a\u6fc0", "未感染", "非感染", "未投与", "非投与", "無\u6dfb加", "溶媒", "生理\u98df\u5869水", "\u507d手術"]);
+/** The word without that for a group, a person, a tissue or a cell written on to it (対照群, 正常細胞). */
+const bare = (word: string) => CONTROL_WORDS.has(word) ? word : word.replace(/(?:群|者|組\u7e54|細胞)$/, "");
+export const isControlWord = (word: string) => CONTROL_WORDS.has(bare(word));
+export const isState = (word: string) => STATES.includes(bare(word));
 /** Words of a control of the staining or the experiment: beside a stain they say what was done, not another colour. */
 const STAIN_CONTROLS = /^(?:unstained|nostain|secondary|2nd|noprimary|isotype|igg|negative|neg|positive|pos|only|alone|single|un?treated|treated|ko|kd|knock(?:out|down|in)|sirna|shrna|crispr|oe|overexpress(?:ion|ed|ing)|mutant|mut|tg|transgenic|het|hom|vehicle)$/;
-export const isControl = (text: string) => CONTROL_WORDS.has(text.normalize("NFKC").toLowerCase()) || STAIN_CONTROLS.test(plain(text));
+export const isControl = (text: string) => isControlWord(text.normalize("NFKC").toLowerCase()) || STAIN_CONTROLS.test(plain(text));
+
+/** Labels that mean a control group as a whole: these count only alone, as they are also initials and pieces of other things (NT, NC;
+ * SPT5-CTR). A word that means a control (channel-words.ts) counts as one word of the label as well. */
+const CONTROL_LABELS = new Set(["nt", "nc", "con", "ctr", "cntrl", "cntl", "no treatment", "negative control"]);
+/** `non-treated`, `not treated`, `wild type` and `empty vector` as one word. */
+const joined = (text: string) => text.replace(/(?<!\p{L})no[nt][\s_-]+(?=\p{L})/gu, "non").replace(/(?<!\p{L})wild[\s_-]+type(?!\p{L})/gu, "wildtype").replace(/(?<!\p{L})empty[\s_-]+vector(?!\p{L})/gu, "emptyvector");
+
+/** Whether a wild type is that of the other groups. It is always that of something: `StatWT` and `NPM1 WT` are the control of other forms of the
+ * same protein or line, for which at least half of the others have its name, and not of other proteins. `EWSR1_WT1` has a gene in it. */
+export function wildOf(labels: readonly string[], at: number): boolean {
+  const label = labels[at].normalize("NFKC"), others = labels.filter((_, index) => index !== at).map(own => own.normalize("NFKC").toLowerCase()), found = /([\p{L}\d]*?)(?:wt|wild[ _-]?type)(\d*)(?![\p{L}\d])/iu.exec(label);
+  if (!found) return true;
+  const [whole, onto, number] = found, rest = label.replace(whole, " ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => /\p{L}/u.test(word));
+  // Alone it is the first wild type only beside a genotype (WT1, KO1).
+  if (number && (rest.length || onto || !others.some(other => /(?<![\p{L}])(?:[dct]?ko|kd|hets?|homo?|mut(?:ants?)?|tg|null|\p{L}?\u6b20\u640d)(?!\p{L})/u.test(other)))) return false;
+  const most = (has: (other: string) => boolean) => others.filter(has).length * 2 >= others.length;
+  // Written on to a name, it is of this one alone: Stat2 is not Stat1.
+  if (onto) return most(other => new RegExp(`(?<![\\p{L}\\d])${onto.toLowerCase()}(?!\\d)`, "u").test(other));
+  // How a picture was made (raw) is no name of a protein or a line: half of the others are not enough then.
+  const sharing = (words: readonly string[]) => others.filter(other => words.some(word => other.split(/[^\p{L}\p{N}]+/u).includes(word))).length, shared = sharing(rest);
+  return !shared || shared * 2 > others.length || sharing(rest.filter(word => !isProcessing(word))) * 2 >= others.length;
+}
+/** The one group whose name means a control, or null when none or several do: then nothing is guessed. */
+export function controlGroup(labels: readonly string[]): string | null {
+  const folded = labels.map(label => {const text = joined(label.normalize("NFKC").trim().toLowerCase());return {label, text, words: text.split(/[^\p{L}\p{N}]+/u)};});
+  // Beside primed stem cells or memory T cells, naive ones are another kind of cell and no control.
+  const kinds = folded.some(({words}) => words.some(word => /^(?:primed|memory|effector)$/.test(word))), means = (word: string) => isControlWord(word) && !(kinds && /^na[i\u00ef]ve$/.test(word));
+  const whole = folded.filter(({text}) => means(text) || CONTROL_LABELS.has(text));
+  if (whole.length) return whole.length === 1 ? whole[0].label : null;
+  const named = folded.filter(({words}) => words.some(means) && !words.includes("positive"));
+  if (named.length !== 1) return null;
+  // The state of a sample is compared with the same sample: a naive lymph node is the control of the immunized one, and not of a liver or
+  // a lung. Where no other group has the sample (normal chow, high fat diet), the state is all there is to go by.
+  const [{label, words}] = named, sample = words.filter(word => /\p{L}/u.test(word) && !means(word)), others = folded.filter(own => own.label !== label), alike = others.filter(own => own.words.some(word => sample.includes(word)));
+  return words.every(word => !means(word) || isState(word)) && alike.length && alike.length * 2 < others.length || !wildOf(labels, labels.indexOf(label)) ? null : label;
+}

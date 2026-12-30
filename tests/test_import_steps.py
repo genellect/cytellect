@@ -485,6 +485,43 @@ def documents(bench, everywhere, group, link, selected, drawn):
             "channel_assignment_version": 1, "selection": {"field_ids": [there[name] for name in selected]}, "backgrounds": {there[drawn]: {"c1": "area"}}}))
 
 
+def test_what_was_not_read_is_not_read_again_when_it_is_taken_back(bench):
+    """The Web service can hold a reading back for days: a press that ends it must not leave another one that waits."""
+    plane = {"heights": {"mode": "plane", "first": 2}}
+    first = chosen(bench, [("a.tif", stack()[0]), ("notes.pdf", b"text")])
+    [image], store = bench.fields().values(), bench.store
+    whole = {"field_id": image["id"], "scope": "form", "reading": None}
+
+    def stop(view):
+        assert view["state"] == "queued" and view["job_id"] != first["job_id"]
+        assert bench.client.post(f"/v1/jobs/{view['job_id']}/cancel", headers=HEADERS).json() == {"cancelled": True}
+        assert bench.view(first["id"])["state"] == "cancelled"
+        return view["job_id"]
+
+    def waits():
+        return [job["id"] for job in store.rows(jobs) if job["state"] == "queued"]
+
+    # One change, and two that one reading was to follow: it is over once both are taken back. An answer that was lost is asked for again.
+    stopped = stop(bench.change({**whole, "reading": plane}).json()[0])
+    for _ in range(2):
+        [back] = bench.change({**whole, "stopped": [stopped]}).json()
+        assert back == bench.view(first["id"]) == first and waits() == []
+    bench.change({**whole, "reading": plane})
+    stopped = stop(bench.change({**whole, "reading": {"heights": {"mode": "plane", "first": 1}}}).json()[0])
+    for _ in range(2):  # The older change is still recorded and not read: the import does not say that it is done.
+        assert bench.change({**whole, "reading": plane, "stopped": [stopped]}).json()[0]["state"] == "cancelled" and waits() == []
+    assert bench.change({**whole, "stopped": [stopped]}).json() == [first] and waits() == []
+    assert [row["id"] for row in store.rows(fields)] == [image["id"]]
+    # Files that came meanwhile were to be read as well, and so was what had begun: these are read.
+    bench.change({**whole, "reading": plane})
+    stopped = stop(bench.start(first["id"]))
+    assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
+    read(bench, first)
+    stopped = bench.change({**whole, "reading": plane}).json()[0]["job_id"]
+    assert store.claim_import()["id"] == stopped and bench.client.post(f"/v1/jobs/{stopped}/cancel", headers=HEADERS).json() == {"cancelled": True}
+    assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
+
+
 def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
     """With their groups, which differed, and the exclusion, outlines, roles, links and settings of each."""
     view = chosen(bench, [joined(bench, 16, f"well1_{number}.tif") for number in (1, 2, 3)])

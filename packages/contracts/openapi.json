@@ -2365,6 +2365,7 @@
     "/v1/revisions/{rid}/region-edits": {
       "post": {
         "summary": "Edit",
+        "description": "`adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them\nis closed by then, unless it uses other ones than those of this revision.",
         "operationId": "edit_v1_revisions__rid__region_edits_post",
         "parameters": [
           {
@@ -2374,6 +2375,16 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "adopt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Adopt"
             }
           }
         ],
@@ -2412,6 +2423,7 @@
     "/v1/revisions/{rid}/region-reconfigure": {
       "post": {
         "summary": "Reconfigure",
+        "description": "`adopt`: as for `region-edits`, of a revision of one field.",
         "operationId": "reconfigure_v1_revisions__rid__region_reconfigure_post",
         "parameters": [
           {
@@ -2421,6 +2433,16 @@
             "schema": {
               "type": "string",
               "title": "Rid"
+            }
+          },
+          {
+            "name": "adopt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Adopt"
             }
           }
         ],
@@ -2440,6 +2462,50 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{wid}/waiting-edits": {
+      "get": {
+        "summary": "Waiting Edits",
+        "description": "The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first.",
+        "operationId": "waiting_edits_v1_workspaces__wid__waiting_edits_get",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaitingEdit"
+                  },
+                  "title": "Response Waiting Edits V1 Workspaces  Wid  Waiting Edits Get"
+                }
               }
             }
           },
@@ -13857,6 +13923,18 @@
             "type": "array",
             "title": "Change",
             "description": "The fields whose files the plan puts together or takes apart"
+          },
+          "stopped": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Stopped",
+            "description": "Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more"
           }
         },
         "additionalProperties": false,
@@ -14140,6 +14218,25 @@
                 "type": "null"
               }
             ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "budget",
+                  "paused",
+                  "lab_images",
+                  "workers",
+                  "storage"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting",
+            "description": "In the Web service: why the reading waits for more than its turn, as of a job"
           }
         },
         "type": "object",
@@ -19978,6 +20075,18 @@
               }
             ],
             "description": "Null: back to the usual way (for one field: to that of its form)"
+          },
+          "stopped": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Stopped",
+            "description": "Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more"
           }
         },
         "additionalProperties": false,
@@ -27518,6 +27627,108 @@
         ],
         "title": "ValueRange",
         "description": "The smallest and the largest number of a plane, and its background: the hundredth part of its pixels lies below it."
+      },
+      "WaitingEdit": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "revision_id": {
+            "type": "string",
+            "title": "Revision Id"
+          },
+          "corrected_revision_id": {
+            "type": "string",
+            "title": "Corrected Revision Id"
+          },
+          "field_id": {
+            "type": "string",
+            "title": "Field Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "kept"
+            ],
+            "title": "State"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "add",
+              "replace",
+              "delete",
+              "merge",
+              "split",
+              "exclude"
+            ],
+            "title": "Operation"
+          },
+          "ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Ids"
+          },
+          "polygon": {
+            "items": {
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array",
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "type": "array",
+            "title": "Polygon"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "revision_id",
+          "corrected_revision_id",
+          "field_id",
+          "target",
+          "state",
+          "waiting",
+          "operation",
+          "ids",
+          "polygon"
+        ],
+        "title": "WaitingEdit",
+        "description": "A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is\nnot measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away\noutlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for."
       },
       "WithoutOtherSettings": {
         "properties": {

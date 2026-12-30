@@ -822,7 +822,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Edit */
+        /**
+         * Edit
+         * @description `adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
+         *     is closed by then, unless it uses other ones than those of this revision.
+         */
         post: operations["edit_v1_revisions__rid__region_edits_post"];
         delete?: never;
         options?: never;
@@ -839,8 +843,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reconfigure */
+        /**
+         * Reconfigure
+         * @description `adopt`: as for `region-edits`, of a revision of one field.
+         */
         post: operations["reconfigure_v1_revisions__rid__region_reconfigure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/waiting-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waiting Edits
+         * @description The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first.
+         */
+        get: operations["waiting_edits_v1_workspaces__wid__waiting_edits_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4845,6 +4872,11 @@ export interface components {
              * @description The fields whose files the plan puts together or takes apart
              */
             change?: string[];
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /** ImportFile */
         ImportFile: {
@@ -4968,6 +5000,11 @@ export interface components {
             /** Without Picture */
             without_picture: components["schemas"]["WithoutPicture"][];
             problem?: components["schemas"]["ImportProblem"] | null;
+            /**
+             * Waiting
+             * @description In the Web service: why the reading waits for more than its turn, as of a job
+             */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /** ImportedField */
         ImportedField: {
@@ -7139,6 +7176,11 @@ export interface components {
             scope: "form" | "field";
             /** @description Null: back to the usual way (for one field: to that of its form) */
             reading: components["schemas"]["ReadingChoice"] | null;
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /**
          * ReadingChoice
@@ -9550,6 +9592,43 @@ export interface components {
             largest: number;
         };
         /**
+         * WaitingEdit
+         * @description A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
+         *     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
+         *     outlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for.
+         */
+        WaitingEdit: {
+            /** Job Id */
+            job_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Corrected Revision Id */
+            corrected_revision_id: string;
+            /** Field Id */
+            field_id: string;
+            /** Target */
+            target: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "kept";
+            /** Waiting */
+            waiting: string | null;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "delete" | "merge" | "split" | "exclude";
+            /** Ids */
+            ids: number[];
+            /** Polygon */
+            polygon: [
+                number,
+                number
+            ][];
+        };
+        /**
          * WithoutOtherSettings
          * @description What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were
          *     themselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no
@@ -11846,7 +11925,9 @@ export interface operations {
     };
     edit_v1_revisions__rid__region_edits_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11881,7 +11962,9 @@ export interface operations {
     };
     reconfigure_v1_revisions__rid__region_reconfigure_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11901,6 +11984,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    waiting_edits_v1_workspaces__wid__waiting_edits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingEdit"][];
                 };
             };
             /** @description Validation Error */

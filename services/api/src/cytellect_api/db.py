@@ -570,6 +570,19 @@ def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=Non
     return job["id"]
 
 
+def statistics_under_way(conn, revision_id, payload) -> str | None:
+    """The job that already calculates exactly this and has not ended. In the Web service it can wait for days, and each opening of
+    the statistics asks again: they all get the one."""
+    def asked(value):
+        return {**value, "_source_review": {**value["_source_review"], "confirmed_at": None}} if "_source_review" in value else value
+
+    for jid, waiting in conn.execute(select(jobs.c.id, jobs.c.payload).where(
+            jobs.c.revision_id == revision_id, jobs.c.kind == "statistics", jobs.c.state.in_(["queued", "running"])).order_by(*row_order(jobs))):
+        if asked(waiting) == asked(payload):
+            return jid
+    return None
+
+
 def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
     """The rows of `table` with these ids, by id and in the order of `ids`: all columns, or only the ones given (and the
     id)."""
@@ -1011,11 +1024,10 @@ class Store:
         # An already completed artifact stays immutable; only the running
         # attempt is rejected when another tab changed its selected inputs.
         if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-            from .workspace_selection import same_selection, selection_at
+            from .workspace_selection import same_sources, selection_at
 
             source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
-            adoption = source["config"].get("workspace_selection") if source else None
-            if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
+            if source and source["config"].get("workspace_selection") and not same_sources(source["config"], selection_at(c, job["workspace_id"])):
                 state, error, result_dir = "failed", "workspace_selection_changed", None
         result = c.execute(
             update(jobs)
@@ -1035,6 +1047,12 @@ class Store:
                 .where(revisions.c.id == job["revision_id"])
                 .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
+            edit = job["payload"].get("adopt")
+            if edit and not error and edit["field_id"] not in (outcome or {}).get("failures", {}):
+                from .workspace_selection import adopt_edit
+
+                if adopt_edit(c, job["workspace_id"], edit, job["revision_id"]):
+                    c.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload={**job["payload"], "adopt": {**edit, "kept": True}}))
         c.execute(
             events.insert().values(
                 id=uid(),
