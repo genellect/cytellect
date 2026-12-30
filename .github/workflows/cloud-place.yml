@@ -58,7 +58,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-      packages: read # the image of the analysis containers, which is private
+      packages: read # Modal takes the image of the analysis containers with a sign-in
       id-token: write # for Google, which then needs no key
     outputs:
       untouched: ${{ steps.api.outcome == 'skipped' && steps.back.outcome == 'skipped' }}

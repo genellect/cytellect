@@ -297,8 +297,10 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。同じコミットから同じ digest になるように、`--build-arg SOURCE_DATE_EPOCH=<コミットの時刻>`、`--provenance=false`、出力の `rewrite-timestamp=true` も付ける（W20-1 が、`docker build … --output type=oci,…` の 2 回の組み立てで確かめた。GHCR へ直接送る形では、まだ試していない）。GitHub の実行環境の Docker の版によらず同じに動くように、digest で固定した BuildKit を使う。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
 - 4 つを並べて作る。前の実行が残した成果物があれば、その部品は作らない。GHCR に同じタグのイメージがあっても、使わずに作り直す（書き込める人なら、だれでも置けるため）。
 - 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ。`head_sha` が `main` 自身の履歴にあり、実行した workflow が `cloud-staging.yml` で、始めた出来事が `workflow_run` か `workflow_dispatch`）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
-- `cytellect-cloud-api` と `cytellect-cloud-check` は公開のパッケージにする（オーナーが 1 回だけ設定する）。Cloud Run は、公開の GHCR のイメージを直接読める。
-- `cytellect-cloud-worker` は非公開のままにする。Fiji を含み、公開すると GPL の部品のソースを添える義務が生じる（[docs/oss.md](../../oss.md#配布物ごとの構成)）。追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
+- 3 つのパッケージは公開（2026-12-30、オーナーの判断）。公開のリポジトリのワークフローが初めて置いた時から公開になり、設定は要らない。Cloud Run は、公開の GHCR のイメージを直接読める。
+- ソースの提供を求めるライセンスの部品のソースは、イメージより先に、同じパッケージに置く（タグ `sources-…`。[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。毎回取り直して確かめ、1 つでも取れなければ、イメージも置かない。
+- パッケージやその版を消した時は、成果物 `cloud-<コミット>-…` が、消えたイメージを指したまま残る。新しいコミットなら、作り直される。同じコミットを置き直すなら、先にその成果物を Actions の画面で消す。
+- 追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
 
 置く順番。`cloud-place.yml` が `cloud_place.sh` の部分を順に呼ぶ。
 

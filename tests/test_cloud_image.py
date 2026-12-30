@@ -152,7 +152,7 @@ def test_it_holds_the_api_and_nothing_to_build_or_to_detect_cells_with(content):
     assert {"pytest", "mypy", "ruff"} <= development
     assert not {name.lower() for name in content["packages"]} & {*development, "uv", "pip", "setuptools", "torch", "cellpose"}
     assert (content["commands"], content["engines"]) == ([], [])
-    assert content["app"] == ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt", "runtime-entrypoint.py"]
+    assert content["app"] == ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_SOURCES.json", "runtime-entrypoint.py"]
 
 
 def test_it_reaches_the_database_of_production(content):
@@ -213,7 +213,7 @@ def test_no_secret_is_in_what_anyone_can_download(tmp_path, monkeypatch):
     assert (receipt["images"]["count"], receipt["images"]["rules"]) == (len(images), {})
     # All that is not public already: our own packages, what the build wrote, and the tests beside them.
     site = "opt/venv/lib/python3.12/site-packages/"
-    assert {"settings", "etc/passwd", "app/LICENSE", "app/THIRD_PARTY_NOTICES.txt", "opt/venv/bin/cytellect", "opt/venv/pyvenv.cfg",
+    assert {"settings", "etc/passwd", "app/LICENSE", "app/THIRD_PARTY_NOTICES.txt", "app/THIRD_PARTY_SOURCES.json", "opt/venv/bin/cytellect", "opt/venv/pyvenv.cfg",
             *(f"{site}cytellect_{name}.py" for name in ("api/app", "analysis/options", "worker/main", "showcase/__init__")),
             *(("app/tests/test_concurrent_actions.py", "app/scripts/cloud_measure.py") if CHECK_IMAGE else ())} <= scanned
     assert not {name for name in scanned if name.startswith((site + "numpy/", site + "psycopg_binary/", "usr/share/"))}
