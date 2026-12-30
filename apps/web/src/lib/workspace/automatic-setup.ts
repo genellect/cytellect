@@ -256,7 +256,9 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   if (!all || placed.some(({id}) => !all.fields?.[id]) || !all.groups.every(({id}) => used("group_id", id))) return null;
   const count = new Map<string, number>(), several: FieldPlace[] = [];
   for (const {id} of placed) {const own = design.fields![id], more = (count.get(cell(own)) ?? 0) + 1;count.set(cell(own), more);if (more === 2) several.push(own);}
-  if ((["group_id", "run_id"] as const).some(key => new Set(placed.map(({id}) => all.fields![id][key])).size < 2 && new Set(several.map(place => place[key])).size > 1)) return null;
+  // The repeats of one day (20250310/BR1, 20250310/BR2) become that day when a second day comes: beside it they would count as three runs.
+  const one = (key: "group_id" | "run_id") => new Set(placed.map(({id}) => all.fields![id][key])).size < 2 && new Set(several.map(place => place[key])).size > 1;
+  if (one("group_id") || one("run_id") && all.runs!.length < 2) return null;
   // Images that all wait change nothing for those that stand, and one run stays called what it is: with N=2 beside it, N=1 is not the folder above both.
   if (places.length === placed.length) return null;
   const left = (all.runs ?? []).filter(({id}) => used("run_id", id)), named = left.length === 1 && design.runs?.length === 1 ? [{...design.runs[0], id: left[0].id}] : left;

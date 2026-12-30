@@ -61,6 +61,8 @@ export interface ExperimentReading {
   second: string[];
   /** `single`: nothing says that there was more than one run. `matched`: a run or an animal holds several groups. */
   units: {kind: "run" | "animal" | "single"; matched: boolean; count: number};
+  /** Numbered folders that hold the same groups each, of which the names do not say whether they are runs (Lot1/WT, Lot1/KO, Lot2/WT, Lot2/KO). */
+  maybeRuns: boolean;
   fields: ReadonlyMap<string, FieldReading>;
   unread: Unread[];
   /** Whatever the names of each field say but the count of the image, used or not: what stands at each place where they can differ (its `group`,
@@ -345,16 +347,24 @@ function individuals(marks: ReadonlyArray<Told | null>, {groups, group, beside, 
 }
 /** Words with a number written on to them that count repeats, samples or people, as the names of folders. BR1/WT, BR1/KO, BR2/WT, BR2/KO and KO1/DMSO,
  * KO1/drug, KO2/DMSO, KO2/drug have the same form: that the first are repeats and the others two lines, only the word can tell. A word that is
- * not here is taken for a name: its images stay one run, and the number is said. */
-const COUNTS_REPEATS = /^(?:br|tr|ex|tests?|if|ip|chip|bio|biol|pt|pat|hd|ms|tx|stain(?:ing)?|\u691c\u4f53|\u57f9\u990a|\u8a66\u884c|\u56de|\u6a19\u672c|\u8a66\u6599|\u30b5\u30f3\u30d7\u30eb)$/i;
+ * not here is taken for a name, and its images wait (`maybeRuns`). So is TR, a technical repeat. */
+const COUNTS_REPEATS = /^(?:br|ex|tests?|bio|biol|pt|pat|hd|ms|\u691c\u4f53|\u57f9\u990a|\u8a66\u884c|\u56de|\u6a19\u672c|\u8a66\u6599|\u30b5\u30f3\u30d7\u30eb)$/i;
+/** Steps of the work (a transfection, a staining). They count the repeats only where the names say nothing else of these: within a day or an n they are parts of it. */
+const COUNTS_STEPS = /^(?:tx|if|ip|chip|stain(?:ing)?)$/i;
 /** A numbered folder that holds the same groups as the next is a run (1/WT, 1/KO, 2/WT, 2/KO; Dataset I, Dataset II), but
  * not one in the folder of a group (WT/1, KO/1), nor one whose number belongs to its name (KO1/DMSO, KO2/DMSO). Letters are the panels of a figure (Fig 4/C, 2A). `groups`: the places
- * that tell the groups; `cells`: what they say. */
+ * that tell the groups; `cells`: what they say. What the names state (a day, a run, an n) goes before it: only where every one of these lies within one
+ * such folder is the folder the run (BR1/20250310, BR2/20250317). */
 function numberedFolder(columns: readonly Column[], groups: readonly Column[], cells: Values, names: Names): Column | undefined {
-  const inName = (level: number, field: number, {start}: Mark) => {const name = names.at(level, field), word = /(\p{L}+)[ _.-]?$/u.exec(name.slice(0, start));return !!word && (/[ _.-]$/.test(word[0]) ? BORN.test(word[1].toLowerCase()) : !COUNTS_REPEATS.test(word[1]));};
+  const inName = (level: number, field: number, {start}: Mark) => {const name = names.at(level, field), word = /(\p{L}+)[ _.-]?$/u.exec(name.slice(0, start));return !!word && (/[ _.-]$/.test(word[0]) ? BORN.test(word[1].toLowerCase()) : !COUNTS_REPEATS.test(word[1]) && !COUNTS_STEPS.test(word[1]));};
+  const step = (level: number, field: number, {start}: Mark) => COUNTS_STEPS.test(/(\p{L}+)[ _.-]?$/u.exec(names.at(level, field).slice(0, start))?.[1] ?? "");
+  const stated = [names.outermost("run"), names.outermost("date"), names.outermost("mark", "n")].filter(told => told.some(Boolean));
+  /** An n that is counted anew in every folder counts within it, where the folder is a repeat itself (BR1/n1, BR1/n2, BR2/n1, BR2/n2). */
+  const free = ({level, ids, marks}: Column) => marks.some((mark, field) => step(level, field, mark!)) ? !stated.length
+    : stated.every(told => !varies(keysOf(told)) || follows(ids, keysOf(told)) || told.every(own => !own || own.key.startsWith("n ") && own.level > level));
   return groups.length ? columns.find(column => {
     const {level, kind, marks, ids} = column, told = marks.every(mark => mark?.says === "mark" && REPEATED.test(mark.name)), plain = marks.every(mark => mark?.says === "number" && /^\d+$/.test(mark.key)) && !marks.some((mark, field) => inName(level, field, mark!)) && counting(marks.map(mark => mark!.value));
-    return level !== STEM && kind === "number" && (told || plain) && groups.every(own => own.level > level) && !columns.some(other => other !== column && other.level === level) && crossed(ids, cells);
+    return level !== STEM && (told || plain) && free(column) && kind === "number" && groups.every(own => own.level > level) && !columns.some(other => other !== column && other.level === level) && crossed(ids, cells);
   }) : undefined;
 }
 /** The n of a paper (N=1, N=2; n1, n2, n3): an independent run where every one holds the same groups. Not where it may be an animal, which
@@ -569,13 +579,13 @@ export function readExperiment(fields: readonly NamedField[]): ExperimentReading
 }
 /** What the folders say that hold all of the images, where their names tell no groups: the group that all are of (Rep1/WT/1, Rep1/WT/2), and
  * what their one run is called. */
-export function sharedPlace(fields: readonly NamedField[]): {run: string | null; group: string | null} {
+export function sharedPlace(fields: readonly NamedField[]): {run: string | null; group: string | null; stated: boolean} {
   const all = namesOf(fields).map(({path}) => path.slice(0, -1)), [first = []] = all, shared = first.filter((folder, at) => all.every(path => path[at] === folder)), whole = all.every(path => path.length === shared.length);
   forgetNames();
   const marks = shared.map(folder => marksOf(folder)), says = (at: number, kinds: readonly string[]) => marks[at]?.some(({says}) => kinds.includes(says)) ?? false;
   const inner = shared.length - 1, isGroup = whole && inner >= 0 && says(inner, ["word", "amount"]) && !says(inner, ["run", "date", "image"]) && !isColour(shared[inner]) ? inner : -1;
   const run = shared.findLastIndex((_, at) => at !== isGroup && says(at, ["run", "date"])), above = run >= 0 ? run : isGroup >= 0 ? isGroup - 1 : inner;
-  return {run: shared[above] ?? null, group: shared[isGroup] ?? null};
+  return {run: shared[above] ?? null, group: shared[isGroup] ?? null, stated: run >= 0};
 }
 /** The reading of the fields without the odd ones: these have no group, and the words that only they have are said. */
 function beside(all: readonly Named[], odd: Odd): ExperimentReading {
@@ -669,6 +679,7 @@ function read(all: readonly Named[]): ExperimentReading {
     groups: shown?.values ?? [], control: shown && controlOf(shown.values),
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],
     units: {kind: units.kind, matched: [...held.values()].some(own => new Set(own.map(field => group[field])).size > 1), count: Math.max(1, held.size)},
+    maybeRuns: units.kind === "single" && shown !== null && open.some(({level, ids}) => level !== STEM && shown.factor.columns.every(own => own.level > level) && crossed(ids, cells)),
     fields,
     unread: [...unread, ...rest.map(({why, of: texts, marks, where}): Unread => ({why, ...where ? {where} : {}, marks: marks ? inOrder(marks) : [...new Set(texts.filter(text => text !== null))].sort(natural.compare), of: of(texts.map(text => text ?? undefined))}))],
     said: new Map(all.map(({id}, field) => [id, said_[field]])),

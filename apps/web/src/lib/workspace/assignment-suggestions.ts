@@ -149,9 +149,11 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   // Animals are numbered anew in every group: two of one name are told apart by it.
   const alike = new Map<string, Set<string>>();
   for (const {unit} of known) if (unit) alike.set(unit.label, (alike.get(unit.label) ?? new Set()).add(unit.id));
+  // A folder around all images (Fig1, a project) says nothing about the runs: it is called one only where no numbered folders in it may be several.
+  const around = shared.stated || !reading.maybeRuns ? shared.run : null;
   const single = reading.units.kind === "single", only = runs.length === 1 ? runs[0].label : null, read = (id: string) => {
     const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
-    return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : single ? only ?? shared.run : null};
+    return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : single ? only ?? around : null};
   };
   // Images that the names put together with others go where these stand, whatever the researcher calls it now. Where those stand in several places
   // because some were moved, the ones with the same mark tell it (all P2 in another group).

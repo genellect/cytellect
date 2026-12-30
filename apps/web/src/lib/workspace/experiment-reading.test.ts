@@ -98,12 +98,28 @@ describe("the studies evaluated first, on which the rules were corrected since",
     ["S-BIAD1444, two sets of one mutant", "{WT/WT|c8-1_set1/c8-1_set1|c8-1_set2/c8-1_set2}-00{1|2|3}.tif", "WT* | c8-1; one run; unread mark: set1 set2"],
     ["zenodo.25298682, one coating with a blank and with a hyphen", "{ZnO PEEK|TiO2-PEEK|UV ZnO-PEEK|UV TiO2-PEEK} ({1|2}).png", "TiO2 | ZnO × PEEK | UV PEEK; one run"],
   ]));
-  it.each(["BR", "TR", "Ex", "Test", "IF", "IP", "Chip", "Bio", "Biol", "Pt", "Pat", "HD", "ms", "Tx", "Stain", "\u691c\u4f53", "\u57f9\u990a", "\u8a66\u884c", "\u56de"])("%s with a number counts the folders that hold the same groups; a number that belongs to a name does not", word => {
-    for (const names of [`${word}{1|2|3}/{WT|KO}/{1|2}.tif`, `Fig1/${word}{1|2|3}/{WT|KO}/{1|2}.tif`, `${word}{1|2|3}/20250310/{WT|KO}/{1|2}.tif`]) {
+  const REPEATS = ["BR", "Ex", "Test", "Bio", "Biol", "Pt", "Pat", "HD", "ms", "\u691c\u4f53", "\u57f9\u990a", "\u8a66\u884c", "\u56de"], STEPS = ["Tx", "IF", "IP", "Chip", "Stain"];
+  const runs = (names: string) => {const {groups, units: {count}, fields} = read(names);return [groups.length, count, [...new Set([...fields.values()].map(({unit}) => unit?.label ?? "-"))]];};
+  it.each([...REPEATS, ...STEPS])("%s with a number counts the folders that hold the same groups", word => {
+    for (const names of [`${word}{1|2|3}/{WT|KO}/{1|2}.tif`, `Fig1/${word}{1|2|3}/{WT|KO}/{1|2}.tif`]) {
       const {groups, units: {count, matched}} = read(names);
       expect([groups, count, matched], names).toEqual([["WT", "KO"], 3, true]);
     }
   });
+  // Three repeats on one day are three; three transfections of one day are parts of it.
+  it.each([...REPEATS.map(word => [word, 3] as const), ...STEPS.map(word => [word, 1] as const)])("%s with a number on one day: %i", (word, count) => {
+    for (const names of [`${word}{1|2|3}/20250310/{WT|KO}/{1|2}.tif`, `20250310/${word}{1|2|3}/{WT|KO}/{1|2}.tif`]) expect(read(names).units.count, names).toBe(count);
+  });
+  it.each([...REPEATS, ...STEPS, "", "Set"])("the days, the runs and the n that the names state go before a folder %s1, %s2 in them", word => {
+    for (const [one, two] of [["20250310", "20250317"], ["Rep1", "Rep2"], ["n1", "n2"], ["N1", "N2"]]) for (const names of [`{${one}|${two}}/${word}{1|2}/{DMSO|ActD}_{1|2}.tif`, `{${one}|${two}}/${word}{1|2}/{WT|KO}/{1|2}.tif`]) expect(runs(names), names).toEqual([2, 2, [one, two]]);
+  });
+  it("an n inside a transfection is the run, and inside a repeat it is not", () => {
+    expect(runs("Tx{1|2}/{DMSO|ActD}_{n1|n2}_{1|2}.tif")).toEqual([2, 2, ["n1", "n2"]]);
+    expect(runs("BR{1|2}/{DMSO|ActD}_{n1|n2}_{1|2}.tif")).toEqual([2, 2, ["BR1", "BR2"]]);
+    // Within a wild type and a knockout n may be an animal: no runs, and both are said.
+    expect(told("Tx{1|2}/{WT|KO}_{n1|n2}_{1|2}.tif")).toMatch(/one run; unread mark: .*1 2/);
+  });
+  it("a technical repeat is no run", () => {expect(told("TR{1|2|3}/{WT|KO}/{1|2}.tif")).toMatch(/^WT\* \| KO; one run; unread mark: 1 2 3/);});
   it("the number of a line, a guide or a clone makes no run", () => {
     for (const word of ["KO", "KO_", "sg", "sh", "NCL", "MKL"]) expect(read(`${word}{1|2|3}/{DMSO|ActD}/{1|2}.tif`).units.count, word).toBe(1);
   });
