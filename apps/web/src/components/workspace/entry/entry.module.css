@@ -88,7 +88,7 @@
 .places strong i{width:46%}
 .places small i{width:64%;height:10px}
 .places small{align-items:center}
-.home{position:relative}
+.home{position:relative;outline:none}
 /* In the place of the first heading. */
 .silence{position:absolute;color:var(--quiet);line-height:24px}
 .silence+.places h2 i{visibility:hidden}
@@ -166,6 +166,7 @@
   .right{grid-column:2;gap:7px}
   .find{order:3;grid-column:1/-1;margin-bottom:12px}
   .find{min-height:44px}
+  .find:empty{display:none}
   .find input{height:44px}
   .page .new>.main{min-height:44px}
   .menu{right:-50px;width:min(312px,calc(100vw - 32px))}

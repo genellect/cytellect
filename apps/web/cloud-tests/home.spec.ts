@@ -385,7 +385,7 @@ for (const way of ["フォルダーを選ぶ", "画像を選ぶ"]) {
   });
 }
 
-test("in a laboratory without an analysis an open menu stays, the bar keeps its height, and whoever was in it goes on at the first choice", async ({ page }) => {
+test("in a laboratory without an analysis an open menu stays, the bar has no empty line after it, and whoever was in it goes on at the first choice", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const go = await held(page, []), height = () => page.locator("header").evaluate(bar => bar.getBoundingClientRect().height), before = await height();
   await page.getByRole("button", { name: "新しい解析" }).click();
@@ -398,7 +398,7 @@ test("in a laboratory without an analysis an open menu stays, the bar keeps its 
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("button", { name: "フォルダーを選ぶ" })).toBeFocused();
   await expect(page.getByRole("searchbox")).toHaveCount(0);
-  expect(await height()).toBe(before);
+  expect([before, await height()]).toEqual([113, 57]);
 });
 
 test("the page stays where it was moved to while the list comes, and says after a long wait how many there are", async ({ page }) => {
@@ -414,7 +414,7 @@ test("the page stays where it was moved to while the list comes, and says after 
   expect(await page.evaluate(() => window.scrollY)).toBe(700);
 });
 
-test("「再接続」 stays with the focus while it is asked again, also when that fails", async ({ page }) => {
+test("「再接続」 stays with the focus while it is asked again, also when that fails, and the list has it afterwards", async ({ page }) => {
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   await answer(page, many(1));
@@ -437,4 +437,8 @@ test("「再接続」 stays with the focus while it is asked again, also when th
   }
   await expect(card(page, "analysis 0")).toBeVisible();
   expect(asked).toBe(3);
+  // The next key goes to the first analysis, not to one further down.
+  await expect(page.getByRole("main")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(card(page, "analysis 0")).toBeFocused();
 });

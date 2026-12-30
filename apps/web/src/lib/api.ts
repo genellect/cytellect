@@ -85,6 +85,8 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if(!API_CONFIGURED && !showcase) throw new ApiError("server_not_configured",503);
  assertLocalHost();
  const headers = new Headers(options.headers), named = !!openedFor();
+ // What is written says whose it is. A page that somebody else has just taken over, or that does not know yet, writes nothing.
+ if (CLOUD_MODE && !named && !["GET", "HEAD"].includes(options.method ?? "GET")) throw new ApiError("account_changed", 409);
  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  if (openedFor()) headers.set(ACCOUNT_HEADER, openedFor());

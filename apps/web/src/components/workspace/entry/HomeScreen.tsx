@@ -80,6 +80,12 @@ export default function HomeScreen({analyses, error, failures, onRetry, working 
     const timer = setTimeout(() => setLong(true), SILENT_MS);
     return () => clearTimeout(timer);
   }, [waits]);
+  // Who has asked again goes on in the list: the button that had the focus is gone.
+  const main = useRef<HTMLElement>(null), again = useRef(false);
+  useLayoutEffect(() => {
+    if (!waits && again.current && document.activeElement === document.body) main.current?.focus({preventScroll: true});
+    again.current = false;
+  }, [waits]);
   // Without an analysis the bar has nothing to look for and no menu, unless that is open: it goes when it is closed. Who was there goes on in the page.
   const found = searched(analyses ?? [], search), none = analyses?.length === 0, tools = !none || open, [inBar, setInBar] = useState(false);
   const status = waits ? long ? "サービスに接続中…" : "読み込み中…" : search.trim() || long ? found.length || !search.trim() ? `${found.length} 件` : "一致する解析：なし" : "";
@@ -89,11 +95,11 @@ export default function HomeScreen({analyses, error, failures, onRetry, working 
       <input ref={field} type="search" aria-label="解析を検索" placeholder="解析を検索" value={search} onChange={event => setSearch(event.target.value)}/></label> : <span className={styles.find}/>}>
       {tools && <span className={styles.open} onFocus={() => setInBar(true)} onBlur={() => setInBar(false)}><NewAnalysisMenu choose={choose} open={open} setOpen={setOpen}/></span>}<AccountLink from="/"/></Bar>
     {inputs}
-    <main className={styles.home}>
+    <main ref={main} tabIndex={-1} className={styles.home}>
       <Problem text={problem}/>
       {none ? <FirstAnalysis choose={choose} focused={inBar && !tools}/> : <>
         <h1 className={styles.unseen}>解析</h1>
-        {error && waits ? <div className={styles.sheet}><Unread error={error} failures={failures} onRetry={onRetry}/></div>
+        {error && waits ? <div className={styles.sheet}><Unread error={error} failures={failures} onRetry={() => {again.current = true; onRetry?.();}}/></div>
           : <p role="status" className={waits && long ? styles.silence : waits || found.length ? styles.unseen : styles.none}>{status}</p>}
         {waits && !error && <Places/>}
         {byTime(found).map(({heading, analyses}) => <section key={heading} aria-label={heading}>

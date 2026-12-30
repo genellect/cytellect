@@ -34,3 +34,11 @@ it("says at once why there is no answer", async () => {
   await expect(request("/v1/workspaces")).rejects.toMatchObject({status: 503});
   expect(sessionTrouble.get()).toBeNull();
 });
+
+it("writes nothing for a page that does not know, or no longer knows, whose it is", async () => {
+  const {post, request, openFor, unknown} = await page();
+  await expect(post("/v1/workspaces", {})).rejects.toMatchObject({status: 409});
+  openFor(A); await post("/v1/workspaces", {}); unknown();
+  await expect(request("/v1/workspaces/1", {method: "DELETE"})).rejects.toMatchObject({status: 409});
+  expect(asked).toEqual([A]);
+});
