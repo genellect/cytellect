@@ -197,9 +197,10 @@ async function play(seed: number, tell: (world: World) => void) {
 }
 
 const single = process.env.IMPORT_ORDER, count = single ? 1 : Number(process.env.IMPORT_ORDERS ?? 300);
+/** Orders that failed once, beyond those that always run. */
+const FAILED = [1224, 2371, 2801];
 it(`holds what must be true in ${count} random orders`, async () => {
-  for (let at = 0; at < count; at++) {
-    const seed = single ? Number(single) : at + 1;
+  for (const seed of single ? [Number(single)] : [...Array.from({length: count}, (_, at) => at + 1), ...FAILED]) {
     let story: readonly string[] = [];
     try {await play(seed, ({log}) => {story = log;});} catch (error) {
       if (single) console.log(story.join("\n"));

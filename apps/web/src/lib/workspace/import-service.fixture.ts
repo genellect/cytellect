@@ -292,8 +292,9 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   }
   const text = (file: StoredFile) => String.fromCharCode(...file.content), sources = (field: StoredField<T>) => field.files.map(number => text(stored(field.import).files[number]));
   const copyOf = ({name}: StoredField<T>): Aside => ({picture: null, why: "copy", reason: `「${name}」と同じ中身`, count: 1, of: name});
-  /** Whether an image shows all of one that another import made, and more: then it takes its place. */
-  const holds = (field: StoredField<T>, one: StoredField<T>) => copies && one.import !== field.import && one.files.length < field.files.length && sources(one).every(content => sources(field).includes(content));
+  /** Whether an image shows all of one that another import made, and more: then it takes its place, unless the researcher uses that one
+   * all the same. */
+  const holds = (field: StoredField<T>, one: StoredField<T>) => copies && one.import !== field.import && !stored(one.import).use.includes(`${one.import}:${one.key}`) && one.files.length < field.files.length && sources(one).every(content => sources(field).includes(content));
   function finish(own: Stored) {
     const now = pass!, mine = fields.filter(field => field.import === own.id), held = (key: string) => now.held.find(field => field.key === key);
     const kept = mine.filter(field => now.there.has(field.key) && !held(field.key)), gone = mine.filter(field => !kept.includes(field)), next = [...kept, ...now.held];
@@ -331,13 +332,15 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       if (unit) read(own, unit);else finish(own);
       return true;
     }
+    // (One that runs goes on.)
+    if (holding) return false;
     const job = jobs.find(one => one.state === "queued"), own = job && imports.find(one => one.id === job.import);
     if (!job || !own) return false;
     job.state = "running";job.lease = true;job.begun = true;begin(job, own);
     return true;
   }
   return {
-    answer, work: () => !holding && work(),
+    answer, work,
     hold(why: ImportView["waiting"]) {holding = why;}, toStorage,
     /** The addresses that were given are good no more. */
     expire: () => addresses.clear(),

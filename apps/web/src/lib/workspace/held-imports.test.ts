@@ -92,6 +92,12 @@ describe("an import whose reading is held back", () => {
     expect(line()).toBe("");expect(window.state().items).toMatchObject([{stage: "done", view: {aside: [{used: false}], fields: [{field_id: "field-1"}]}}]);
     expect(world.service.readings().size).toBe(0);expect(world.service.busy()).toBe(false);
   });
+  it("is none that runs already: that one goes on to its end", async () => {
+    const {world, window, until, line} = await opened("cloud");
+    void window.imports.add([world.file("a.tif", "image 1"), world.file("b.tif", "image 2")]);await until(() => window.state().under?.phase === "reading" && world.service.next() === "read");
+    world.service.hold("budget");await world.rest();
+    expect(line()).toBe("");expect(window.state().views[0].fields).toHaveLength(2);
+  });
   it("is said to be read while another one of the workspace is", async () => {
     const {heldImport} = (await opened("cloud"), await import("./imports"));
     expect(heldImport({phase: "reading", done: 1, of: 2, now: null})).toBe("");
