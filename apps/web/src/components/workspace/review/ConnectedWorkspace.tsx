@@ -862,7 +862,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
       paths:addedNames.get(value.id)??[],channels:value.channels.map(channelName),acquiredOn:value.acquiredOn};})}
     settings={overview?.key===overviewKey?overview.value.settings:null}
     onNext={()=>changeMode("statistics")} source={demo?showcase.dataset:null} loading={r.loading} aiSuggestions={r.assignmentSuggestions}
-    busy={designBusy} readOnly={demo} onSave={saveExperiment} onAdd={addToExperiment} onOpenField={id=>{setSelected(id);changeMode("image");}} onCsv={()=>changeMode("statistics")}/>;
+    busy={designBusy} readOnly={demo} onSave={saveExperiment} onAdd={addToExperiment} onOpenField={id=>{byItself.current=null;setSelected(id);changeMode("image");}} onCsv={()=>changeMode("statistics")}/>;
   const setupShown=experimentSetupShown(mode);
   // What the names of the images settle is saved without asking (genellect/cytellect#337): a known nuclear stain, the runs
   // and groups of the folders and a control named as one. Each is shown with its source where it is changed (染色対応,
@@ -893,7 +893,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const onScreen=r.loading?undefined:field?.id;
   useEffect(()=>{if(!selected&&onScreen){byItself.current=onScreen;setSelected(onScreen);}},[selected,onScreen]);
   const instead=selectedKind&&(!selected||selected===byItself.current)?fields.find(value=>value.kind!=="reference"&&!value.exclusionReason&&!undecidedIds.has(value.id)&&(r.hasAnalysis(value.id)||r.canDetectNuclei(value.id)))?.id:undefined;
-  useEffect(()=>{if(instead)setSelected(instead);},[instead]);
+  useEffect(()=>{if(instead){byItself.current=null;setSelected(instead);}},[instead]);
   // What is on screen is read: the picker's images while it asks, else the fields shown.
   const readKey=undecidedField?JSON.stringify([undecidedField.id]):shownKey;
   useEffect(()=>{showFields(JSON.parse(readKey) as string[]);},[showFields,readKey]);

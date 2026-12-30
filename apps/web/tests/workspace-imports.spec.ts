@@ -3,6 +3,7 @@ import {join} from "node:path";
 import {expect,test,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
+import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 import {lightReads} from "./light-reads";
 
 /** Transport and screen only: what a researcher meets when files are added. The bytes are texts, and what the service finds in
@@ -12,6 +13,8 @@ const cards=(page:Page)=>page.getByRole("complementary",{name:"視野一覧"}).l
 const line=(page:Page)=>page.locator("footer").getByRole("status");
 /** An image whose file names its stain: nobody is asked which one shows the nuclei. */
 const stained:Found={channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI",identity_source:"ome_metadata"}]};
+/** One of which nobody can tell that. */
+const unnamed:Found={channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))};
 const files=(page:Page)=>page.getByRole("complementary",{name:"取込",exact:true});
 async function open(page:Page,address:string){const loaded=page.waitForResponse(response=>new URL(response.url()).pathname===(address.includes("id=")?"/v1/workspaces/w/analysis-spec":"/v1/workspaces")&&response.request().method()==="GET");await page.goto(address);await loaded;await expect(page.getByTestId("file-input")).toBeEnabled();}
 
@@ -67,21 +70,48 @@ test("the image on the screen stays when others come, also when the list of the 
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-for(const [how,keep] of [
-  ["is opened by the researcher",async(page:Page)=>{await cards(page).filter({hasText:"0"}).first().click();}],
-  ["stands there when more files are added",async(page:Page)=>{await page.getByTestId("file-input").setInputFiles([chosenFile("B.czi")]);}],
-] as const)test(`an image whose nuclei nobody knows, and that ${how}, does not give way to one whose nuclei are known`,async({page,context})=>{
-  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}}),{service}=state;
+/** Opens the first image from the experiment, which is made for one group where there is none yet. */
+async function openFromExperiment(page:Page){
+  await page.getByRole("navigation").getByText("実験",{exact:true}).click();
+  await page.getByRole("button",{name:/1 群の記述/}).click();
+  await page.locator("[class*=fieldButton],[class*=unassignedTable] th button").filter({hasText:"0"}).first().click();
+}
+for(const [how,keep,given] of [
+  ["is opened by the researcher",page=>cards(page).filter({hasText:"0"}).first().click()],
+  ["stands there when more files are added",page=>page.getByTestId("file-input").setInputFiles([chosenFile("B.czi")])],
+  ["is opened from the experiment",openFromExperiment],
+  ["is opened from the experiment after it gave way",openFromExperiment,true],
+] as Array<[string,(page:Page)=>Promise<void>,boolean?]>)test(`an image whose nuclei nobody knows, and that ${how}, does not give way to one whose nuclei are known`,async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:unnamed}),{service}=state;
   service.until=1;
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi"].map(name=>chosenFile(name)));
   // The page itself shows the first image, and asks about it.
   const shown=page.getByRole("region",{name:"核の画像",exact:true});
   await expect(cards(page)).toHaveCount(1);await expect(shown).toBeVisible();
-  await keep(page);
+  if(!given)await keep(page);
   service.until=Infinity;
   await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
+  if(given){await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await keep(page);}
   await page.waitForTimeout(500);await expect(shown).toBeVisible();
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("an image whose nuclei nobody knows gives way once: the run that it belongs to can be chosen",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:unnamed});
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
+  const [first,second]=state.service.fields.map(({id})=>id);
+  const place=(run_id:string)=>({group_id:"g1",run_id,sample:null,acquired_on:null}),run=(id:string,label:string)=>({id,label,performed_on:null,acquired_on:null});
+  const experiment={version:"1.0.0",layout:"pair",control_group_id:"g1",groups:[{id:"g1",label:"対照"},{id:"g2",label:"処理"}],runs:[run("r1","1 回目"),run("r2","2 回目")],independence_confirmed:false,
+    fields:{[first]:place("r1"),[second]:place("r2")}} satisfies ExperimentDesign,spec={channel_assignment_version:state.roles.version,target:"nuclei",settings:{},processing:null,measurement:null,experiment};
+  state.specification={version:state.specification.version+1,spec};
+  await page.reload();
+  const runs=page.getByRole("combobox",{name:"実験回",exact:true}),question=page.getByRole("region",{name:"核の画像",exact:true});
+  await expect(runs).toHaveValue("r2");
+  await runs.selectOption("r1");
+  await page.waitForTimeout(500);await expect(question).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
