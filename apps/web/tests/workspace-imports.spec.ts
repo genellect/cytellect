@@ -107,9 +107,10 @@ test("an image whose nuclei nobody knows is shown in its run, and the other run 
   state.specification={version:state.specification.version+1,spec};
   await page.reload();
   const runs=page.getByRole("combobox",{name:"実験回",exact:true}),question=page.getByRole("region",{name:"核の画像",exact:true});
-  await expect(runs).toHaveValue("r2");
-  await runs.selectOption("r1");
-  await page.waitForTimeout(500);await expect(question).toBeVisible();
+  // The first image stays, with the choice above it; so it is when its run is chosen again.
+  await expect(runs).toHaveValue("r1");await expect(question).toBeVisible();
+  await runs.selectOption("r2");await expect(question).toHaveCount(0);
+  await runs.selectOption("r1");await page.waitForTimeout(500);await expect(question).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
