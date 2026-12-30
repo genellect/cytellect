@@ -535,7 +535,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
             links.append(ProposalChannelLink(token=token, channel_id=channel_id, stain=spec.get("stain")))
             recipe = config.get("recipe", {})
             adopted_role = (recipe.get("version") in ("1.2.0", "1.5.0", "1.7.0", "1.9.0")
-                            and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role"))
+                            and recipe.get("nuclear_role_source") in ("recorded_stain", "user_selected_role", "automatic_role"))
             role = ("nuclear" if recipe.get("defining_channel_id") == channel_id
                     and (recipe.get("nuclear_stain_confirmed") is True or adopted_role) else None)
             if "assignment_role" in spec:

@@ -1,7 +1,7 @@
 /** The channels of an image as the analysis reads them, and the stains whose names say what they show. */
 
 export type ChannelRole = "nuclear" | "measure";
-export type Evidence = "ome" | "filename" | "folder" | "user" | "registered_source";
+export type Evidence = "ome" | "filename" | "folder" | "user" | "registered_source" | "automatic";
 export interface ChannelDefinition {
   token: string;
   /** Actual stain name; null when the evidence does not establish it. */

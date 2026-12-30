@@ -27,11 +27,17 @@ class ChannelAssignment(RegionModel):
         return value.strip() if value is not None else None
 
 
+# How roles that no person chose were found: by the names in the image's own file, or by its pixels and the other images. The
+# latter is no evidence: the workspace decides it anew with every image that comes. Absent: a person chose them (or it is older).
+Decided = Literal["name", "image"]
+
+
 class ChannelAssignmentGroup(RegionModel):
     id: Id
     field_ids: list[Id]
     channel_ids: list[Id]
     assignments: list[ChannelAssignment]
+    decided: Decided | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ChannelAssignments(RegionModel):
@@ -62,12 +68,15 @@ class ChannelAssignmentsWrite(RegionModel):
     version: int = Field(ge=0)
     assignments: list[ChannelAssignment]
     field_ids: list[Id] | None = None
+    decided: Decided | None = None
 
     @model_validator(mode="after")
     def unique(self):
         ChannelAssignments(version=self.version, assignments=self.assignments)
         if self.field_ids is not None and (not self.field_ids or len(set(self.field_ids)) != len(self.field_ids)):
             raise ValueError("channel_assignment_field_selection_invalid")
+        if self.decided is not None and self.field_ids is None:
+            raise ValueError("channel_assignment_decided_without_fields")
         return self
 
 
@@ -89,7 +98,7 @@ def assignments_of(snapshot, field_ids):
 def effective_assignments(snapshot, field_id):
     for group in snapshot.get("groups", []):
         if field_id in group["field_ids"]:
-            return {"version": snapshot["version"], "assignments": group["assignments"]}
+            return {"version": snapshot["version"], "assignments": group["assignments"], **({"decided": group["decided"]} if group.get("decided") else {})}
     # Pre-migration saved revision snapshots retain their historical meanings.
     entries = snapshot["assignments"] if "global_field_ids" not in snapshot or field_id in snapshot["global_field_ids"] else []
     return {"version": snapshot["version"], "assignments": entries}
@@ -206,7 +215,8 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
                 groups = [{**group, "field_ids": [fid for fid in group["field_ids"] if fid not in selected_ids]}
                           for group in previous["groups"]]
                 groups = [group for group in groups if group["field_ids"]]
-                groups.append({"id": uid(), "field_ids": sorted(selected_ids), "channel_ids": sorted(ids), "assignments": entries})
+                groups.append({"id": uid(), "field_ids": sorted(selected_ids), "channel_ids": sorted(ids), "assignments": entries,
+                               **({"decided": body.decided} if body.decided else {})})
                 updated = {"version": body.version + 1, "assignments": previous["assignments"],
                            "global_field_ids": [fid for fid in previous["global_field_ids"] if fid not in selected_ids], "groups": groups}
             if previous["version"]:

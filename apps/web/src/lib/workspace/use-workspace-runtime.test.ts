@@ -946,6 +946,35 @@ describe("the kind of request (#284 W7)",()=>{
         for(const action of actions)expect(await within(action),`${turns} ${told}`).not.toBe("never");
       }
     },30000);
+    it("take their turn behind the detection as well: none is refused because another one waits",async()=>{
+      for(const second of ["reading","stains"] as const){
+        const {runtime,adapter,recipe,puts}=await saving();let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});
+        const run={id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"j",recipe,error:null}]};
+        Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await ended;return run;}),acceptWorkspaceRun:vi.fn(),cancelWorkspaceRun:vi.fn(async()=>{end();return run;}),readResult:vi.fn(async()=>result("candidate"))});
+        void runtime.detectNuclei(["f1"]).catch(()=>undefined);await vi.waitFor(()=>expect(adapter).toHaveProperty("startWorkspaceRun.mock.calls.length",1));
+        const order:string[]=[],measuring=runtime.saveSettings("nuclei").then(()=>{order.push("first");});
+        const own=(second==="reading"?runtime.endDetection():runtime.saveAssignments(stains("OWN"),["f1"])).then(()=>{order.push(second);});
+        await measuring;await own;expect(order).toEqual(["first",second]);expect(puts).toEqual(second==="stains"?["w OWN"]:[]);expect(runtime.getSnapshot().error).toBe("");
+      }
+    });
+    it("are given up with the workspace while they wait for its detection",async()=>{
+      for(const second of ["reading","stains"] as const){
+        const {runtime,adapter,recipe,puts,loadPreview}=await saving();let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});
+        const run={id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"j",recipe,error:null}]};
+        Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await ended;return run;}),cancelWorkspaceRun:vi.fn(async()=>run),readResult:vi.fn(async()=>result("candidate"))});
+        void runtime.detectNuclei(["f1"]).catch(()=>undefined);await vi.waitFor(()=>expect(adapter).toHaveProperty("startWorkspaceRun.mock.calls.length",1));
+        const own=(second==="reading"?runtime.endDetection():runtime.saveAssignments(stains("OWN"),["f1"])).then(()=>"done",(error:Error)=>error.message);
+        const there=await loadPreview();loadPreview.mockResolvedValue({...there,workspaceId:"other"});
+        const opening=runtime.load("other");await vi.waitFor(()=>expect(runtime.getSnapshot().data?.workspaceId).toBe("other"));
+        end();await opening;expect(await own).toBe("ワークスペースが切り替わったため、操作を中止しました。");expect(puts).toEqual([]);
+      }
+    });
+    it("do not end in another workspace: a reading that waits is given up with the workspace",async()=>{
+      const {runtime,loadPreview,open}=await saving(),first=runtime.applySetup(setup("A")).catch(()=>undefined),reading=runtime.endDetection().then(()=>"done",(error:Error)=>error.message);
+      const there=await loadPreview();loadPreview.mockResolvedValue({...there,workspaceId:"other"});
+      const opening=runtime.load("other");await vi.waitFor(()=>expect(runtime.getSnapshot().data?.workspaceId).toBe("other"));
+      open();await first;await opening;expect(await reading).toBe("ワークスペースが切り替わったため、操作を中止しました。");
+    });
     it("do not start in another workspace that was opened meanwhile",async()=>{
       const {runtime,loadPreview,puts,open}=await saving(),first=runtime.applySetup(setup("A")).catch(()=>undefined);
       const own=runtime.saveAssignments(stains("OWN"),["f1"]).then(()=>"done",(error:Error)=>error.message);

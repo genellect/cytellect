@@ -127,3 +127,17 @@ def test_assignment_put_browser_preflight(tmp_path):
     assert "PUT" in response.headers["access-control-allow-methods"]
     foreign = client.options(path, headers={"origin": "http://foreign", "access-control-request-method": "PUT"})
     assert foreign.status_code == 400 and "access-control-allow-origin" not in foreign.headers
+
+
+def test_how_roles_were_found_is_kept_for_their_images_until_a_person_chooses(tmp_path):
+    client, _, _, wid, field = setup(tmp_path)
+    path, other = f"/v1/workspaces/{wid}/channel-assignments", make_field(client, wid, client_upload_id="other").json()
+    both = {"field_ids": [field["id"], other["id"]]}
+    saved = client.put(path, headers=HEADERS, json={**assignment(role="nuclear"), **both, "decided": "image"})
+    assert saved.status_code == 200, saved.text
+    assert [group["decided"] for group in saved.json()["groups"]] == ["image"] == [group["decided"] for group in client.get(path).json()["groups"]]
+    chosen = client.put(path, headers=HEADERS, json={**assignment(role="nuclear", version=1), "field_ids": [field["id"]]}).json()
+    assert {tuple(group["field_ids"]): group.get("decided") for group in chosen["groups"]} == {(other["id"],): "image", (field["id"],): None}
+    assert all("decided" not in group for group in chosen["groups"] if group["field_ids"] == [field["id"]])
+    for wrong in ({"decided": "guess", **both}, {"decided": "image"}):
+        assert client.put(path, headers=HEADERS, json={**assignment(version=2), **wrong}).status_code == 422

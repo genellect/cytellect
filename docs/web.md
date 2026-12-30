@@ -156,7 +156,10 @@ the colour most like nuclei is taken; 「核の色」 above the image names the 
 most), and the red, green and blue of a picture are drawn in their own. Only where nothing
 gives a guess, such as `WT_c1.tif` and `KO_c2.tif` as images of their own, the colours stand in a row above the image (「核が写っている
 画像を選ぶ」), once a detection or 「測定」 needs the answer; the list says which fields wait for it. Images that are measured
-already are never given a guess. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+already are never given a guess. A guess is saved as one (`decided` of a group of channel assignments: `name` by the names in the file, `image`
+by the pixels and the other images; absent, a person chose) and is no evidence for the next image: it is made anew with every image that
+comes, for all images with the same colours together, so that the order and the number of additions do not matter. What a person has chosen,
+adopted or measured stays. A result records it as well (`nuclear_role_source: automatic_role`). The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
 what their names say of them and in how they were taken (「ほか 7 枚も同じ」), and no other image takes it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines

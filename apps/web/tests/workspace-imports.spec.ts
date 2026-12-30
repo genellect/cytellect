@@ -466,6 +466,21 @@ test("how an image was read stands below it, and is changed for all images of it
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("a guess gives way when images that are surer come later, and one that a researcher has chosen stays",async({page,context})=>{
+  const two=(more:object):Found=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...more});
+  const state=await importWorkspace(page,context,{existing:true,find:path=>two(path==="A.czi"?{likely:"c1"}:{nuclei:"c2"})});
+  const nuclear=()=>Object.fromEntries(state.service.fields.map(({id,display_name})=>[display_name,(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id]));
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("A.czi")]);
+  const colour=page.getByRole("combobox",{name:"核の色",exact:true});await expect(colour).toHaveValue("c1");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  await page.getByTestId("file-input").setInputFiles(["B.czi","C.czi"].map(name=>chosenFile(name)));
+  await expect.poll(nuclear).toEqual({A:"c2",B:"c2",C:"c2"});await expect(colour).toHaveValue("c2");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(3);
+  // The researcher's own choice stays, and holds for the images that come after it.
+  await colour.selectOption("c1");await expect.poll(nuclear).toEqual({A:"c1",B:"c1",C:"c1"});
+  expect(state.roles.groups.map(({decided})=>decided)).toEqual([undefined]);
+  await page.getByTestId("file-input").setInputFiles([chosenFile("D.czi")]);await expect.poll(nuclear).toEqual({A:"c1",B:"c1",C:"c1",D:"c1"});
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 /** Holds the first detection until `end`; `cancelled`: how often the page has asked to end one. */
 async function heldDetection(page:Page){
   let end!:()=>void;const ended=new Promise<void>(done=>{end=done;}),told={end:()=>end(),cancelled:0};

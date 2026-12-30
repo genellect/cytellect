@@ -246,6 +246,11 @@ class RegionNuclearRecipe(RegionModel):
         return value
 
 
+# Who said which colour shows the nuclei: the recorded stain, a person, or the product by names or pixels (since 2026-12-30; before it such
+# a choice was recorded as that of a person).
+NuclearRoleSource = Literal["recorded_stain", "user_selected_role", "automatic_role"]
+
+
 class AdoptedNuclearRecipe(RegionModel):
     id: Literal["region-2d"] = "region-2d"
     version: Literal["1.2.0"] = "1.2.0"
@@ -253,7 +258,7 @@ class AdoptedNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
 
@@ -264,7 +269,7 @@ class ScaledNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_max_side_px: Annotated[StrictInt, Field(ge=64)]
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
@@ -277,7 +282,7 @@ class AutoScaledNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_scale: Literal["nuclear-size/1.0.0", "nuclear-size/1.1.0"] = "nuclear-size/1.1.0"
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
@@ -293,7 +298,7 @@ class SizedNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_scale: Literal["nuclear-size/1.2.0", "nuclear-size/1.3.0"] = "nuclear-size/1.3.0"
     nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2)] | None = None
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
@@ -380,7 +385,7 @@ RECORDED_NUCLEAR_STAINS = frozenset({"dapi", "hoechst", "hoechst33258", "hoechst
 def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionImageInfo) -> None:
     """Bind recorded evidence to the acquired channel; never infer it from labels.
 
-    A user-selected role remains an explicit choice, distinct from recorded stain
+    A user-selected role remains an explicit choice, and an automatic one the product's, distinct from recorded stain
     evidence. This guard is shared by admission, worker and saved-mask replay.
     """
     if not isinstance(recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):

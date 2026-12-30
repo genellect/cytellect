@@ -1837,7 +1837,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
             detector?: components["schemas"]["NuclearDetectorSpec"];
         };
         /** AdoptedPlan */
@@ -2207,7 +2207,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
             /**
              * Detection Scale
              * @default nuclear-size/1.1.0
@@ -2718,6 +2718,8 @@ export interface components {
             channel_ids: string[];
             /** Assignments */
             assignments: components["schemas"]["ChannelAssignment"][];
+            /** Decided */
+            decided?: ("name" | "image") | null;
         };
         /** ChannelAssignments */
         ChannelAssignments: {
@@ -2738,6 +2740,8 @@ export interface components {
             assignments: components["schemas"]["ChannelAssignment"][];
             /** Field Ids */
             field_ids?: string[] | null;
+            /** Decided */
+            decided?: ("name" | "image") | null;
         };
         /**
          * ChannelBackground
@@ -9060,7 +9064,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
             /** Detection Max Side Px */
             detection_max_side_px: number;
             detector?: components["schemas"]["NuclearDetectorSpec"];
@@ -9237,7 +9241,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
             /**
              * Detection Scale
              * @default nuclear-size/1.3.0

@@ -10,7 +10,7 @@
  *  - The control group is taken only from a name that means one (Untreated, DMSO, WT, Control). Otherwise no group is
  *    called the control and the groups are shown in their order. */
 import {applySuggestions, admitted, planSuggestions, suggestAssignments, suggestedGroups, type FieldPaths, type Suggestion} from "./assignment-suggestions";
-import type {ChannelAssignment} from "./api-adapter";
+import type {ChannelAssignment, Decided} from "./api-adapter";
 import {controlGroup} from "./channel-words";
 import {emptyDesign, newId, type ExperimentDesign, type FieldPlace} from "./experiment-design";
 import {isAntibody, isNuclei, wordKind} from "./channel-words";
@@ -41,7 +41,18 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
   /** Just registered in this session: placed by its folder also in a design that exists already. */
   added?: boolean;
   /** It has saved results: a guess would change under which stains they were made. */
-  measured?: boolean}
+  measured?: boolean;
+  /** Its roles were not chosen by a person: by the names in its own file, or by what its pixels and the other images say. */
+  decided?: Decided;
+  /** What is saved of the latter, as long as it is not measured. It is no evidence: `channels` are then those of the file, and it is
+   * decided anew with every image that comes, so that neither the order nor the number of additions matters. */
+  standing?: readonly ChannelAssignment[]}
+
+/** `channels` and what is saved of them, for the choice of the nuclear colour. */
+export function rolesSaved({channels, decided, fileChannels}: Pick<ReviewField, "channels" | "decided" | "fileChannels">, measured: boolean): Pick<SetupField, "channels" | "decided" | "standing"> {
+  if (decided !== "image" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {})};
+  return {channels: fileChannels, decided, standing: channels.map(({id, stain, role}) => ({channel_id: id, stain, role: role ?? "measure"}))};
+}
 
 /** Where a recorded stain name came from, as the screen names it. */
 const SOURCES: Record<string, string> = {ome_metadata: "OME の名前", filename: "ファイル名", user_entered: "入力", assignment: "染色対応"};
@@ -59,6 +70,8 @@ export interface NuclearItem {
   proposed: string;
   /** Why it is proposed: the recorded stain's source (「OME の名前」), or "" without a proposal. */
   basis: string;
+  /** Whether the names in the own file of these images say it, or only their pixels and the other images. */
+  decided: Decided;
 }
 
 export interface GroupingItem {
@@ -134,13 +147,14 @@ function mostly<T>(all: readonly T[]): T | undefined {
  * own file come first; what was chosen for images before it, with the same channels, is taken only for a colour that has no name, and only
  * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where neither
  * says it, the pixels may. Where all of them leave it open, the best guess is taken (`guessed`), and changed beside the image if it
- * is wrong. Only what gives nothing to guess from is left to the researcher.
+ * is wrong. Only what gives nothing to guess from is left to the researcher. An image whose colour was found in this way is no evidence for
+ * the next one (`standing`).
  * Every image keeps the names of its own file: DAPI, dapi and Hoechst are compared by what they show. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && lit(field).length);
   const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; images: SetupField[]}>(), known = new Map<string, NuclearItem | null>();
   const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
-  for (const field of usable) if (settled(field)) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
+  for (const field of usable) if (settled(field) && field.decided !== "image") {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of usable) if (!settled(field)) {
     const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
     if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
@@ -151,25 +165,38 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   // Pictures of one colour whose names tell several (WT_c1 and WT_c2, 1_Ki67 and 1_DAPI) are the colours of images that stayed apart: none is the only one.
   const words = usable.flatMap(field => lit(field).length === 1 ? [field.pattern ?? ""] : []), alone = new Set(words.some(saysNuclei) ? words : words.filter(Boolean)).size < 2;
   // No name and no image before it says it: then the pixels do.
-  return [...kinds.values()].flatMap(({item, images}) => (item.proposed ? [{proposed: item.proposed, images}] : byTheirPixels(images)).map(({proposed, images}) =>
-    ({...item, fieldId: images[0].id, fieldIds: images.map(({id}) => id), fields: images.length, ...(item.proposed ? {} : proposed ? {proposed, basis: "画像"} : guessed(images, alone))})));
+  const parts = [...kinds.values()].flatMap(({item, images}) => (item.proposed ? [{proposed: item.proposed, images}] : byTheirPixels(images)).map(part => ({...part, item})));
+  // Images that are compared get the same colour: those that are left open are guessed together, whatever their pixel size.
+  const firm = usable.flatMap(field => settled(field) ? [{field, nuclear: nuclearOf(field)}] : []).concat(parts.flatMap(({proposed, images}) => proposed ? images.map(field => ({field, nuclear: proposed})) : []));
+  const open = parts.flatMap(({proposed, images}) => proposed ? [] : images.filter(({measured}) => !measured)), best = new Map<string, readonly string[]>();
+  const orderFor = (field: SetupField) => {
+    const colours = configuration(field), own = JSON.stringify([colours, field.channels.map(channel => [channel.id, nameOf(channel)]).sort()]);
+    /** What is known of other images counts for a colour without a name, or of the same name: not for NPM1 where an unnamed one was meant. */
+    const same = (id: string | undefined, other: SetupField) => {const channel = field.channels.find(one => one.id === id);return channel && (!nameOf(channel) || sameStain(channel, other.channels.find(one => one.id === id)));};
+    const found = best.get(own) ?? [firm.flatMap(({field: other, nuclear}) => configuration(other) === colours && same(nuclear, other) ? nuclear ?? [] : []), open.flatMap(other => configuration(other) === colours ? other.nuclei ?? other.likely ?? [] : [])]
+      .flatMap(votes => [...new Set(votes)].sort().map(id => ({id, count: votes.filter(vote => vote === id).length})).sort((one, other) => other.count - one.count).map(({id}) => id));
+    best.set(own, found);return found;
+  };
+  return parts.map(({item, proposed, images}) => {
+    const guess = proposed ? null : guessed(images[0], alone, orderFor(images[0]));
+    return {...item, fieldId: images[0].id, fieldIds: images.map(({id}) => id), fields: images.length, ...(guess ?? (item.proposed ? {} : {proposed, basis: "画像", decided: "image" as const}))};
+  });
 }
 
 const lit = (field: SetupField) => field.channels.filter(({id}) => !field.through?.includes(id));
-/** The best guess for images of one kind where nothing says which colour shows the nuclei: the only colour there is; else the first that is
- * named after a stain of the nuclei; else the one that most of the images show as most like nuclei, unless its name is that of something else.
- * Images that are measured already are left as they are. */
-function guessed(images: readonly SetupField[], alone: boolean): Pick<NuclearItem, "proposed" | "basis"> {
-  if (images[0].measured) return {proposed: "", basis: ""};
-  const colours = lit(images[0]), only = colours.length === 1 ? colours[0] : undefined;
-  if (only) return alone ? {proposed: only.id, basis: "1 色"} : {proposed: "", basis: ""};
+/** The best guess for an image where nothing says which colour shows the nuclei: the only colour there is; else the first that is named after
+ * a stain of the nuclei; else the first of `order` whose name is not that of something else: what is known of images with the same colours, by a
+ * researcher, a name or certain pixels, then what most of them are most like. An image that is measured already is left as it is. */
+function guessed(image: SetupField, alone: boolean, order: readonly string[]): Pick<NuclearItem, "proposed" | "basis" | "decided"> {
+  const none = {proposed: "", basis: "", decided: "image" as const}, colours = lit(image);
+  if (image.measured) return none;
+  if (colours.length === 1) return alone ? {proposed: colours[0].id, basis: "1 色", decided: "image"} : none;
   const named = colours.find(nuclearStain);
-  if (named) return {proposed: named.id, basis: basisOf(named)};
+  // One of several names is a guess as well.
+  if (named) return {proposed: named.id, basis: basisOf(named), decided: "image"};
   const other = ({stain, label}: SetupChannel) => [stain, label].some(name => !!name && (wordKind(name) === "structure" || isAntibody(name)));
-  const votes = new Map<string, number>();
-  for (const {nuclei, likely, channels} of images) {const id = nuclei ?? likely, own = channels.find(channel => channel.id === id);if (own && !other(own)) votes.set(own.id, (votes.get(own.id) ?? 0) + 1);}
-  const most = [...votes].reduce<[string, number] | null>((best, one) => best && best[1] >= one[1] ? best : one, null);
-  return most ? {proposed: most[0], basis: "画像"} : {proposed: "", basis: ""};
+  const most = order.find(id => colours.some(channel => channel.id === id && !other(channel)));
+  return most ? {proposed: most, basis: "画像", decided: "image"} : none;
 }
 const basisOf = (channel: SetupChannel) => SOURCES[channel.stainSource ?? ""] ?? "記録された染色名";
 
@@ -208,12 +235,12 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearIt
   /** What the images before say of a colour without a name, as far as it is known to be the same one. */
   const lentTo = (channel: SetupChannel) => nameOf(channel) ? null : theirs(channel.id, alike.length ? alike : channel.matched === "wavelength" || channel.matched === "shade" ? ready : []);
   const own = field.channels.find(channel => channel.id === chosen), taken = own && (nameOf(own) ? same(own) || known.includes(own) : lentTo(own)?.role === "nuclear" || alike.some(before => before.nuclearChannelId === own.id)) ? own : undefined;
-  const proposed = known.length === 1 ? (!taken || taken === known[0] ? known[0] : undefined) : taken && (!known.length || known.includes(taken)) ? taken : undefined;
+  const proposed = known.length === 1 ? known[0] : taken && (!known.length || known.includes(taken)) ? taken : undefined;
   const channels = field.channels.map(channel => {
     const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, stain = channel.stainSource === "unresolved" ? lent : channel.stain ?? lent;
     return {id: channel.id, label: stain || channelLabel(channel), stain, unused: nameOf(channel) ? same(channel) && theirs(channel.id).role === "unused" : other?.role === "unused"};
   });
-  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像"};
+  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像", decided: known.length === 1 ? "name" : "image"};
 }
 /** What is saved for the images of an item once their nuclear channel is known; "": none shows nuclei. */
 export const rolesOf = ({channels}: Pick<NuclearItem, "channels">, nuclear: string): ChannelAssignment[] =>
@@ -255,7 +282,7 @@ export function groupedDesign(design: ExperimentDesign | null, item: GroupingIte
 }
 
 /** What is saved without asking: the stains of the images whose nuclear channel is settled, and the design. */
-export interface AutomaticSetup {stains: Array<{fieldIds: string[]; assignments: ChannelAssignment[]}>; design: ExperimentDesign | null}
+export interface AutomaticSetup {stains: Array<{fieldIds: string[]; assignments: ChannelAssignment[]; decided?: Decided}>; design: ExperimentDesign | null}
 
 /** What the names alone make of images without a design. */
 function madeOf(fields: readonly SetupField[], among: readonly SetupField[]): ExperimentDesign | null {
@@ -311,7 +338,12 @@ export function rearranged(before: ExperimentDesign | null | undefined, next: Ex
 /** What the names of the workspace's images settle now, or null when nothing is left to save. The folders of fields added
  * to an existing design place only the fields added in this session: a field the researcher took out stays out. */
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
-  const stains = nuclearItems(fields).filter(item => item.proposed).map(item => ({fieldIds: item.fieldIds, assignments: rolesOf(item, item.proposed)}));
+  // What stands already is not saved again. A guess that nothing speaks for any more is taken back: none of its colours shows nuclei until somebody says so.
+  const standing = new Map(fields.flatMap(({id, standing}) => standing ? [[id, standing] as const] : [])), said = (roles: readonly ChannelAssignment[]) => JSON.stringify(roles.map(({channel_id, stain, role}) => [channel_id, stain, role]).sort());
+  const stains = nuclearItems(fields).flatMap(item => {
+    const assignments = rolesOf(item, item.proposed), fieldIds = item.fieldIds.filter(id => standing.has(id) ? said(standing.get(id)!) !== said(assignments) : item.proposed);
+    return fieldIds.length ? [{fieldIds, assignments, decided: item.decided}] : [];
+  });
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.
   const analysed = !design && fields.some(field => field.nuclearChannelId) && !fields.some(field => field.added);
   const grouping = analysed ? null : groupingItem(design, design ? fields.filter(field => field.added) : fields, fields);

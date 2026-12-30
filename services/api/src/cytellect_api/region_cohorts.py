@@ -245,9 +245,10 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         most = common_nuclear(images)
         if recipe and most is not None:
             recipe = recipe_of_field(recipe, most)
-        # What one image has only by the researcher's word cannot be said to stand in all files.
-        if recipe and any(value.get("nuclear_role_source") == "user_selected_role" for value in recipes.values()):
-            recipe = {**recipe, "nuclear_role_source": "user_selected_role"}
+        # What one image has only by the researcher's word, or by the product's choice, cannot be said to stand in all files.
+        for word in ("automatic_role", "user_selected_role"):
+            if recipe and any(value.get("nuclear_role_source") == word for value in recipes.values()):
+                recipe = {**recipe, "nuclear_role_source": word}
         if recipe and recipe.get("nucleus_diameter_px") is not None:
             recipe = {**recipe, "nucleus_diameter_px": None}  # Given for a field; its provenance keeps it.
         request = RegionAnalysisRequest.model_validate({"field_ids": sorted(ids), "recipe": recipe, "measurement": policy,

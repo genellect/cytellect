@@ -5447,7 +5447,8 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role"
+              "user_selected_role",
+              "automatic_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -6455,7 +6456,8 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role"
+              "user_selected_role",
+              "automatic_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -7833,6 +7835,21 @@
             },
             "type": "array",
             "title": "Assignments"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -7915,6 +7932,21 @@
               }
             ],
             "title": "Field Ids"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -26125,7 +26157,8 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role"
+              "user_selected_role",
+              "automatic_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -26541,7 +26574,8 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role"
+              "user_selected_role",
+              "automatic_role"
             ],
             "title": "Nuclear Role Source"
           },

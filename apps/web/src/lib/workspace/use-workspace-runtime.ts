@@ -5,7 +5,7 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -257,13 +257,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
    * the detection, the steps back and the candidates of the other images stay, also when images are added. */
-  async function storeAssignments(assignments:ChannelAssignment[],field_ids?:string[]){
+  async function storeAssignments(assignments:ChannelAssignment[],field_ids?:string[],decided?:Decided){
     if(field_ids?.some(id=>!registered.has(id)))throw new Error("登録した画像が見つかりません。");
     const said=(values:readonly ChannelAssignment[])=>fingerprint(values.map(value=>[value.channel_id,value.stain,value.role].join("\u0000")).sort());
     const changed=new Set((field_ids??[...registered.keys()]).filter(id=>{const before=effectiveChannelAssignments(state.assignments,id);return (before.length>0||!!currentTargets.get(id)?.nuclei)&&said(before)!==said(assignments);}));
     // The settings of the detection name channels, and hold for all images: they stay while an image keeps the stains that they were made for.
     const kept=[...registered.keys()].some(id=>!changed.has(id)&&effectiveChannelAssignments(state.assignments,id).length>0);
-    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{})});
+    await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{}),...(decided?{decided}:{})});
     for(const id of changed)for(const key of [...histories.keys()])if(key.startsWith(`${id}:`))histories.delete(key);
     if(changed.size)publish({proposal:null,...(kept?{}:{processing:null})});
     await refresh(workspace());proposeDefinition();
@@ -320,7 +320,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let indexed:{fields:readonly ReviewField[];byId:Map<string,ReviewField>;short?:Map<string,string>}|null=null;
   const index=()=>{const fields=state.data?.fields??[];if(indexed?.fields!==fields)indexed={fields,byId:new Map(fields.map(field=>[field.id,field]))};return indexed!;};
   const fieldOf=(id:string)=>index().byId.get(id);
-  const definitions=(fieldId?:string):ChannelDefinition[]=>(fieldId?fieldOf(fieldId)?.channels??[]:state.data?.channels??[]).map(value=>({token:value.id,stain:value.stain,role:value.role === "unused" ? null:value.role,evidence:"user"}));
+  const definitions=(fieldId?:string):ChannelDefinition[]=>(fieldId?fieldOf(fieldId)?.channels??[]:state.data?.channels??[]).map(value=>({token:value.id,stain:value.stain,role:value.role === "unused" ? null:value.role,evidence:fieldId&&fieldOf(fieldId)?.decided?"automatic":"user"}));
   function nuclearChannel(fieldId?:string){let choices=definitions(fieldId).filter(value=>value.role === "nuclear");if(!choices.length && !state.assignments.version){const adopted=new Set((fieldId?[fieldOf(fieldId)]:state.data?.fields??[]).map(field=>field?.nuclearChannelId).filter(Boolean));if(adopted.size===1)choices=definitions(fieldId).filter(value=>adopted.has(value.token)).map(value=>({...value,role:"nuclear"}));}if(choices.length!==1)throw new Error("核検出に使うチャンネルを1つ指定してください。");return choices[0];}
   function bound(field:string,target:ReviewTarget,revision?:string){const result=currentTargets.get(field)?.[target];if(!result || (revision && result.result.revision!==revision))throw new Error("操作対象の解析版が変更されています。再読み込みしてください。");return result;}
   const answering=new Map<string,{of:unknown[];result:SavedResult|undefined}>();
@@ -446,6 +446,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
     if(settingUp&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+    // So it is with several that wait for the detection: the second one would be refused while the first one runs.
+    if(detectionRunning&&operation!==BACKGROUND_DETECTION&&!way){
+      if(state.waiting)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+      const before=line,own=exclusive(operation,task,"turn");line=Promise.all([before,own.catch(()=>undefined)]);return own;
+    }
     const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
@@ -455,6 +460,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // A message sent meanwhile is answered first: what it was asked about does not change under it.
       while(background||asking||arranging){const running:Promise<unknown>|null=background??asking??arranging;await running?.catch(()=>undefined);if(background===running)background=null;}
       publish({waiting:""});
+      if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
     }
     // New images can settle something again while this waited, such as their places in a design that was just made.
     if(settingUp&&way!=="setup"){while(settingUp)await settingUp.run.catch(()=>undefined);if(state.data?.workspaceId!==place)throw new Error(SWITCHED);}
@@ -1452,7 +1458,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
      * and runs nothing; the researcher changes either where it is shown. */
     applySetup(choice:AutomaticSetup){const run=(choice.design&&!choice.stains.length?arrange:exclusive<void>)("群と染色を保存中",async()=>{
       await checkCurrent();
-      for(const {fieldIds,assignments} of choice.stains)await storeAssignments(assignments,fieldIds);
+      for(const {fieldIds,assignments,decided} of choice.stains)await storeAssignments(assignments,fieldIds,decided);
       // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
       for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
         const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");

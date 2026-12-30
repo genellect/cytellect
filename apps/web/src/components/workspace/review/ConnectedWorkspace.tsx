@@ -48,7 +48,7 @@ import {CandidateAdoptionActions,type AdoptionAction} from "./CandidateAdoption"
 import {ImageFacts} from "./ImageFacts";
 import {NuclearPicker} from "./NuclearPicker";
 import {unusedMarks,unusedText} from "@/lib/workspace/assignment-suggestions";
-import {automaticSetup,placedBy,rearranged,rolesOf,takenAs,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
+import {automaticSetup,placedBy,rearranged,rolesOf,rolesSaved,takenAs,undecidedNuclei,type SetupField} from "@/lib/workspace/automatic-setup";
 import type {AcquisitionOverview} from "@/lib/workspace/acquisition";
 import {Elapsed} from "./Elapsed";
 import {waitingInFull} from "@/lib/cloud-messages";
@@ -670,7 +670,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   /** Another way to read the image and all of its form. Their outlines are found again: a detection of the old ones ends, and the images
    * that keep their reading are looked at again. */
   const readAgain=(id:string,reading:ReadingChoice)=>void act(async()=>{setRegion(undefined);const how=fields.find(value=>value.id===id)?.read?.how,again=undetected();
-    try{if(r.detecting)await r.endDetection();await imports.read({field_id:id,scope:"form",reading},how?choiceOf(how):null);}finally{queueDetection(again);}});
+    try{if(r.detecting||r.settingUp)await r.endDetection();await imports.read({field_id:id,scope:"form",reading},how?choiceOf(how):null);}finally{queueDetection(again);}});
   // The demo classifies nuclei only by the stains its scene names (positive and negative must mean something).
   // A scene that names none (or could not be read) classifies by no stain, and its metrics leave positivity out.
   const sceneGate=demo?showcase.dataset?.gateChannels??[]:null;
@@ -900,7 +900,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
-  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],...takenAs(value),
+  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,...rolesSaved(value,r.hasAnalysis(value.id)),paths:addedNames.get(value.id)??[],...takenAs(value),
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id),measured:r.hasAnalysis(value.id)}));
   const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
@@ -921,10 +921,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
   // channel roles, which a candidate is bound to. Each field is tried once; adopting stays the
   // researcher's action (U05, L02). The public demo opens on its recorded results and never detects.
-  // `found`: what the names and pixels say of the image, until it is saved.
+  // `found`: what the names and pixels say of the image, until it is saved. It is newer than what is saved.
   const found=field&&named?.stains.find(({fieldIds})=>fieldIds.includes(field.id))?.assignments,shows=field?.channels.filter(({id})=>!throughTheSample(field).has(id))??[];
-  const nuclearHere=field?.channels.find(ch=>ch.role==="nuclear")?.id??field?.nuclearChannelId??found?.find(({role})=>role==="nuclear")?.channel_id??"";
-  const nuclearRoles=(nuclear:string):ChannelAssignment[]=>(field?.channels??[]).map(ch=>{const own=found?.find(value=>value.channel_id===ch.id);return {channel_id:ch.id,stain:ch.stain??own?.stain??null,role:ch.id===nuclear?"nuclear":(ch.role??own?.role)==="unused"?"unused":"measure"};});
+  const nuclearHere=(found?found.find(({role})=>role==="nuclear")?.channel_id:field?.channels.find(ch=>ch.role==="nuclear")?.id??field?.nuclearChannelId)??"";
+  const nuclearRoles=(nuclear:string):ChannelAssignment[]=>(field?.channels??[]).map(ch=>{const own=found?.find(value=>value.channel_id===ch.id);return {channel_id:ch.id,stain:own?own.stain:ch.stain,role:ch.id===nuclear?"nuclear":(own?.role??ch.role)==="unused"?"unused":"measure"};});
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   const asking=undecided&&!!field&&detectQueue.includes(field.id)?undecided:undefined;
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
@@ -1240,8 +1240,8 @@ function AssignmentEditor({field,found,runtime:r,onSave,onDone,onError}:{field:R
   const [changed,setChanged]=useState<Record<string,Partial<ChannelAssignment>>>({});
   const change=(id:string,value:Partial<ChannelAssignment>)=>setChanged(previous=>({...previous,[id]:{...previous[id],...value}}));
   const chosen=Object.keys(changed).find(id=>changed[id].role==="nuclear");
-  const draft=field.channels.map((ch):ChannelAssignment=>{const own=found?.find(value=>value.channel_id===ch.id),role=ch.role||own?.role||"measure";
-    return {channel_id:ch.id,stain:ch.stain??own?.stain??null,role:chosen&&chosen!==ch.id&&role==="nuclear"?"measure":role,...changed[ch.id]};});
+  const draft=field.channels.map((ch):ChannelAssignment=>{const own=found?.find(value=>value.channel_id===ch.id),role=own?.role||ch.role||"measure";
+    return {channel_id:ch.id,stain:own?own.stain:ch.stain,role:chosen&&chosen!==ch.id&&role==="nuclear"?"measure":role,...changed[ch.id]};});
   const alike=r.stainedAlike(field.id),[alone,setAlone]=useState(false);
   const fromFilename=new Map(field.channels.filter(ch=>ch.stainSource==="filename").map(ch=>[ch.id,ch.stain]));
   /** What the file calls a colour whose stain nobody has named (AF647). */
