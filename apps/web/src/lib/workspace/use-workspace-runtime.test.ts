@@ -3,7 +3,7 @@ import {describe, expect, it, vi} from "vitest";
 import {ApiError} from "../api";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe, sameRuntimeRecipe} from "./use-workspace-runtime";
 import type {AssistantMessage, createApiAdapter, ImportedField, Recipe, SavedResult, SelectionEntry, ValidatedProposal} from "./api-adapter";
-import {ROLES_UNREAD, type ReviewData, type ReviewTarget} from "./review-preview";
+import {ROLES_UNREAD, rolesRead, type ReviewData, type ReviewTarget} from "./review-preview";
 import type {ChannelDefinition} from "./grouping";
 const nuclear:ChannelDefinition={token:"c4",stain:"DAPI",role:"nuclear",evidence:"user"};
 function result(id:string,field="f1"):SavedResult{return {revision:id,field,rows:[],masks:{regions:[{id:17,points:[[1,1],[3,1],[3,3]]}],metadata:{mask_revision_id:id}},exclusions:[]};}
@@ -931,6 +931,48 @@ describe("the kind of request (#284 W7)",()=>{
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().error).toBe("");
     // Of a colour that a person chose already nothing is saved again.
     await runtime.requestProposal("もう一度","f1");await runtime.applyAnswer(id,false,"f1");expect(saveChannelAssignments).toHaveBeenCalledTimes(1);
+  });
+  describe("taking back an answer that was applied",()=>{
+    type Group={id:string;field_ids:string[];channel_ids:string[];assignments:Array<{channel_id:string;stain:string|null;role:string}>;decided?:string};
+    const entries=(nuclei:string)=>["c4","c5"].map(id=>({channel_id:id,stain:null,role:id===nuclei?"nuclear":"measure"}));
+    async function applied(first:Group[]=[{id:"image-1",field_ids:["f1","f2"],channel_ids:["c4","c5"],assignments:entries("c4"),decided:"image"}]){
+      const context=fixture(false),{adapter,runtime}=context;let groups=first,version=1,ids=["f1","f2"];
+      const input=(id:string)=>({id,workspace_id:"w",metadata:{},image_info:{shape:[10,10],channels:[{channel_id:"c4",label:"c4",stain:null},{channel_id:"c5",label:"c5",stain:null}]}});
+      const restore=adapter.restore.getMockImplementation()!;adapter.restore.mockImplementation(async()=>({...await restore(),fields:ids.map(input)}) as never);
+      adapter.getChannelAssignments.mockImplementation(async()=>({version,assignments:[],global_field_ids:[],groups}) as never);
+      const save=vi.fn(async(_id:string,body:{field_ids:string[];assignments:Group["assignments"];decided?:string})=>{version++;
+        groups=[...groups.map(group=>({...group,field_ids:group.field_ids.filter(id=>!body.field_ids.includes(id))})).filter(group=>group.field_ids.length),{id:`g${version}`,channel_ids:["c4","c5"],...body}];});
+      Object.assign(adapter,{saveChannelAssignments:save});
+      context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:[],fields:ids.map(id=>({id,label:id,width:10,height:10,previews:{},results:{},...rolesRead(input(id) as never,{version,assignments:[],global_field_ids:[],groups} as never)}))}) as never);
+      await runtime.load("w");
+      const base=(await (adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+      const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"settings" as const,channels:[{token:"c4",stain:null,role:"nuclear"},{token:"c5",stain:null,role:"measure"}]}} as ValidatedProposal;
+      adapter.draft.mockResolvedValue({proposal,message:message("m-roles"),fields:[]} as never);
+      await runtime.requestProposal("核を測って","f1");await runtime.applyAnswer("m-roles",false,"f1");
+      return {...context,save,roles:()=>Object.fromEntries(groups.flatMap(({field_ids,assignments,decided})=>field_ids.map(id=>[id,[assignments.find(({role})=>role==="nuclear")?.channel_id,decided]]))),
+        put:(ids:string[],nuclei:string,decided?:string)=>save("w",{field_ids:ids,assignments:entries(nuclei),...(decided?{decided}:{})}),come:(id:string)=>{ids=[...ids,id];}};
+    }
+    it("puts back the stains that it recorded, with what stood behind them, and can be applied again",async()=>{
+      const {runtime,roles}=await applied();expect(roles()).toEqual({f1:["c4",undefined],f2:["c4",undefined]});
+      await runtime.undoProposal();expect(roles()).toEqual({f1:["c4","image"],f2:["c4","image"]});expect(runtime.getSnapshot().settings.nuclearProbability).toBe(.5);
+      await runtime.applyAnswer("m-roles",false,"f1");expect(roles()).toEqual({f1:["c4",undefined],f2:["c4",undefined]});
+    });
+    it("leaves what somebody chose since, and finds anew what later images had taken from it",async()=>{
+      const {runtime,roles,put,come}=await applied();
+      await put(["f2"],"c5");come("f3");await put(["f3"],"c4","as_person");await runtime.reconnected();
+      await runtime.undoProposal();expect(roles()).toEqual({f1:["c4","image"],f2:["c5",undefined],f3:["c4","image"]});
+    });
+    it("names nobody where nothing was saved before",async()=>{
+      const {runtime,roles}=await applied([]);expect(roles()).toEqual({f1:["c4",undefined],f2:["c4",undefined]});
+      await runtime.undoProposal();expect(roles()).toEqual({f1:["c4","image"],f2:["c4","image"]});
+    });
+    it("takes back what the answer wrote of the settings, and keeps the groups of images that were placed since",async()=>{
+      const {runtime}=await applied();
+      const experiment={version:"1.0.0",layout:"single",groups:[{id:"g",label:"A"}],control_group_id:null,runs:[{id:"r",label:"1",performed_on:null,acquired_on:null}],independence_confirmed:false,fields:{f1:{group_id:"g",run_id:"r",sample:null,acquired_on:null}}};
+      expect(runtime.specification().spec?.statistics).toBeDefined();
+      await runtime.saveExperiment(experiment as never);await runtime.undoProposal();
+      expect(runtime.experiment()).toEqual(experiment);expect(runtime.specification().spec?.statistics).toBeUndefined();expect(runtime.specification().spec?.settings.nuclearProbability).toBe(.5);
+    });
   });
   it("saves what the names settle, the stain and the design, and runs nothing by itself (#337)",async()=>{
     // Hoechst's stain is recorded (OME), its role is not; the answer proposes it as the nuclear stain.

@@ -55,7 +55,7 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
 
 /** `channels` and what is saved of them, for the choice of the nuclear colour. */
 export function rolesSaved({channels, decided, fileChannels}: Pick<ReviewField, "channels" | "decided" | "fileChannels">, measured: boolean): Pick<SetupField, "channels" | "decided" | "standing" | "file"> {
-  if (!decided || decided === "name" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {file: fileChannels} : {})};
+  if (decided !== "image" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {file: fileChannels} : {})};
   return {channels: fileChannels, decided, standing: channels.map(({id, stain, role}) => ({channel_id: id, stain, role: role ?? "measure"}))};
 }
 
@@ -153,14 +153,17 @@ function mostly<T>(all: readonly T[]): T | undefined {
  * own file come first; what was chosen for images before it, with the same channels, is taken only for a colour that has no name, and only
  * where more than its number says that it is the same: its wavelength, or an image that was taken in the same way. Where neither
  * says it, the pixels may. Where all of them leave it open, the best guess is taken (`guessed`), and changed beside the image if it
- * is wrong. Only what gives nothing to guess from is left to the researcher. An image whose colour was found in this way is no evidence for
- * the next one (`standing`).
+ * is wrong. Only what gives nothing to guess from is left to the researcher. An image whose colour was guessed is no evidence for
+ * the next one, and is decided anew with it (`standing`). A role that was taken from an image before it stands from then on, like one that a
+ * person chose: only a person changes it.
  * Every image keeps the names of its own file: DAPI, dapi and Hoechst are compared by what they show. */
 export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
+  // What stands already was said of the colours, also where the image itself is left out of the comparison or is only looked at.
+  const spoken = fields.filter(field => !field.bright && lit(field).length && settled(field) && standsBehind(field) !== "guess");
   const usable = fields.filter(field => !field.excluded && !field.reference && !field.bright && !(field.unread && !settled(field)) && lit(field).length);
   const ready = new Map<string, SetupField[]>(), kinds = new Map<string, {item: NuclearItem; images: SetupField[]}>(), known = new Map<string, NuclearItem | null>();
-  const said = patterns(usable), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
-  for (const field of usable) if (settled(field) && standsBehind(field) !== "guess") {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
+  const said = patterns([...new Set([...usable, ...spoken])]), patternOfField = (field: SetupField) => said.get(field.id) ?? "";
+  for (const field of spoken) {const own = configuration(field);ready.set(own, [...ready.get(own) ?? [], field]);}
   for (const field of usable) if (!settled(field)) {
     const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
     if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
@@ -175,7 +178,7 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   // Images that are compared get the same colour: those that are left open are guessed together, whatever their pixel size.
   // A guess that was measured stays, and speaks for the others with its pixels alone, as it would without having been measured.
   const guesses = usable.filter(field => standsBehind(field) === "guess");
-  const firm = usable.flatMap(field => !settled(field) ? [] : !guesses.includes(field) ? [{field, nuclear: nuclearOf(field)}] : field.nuclei ? [{field, nuclear: field.nuclei as string | undefined}] : []).concat(parts.flatMap(({proposed, images}) => proposed ? images.map(field => ({field, nuclear: proposed})) : []));
+  const firm = spoken.map(field => ({field, nuclear: nuclearOf(field)})).concat(guesses.flatMap(field => field.nuclei ? [{field, nuclear: field.nuclei as string | undefined}] : []), parts.flatMap(({proposed, images}) => proposed ? images.map(field => ({field, nuclear: proposed})) : []));
   const open = parts.flatMap(({proposed, images}) => proposed ? [] : images.filter(({measured}) => !measured)).concat(guesses.filter(({nuclei}) => !nuclei)), best = new Map<string, readonly string[]>();
   const orderFor = (field: SetupField) => {
     const colours = configuration(field), own = JSON.stringify([colours, field.channels.map(channel => [channel.id, nameOf(channel)]).sort()]);

@@ -225,9 +225,19 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     // A guess is none for the next one, whether it was measured or not; what was taken and is measured keeps what it had.
     expect(later(of("a", "image", true))).toEqual([["", "image"]]);
     expect(later(of("a", "as_person", true))).toEqual([["c2", "as_person"]]);expect(later(of("a", "as_name", true))).toEqual([["c2", "as_name"]]);
-    // It is saved anew when more, or less, stands behind it than before.
+    // A guess is saved anew when somebody says the same. What was taken over is not decided again.
     const saved = (...fields: SetupField[]) => automaticSetup(fields, null)?.stains.map(({fieldIds, decided}) => [fieldIds, decided]);
-    expect(saved(of("a"), of("b", "image"))).toEqual([[["b"], "as_person"]]);expect(saved(of("a"), of("b", "as_person"))).toBeUndefined();expect(saved(of("a", "name"), of("b", "as_person"))).toEqual([[["b"], "as_name"]]);
+    expect(saved(of("a"), of("b", "image"))).toEqual([[["b"], "as_person"]]);expect(saved(of("a"), of("b", "as_person"))).toBeUndefined();expect(saved(of("a", "name"), of("b", "as_person"))).toBeUndefined();
+  });
+  it("leaves a role that was taken over as it is, whatever becomes of the image that it was taken from", () => {
+    const two = (id: string): SetupField => ({...named(id, [null, null]), likely: "c1"}), of = (id: string, nuclei: string, decided?: Decided): SetupField => ({...two(id), ...rolesSaved({decided, fileChannels: two(id).channels as never,
+      channels: two(id).channels.map(channel => ({...channel, role: channel.id === nuclei ? "nuclear" : "measure", stainSource: "assignment"})) as never}, false)});
+    const later = [of("b", "c2", "as_person"), of("d", "c2", "as_name")], a = of("a", "c2");
+    for (const now of [{...a, excluded: true}, {...a, reference: true}, of("a", "c1"), of("a", "")]) expect(automaticSetup([now, ...later], null)).toBeNull();
+    // What was said of an image that is left out, or only looked at, is said of the colours all the same.
+    for (const now of [{...a, excluded: true}, {...a, reference: true}]) expect(automaticSetup([now, two("e")], null)?.stains).toMatchObject([{fieldIds: ["e"], assignments: [{role: "measure"}, {role: "nuclear"}], decided: "as_person"}]);
+    // A guess there says nothing.
+    expect(automaticSetup([{...of("a", "c2", "image"), excluded: true}, two("e")], null)?.stains).toMatchObject([{fieldIds: ["e"], assignments: [{role: "nuclear"}, {role: "measure"}], decided: "image"}]);
   });
   it("follows a person who set a wrong name right, for the later images whose files say the same", () => {
     const wrong = (id: string): SetupField => named(id, ["DAPI", "GFP", null]);
