@@ -18,15 +18,25 @@ export function savePlaces(places: Places): void {
   const kept = Object.entries(places).slice(-MOST);
   try {if (kept.length) sessionStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));} catch {/* The images are placed by hand. */}
 }
-/** The images that came for a cell and are not in the experiment yet. `shown`: the images of the workspace. */
-export function toPlace(places: Places, views: readonly ImportView[], design: ExperimentDesign | null, shown: ReadonlySet<string>): ToPlace[] {
+/** The images that came for a cell and are not in the experiment yet. `shown`: the images of the workspace; `stood`: those that this page
+ * has seen in the experiment: they were put there already, whoever has noted it. */
+export function toPlace(places: Places, views: readonly ImportView[], design: ExperimentDesign | null, shown: ReadonlySet<string>, stood: ReadonlySet<string> = new Set()): ToPlace[] {
   return views.flatMap(({client_import_id: id, fields}) => {
     const place = places[id];
     if (!place || !design?.groups.some(group => group.id === place.target.group_id) || !design.runs?.some(run => run.id === place.target.run_id)) return [];
     // An image that was read again is where the one before it was.
-    const next = fields.filter(({field_id, replaces}) => shown.has(field_id) && !design.fields?.[field_id] && ![field_id, ...replaces ?? []].some(own => place.placed.includes(own)));
+    const next = fields.filter(({field_id, replaces}) => shown.has(field_id) && !design.fields?.[field_id] && ![field_id, ...replaces ?? []].some(own => place.placed.includes(own) || stood.has(own)));
     return next.length ? [{id, target: place.target, fields: next.map(({field_id}) => field_id)}] : [];
   });
+}
+/** Notes the images that stand in the experiment as put there. The page that put them there may have been closed before it heard that they were
+ * saved; taken out later, they would come back. */
+export function noted(places: Places, views: readonly ImportView[], stood: ReadonlySet<string>): Places {
+  const more = views.flatMap(({client_import_id: id, fields}) => {
+    const ids = places[id] ? fields.map(({field_id}) => field_id).filter(own => stood.has(own) && !places[id].placed.includes(own)) : [];
+    return ids.length ? [{id, target: places[id].target, fields: ids}] : [];
+  });
+  return more.length ? withPlaced(places, more) : places;
 }
 /** Images are added to a cell. Those that the import has already keep their places: it may be an earlier one that is completed. */
 export const addedTo = (places: Places, id: string, target: IntakeTarget, there: readonly string[]): Places => ({...places, [id]: {target, placed: [...new Set([...places[id]?.placed ?? [], ...there])]}});
