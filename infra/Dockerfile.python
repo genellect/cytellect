@@ -1,3 +1,5 @@
+# Whose list of sources the stage `cloud-list` hands out: api, check or worker.
+ARG CLOUD_PART=api
 FROM python:3.12.14-slim-bookworm AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
@@ -44,7 +46,11 @@ ENV PATH="/opt/venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 CYTE
     CYTELLECT_RUNTIME=cloud CYTELLECT_DATA_DIR=/tmp/cytellect TMPDIR=/tmp/cytellect/tmp MPLCONFIGDIR=/tmp/cytellect/matplotlib
 RUN --mount=type=bind,source=scripts,target=/build/scripts --mount=type=bind,source=uv.lock,target=/build/uv.lock \
     --mount=type=bind,source=fixtures/public/allowlist.json,target=/build/register.json \
-    python /build/scripts/image_notices.py --lock /build/uv.lock --register /build/register.json --output THIRD_PARTY_NOTICES.txt
+    python /build/scripts/image_notices.py --lock /build/uv.lock --register /build/register.json --image ghcr.io/genellect/cytellect-cloud-api \
+    --output THIRD_PARTY_NOTICES.txt
+LABEL org.opencontainers.image.source="https://github.com/genellect/cytellect" \
+    org.opencontainers.image.documentation="https://github.com/genellect/cytellect/blob/main/docs/oss.md" \
+    org.opencontainers.image.description="The API of Cytellect. Software of others and the place of its sources: /app/THIRD_PARTY_NOTICES.txt"
 USER 10001
 ENTRYPOINT ["python", "/app/runtime-entrypoint.py"]
 CMD ["cytellect", "serve", "--host", "0.0.0.0", "--port", "8080"]
@@ -62,7 +68,8 @@ RUN --mount=type=bind,from=cloud-packages,source=/usr/local/bin/uv,target=/usr/l
     export TMPDIR=/tmp UV_NO_CACHE=1 UV_NO_INSTALLER_METADATA=1 \
     && uv export --quiet --frozen --only-group dev --output-file /tmp/versions.txt \
     && uv pip install --quiet --python /opt/venv --constraint /tmp/versions.txt pytest httpx && rm /tmp/versions.txt \
-    && python /build/scripts/image_notices.py --lock uv.lock --register fixtures/public/allowlist.json --output THIRD_PARTY_NOTICES.txt
+    && python /build/scripts/image_notices.py --lock uv.lock --register fixtures/public/allowlist.json \
+    --image ghcr.io/genellect/cytellect-cloud-check --output THIRD_PARTY_NOTICES.txt
 USER 10001
 CMD ["pytest", "-q", "tests/test_concurrent_actions.py"]
 
@@ -105,24 +112,54 @@ RUN /opt/venv/bin/python -c "from cytellect_analysis.cellpose_engine import runt
 CMD ["cytellect-worker"]
 
 # The analysis containers of the Web service (infra/modal_analysis.py): the packages of its API, and Fiji. Neither Torch nor a model of
-# Cellpose: detection on a GPU has an image of its own. Private, as it holds Fiji (docs/oss.md).
-FROM cloud-python AS cloud-worker
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+# Cellpose: detection on a GPU has an image of its own. The image is public, with the sources of its GPL parts beside it (docs/oss.md).
+FROM cloud-python AS cloud-worker-base
+# By their versions, so that a commit gives the same files whenever it is built. When Debian takes one away, the build stops here.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk=1:20220127+repack1-1 libgomp1=12.2.0-14+deb12u1 \
+    && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/cache/ldconfig/aux-cache
 RUN useradd --uid 10001 --create-home app && install -d -o 10001 -g 10001 /work /work/tmp /work/matplotlib
 WORKDIR /app
 COPY --from=cloud-packages /opt/venv /opt/venv
+# The Java of Fiji, Azul Zulu 21.0.7+6, has no published source of exactly its build. This one of the same version has, and gives the same
+# results to the byte (docs/oss.md).
+FROM cloud-python AS cloud-java
+ADD --checksum=sha256:974d3acef0b7193f541acb61b76e81670890551366625d4f6ca01b91ac152ce0 \
+    https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_linux_hotspot_21.0.7_6.tar.gz /tmp/java.tar.gz
+RUN mkdir /opt/java && tar -xzf /tmp/java.tar.gz -C /opt/java --strip-components=1 --no-same-owner
+# In a stage of its own, as a later layer hides what it removes and does not take it out of the image.
+FROM cloud-worker-base AS cloud-engine
 COPY --from=fiji-build /opt/fiji /opt/fiji
+RUN rm -r /opt/fiji/java/linux64/*
+COPY --from=cloud-java /opt/java /opt/fiji/java/linux64/temurin-21.0.7
+COPY engines/fiji engines/fiji
+COPY scripts/prepare_engine.py scripts/prepare_engine.py
+ENV CYTELLECT_FIJI_EXECUTABLE=/opt/fiji CYTELLECT_ENGINE_ASSETS=/app/engines/fiji
+# The parts of the engine that every start would make again (docs/fiji.md), and of Fiji only what the engine reads. /opt/fiji belongs to root.
+RUN /opt/venv/bin/python /app/scripts/prepare_engine.py --only-read
+FROM cloud-worker-base AS cloud-worker
+COPY --from=cloud-engine /opt/fiji /opt/fiji
 COPY engines/fiji engines/fiji
 COPY engines/cellpose engines/cellpose
-COPY scripts/prepare_engine.py scripts/prepare_engine.py
 COPY --chmod=0644 LICENSE NOTICE ./
 ENV CYTELLECT_FIJI_EXECUTABLE=/opt/fiji CYTELLECT_ENGINE_ASSETS=/app/engines/fiji CYTELLECT_CELLPOSE_ASSETS=/app/engines/cellpose
-# The parts of the engine that every start would make again (docs/fiji.md). /opt/fiji belongs to root.
-RUN /opt/venv/bin/python /app/scripts/prepare_engine.py
 ARG CYTELLECT_CODE_REVISION
+RUN --mount=type=bind,source=scripts,target=/build/scripts --mount=type=bind,source=uv.lock,target=/build/uv.lock \
+    --mount=type=bind,source=engines/fiji,target=/build/engines/fiji \
+    --mount=type=bind,source=fixtures/public/allowlist.json,target=/build/register.json \
+    CYTELLECT_CODE_REVISION=$CYTELLECT_CODE_REVISION PYTHONDONTWRITEBYTECODE=1 \
+    /opt/venv/bin/python /build/scripts/image_notices.py --lock /build/uv.lock --register /build/register.json \
+    --image ghcr.io/genellect/cytellect-cloud-worker --fiji /opt/fiji --output THIRD_PARTY_NOTICES.txt
+LABEL org.opencontainers.image.source="https://github.com/genellect/cytellect" \
+    org.opencontainers.image.documentation="https://github.com/genellect/cytellect/blob/main/docs/oss.md" \
+    org.opencontainers.image.description="The analysis containers of Cytellect. Software of others and the place of its sources: /app/THIRD_PARTY_NOTICES.txt"
 # Modal's own part takes `python` and `pip` from PATH: those of the image, as /opt/venv has no pip.
 ENV PATH="/usr/local/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 CYTELLECT_CODE_REVISION=$CYTELLECT_CODE_REVISION \
     CYTELLECT_DATA_DIR=/work/job TMPDIR=/work/tmp MPLCONFIGDIR=/work/matplotlib HOME=/home/app \
     CYTELLECT_FAST_PATHS=measurement,engine-start,corrections TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=2
 USER 10001
 ENTRYPOINT []
+
+# What has to be published beside an image before it (scripts/image_sources.py): asked for with --build-arg CLOUD_PART=worker.
+FROM cloud-${CLOUD_PART} AS cloud-listed
+FROM scratch AS cloud-list
+COPY --from=cloud-listed /app/THIRD_PARTY_SOURCES.json /

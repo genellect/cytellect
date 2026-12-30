@@ -43,12 +43,5 @@ export const byNames = (fresh: readonly string[], brought: ImportView["fields"],
   const before = brought.find(one => one.field_id === id)?.replaces ?? [];
   return !before.length || before.some(own => added.has(own));
 });
-/** The image to show when `fresh` ones came: one that was there before, so that what is on the screen stays, else the first of those that came. The list of
- * the images can be newer than what is known of the import: another one of the same import, of which nothing was told yet, was not there before.
- * `known`: those that were told of. */
-export function firstShown(shown: ReadonlyArray<{id: string; read?: {how: {import_id: string}}}>, fresh: readonly string[], known: ReadonlySet<string>): string {
-  const own = new Set(fresh), theirs = new Set(shown.flatMap(({id, read}) => own.has(id) && read ? [read.how.import_id] : []));
-  return (shown.find(({id, read}) => !own.has(id) && (known.has(id) || !read || !theirs.has(read.how.import_id))) ?? shown.find(({id}) => own.has(id)))?.id ?? fresh[0];
-}
 export const withPlaced = (places: Places, done: readonly ToPlace[]): Places => ({...places, ...Object.fromEntries(done.flatMap(({id, fields}) =>
   places[id] ? [[id, {...places[id], placed: [...places[id].placed, ...fields]}]] : []))});
