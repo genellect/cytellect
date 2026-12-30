@@ -380,16 +380,19 @@ test("an image that did not come while the session was over is read after the si
   await expect(added(page)).toHaveCount(2);
   const line = page.getByRole("link", { name: "ログイン", exact: true });
   const shown = (field: string) => page.getByRole("group", { name: new RegExp(`^${field} `) });
-  await expect(shown("A01").first()).toBeVisible();
+  // The one that was read first is shown and stays, and which of the two that is, the order in which their files arrived decides.
+  const image = page.getByRole("group", { name: /^A(?:01|12) / }).first();
+  await expect(image).toBeVisible();
+  const other = (await image.getAttribute("aria-label"))!.startsWith("A01") ? "A12" : "A01";
   // The session ends before another field is opened: its image does not come.
   await context.clearCookies();
-  await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: /A12/ }).click();
+  await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: new RegExp(other) }).click();
   await expect(line).toBeVisible();
   await expect(page.getByText("画像を読み込み中…").first()).toBeVisible();
   const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
   await Promise.all([closes(tab), enter(tab, SUZUKI)]);
   await page.bringToFront();
-  await expect(shown("A12").first()).toBeVisible();
+  await expect(shown(other).first()).toBeVisible();
   await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
 });
 
