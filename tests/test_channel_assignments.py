@@ -131,7 +131,7 @@ def test_assignment_put_browser_preflight(tmp_path):
 
 def test_how_roles_were_found_is_kept_for_their_images_until_a_person_chooses(tmp_path):
     client, _, _, wid, field = setup(tmp_path)
-    path, other = f"/v1/workspaces/{wid}/channel-assignments", make_field(client, wid, client_upload_id="other").json()
+    path, other = f"/v1/workspaces/{wid}/channel-assignments", make_field(client, wid).json()
     both = {"field_ids": [field["id"], other["id"]]}
     saved = client.put(path, headers=HEADERS, json={**assignment(role="nuclear"), **both, "decided": "image"})
     assert saved.status_code == 200, saved.text
