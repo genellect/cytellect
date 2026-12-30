@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from itertools import batched
 from pathlib import Path, PurePath, PureWindowsPath
 from types import MappingProxyType
+from typing import Any
 from weakref import WeakSet
 
 from sqlalchemy import (
@@ -737,6 +738,24 @@ class Store:
     def workspace_view(self, record):
         self.assert_retention_mode()
         return {**dict(record), "expires": None if self.workspace_retention_mode == "manual" else record["expires"]}
+
+    def last_used(self, owner: str, retention_seconds: float) -> dict[str, float]:
+        """When each workspace of `owner` was last worked in, in one statement and from what is saved already: the newest of its
+        images, runs, results and AI answers, and where a workspace expires, the change that moved its end (`touch`), which is
+        also a saved setting. Until `workspaces.updated` is written with every change (cloud migration plan, unit K16-1),
+        nothing tells when a setting was saved in a workspace that is kept."""
+        moments = [imports.c.created, jobs.c.created, revisions.c.created, workspace_analysis_runs.c.updated,
+                   assistant_messages.c.created, proposal_drafts.c.created, result_discussions.c.created]
+        columns: list[Any] = [workspaces.c.id, workspaces.c.expires - retention_seconds, workspaces.c.created, workspaces.c.updated, *(
+            select(func.max(moment)).where(moment.table.c.workspace_id == workspaces.c.id).scalar_subquery() for moment in moments)]
+        with self._statement() as conn:
+            rows: Any = conn.execute(select(*columns).where(workspaces.c.owner == owner)).all()
+        used, now = {}, time.time()
+        for wid, touched, *others in rows:
+            known = [moment for moment in others if moment is not None]
+            # A period of keeping that was made shorter meanwhile would put a change into the future.
+            used[wid] = max([*known, touched] if self.workspace_retention_mode == "ttl" and touched <= now else known)
+        return used
 
     def open_connection(self) -> Connection | None:
         """The connection of the transaction or read() open in this context, or None."""

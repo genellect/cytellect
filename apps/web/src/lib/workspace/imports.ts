@@ -115,13 +115,17 @@ export const heldImport = (own: UnderWay | null, {what = "画像の読み取り"
   const why = own?.waiting ? WAITING_MESSAGES[own.waiting] : undefined;
   return !own || !why ? "" : `${whole ? waitingInFull(why) : `${why} · `}${what}${own.done < own.of ? `：${own.done} / ${own.of}` : ""}`;
 };
+const STEPS = {sending: "ファイルを取り込み中", reading: "画像を読み取り中"};
+/** What is under way, and how many of the files are through. */
+export const imagesUnderWay = ({under}: Pick<ImportsState, "under">): {step: string; done: number; of: number} | null =>
+  under && {step: (under.waiting && WAITING_MESSAGES[under.waiting]) || STEPS[under.phase], done: under.done, of: under.of};
 /** What is under way, in one line; empty when nothing is. Where the files are large, their number alone would stand still. */
 export const underWay = ({under}: Pick<ImportsState, "under">): string => {
   if (!under) return "";
   const held = heldImport(under);
   if (held) return held;
   const share = under.bytes && under.bytes.of >= LARGE ? `（${Math.floor(100 * under.bytes.done / under.bytes.of)}%）` : "";
-  return `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}${share}`;
+  return `${STEPS[under.phase]}：${under.done} / ${under.of}${share}`;
 };
 
 /** The folder that was chosen: a new analysis is called like it. */

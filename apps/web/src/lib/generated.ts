@@ -9810,6 +9810,8 @@ export interface components {
             /** Bytes */
             bytes: number;
             analysis_plan?: components["schemas"]["AdoptedPlan"] | null;
+            /** Updated */
+            updated?: number | null;
         };
         /**
          * OriginalRgbPreviewMetadata

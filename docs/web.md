@@ -830,10 +830,9 @@ version is placed then loads the next screen whole, and needs files of its own v
 
 | Screen | Address | Shows |
 |---|---|---|
-| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes ([sources](oss.md#website-components-and-media)) |
+| Sign-in | `/login/?next=<path>` | One button for Google, the contact form for someone new, and the emission of four dyes on a scale of wavelengths ([sources](oss.md#website-components-and-media)) |
 | No laboratory | the same, with `#unknown=<address>` | That the account is not registered. Nobody is created and nobody is told |
-| Start | `/` while there is no analysis, and `/workspace/` | The whole page takes a folder or images and hands them to the analysis screen |
-| Analyses | `/` | A card for each, the newest first, with its figure or, before there is one, its first image. A figure more than twice as wide as high takes two columns. A card that could not be read stays blank and is read again |
+| Home | `/` and `/workspace/` | The analyses as cards under 「今日」, 「今週」 and the months, the last used first; in the bar the search over their names, a new analysis and the account. Without an analysis: one field with the two ways to choose images |
 | Account | `/account/?next=<path>` | Address, laboratory, role, what goes to the AI, sign-out |
 
 The screens know one thing about how people sign in: `signInAddress(next)` in `lib/web-account.ts`, the address that the button
@@ -862,6 +861,18 @@ while the session was over is read after the sign-in.
 Images may be dropped on every screen but the sign-in and the account, also while it still waits for an answer or for the
 analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes them. Dropped on the analyses, they begin a new
 one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
+
+A card (`entry/AnalysisCard.tsx`, `lib/analyses.ts`) shows the newest figure, or an empty axis with the names of the groups and, while
+something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come. The order is
+that of `updated` in `GET /v1/workspaces`, which the API works out from the newest image, job, result, run and AI answer, and from the
+end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure
+that is newer than the one this person has seen: `lib/seen-figures.ts` remembers the newest finished figure that the analysis had while
+it was open and in sight (`cytellect.seen`, in this browser, per person, forgotten at the sign-out); without a record there is no dot. The
+search and the place in the list are kept for 「戻る」 and a reload: in the tab's storage, per person and cleared as the rest is, while the
+entry of the browser's history has a number alone. An analysis that began with images dropped here has an
+entry of its own: 「戻る」 shows the list, and the analysis stays open behind it until its images are sent and read and the detection of the
+nuclei is in the queue of the service, or cannot start without the researcher (`onWork` in `ConnectedWorkspace.tsx`). Meanwhile the ways to the list, to analyses and to a new one do not leave the page. The bar has the same height as that of the analysis screen, which takes its name and its
+account link from `entry/Parts.tsx`, so that nothing in it moves when an analysis opens (2026-12-30、オーナーの判断).
 
 To work on these screens with everything behind them:
 

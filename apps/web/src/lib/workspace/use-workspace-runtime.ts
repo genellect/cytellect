@@ -45,6 +45,8 @@ export interface RuntimeSnapshot {
   activeTarget: ReviewTarget; settings: RuntimeSettings; proposal: ValidatedProposal | null; processing: ProposalProcessing | null;
   /** Images that an import has registered are being read, to be shown. */
   arriving: boolean;
+  /** The detection after registration was asked for, and the service has not taken it yet: from then on it goes on by itself. */
+  startingDetection: boolean;
   /** What an earlier version could not read, by the names of its files (selection rows without an image). */
   unread: UnreadImage[];
   /** The researcher's messages to the AI in this workspace and what came back (#284 W2), oldest first. */
@@ -203,8 +205,9 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
   return savedProcessing(nucleus,child,undefined,cell)!;
 }
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
-  const adapter=dependencies.adapter ?? createApiAdapter(), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
+  // A screen that is closed follows its run no longer: the service goes on with it.
+  const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
+  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -928,7 +931,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const key=fingerprint({workspace:workspace(),version:specification.version,stains:state.assignments.version,target,purpose:preview?"preview":"measurement",fields:ids.map(id=>({id,record:adoptionRecord(id),signature:candidateSignature(id)}))});
     if(!runRequests.has(key))runRequests.set(key,crypto.randomUUID());
     const created=await adapter.startWorkspaceRun(workspace(),{request_id:runRequests.get(key)!,spec_version:specification.version,target,field_ids:ids,purpose:preview?"preview":"measurement"});
-    detectionStarted();activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
+    detectionStarted();if(state.startingDetection)publish({startingDetection:false});activeRunId=created.id;activeTargets=new Set(created.steps.map(step=>step.target));if(interrupted&&background)interruptDetection();publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,new Map(created.steps.map(step=>[step.field_id,adoptionRecord(step.field_id)])));reader.offer(created);
     const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{reader.offer(value);publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},
@@ -1153,6 +1156,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
     newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;replaceData(emptyData());},
+    resume(){closed=false;},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
       try {const recipe=runtimeNucleolarRecipe(nuclearChannel(field),state.settings,currentTargets.get(field)??{},state.processing);return recipe.detector?.engine==="cytellect-ncl-objects"?recipe.detector:undefined;}catch{return undefined;}
@@ -1326,10 +1330,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(!ready.length)return Promise.resolve([] as string[]);
       // Images whose run lost another one go with them: the service uses again what it found, and one step adopts all.
       const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
+      publish({startingDetection:true});
       const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
         try{await runInternal("nuclei",[...ready,...left],true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
       // Told at once: until then it looked like an action that holds the others, and a press in that moment was lost.
-      background=run;publish({});void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
+      background=run;publish({});void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;if(state.startingDetection)publish({startingDetection:false});});
       return run;
     },
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
@@ -1525,7 +1530,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
 export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string){
   const [runtime]=useState(()=>createWorkspaceRuntime({title}));
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
-  useEffect(()=>()=>runtime.dispose(),[runtime]);
+  useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
   useEffect(()=>{
     // Recording a newly created ID in the URL must not reload its live inputs,
     // settings or candidate masks. Actual route changes still restore saved data.

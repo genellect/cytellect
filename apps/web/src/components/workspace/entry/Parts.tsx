@@ -8,23 +8,26 @@ import {sessionTrouble} from "@/lib/web-session";
 import styles from "./entry.module.css";
 
 // Plain anchors: a page left open while a new version is placed loads the next screen whole (docs/web.md).
-export function Bar({children}: {children?: ReactNode}) {
+/** The name of the product, in the same place on every screen. */
+export function Brand() {
   const account = useContext(SignedIn);
-  return <header className={styles.bar}>
-    {account ? <a className={styles.brand} href="/">cytellect</a> : <span className={styles.brand}>cytellect</span>}
-    {account?.environment === "staging" && <span className={styles.staging}>検証環境</span>}
-    {children}
-  </header>;
+  return <div className={styles.brand}>{account ? <a href="/">cytellect</a> : <span>cytellect</span>}{account?.environment === "staging" && <i>検証環境</i>}</div>;
 }
-export const AccountLink = ({from}: {from: string}) => <a className={styles.barLink} href={withReturn("/account/", from)}>アカウント</a>;
+/** The way to the account: the first letter of the address of whoever is signed in. */
+export function AccountLink({from}: {from: string}) {
+  const account = useContext(SignedIn);
+  return <a className={styles.me} href={withReturn("/account/", from)} aria-label={`アカウント ${account?.email ?? ""}`.trim()} title={account?.email}><span aria-hidden="true">{account?.email[0]?.toUpperCase()}</span></a>;
+}
+export const Bar = ({middle, children}: {middle?: ReactNode; children?: ReactNode}) =>
+  <header className={styles.bar}><Brand/>{middle}<div className={styles.right}>{children}</div></header>;
 
 /** Something has to come before the screen can show. `held`: the images dropped
  * meanwhile, which it keeps; `problem`: they could not be read. */
 export function Waiting({text = "読み込み中…", error, held = 0, problem, onRetry}: {text?: string; error?: string; held?: number; problem?: string; onRetry?: () => void}) {
-  return <div className={styles.page}><Bar/><main className={styles.home}>
-    {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<p><button className={styles.second} onClick={onRetry}>再接続</button></p></> : <p role="status">{text}</p>}
+  return <div className={styles.page}><Bar/><main className={styles.waiting}><div className={error || held || problem ? styles.sheet : undefined}>
+    {error ? <>{error !== SESSION_ENDED && <p role="alert" className={styles.problem}>{error}</p>}<button className={styles.second} onClick={onRetry}>再接続</button></> : <p role="status">{text}</p>}
     {held > 0 && <p role="status">受け取り：{held}</p>}
-    <Problem text={problem}/></main></div>;
+    <Problem text={problem}/></div></main></div>;
 }
 export const Problem = ({text}: {text?: string}) => <div role="alert">{text && <p className={styles.problem}>{text}</p>}</div>;
 

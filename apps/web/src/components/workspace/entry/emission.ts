@@ -31,8 +31,10 @@ function drawn(peak: number, blue: number, red: number, shoulder = 0, at = 0): P
   return points.map(([l, value]) => [l, value / most]);
 }
 
-export const EMISSION_BOX = {width: 1440, height: 560};
-const x = (wavelength: number) => (wavelength - FROM) * EMISSION_BOX.width / (TO - FROM);
+export const EMISSION_BOX = {width: 1440, height: 504};
+/** Where a wavelength stands across the screen, in percent. */
+export const across = (wavelength: number) => 100 * (wavelength - FROM) / (TO - FROM);
+const x = (wavelength: number) => across(wavelength) * EMISSION_BOX.width / 100;
 const y = (value: number) => EMISSION_BOX.height - value * 500;
 /** A smooth line through the points (Catmull–Rom), closed along the bottom. */
 function area(points: Points): string {
@@ -46,11 +48,11 @@ function area(points: Points): string {
   return `${path}L${number(p.at(-1)![0])} ${EMISSION_BOX.height}Z`;
 }
 
-/** `left`: where the peak stands across the screen, in percent. */
-const dye = (name: string, peak: number, color: string, points: Points) => ({name, peak, color, path: area(points), left: 100 * (peak - FROM) / (TO - FROM)});
+/** `ink`: the colour of its name on white. */
+const dye = (name: string, peak: number, color: string, ink: string, points: Points) => ({name, peak, color, ink, path: area(points)});
 export const DYES = [
-  dye("DAPI", 461, "#2a64f6", drawn(461, 34, 62)),
-  dye("GFP", 509, "#19b36b", measured(470, EGFP)),
-  dye("mCherry", 610, "#ff6a3d", measured(548, MCHERRY)),
-  dye("Cy5", 670, "#c4123f", drawn(670, 17, 26, .28, 716)),
+  dye("DAPI", 461, "#2f62f4", "#1c4fd6", drawn(461, 34, 62)),
+  dye("GFP", 509, "#12a566", "#0b7547", measured(470, EGFP)),
+  dye("mCherry", 610, "#f2622e", "#b03a0c", measured(548, MCHERRY)),
+  dye("Cy5", 670, "#c0143c", "#a80f33", drawn(670, 17, 26, .28, 716)),
 ];
