@@ -632,7 +632,7 @@ describe("how an image was taken", () => {
   const read = (form: string) => ({read: {lines: [], note: null, how: {form, colours: []} as never}, width: 512, height: 512});
   it("says what the service has seen: the colour of the nuclei, and a bright ground", () => {
     expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei: "c2", bright_ground: true, colours: [{channel_id: "c1", transmitted: true}, {channel_id: "c2"}]} as never}, width: 1, height: 1})).toMatchObject({nuclei: "c2", bright: true, through: ["c1"]});
-    expect(takenAs({read: {lines: [], note: null, how: {form: "x", colours: []} as never}, likely: "c2", width: 1, height: 1})).toMatchObject({likely: "c2"});
+    expect(takenAs({read: {lines: [], note: null, how: {form: "x", nuclei_likely: "c2", colours: []} as never}, width: 1, height: 1})).toMatchObject({likely: "c2"});
     expect(takenAs(read("CZI C2"))).not.toHaveProperty("nuclei");
   });
   it("is its form with the size of its pixels, and that of the picture only where the file does not say theirs", () => {

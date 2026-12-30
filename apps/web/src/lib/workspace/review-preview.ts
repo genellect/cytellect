@@ -48,8 +48,6 @@ export interface ReviewField {
   paths?: readonly string[];
   /** How it was read from them (an import), in words and as it can be changed. ``note``: what of it changes the values. */
   read?: {lines: readonly string[]; note: string | null; how: NonNullable<ImportedField["image_info"]["reading"]>};
-  /** The colour that is most like nuclei, where neither a name nor the pixels say it. */
-  likely?: string;
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
@@ -124,7 +122,7 @@ export function reviewField(input: ImportedField, position: number, assignments:
     pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
     pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
     ...(input.image_info.reading ? {paths: input.image_info.reading.sources.map(({path}) => path), read: {lines: input.reading_lines ?? [], note: input.axis_note ?? null, how: input.image_info.reading}} : {}),
-    ...(input.nuclei_likely ? {likely: input.nuclei_likely} : {}), ...rolesRead(input, assignments), previews: {}, previewDisplay: {}, results: {}};
+    ...rolesRead(input, assignments), previews: {}, previewDisplay: {}, results: {}};
 }
 /** What is saved of the colours of a field, and who said it. */
 export function rolesRead(input: ImportedField, assignments: ChannelAssignments): Pick<ReviewField, "channels" | "decided" | "fileChannels"> {

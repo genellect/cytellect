@@ -4434,6 +4434,8 @@ export interface components {
             how?: ("one_place" | "several_places" | "undecided") | null;
             /** Nuclei */
             nuclei?: string | null;
+            /** Nuclei Likely */
+            nuclei_likely?: string | null;
         };
         /**
          * FieldResult
@@ -7936,11 +7938,6 @@ export interface components {
             synthetic: boolean;
             /** Display Name */
             display_name?: string | null;
-            /**
-             * Nuclei Likely
-             * @description Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them
-             */
-            readonly nuclei_likely: string | null;
             /**
              * Reading Lines
              * @description How an import read it, in words: one line for each thing that can be seen or changed

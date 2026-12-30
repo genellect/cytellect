@@ -835,7 +835,7 @@ class Reading:
         """There is a new image, or one that comes back."""
         image = self.images.add(seen, way, made["lacks"], bool(made.get("passing")), used)
         self.say({"field": {"key": seen.key, "way": way, "name": seen.name, "waits": image.takes, "form": seen.form, "path": seen.path,
-                            "made_of": {**seen.kept(), **({"nuclei_likely": likely} if (likely := made.get("likely")) else {})}, "passing": image.passing,
+                            "made_of": seen.kept(), "passing": image.passing,
                             **{name: made.get(name) for name in ("back", "folder", "image_info", "chosen")}}})
 
     @cached_property
@@ -1007,8 +1007,7 @@ class Reading:
             if info is None:  # what is no image names no colours
                 self.known.said, self.known.orders = before.said, before.orders
                 shutil.rmtree(folder, ignore_errors=True)
-        return {"back": former and former["id"], "folder": folder.name, "image_info": info, "lacks": sum(len(lost["planes"]) for lost in written.lost), "passing": written.passing,
-                "likely": written.likely}
+        return {"back": former and former["id"], "folder": folder.name, "image_info": info, "lacks": sum(len(lost["planes"]) for lost in written.lost), "passing": written.passing}
 
     def _listened(self, plane: Callable[[int, int, int], np.ndarray]) -> Callable[[int, int, int], np.ndarray]:
         def read(c: int, z: int, t: int) -> np.ndarray:
@@ -1102,7 +1101,7 @@ class Reading:
             bits=None if mode == "projection" and len(heights) > 1 else picture.bits, pixel_size_um=size, channels=tuple(written.said)), written.kind)
         count, times = view.sizes["Z"], view.sizes["T"]
         place = picture.place_um if picture.place_um and any(picture.place_um) else None
-        nuclei, written.likely = self._nuclei(written, folder, bright)
+        nuclei, likely = self._nuclei(written, folder, bright)
         reading = {
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in source.files(settings)],
             "format": opened.format or "不明", **reader_of(opened), "place_um": [float(value) for value in place] if place else None, "form": seen.form,
@@ -1111,7 +1110,7 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "nuclei": nuclei, "axis": view.axis, "exported": exported,
+            "nuclei": nuclei, "nuclei_likely": likely, "axis": view.axis, "exported": exported,
             "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **{name: value for name, value in facts_of(seen, bool(written.lost)).items() if value is not None}}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
@@ -1143,7 +1142,6 @@ class Written:
     passing: bool = False  # something was lost for a reason of the moment
     shape: tuple[int, ...] = ()
     kind: np.dtype = np.dtype(np.uint8)
-    likely: str | None = None  # the colour that is most like nuclei. It is kept with what the image was made of: see import_book.row
 
 
 class OpenFiles:

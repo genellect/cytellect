@@ -51,8 +51,6 @@ export interface ImportedField {
     reading?: components["schemas"]["FieldReading"] | null};
   /** The same in words, and what of it changes the values (「Z 14 枚の合計」). */
   reading_lines?: string[]; axis_note?: string | null;
-  /** Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them. */
-  nuclei_likely?: string | null;
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;

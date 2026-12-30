@@ -89,10 +89,10 @@ export interface GroupingItem {
 }
 
 /** How an image was taken, as far as its file says it: its form (the kind of file and the colours in it) and its pixels. */
-export function takenAs({read, pixelSizeUm, width, height, channels, paths, likely}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths" | "likely">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "likely" | "through" | "bright" | "pattern"> {
+export function takenAs({read, pixelSizeUm, width, height, channels, paths}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "likely" | "through" | "bright" | "pattern"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
   const through = read ? [...throughTheSample({read})] : [];
-  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(likely ? {likely} : {}), ...(through.length ? {through} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
+  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.nuclei_likely ? {likely: read.how.nuclei_likely} : {}), ...(through.length ? {through} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
     ...(paths?.length ? {pattern: patternOf(paths), ...(channels?.length === 1 ? {words: wordsIn(paths[0])} : {})} : {})};
 }
 
