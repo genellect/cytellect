@@ -62,6 +62,13 @@ export function closeForAll() {
   listen(); tell({who: null});
 }
 
+/** How far the clock of this computer is from the service's, in milliseconds. */
+let behind = 0;
+/** `date`: the header of an answer that has just come. */
+export function noteTime(date: string | null) {const time = Date.parse(date ?? ""); if (time) behind = time - Date.now();}
+/** Now by the clock of the service, in seconds since 1970: what it writes down is compared with this. */
+export const serviceNow = () => (Date.now() + behind) / 1000;
+
 /** `ended`: the service no longer knows the session. `other`: it is somebody else's now. */
 export type Trouble = "ended" | "other" | null;
 let trouble: Trouble = null;

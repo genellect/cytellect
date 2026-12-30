@@ -6,7 +6,7 @@
 import {createContext, useEffect, useRef, useState} from "react";
 import {flushSync} from "react-dom";
 import {cloudMessage} from "./cloud-messages";
-import {closeForAll, forgetWork, noteAnswer, noteRefusal, onSessionChange, openFor, sessionTrouble} from "./web-session";
+import {closeForAll, forgetWork, noteAnswer, noteRefusal, noteTime, onSessionChange, openFor, sessionTrouble} from "./web-session";
 
 export type Role = "owner" | "admin" | "member";
 export type WebAccount = {state: "allowed"; user: string; email: string; role: Role; lab: {id: string; name: string}; environment: "staging" | "production"};
@@ -25,6 +25,7 @@ async function ask<T>(name: "me" | "logout"): Promise<T> {
   try {
     response = await fetch(`/v1/auth/web/${name}`, {cache: "no-store", signal: AbortSignal.timeout(ANSWER_MS), ...(name === "me" ? {}
       : {method: "POST", headers: {"Content-Type": "application/json", "X-Cytellect-Request": "1"}, body: "{}"})});
+    noteTime(response.headers.get("Date"));
     if (response.status === 204) return undefined as T;
     answer = await response.json() as Record<string, unknown> | null;
   } catch {throw new SignInError(UNREACHABLE, 0);}

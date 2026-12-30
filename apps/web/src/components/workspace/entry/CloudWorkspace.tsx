@@ -1,10 +1,10 @@
 "use client";
 /**
- * What the Web service opens for someone who is signed in. `/` and `/workspace/`: a new analysis and those of the laboratory.
+ * What the Web service opens for someone who is signed in. `/` and `/workspace/`: the analyses of the laboratory, and a new one.
  * `/workspace/?id=…`: that analysis.
  */
 import {useEffect, useLayoutEffect, useState, type ComponentType} from "react";
-import {listAnalyses, newTitle, type Analysis} from "@/lib/analyses";
+import {listAnalyses, lookAt, newTitle, type Analysis} from "@/lib/analyses";
 import {errorMessage} from "@/lib/api";
 import type {FirstImages} from "../review/ConnectedWorkspace";
 import type {Dropped} from "./dropped";
@@ -38,11 +38,22 @@ export default function CloudWorkspace({dropped, onFiles}: {dropped: Dropped; on
   useEffect(() => {
     if (open) return;
     let current = true;
-    listAnalyses().then(value => {if (current) setAnalyses(value);}, failure => {if (current) setError(errorMessage(failure));});
-    return () => {current = false;};
+    const read = () => listAnalyses().then(value => {if (current) setAnalyses(value);}, failure => {if (current) setError(errorMessage(failure));});
+    // Somebody comes back to a list that has stood since the morning.
+    const back = () => {if (!document.hidden) void read();};
+    void read();
+    document.addEventListener("visibilitychange", back);
+    return () => {current = false; document.removeEventListener("visibilitychange", back);};
   }, [open, attempt]);
   const inAnalysis = open || !!title;
   const {Screen, failed} = useAnalysisScreen(inAnalysis ? `now ${attempt}` : analyses ? "soon" : "");
+  useEffect(() => {
+    if (!inAnalysis) return;
+    const look = () => {const id = new URLSearchParams(window.location.search).get("id"); if (id) lookAt(id);};
+    look();
+    window.addEventListener("pagehide", look); document.addEventListener("visibilitychange", look);
+    return () => {window.removeEventListener("pagehide", look); document.removeEventListener("visibilitychange", look);};
+  }, [inAnalysis]);
   // A new analysis has the address of one before the workspace looks at it, which completes it with the number.
   useLayoutEffect(() => {
     if (!title) return;

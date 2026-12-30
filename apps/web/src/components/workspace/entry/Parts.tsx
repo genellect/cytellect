@@ -8,16 +8,18 @@ import {sessionTrouble} from "@/lib/web-session";
 import styles from "./entry.module.css";
 
 // Plain anchors: a page left open while a new version is placed loads the next screen whole (docs/web.md).
-export function Bar({children}: {children?: ReactNode}) {
+/** The name of the product, in the same place on every screen. */
+export function Brand() {
   const account = useContext(SignedIn);
-  return <header className={styles.bar}>
-    {account ? <a className={styles.brand} href="/">cytellect</a> : <span className={styles.brand}>cytellect</span>}
-    {account?.environment === "staging" && <span className={styles.staging}>検証環境</span>}
-    {children}
-  </header>;
+  return <div className={styles.brand}>{account ? <a href="/">cytellect</a> : <span>cytellect</span>}{account?.environment === "staging" && <i>検証環境</i>}</div>;
 }
-export const AccountLink = ({from}: {from: string}) => <a className={styles.barLink} href={withReturn("/account/", from)}>
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5"/></svg>アカウント</a>;
+/** The way to the account: the first letter of the laboratory. */
+export function AccountLink({from}: {from: string}) {
+  const account = useContext(SignedIn);
+  return <a className={styles.me} href={withReturn("/account/", from)} aria-label="アカウント" title={account?.email}><span className={styles.name} aria-hidden="true">{[...account?.lab.name ?? ""][0]}</span></a>;
+}
+export const Bar = ({middle, children}: {middle?: ReactNode; children?: ReactNode}) =>
+  <header className={styles.bar}><Brand/>{middle}<div className={styles.right}>{children}</div></header>;
 
 /** Something has to come before the screen can show. `held`: the images dropped
  * meanwhile, which it keeps; `problem`: they could not be read. */

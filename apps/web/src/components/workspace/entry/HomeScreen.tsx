@@ -1,52 +1,30 @@
 "use client";
-/** The first screen: a new analysis, and beside it the laboratory's analyses, or an example while there is none. The whole page takes images. */
-import {useEffect, useRef, useState} from "react";
-import type {Analysis} from "@/lib/analyses";
-import AnalysisSheet from "./AnalysisSheet";
+/** The everyday entrance: the analyses of the laboratory, the last used first, and a new one. The whole page takes images. */
+import {useState} from "react";
+import {byTime, searched, type Analysis} from "@/lib/analyses";
+import AnalysisCard from "./AnalysisCard";
 import type {Dropped} from "./dropped";
-import Example from "./Example";
+import {FirstAnalysis, NewAnalysisMenu} from "./NewAnalysis";
 import {AccountLink, Bar, Problem} from "./Parts";
 import styles from "./entry.module.css";
 
-function NewAnalysis({first, problem, onFiles}: {first?: boolean; problem: string; onFiles: (files: File[]) => void}) {
-  const images = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null), Heading = first ? "h1" : "h2";
-  useEffect(() => {folder.current?.setAttribute("webkitdirectory", "");}, []);
-  function chosen(input: HTMLInputElement) {
-    const files = Array.from(input.files ?? []);
-    input.value = "";
-    onFiles(files);
-  }
-  return <section className={`${styles.sheet} ${styles.new}`} aria-labelledby="new">
-    <Heading id="new">新しい解析</Heading>
-    <p>顕微鏡のファイルを、フォルダーごと追加。<br/>群と実験回は、名前から読み取ります。</p>
-    <div className={styles.actions}>
-      <button className={styles.main} onClick={() => folder.current?.click()}>フォルダーを選ぶ</button>
-      <button className={styles.second} onClick={() => images.current?.click()}>画像を選ぶ</button>
-    </div>
-    <input ref={folder} type="file" multiple hidden aria-label="フォルダー" onChange={event => chosen(event.currentTarget)}/>
-    <input ref={images} type="file" multiple hidden aria-label="画像" onChange={event => chosen(event.currentTarget)}/>
-    <Problem text={problem}/>
-    <dl><div data-drop><dt>ドロップ</dt><dd>画面のどこでも</dd></div><div><dt>形式</dt><dd>CZI、LIF、ND2、OIR、OIB、LSM、TIFF、OME-TIFF など</dd></div></dl>
-  </section>;
-}
-
-/** With more analyses than this, they can be searched. */
-const FEW = 10;
-const plain = (text: string) => text.normalize("NFKC").toLowerCase();
-
 export default function HomeScreen({analyses, dropped: {over, problem}, onFiles}: {analyses: Analysis[]; dropped: Dropped; onFiles: (files: File[]) => void}) {
-  const [search, setSearch] = useState("");
-  const found = analyses.filter(({title}) => plain(title).includes(plain(search.trim())));
+  const [search, setSearch] = useState(""), found = searched(analyses, search), any = analyses.length > 0;
   return <div className={styles.page} data-over={over || undefined}>
-    <Bar><AccountLink from="/"/></Bar>
-    {!analyses.length ? <main className={styles.first}><NewAnalysis first problem={problem} onFiles={onFiles}/><Example/></main>
-      : <main className={styles.home}>
-        <div className={styles.head}><h1>解析</h1><span role="status">{search.trim() ? `${found.length} / ${analyses.length}` : analyses.length}</span>
-          {analyses.length > FEW && <input type="search" aria-label="名前で検索" placeholder="名前で検索" value={search} onChange={event => setSearch(event.target.value)}/>}</div>
-        <ul className={styles.list}>
-          <li><NewAnalysis problem={problem} onFiles={onFiles}/></li>
-          {found.map(analysis => <li key={analysis.id}><AnalysisSheet analysis={analysis}/></li>)}
-        </ul>
-      </main>}
+    <Bar middle={any && <label className={styles.find}>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <input type="search" aria-label="解析を検索" placeholder="解析を検索" value={search} onChange={event => setSearch(event.target.value)}/></label>}>
+      {any && <NewAnalysisMenu onFiles={onFiles}/>}<AccountLink from="/"/></Bar>
+    <main className={styles.home}>
+      <Problem text={problem}/>
+      {any ? <>
+        <h1 className={styles.unseen}>解析</h1>
+        <p role="status" className={found.length ? styles.unseen : styles.none}>{search.trim() && (found.length ? `${found.length} 件` : "一致する解析：なし")}</p>
+        {byTime(found).map(({heading, analyses}) => <section key={heading} aria-label={heading}>
+          <h2>{heading}</h2>
+          <ul>{analyses.map(analysis => <li key={analysis.id}><AnalysisCard analysis={analysis}/></li>)}</ul>
+        </section>)}
+      </> : <FirstAnalysis onFiles={onFiles}/>}
+    </main>
   </div>;
 }

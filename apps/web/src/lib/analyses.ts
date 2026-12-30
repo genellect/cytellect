@@ -1,76 +1,145 @@
-/** The analyses of a laboratory as its first screen shows them: the newest first, each with its figure, images and groups. */
-import {compositeLayers, overlayChannels} from "@/components/workspace/review/composite-layers";
+/** The analyses of a laboratory as its first screen shows them: the last used first, each with its figure, groups and images. */
 import {fetchBlob, request} from "./api";
-import type {ChannelAssignments, ImportedField, WorkspaceRun} from "./workspace/api-adapter";
+import type {WorkspaceRun} from "./workspace/api-adapter";
 import {intakePath} from "./workspace/dropped-files";
-import {stainOf} from "./workspace/grouping";
-import {reviewField} from "./workspace/review-preview";
 import {progressLine} from "./workspace/run-progress";
+import {openedFor, personal, serviceNow} from "./web-session";
 
-export interface Analysis {id: string; title: string; created: number}
-interface Listed extends Analysis {deleted: boolean}
-interface Saved {spec: {experiment?: {fields?: Record<string, {group_id: string; run_id: string}>} | null} | null}
+/** `used`: when it was last worked in, in seconds since 1970. */
+export interface Analysis {id: string; title: string; used: number}
+interface Listed {id: string; title: string; created: number; updated?: number | null; deleted: boolean}
+interface Label {id: string; label: string}
+interface Saved {spec: {
+  /** The design of 「実験」. Its version 2.0.0 has units, which can be animals, in place of runs, and leaves open what is not known. */
+  experiment?: {groups: Label[]; unit?: "run" | "animal"; fields?: Record<string, {group_id: string | null; run_id?: string; unit_id?: string | null}>} | null;
+  /** The groups that were named in 「統計」, of any number. */
+  statistics?: {conditions?: string[]; field_metadata?: Record<string, {condition?: string | null; experimental_unit?: string | null}>} | null;
+} | null}
 interface ListedJob {id: string; kind: string; state: string; created: number}
 
 export async function listAnalyses(): Promise<Analysis[]> {
   const listed = await request<Listed[]>("/v1/workspaces");
-  return listed.filter(value => !value.deleted).sort((a, b) => b.created - a.created).map(({id, title, created}) => ({id, title, created}));
+  return listed.filter(value => !value.deleted).map(({id, title, created, updated}) => ({id, title, used: updated ?? created})).sort((a, b) => b.used - a.used);
 }
 
-/** An image is its stains, each a grey picture and its colour. */
-export type Picture = {url: string; color: string}[];
-/** What a sheet shows of an analysis beside its name: its newest figure with its first image, or before there is one, up to three
- * of its images. `running`: how far the run is. `unread`: a picture did not come, so that it is asked for again. */
-export interface AnalysisFacts {groups: number; runs: number; images: number; running: string; figure: string; pictures: Picture[]; unread: boolean}
-/** The service has no such picture. An ended session, too many requests and a service or a connection that is down pass. */
+const plain = (text: string) => text.normalize("NFKC").toLowerCase();
+/** The analyses whose name holds what was typed, in capitals or not, in full or half width. */
+export const searched = (analyses: Analysis[], text: string) => analyses.filter(({title}) => plain(title).includes(plain(text.trim())));
+
+const midnight = (day: Date, back = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate() - back).getTime();
+/** Under which heading an analysis stands (「今日」, 「今週」 from Sunday on, 「12 月」, 「2025 年 11 月」), and its time there. */
+export function placeInTime(used: number, now = new Date()): {heading: string; when: string} {
+  const day = new Date(used * 1000), month = `${day.getMonth() + 1} 月`;
+  if (day.getTime() >= midnight(now)) return {heading: "今日", when: `${day.getHours()}:${String(day.getMinutes()).padStart(2, "0")}`};
+  if (day.getTime() >= midnight(now, now.getDay())) return {heading: "今週", when: `${"日月火水木金土"[day.getDay()]}曜日`};
+  return {heading: day.getFullYear() === now.getFullYear() ? month : `${day.getFullYear()} 年 ${month}`, when: `${month} ${day.getDate()} 日`};
+}
+/** The analyses under their headings, in their order. */
+export function byTime(analyses: Analysis[], now = new Date()): {heading: string; analyses: (Analysis & {when: string})[]}[] {
+  const sections: ReturnType<typeof byTime> = [];
+  for (const analysis of analyses) {
+    const {heading, when} = placeInTime(analysis.used, now);
+    if (sections.at(-1)?.heading !== heading) sections.push({heading, analyses: []});
+    sections.at(-1)!.analyses.push({...analysis, when});
+  }
+  return sections;
+}
+
+/** What is under way, in the words of the analysis screen, and how many of its images are done. */
+export interface Progress {step: string; done?: number; of?: number}
+/** What a card shows of an analysis beside its name. `groups`: the names of those that hold images. `runs`: how
+ * many runs, or `animals`. `figure`: the newest one.
+ * `unread`: it did not come, so that it is asked for again. */
+export interface AnalysisFacts {groups: string[]; runs: number; animals: boolean; images: number; running: Progress | null; figure: {url: string; drawn: number} | null; unread: boolean}
+/** The service has no such figure. An ended session, too many requests and a service or a connection that is down pass. */
 const gone = (failure: unknown) => {const status = (failure as {status?: number} | null)?.status ?? 0; return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);};
 const DRAWN = ["statistics", "figure-render", "table-statistics"], TARGETS: Record<string, string> = {nuclei: "核", nucleoli: "核小体", nucleoplasm: "核質", cell: "細胞ROI"};
+const active = (job: ListedJob) => job.state === "queued" || job.state === "running";
+const DONE = ["succeeded", "reused"];
 
-/** How far the detection is, in the words of the analysis screen; "" when none is under way. */
-export async function readProgress(id: string): Promise<string> {
+/** The stage of a run that a worker is on, else the first that is not through. */
+async function detection(id: string): Promise<Progress | null> {
   const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`);
-  return run?.state === "queued" || run?.state === "running" ? progressLine(run, () => "", target => TARGETS[target] ?? target) : "";
+  if (run?.state !== "queued" && run?.state !== "running") return null;
+  const at = run.steps.find(step => step.state === "running") ?? run.steps.find(step => !DONE.includes(step.state));
+  if (!at) return null;
+  const steps = run.steps.filter(step => step.target === at.target);
+  return {step: progressLine({state: run.state, steps}, () => "", target => TARGETS[target] ?? target).split(" · ")[0],
+    done: steps.filter(step => DONE.includes(step.state)).length, of: steps.length};
 }
+const underWay = async (id: string, jobs: ListedJob[]) => jobs.some(job => job.kind === "analysis" && active(job)) ? detection(id)
+  : jobs.some(job => job.kind === "import" && active(job)) ? {step: "画像を読み取り中"} : null;
+const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
+export const readProgress = async (id: string) => underWay(id, await readJobs(id));
 
-/** Asks for the fields, the jobs, the saved settings and the stains; for the run while one is under way; then for the figure and
- * the small picture of at most two stains of one image, or of three images. */
+/** Asks for the images, the jobs and the saved settings, then for the figure, and for the run while one is under way. */
 export async function readFacts(id: string): Promise<AnalysisFacts> {
-  const read = <T,>(what: string) => request<T>(`/v1/workspaces/${id}/${what}`);
-  const [fields, jobs, saved, stains] = await Promise.all([read<ImportedField[]>("region-fields"), read<ListedJob[]>("jobs"), read<Saved>("analysis-spec"), read<ChannelAssignments>("channel-assignments")]);
-  const active = jobs.some(job => job.kind === "analysis" && ["queued", "running"].includes(job.state));
-  const drawn = jobs.filter(job => job.state === "succeeded" && DRAWN.includes(job.kind)).sort((a, b) => b.created - a.created)[0];
+  const [fields, jobs, saved] = await Promise.all([request<unknown[]>(`/v1/workspaces/${id}/region-fields`), readJobs(id), request<Saved>(`/v1/workspaces/${id}/analysis-spec`)]);
+  const newest = jobs.filter(job => job.state === "succeeded" && DRAWN.includes(job.kind)).sort((a, b) => b.created - a.created)[0];
   let unread = false;
-  const picture = async (path: string) => {
-    try {return URL.createObjectURL(await fetchBlob(path));} catch (failure) {if (!gone(failure)) unread = true; return "";}
+  const draw = async () => {
+    try {return {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${newest.id}/files/figure.svg`)), drawn: newest.created};}
+    catch (failure) {unread = !gone(failure); return null;}
   };
-  const [running, figure] = await Promise.all([active ? readProgress(id) : "", drawn ? picture(`/v1/jobs/${drawn.id}/files/figure.svg`) : ""]);
-  // From one end to the other: the first images are often of one group.
-  const chosen = figure ? fields.slice(0, 1) : [...new Set([0, Math.floor((fields.length - 1) / 2), fields.length - 1])].flatMap(index => fields[index] ?? []);
-  const pictures = await Promise.all(chosen.map(async input => {
-    // The stains and their colours are those with which the image opens.
-    const field = reviewField(input, 0, stains), nuclearChannelId = field.channels.find(channel => channel.role === "nuclear")?.id ?? field.read?.how.nuclei
-      // Left before its stains were settled: by the name, as they will be.
-      ?? field.channels.find(channel => channel.stain && stainOf(channel.stain)?.role === "nuclear")?.id;
-    const named = {...field, nuclearChannelId, previews: Object.fromEntries(field.channels.map(channel => [channel.id, channel.id]))};
-    const layers = compositeLayers(named, overlayChannels(named, null)).slice(0, 2);
-    // One or two images are shown large.
-    const size = figure || chosen.length > 2 ? "small" : "reduced&low=0.2&high=99.8";
-    const read = await Promise.all(layers.map(async ({channel, color}) => ({url: await picture(`/v1/region-fields/${field.id}/preview?channel_id=${encodeURIComponent(channel)}&gain=1&size=${size}`), color: layers.length > 1 ? color : "#fff"})));
-    return read.filter(layer => layer.url);
-  }));
-  const placed = Object.values(saved.spec?.experiment?.fields ?? {}), count = (values: string[]) => new Set(values).size;
-  // The groups and runs that hold images, as the researcher sees them in 「実験」.
-  return {groups: count(placed.map(field => field.group_id)), runs: count(placed.map(field => field.run_id)), images: fields.length, running, figure, pictures: pictures.filter(layers => layers.length), unread};
+  const [running, figure] = await Promise.all([underWay(id, jobs), newest ? draw() : null]);
+  return {...arrangement(saved.spec), images: fields.length, running, figure, unread};
 }
+/** The names of the groups that hold images, in their order, and the number of runs. */
+function arrangement(spec: Saved["spec"]): Pick<AnalysisFacts, "groups" | "runs" | "animals"> {
+  const design = spec?.experiment, placed = Object.values(design?.fields ?? {});
+  if (design && placed.length) {
+    const held = new Set(placed.map(field => field.group_id)), units = new Set(placed.flatMap(field => field.run_id ?? field.unit_id ?? []));
+    return {groups: design.groups.filter(group => held.has(group.id)).map(group => group.label), runs: units.size, animals: design.unit === "animal"};
+  }
+  const units = new Map<string, Set<string>>();
+  for (const {condition, experimental_unit: unit} of Object.values(spec?.statistics?.field_metadata ?? {})) if (condition) units.set(condition, (units.get(condition) ?? new Set()).add(unit ?? ""));
+  const order = spec?.statistics?.conditions ?? [], at = (name: string) => order.includes(name) ? order.indexOf(name) : order.length;
+  // A run may have a name of its own in each group.
+  return {groups: [...units.keys()].sort((a, b) => at(a) - at(b)), runs: Math.max(0, ...[...units.values()].map(own => own.size)), animals: false};
+}
+export const factsText = ({groups, runs, animals, images}: Pick<AnalysisFacts, "groups" | "runs" | "animals" | "images">) =>
+  [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");
 
-/** 「今日」, 「12 月 24 日」, or with its year when that is another one. `created` is in seconds since 1970. */
-export function dayText(created: number, now = new Date()): string {
-  const day = new Date(created * 1000);
-  if (day.toDateString() === now.toDateString()) return "今日";
-  const text = `${day.getMonth() + 1} 月 ${day.getDate()} 日`;
-  return day.getFullYear() === now.getFullYear() ? text : `${day.getFullYear()} 年 ${text}`;
+/** When this person last looked at each analysis in this browser: a figure that was begun later is new to them. Without a record,
+ * nothing is said to be new. */
+const SEEN = "cytellect.seen";
+function seen(): Record<string, number> {
+  try {return JSON.parse(window.localStorage.getItem(personal(SEEN)) ?? "{}") as Record<string, number>;} catch {return {};}
 }
-export const factsText = ({groups, runs, images}: Pick<AnalysisFacts, "groups" | "runs" | "images">) => [...(groups ? [`${groups} 群`, `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("、");
+export function lookAt(id: string) {
+  if (!openedFor()) return; // Signed out meanwhile.
+  // The clock of the service is known to about a second.
+  try {window.localStorage.setItem(personal(SEEN), JSON.stringify({...seen(), [id]: Math.ceil(serviceNow()) + 2}));} catch {}
+}
+export const isNew = (id: string, drawn: number) => drawn > (seen()[id] ?? Infinity);
+
+/** The plot is 340 × 200, its letters are 11.5 px. About how wide one is: a Japanese one, a narrow, a broad and a usual one. */
+const LETTER = 11.5, SPAN = 300, SLANTED = 82;
+const letters = (text: string) => [...text].map(letter => LETTER * (letter.codePointAt(0)! > 0x2e7f ? 1 : /[ iIjlftr.,:;'|!()[\]]/.test(letter) ? .35 : /[mwMW%@]/.test(letter) ? .92 : .61));
+const wide = (text: string) => letters(text).reduce((sum, width) => sum + width, 0);
+function shortened(text: string, room: number) {
+  if (wide(text) <= room) return text;
+  let used = LETTER;
+  return `${[...text].slice(0, letters(text).findIndex(width => (used += width) > room)).join("").trimEnd()}…`;
+}
+/** A name in one line, or its words in two, none wider than `room`; null where that is not enough. */
+function lines(name: string, room: number): string[] | null {
+  if (wide(name) <= room) return [name];
+  const words = name.split(" ");
+  for (let first = words.length - 1; first > 0; first--) {
+    const two = [words.slice(0, first).join(" "), words.slice(first).join(" ")];
+    if (two.every(line => wide(line) <= room)) return two;
+  }
+  return null;
+}
+/** The names under an empty axis, none over another: side by side, else slanted, and of very many only some. `base`: where the axis stands;
+ * `at`: the middle of a group. */
+export function axisNames(groups: readonly string[]): {slanted: boolean; base: number; names: {text: string[]; at: number}[]} {
+  const each = SPAN / groups.length, level = groups.map(name => lines(name, each - 4)), slanted = level.includes(null);
+  const every = slanted ? Math.ceil(LETTER * 1.5 / each) : 1;
+  return {slanted, base: slanted ? 130 : level.some(name => name!.length > 1) ? 156 : 170,
+    names: groups.flatMap((name, index) => index % every ? [] : [{text: level[index] && !slanted ? level[index] : [shortened(name, SLANTED)], at: 36 + each * (index + .5)}])};
+}
 
 /** The name of a new analysis: the folder its images came in, else the day. */
 export function newTitle(files: readonly File[], now = new Date()): string {

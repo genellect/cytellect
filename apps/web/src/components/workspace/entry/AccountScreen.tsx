@@ -35,7 +35,7 @@ export default function AccountScreen() {
   const {account, error, retry} = useSignedIn();
   useNoDrop();
   return <SignedIn.Provider value={account}><Session><div className={styles.page}>
-    <Bar><a className={styles.barLink} href="/" onClick={event => {event.currentTarget.href = requestedPath();}}>解析に戻る</a></Bar>
+    <Bar><a className={styles.back} href="/" onClick={event => {event.currentTarget.href = requestedPath();}}>解析に戻る</a></Bar>
     <main className={styles.account}><div className={styles.sheet}>
       <h1>アカウント</h1>
       {account ? <Account account={account}/> : error ? <><p role="alert" className={styles.problem}>{error}</p><button className={styles.second} onClick={retry}>再接続</button></>
