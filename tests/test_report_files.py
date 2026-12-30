@@ -7,6 +7,7 @@ import pytest
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker.report_files import write_report, write_table
 from test_pixel_values import measured
+from traced_memory import start_tracing
 
 
 @pytest.mark.parametrize("protocol", ["1.0.0", "2.0.0", "3.0.0", "4.0.0"])
@@ -33,7 +34,7 @@ def test_a_report_in_pieces_is_the_report_in_one(protocol, tmp_path):
 def test_writing_a_table_needs_no_room_for_its_rows(tmp_path):
     labels = (np.arange(200 * 200).reshape(200, 200) // 8 + 1).astype(np.uint32)
     table = measured("3.0.0", {f"c{number}": (labels % 251).astype(np.uint16) for number in range(4)}, labels)
-    tracemalloc.start()
+    start_tracing()
     write_table(tmp_path / "table.json", table)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()

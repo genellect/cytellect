@@ -9,6 +9,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -21,7 +22,7 @@ from cytellect_analysis.experiment_comparison_images import PIXELS, SETTINGS, ST
 from scipy import stats
 from test_region_comparison import comparison_fixture, comparison_request
 
-SELECTION = comparison_request().model_dump(mode="json")["selection"]
+SELECTION = comparison_request(metric="mean").model_dump(mode="json")["selection"]
 
 
 @dataclass(frozen=True)
@@ -292,7 +293,9 @@ class Raw:
     """What docs/methods.md says of these images, worked out from them alone (comparison_rules.py), and the claims of the sentences
     held against it."""
 
-    def __init__(self, images, result):
+    def __init__(self, images, result, again):
+        """``again``: the result for other images of the same request."""
+        self.raw_images, self.again = images, again
         self.result, self.least, self.groups = result, result["spec"]["p_from"], result["spec"]["conditions"]
         of = defaultdict(list)
         for image in images:
@@ -471,6 +474,35 @@ class Raw:
                     assert self.together.test in ("friedman", "block-anova") and reason.startswith("a ") == (self.together.groups is None) and any(name not in self.held[other] for other in self.together.core)
                 self.said["pale"].append((group, name))
 
+    def hollow(self, listed, moved):
+        """The values that the sentences about a part of the settings are about, and what changes without them: in an experiment those of
+        both groups, of independent experiments those taken in another way than most (of two as usual, than the first)."""
+        values = {(group, name) for own, others, runs_ in self.said["settings_differ_in_units"] for group in (*own, *others) for name in runs_}
+        for own, others, _ in self.said["settings_differ_in_part"]:
+            for a, b in itertools.product(own, others):
+                units = [*(pair := self.all.get((a, b)) or self.rules.pair(a, b)).first, *pair.second]
+                gains = {unit: Counter(image.gain for image in self.images[unit.group, unit.unit] if image.gain is not None) for unit in units}
+                # An image without a record is taken for one like the others of its experiment.
+                kinds = {unit: {gain: Fraction(count, sum(found.values())) for gain, count in found.items()} for unit, found in gains.items() if found}
+                whole = {gain: sum(found.get(gain, 0) for found in kinds.values()) for gain in dict.fromkeys(gain for found in kinds.values() for gain in found)}
+                usual = [gain for gain, part in whole.items() if part == max(whole.values())]
+                apart = [{(unit.group, unit.unit) for unit, found in kinds.items() if 1 - found.get(most, 0) > least}
+                         for most in usual for least in ([Fraction(1, 4)] if any(1 - found.get(most, 0) > Fraction(1, 4) for found in kinds.values()) else [0])]
+                drawn = {(row["condition"], row["experimental_unit"]) for row in self.result["unit_summary"] if row["other_settings"]}
+                values |= next(own for own in apart if own <= drawn)
+        assert values == {(row["condition"], row["experimental_unit"]) for row in self.result["unit_summary"] if row["other_settings"]}
+        names = sorted({name for _, name in values})
+        assert listed == text._listed(names) and self.result["acquisition"]["units_with_other_settings"] == names
+        kept = [image for image in self.raw_images if (image.group, image.experiment or f"{image.group} {image.culture}") not in values]
+        without = [row for row in self.again(kept)["changes"] if row["change"]] if kept else []
+        assert [row for row in self.result["without_other_settings"]["changes"] if row["change"]] == without
+        told_of, more = re.findall(rf"([+−]?[\d.,]+)(%| times as high| a\.u\.?|) \(({ONE}) versus ({ONE})\)", moved or ""), re.search(r" and (\d+) others$", moved or "")
+        assert len(told_of) + int(more[1] if more else 0) == len(without)
+        for (written, _, a, b), row in zip(told_of, without, strict=False):
+            assert (a, b) == (row["group_a"], row["group_b"])
+            self.number(written, row["change"]["value"])
+        self.said["hollow"].append(names)
+
     # Why something has no P value.
 
     def lacking(self, listed, least):
@@ -525,7 +557,8 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (r"The groups were compared (.+?) \((.+)\)(; P values were adjusted for the number of comparisons \(Holm\), confidence intervals were not)?$",
      lambda raw, way, tests, holm: (raw.way(way), raw.tests(tests, holm))),
     (r"(.+) together were compared by the (.+)", Raw.named_in_methods),
-    (r"(With (?:\d experiments|\d and \d experiments) a test of ranks never gives a P value below [\d.]+)(?: \((.+)\))?", Raw.at_best)]]
+    (r"(With (?:\d experiments|\d and \d experiments) a test of ranks never gives a P value below [\d.]+)(?: \((.+)\))?", Raw.at_best),
+    (r"The values of (.+?) are drawn hollow(?:; without them the differences? would be (.+))?", Raw.hollow)]]
 
 
 def check(raw, sentence):
@@ -563,9 +596,9 @@ def check_saved(raw, result):
     assert [row["experimental_units"] for row in result["counts"]] == [len(raw.right.full[group]) for group in raw.groups]
 
 
-def check_all(images, result):
+def check_all(images, result, again):
     """The sentences of a comparison are true, and none is missing."""
-    raw = Raw(images, result)
+    raw = Raw(images, result, again)
     check_saved(raw, result)
     legend, methods = told(result)
     for sentence in legend:
@@ -577,6 +610,7 @@ def check_all(images, result):
     assert {(group, other): value for group, other, value in raw.said["on average"]} == {pair: pytest.approx(value, abs=.51 if value > 9.9 else .051) for pair, value in shifts.items()}
     assert {*raw.said["difference"]} == ({*raw.given} or {pair for pair, own in raw.all.items() if own.why is None and raw.together.groups is None})
     assert {*raw.said["other way"]} == raw.turned and {*raw.said["pale"]} == raw.pale and bool(raw.said["together"]) == (raw.together.groups is not None)
+    assert bool(raw.said["hollow"]) == any(row["other_settings"] for row in result["unit_summary"]) == bool(raw.said["settings_differ_in_units"] or raw.said["settings_differ_in_part"])
     # Every group with too few is named, and every wanted difference has its P value or its reason.
     few, codes = {group for group in raw.groups if raw.count[group] < raw.least}, {note["code"] for note in result["notes"]}
     assert not few or raw.said["lacking"] or codes & {"one_unit"} or result["p_value"]["reason"] in ("one_group", "none_chosen")
@@ -602,7 +636,8 @@ def check_all(images, result):
     # The lines of the screen name the same groups and experiments, in the order of the request.
     notes = {note["code"]: (note["conditions"], note["units"]) for note in result["notes"]}
     for code, own in raw.to_say().items():
-        assert notes[code] == ([group for group in raw.groups if group in {a for a, *_ in own}], sorted({run for *_, inside in own for run in inside}))
+        runs_named = sorted({run for item in result["acquisition"]["differences"] if item["code"] == code for run in item["units"]}) if code == "settings_differ_in_part" else sorted({run for *_, inside in own for run in inside})
+        assert notes[code] == ([group for group in raw.groups if group in {a for a, *_ in own}], runs_named)
     assert few <= {group for code in ("units_needed", "groups_not_tested") for group in notes.get(code, ([], []))[0]} or "one_unit" in notes or result["p_value"]["reason"] == "one_group"
     return Counter(code for code, own in raw.said.items() if own)
 
@@ -622,9 +657,9 @@ def test_every_sentence_is_true_of_the_raw_images(monkeypatch):
         asked = random_request(rng, names)
         result = compared(images, names, **asked)
         try:
-            seen += check_all(images, result)
+            seen += check_all(images, result, lambda kept, names=names, asked=asked: compared(kept, names, **asked))
         except (AssertionError, pytest.fail.Exception, KeyError, AttributeError) as error:
             raise AssertionError("\n".join([f"experiment {number} of seed {SEED}: {error!r}", str(asked), *map(str, images), *told(result)[0]])) from error
     # Every kind of sentence was there to be judged.
-    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "other way", "through", "together", "on average",
+    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "hollow", "other way", "through", "together", "on average",
                                            "lacking", "too few hold both", "difference", "first sentence", "none chosen", "by experiments", "by the scale")), seen

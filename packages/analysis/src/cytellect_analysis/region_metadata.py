@@ -14,18 +14,18 @@ def channel_pixel_identity(channel: dict) -> dict:
     return {key: value for key, value in channel.items() if key not in CHANNEL_ANNOTATIONS}
 
 
-# What is known about the pixels, not the pixels themselves: a corrected pixel size or a record read later from the same
-# file describes the same image, so masks and measurements of it stay usable.
-IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition"})
+# What is known about the pixels, not the pixels themselves: a corrected pixel size, or a record or the type of the planes read later from
+# the same file, describes the same image, so masks and measurements of it stay usable.
+IMAGE_ANNOTATIONS = frozenset({"calibration", "calibration_proposal", "calibration_history", "acquisition", "plane_types"})
 
 
 def image_content(info: dict) -> dict:
-    """An image record without its pixel size and acquisition record."""
+    """An image record without what is only known about its pixels."""
     return {key: value for key, value in info.items() if key not in IMAGE_ANNOTATIONS}
 
 
 def current_annotations(saved: dict, current: dict) -> dict:
-    """A saved image record with the field's current pixel size and acquisition record."""
+    """A saved image record with what is known about the field's pixels now."""
     return {**image_content(saved), **{key: deepcopy(value) for key, value in current.items() if key in IMAGE_ANNOTATIONS}}
 
 

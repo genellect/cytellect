@@ -723,8 +723,8 @@ def test_the_outlines_of_one_image_are_made_at_a_time(web, monkeypatch):
     """How much memory they take depends on how long they are."""
     together, most = set(), []
 
-    def contours(labels, every=1):  # as cytellect_analysis.masks.contours
-        assert every == 1  # a small image is drawn with every pixel
+    def contours(labels, every=1, only=None):  # as cytellect_analysis.masks.contours
+        assert every == 1 and only is None  # a small image is drawn with every pixel
         together.add(threading.get_ident())
         most.append(len(together))
         time.sleep(0.01)

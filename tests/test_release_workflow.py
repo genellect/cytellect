@@ -299,6 +299,7 @@ def test_the_images_of_the_web_service_are_tried_before_merging_and_never_hold_u
     """Its releases need a run on main without any failure."""
     images = job(CI, "cloud-image")
     assert condition("cloud-image").strip() == "if: github.event_name != 'push' && needs.changes.outputs.python == 'true'"
+    assert condition("bundle-tests") == condition("cloud-image")
     assert "for stage in cloud-api cloud-check; do" in images and '--build-arg "CYTELLECT_CODE_REVISION=$GITHUB_SHA"' in images
     # A failure ends the job.
     assert "continue-on-error" not in images and "||" not in images
@@ -315,33 +316,36 @@ ALL, NONE = "success success success success success", "success success success 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")
-@pytest.mark.parametrize(("selected", "results", "event", "images", "passes"), [
-    ("true", ALL, "pull_request", "success", True),
-    ("true", ALL, "workflow_dispatch", "success", True),
-    ("true", ALL, "push", "skipped", True),
-    ("false", NONE, "pull_request", "skipped", True),
-    ("false", NONE, "push", "skipped", True),
-    ("true", NONE, "pull_request", "success", False),
-    ("true", "success success success failure success", "pull_request", "success", False),
-    ("true", "success success success success failure", "pull_request", "success", False),
-    ("true", "success success success success skipped", "push", "skipped", False),
-    ("false", "success failure success skipped skipped", "pull_request", "skipped", False),
-    ("false", "success success cancelled skipped skipped", "pull_request", "skipped", False),
-    ("true", ALL, "pull_request", "failure", False),
-    ("true", ALL, "pull_request", "skipped", False),
-    ("true", ALL, "workflow_dispatch", "cancelled", False),
-    ("", "failure skipped success skipped skipped", "pull_request", "skipped", False),
+@pytest.mark.parametrize(("selected", "results", "event", "cloud", "passes"), [
+    ("true", ALL, "pull_request", "success success", True),
+    ("true", ALL, "workflow_dispatch", "success success", True),
+    ("true", ALL, "push", "skipped skipped", True),
+    ("false", NONE, "pull_request", "skipped skipped", True),
+    ("false", NONE, "push", "skipped skipped", True),
+    ("true", NONE, "pull_request", "success success", False),
+    ("true", "success success success failure success", "pull_request", "success success", False),
+    ("true", "success success success success failure", "pull_request", "success success", False),
+    ("true", "success success success success skipped", "push", "skipped skipped", False),
+    ("false", "success failure success skipped skipped", "pull_request", "skipped skipped", False),
+    ("false", "success success cancelled skipped skipped", "pull_request", "skipped skipped", False),
+    ("true", ALL, "pull_request", "failure failure", False),
+    ("true", ALL, "pull_request", "skipped skipped", False),
+    ("true", ALL, "workflow_dispatch", "cancelled cancelled", False),
+    ("true", ALL, "pull_request", "success failure", False),
+    ("true", ALL, "pull_request", "success skipped", False),
+    ("true", ALL, "push", "skipped failure", False),
+    ("", "failure skipped success skipped skipped", "pull_request", "skipped skipped", False),
 ])
-def test_the_python_check_passes_only_when_every_part_passed(selected, results, event, images, passes):
+def test_the_python_check_passes_only_when_every_part_passed(selected, results, event, cloud, passes):
     """The branch protection reads a skipped job as passed, so the python job must always run and decide."""
     text = job(CI, "python")
     assert condition("python").strip() == "if: always()"
-    assert "    needs: [changes, python-tests, postgres-tests, cloud-image, varied-images, python-checks, security-scans]\n" in text
+    assert "    needs: [changes, python-tests, postgres-tests, cloud-image, bundle-tests, varied-images, python-checks, security-scans]\n" in text
     assert re.findall(r"needs\.([\w-]+)\.result", text) == [
-        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests", "cloud-image", "varied-images"]
+        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests", "cloud-image", "bundle-tests", "varied-images"]
     script = text.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
     ended = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
-                           env={**os.environ, "SELECTED": selected, "RESULTS": results, "EVENT": event, "IMAGE": images,
+                           env={**os.environ, "SELECTED": selected, "RESULTS": results, "EVENT": event, "CLOUD": cloud,
                                 "WEB": "false", "VARIED": "success" if selected == "true" else "skipped"})
     assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr
 
@@ -355,5 +359,5 @@ def test_the_python_check_needs_the_varied_images_where_the_api_or_the_screens_c
     assert condition("varied-images").strip() == "if: needs.changes.outputs.python == 'true' || needs.changes.outputs.web == 'true'"
     script = job(CI, "python").split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
     ended = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, env={
-        **os.environ, "SELECTED": selected, "RESULTS": ALL if selected == "true" else NONE, "EVENT": "push", "IMAGE": "skipped", "WEB": web, "VARIED": varied})
+        **os.environ, "SELECTED": selected, "RESULTS": ALL if selected == "true" else NONE, "EVENT": "push", "CLOUD": "skipped skipped", "WEB": web, "VARIED": varied})
     assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr

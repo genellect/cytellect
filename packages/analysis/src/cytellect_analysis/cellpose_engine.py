@@ -13,6 +13,8 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -319,6 +321,45 @@ def _remote_error(status: int, code: str) -> str:
     return code if code.startswith("cellpose_") and len(code) < 80 else "cellpose_remote_failed"
 
 
+# In the Web service the model runs in one container and all the rest in another one, without a GPU (docs/architecture.md, Web service).
+# The first keeps the answers of the server in a folder and goes no further with an image; the second reads them there in the place of
+# asking, and does what a PC does with them. Without these two settings the server is asked, as on a PC.
+ANSWERS, ANSWERS_MODE = "CYTELLECT_CELLPOSE_ANSWERS", "CYTELLECT_CELLPOSE_ANSWERS_MODE"  # a folder; "record" or "replay"
+RECORDED = "cellpose_answer_recorded"
+INTERRUPTED = "interrupted"  # in that folder: the server beside did not answer, which says nothing about the images
+RECORD_WAIT_SECONDS = 10.0
+
+
+def recording() -> bool:
+    """Whether answers are only kept, for whoever goes on with them."""
+    return bool(os.environ.get(ANSWERS)) and os.environ.get(ANSWERS_MODE) == "record"
+
+
+@contextmanager
+def answers_of_all(left: list[bool]) -> Iterator[None]:
+    """Around the detection in one part of a field: when its answer has been kept, the next part has its turn. Whoever asks for the parts
+    ends the field after the last, with RECORDED, if `left` says that any was."""
+    try:
+        yield
+    except ValueError as error:
+        if str(error) != RECORDED:
+            raise
+        left.append(True)
+
+
+def _answer_name(request: bytes, planes: tuple[np.ndarray | None, ...]) -> str:
+    """Of the answer to exactly this request: another setting or another pixel gives another name."""
+    digest = hashlib.sha256(b"cytellect-cellpose-answer/1\0" + hashlib.sha256(request).digest())
+    for plane in planes:
+        if plane is None:
+            digest.update(b"none\0")
+        else:
+            order = plane.dtype.newbyteorder("<")
+            digest.update(json.dumps([order.str, plane.shape]).encode() + b"\0")
+            digest.update(np.ascontiguousarray(plane, dtype=order).data)
+    return digest.hexdigest()
+
+
 def _remote_inference(image: np.ndarray, parent: np.ndarray | None, detector: CellposeParameters) -> tuple[np.ndarray, dict]:
     """Run the same pinned runner on the remote service; only raw labels come back.
 
@@ -329,14 +370,44 @@ def _remote_inference(image: np.ndarray, parent: np.ndarray | None, detector: Ce
     if target is None:
         raise ValueError("cellpose_remote_url_invalid")
     url, credentials = target
-    assets = _assets()
-    lock = json.loads((assets / "runtime.lock.json").read_text(encoding="utf-8"))
-    gpu = json.loads((assets / "gpu.lock.json").read_text(encoding="utf-8"))
     parameters = detector.model_dump(mode="json")
     # compute_device states a preference; the remote service uses its GPU and the
     # receipt records the device actually used next to the requested value.
     requested_device, parameters["compute_device"] = parameters["compute_device"], "auto"
     request = json.dumps({"parameters": parameters}).encode("utf-8")
+    backend = {"kind": "remote", "host": urlsplit(url).hostname, "requested_compute_device": requested_device}
+    if not (kept := os.environ.get(ANSWERS)):
+        return _checked_answer(_asked(url, credentials, request, image, parent, REMOTE_WAIT_SECONDS), detector, backend)
+
+    folder, name = Path(kept), _answer_name(request, (image, parent))
+    answer, failure = folder / f"{name}.npz", folder / f"{name}.json"
+    if not recording():
+        if failure.is_file():
+            code = json.loads(failure.read_text(encoding="utf-8")).get("error")
+            raise ValueError(_remote_error(500, code if isinstance(code, str) else ""))
+        if not answer.is_file():
+            raise ValueError("cellpose_answer_missing")
+        return _checked_answer(answer.read_bytes(), detector, backend)
+    folder.mkdir(parents=True, exist_ok=True)
+    if (folder / INTERRUPTED).exists():
+        raise ValueError("cellpose_remote_unreachable")  # For another image already: it is not waited for again.
+    try:
+        content = _asked(url, credentials, request, image, parent, RECORD_WAIT_SECONDS)
+        _checked_answer(content, detector, backend)
+    except ValueError as error:
+        if str(error) in ("cellpose_remote_unreachable", "cellpose_remote_unavailable"):
+            (folder / INTERRUPTED).touch()
+            raise
+        failure.write_text(json.dumps({"error": str(error)}), encoding="utf-8")
+    else:
+        partial = answer.with_suffix(".partial")
+        partial.write_bytes(content)
+        partial.replace(answer)
+    raise ValueError(RECORDED)
+
+
+def _asked(url: str, credentials: dict[str, str], request: bytes, image: np.ndarray, parent: np.ndarray | None, wait_seconds: float) -> bytes:
+    """What the service answers, waited for while it starts."""
     stream = io.BytesIO()
     if parent is None:
         np.savez_compressed(stream, request=np.frombuffer(request, dtype=np.uint8), image=image)
@@ -345,13 +416,12 @@ def _remote_inference(image: np.ndarray, parent: np.ndarray | None, detector: Ce
     headers = {"Content-Type": "application/octet-stream", "Accept": "application/octet-stream",
                # Hugging Face holds the request while a scaled-to-zero endpoint starts.
                "X-Scale-Up-Timeout": str(REMOTE_WAIT_SECONDS), **credentials}
-    deadline, delay = time.monotonic() + REMOTE_WAIT_SECONDS, 5.0
+    deadline, delay = time.monotonic() + wait_seconds, min(5.0, wait_seconds / 5)
     while True:
         try:
             outgoing = urllib.request.Request(url + "/v1/cellpose", data=stream.getvalue(), headers=headers, method="POST")
             with _OPENER.open(outgoing, timeout=REMOTE_REQUEST_TIMEOUT_SECONDS) as response:
-                content = response.read(REMOTE_RESPONSE_LIMIT + 1)
-            break
+                return response.read(REMOTE_RESPONSE_LIMIT + 1)
         except urllib.error.HTTPError as error:
             # 502-504 while the endpoint starts or restarts (also gpu_starting/gpu_busy);
             # anything else is final. A disabled service or invalid upstream does not
@@ -367,6 +437,13 @@ def _remote_inference(image: np.ndarray, parent: np.ndarray | None, detector: Ce
                 raise ValueError("cellpose_remote_unreachable") from None
         time.sleep(delay)
         delay = min(delay * 2, 30.0)
+
+
+def _checked_answer(content: bytes, detector: CellposeParameters, backend: dict[str, Any]) -> tuple[np.ndarray, dict]:
+    """The labels and the receipt of an answer, if it comes from the runner, the model and the packages of this release."""
+    assets = _assets()
+    lock = json.loads((assets / "runtime.lock.json").read_text(encoding="utf-8"))
+    gpu = json.loads((assets / "gpu.lock.json").read_text(encoding="utf-8"))
     if len(content) > REMOTE_RESPONSE_LIMIT:
         raise ValueError("cellpose_remote_output_invalid")
     try:
@@ -389,8 +466,7 @@ def _remote_inference(image: np.ndarray, parent: np.ndarray | None, detector: Ce
             or service.get("model_sha256") != detector.model_sha256
             or service.get("requirements_sha256") not in {lock["requirements_sha256"], gpu["requirements_sha256"]}):
         raise ValueError("cellpose_remote_version_mismatch")
-    receipt["execution_backend"] = {"kind": "remote", "host": urlsplit(url).hostname,
-                                    "requested_compute_device": requested_device}
+    receipt["execution_backend"] = backend
     return raw, receipt
 
 
@@ -542,7 +618,7 @@ def _detect_cells_in_tiles(image: np.ndarray, detector: CellposeParameters, outp
     path = output_dir / LARGE_LABELS
     joined = JoinedNuclei(np.lib.format.open_memmap(path, mode="w+", dtype=np.uint32, shape=image.shape), 0.5)
     parts = tiles(image.shape, core=CORE_PX, margin=MARGIN_PX)
-    info, runs = dict[str, Any](), []
+    info, runs, left = dict[str, Any](), [], list[bool]()
     for number, part in enumerate(parts):
         plane, folder = np.array(image[part.window]), output_dir / f"tile-{number + 1}"
         percentiles = None
@@ -553,13 +629,20 @@ def _detect_cells_in_tiles(image: np.ndarray, detector: CellposeParameters, outp
             **({} if percentiles is None else {"normalization_percentile_low": percentiles[0],
                                                "normalization_percentile_high": percentiles[1]})})
         assert isinstance(given, (CellposeDetectorSpec, NclCellposeDetectorSpec))
-        found, info = _detect_once(plane, given, folder, None)
+        with answers_of_all(left):
+            found, info = _detect_once(plane, given, folder, None)
+        if left:
+            shutil.rmtree(folder, ignore_errors=True)
+            step_done()
+            continue
         found = found[:part.window[0].stop - part.window[0].start]
         joined.add(part, np.unique(np.append(0, found), return_inverse=True)[1][1:].reshape(found.shape).astype(np.uint32))
         runs.append({"window_yx": [[side.start, side.stop] for side in part.window], "runtime": info["runtime"]})
         shutil.rmtree(folder, ignore_errors=True)
         let_go(image, joined.labels)
         step_done()
+    if left:
+        raise ValueError(RECORDED)
     joined.finish()
     numbers = np.zeros(joined.last + 1, np.uint32)
     numbers[sorted(joined.areas)] = np.arange(1, len(joined.areas) + 1)

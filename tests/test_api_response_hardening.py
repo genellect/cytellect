@@ -1,7 +1,6 @@
 """Response headers and service URLs of the API: what a browser or an operator can rely on."""
 import pytest
 from cytellect_api import proposals
-from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from fastapi.testclient import TestClient
 from test_api_worker import HEADERS, authenticated
@@ -44,16 +43,9 @@ def test_proposal_service_url_accepts_https_and_loopback(tmp_path):
         assert proposals.service_url(settings) == url.rstrip("/")
 
 
-def test_ome_region_upload_is_refused_in_demo_mode_and_without_a_session(tmp_path):
+def test_ome_region_upload_is_refused_without_a_session(tmp_path):
     content = image_bytes()[0]
     client, app, _ = authenticated(tmp_path / "hosted")
     wid = client.post("/v1/workspaces", json={"title": "public fixture"}, headers=HEADERS).json()["id"]
     anonymous = upload(TestClient(app), wid, content)
     assert (anonymous.status_code, anonymous.json()) == (401, {"detail": "session_required"})
-
-    demo = create_app(Settings(tmp_path / "demo", app_origin=ORIGIN, secure_cookies=False, demo=True))
-    visitor = TestClient(demo)
-    assert visitor.post("/v1/invitations/redeem", json={"token": demo.state.store.invite()}, headers=HEADERS).status_code == 200
-    wid = visitor.post("/v1/workspaces", json={"title": "public fixture"}, headers=HEADERS).json()["id"]
-    response = upload(visitor, wid, content)
-    assert (response.status_code, response.json()) == (403, {"detail": "demo_uploads_disabled"})

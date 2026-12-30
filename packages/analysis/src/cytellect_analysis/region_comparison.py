@@ -213,7 +213,7 @@ def _recorded_acquisition(sources, snapshot, selected, field_ledger, request):
             withheld.append("acquisition_nuclear_stains_differ")
         if metric in BRIGHTNESS and scales_may_differ(infos.values(), channel):
             scales["scales_may_differ"] = True
-        settings = compare_settings(infos, [channel])
+        settings = compare_settings(infos, [channel], before=True)
         if settings["state"] == "different":
             withheld.append("acquisition_settings_differ")
         elif settings["state"] != "same":

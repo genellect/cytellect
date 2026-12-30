@@ -10,11 +10,14 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .acquisition_record import SCALES_MAY_DIFFER
 from .experiment_comparison_text import (
+    above_background,
     acquisition_sentences,
+    brightness_sentences,
     error_bars,
     headline,
     numbers,
     over_units,
+    positive_sentences,
     unit_value_words,
     words,
 )
@@ -223,7 +226,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     nouns = description.get("observations", "observations")
     paired = description.get("paired")
     unit_word = words(canonical)[1] if pooled else "runs" if paired else "experimental units"
-    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected"))]
+    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected") or above_background(canonical))]
     lines.extend(panels or [])
     # What the figure draws: the observations (unless a summary of dense data leaves them out), each run, and
     # the summary the chosen form adds.
@@ -258,12 +261,13 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if n:
         lines.append(n)
     lines.extend(_nuclear_stains(canonical))
-    lines.extend(_selection_sentence(canonical))
+    lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
     lines.extend(saturation_lines(canonical.get("selection")))
     groups = drawn.summary
     if groups and any(g.get("ci_low") is not None for g in groups):
         # Bars that overlap widely beside a small P value are no contradiction where the comparison is one within experiments.
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{error_bars(canonical) if pooled else ''}.")
+        cut = ", drawn from 0% to 100%" if drawn.description.get("interval_cut") else ""
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{cut}{error_bars(canonical) if pooled else ''}.")
     lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
     if pooled:
         lines.extend(acquisition_sentences(canonical))

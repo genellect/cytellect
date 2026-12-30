@@ -10,7 +10,8 @@ import shutil
 from collections.abc import Callable
 from contextlib import suppress
 from copy import deepcopy
-from functools import partial
+from dataclasses import dataclass
+from functools import lru_cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,7 @@ from cytellect_analysis.masks import (
 )
 from cytellect_analysis.nuclear_detection import detect_sized_field, detect_sized_nuclei
 from cytellect_analysis.nuclear_scale import automatic_detection_max_side, estimate_nuclear_diameter
+from cytellect_analysis.options import fast
 from cytellect_analysis.pixel_values import detector_copy, is_plane
 from cytellect_analysis.plan_adoption import validate_revision_plan
 from cytellect_analysis.region_contracts import (
@@ -53,11 +55,12 @@ from cytellect_analysis.region_contracts import (
     validate_nuclear_role_evidence,
     validate_region_report_policy,
 )
-from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
+from cytellect_analysis.region_corrections import Unchanged, unchanged_regions
+from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecType, measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
-from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
-from cytellect_analysis.saturation import limits_of
+from cytellect_analysis.saturation import limits_of, limits_of_unchanged
 from cytellect_analysis.saved_files import statistics_files
 from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.signal_engine import detect_positive_regions
@@ -87,6 +90,8 @@ REGION_FIELD_ERRORS = {
     "cellpose_remote_version_mismatch", "cellpose_remote_input_too_large", "cellpose_remote_input_invalid",
     "cellpose_remote_gpu_required", "cellpose_remote_disabled", "cellpose_remote_quota_exceeded",
     "cellpose_remote_revoked", "cellpose_remote_auth_required",
+    # In the Web service, whose detection and measurement run in two containers (cellpose_engine.ANSWERS).
+    "cellpose_answer_recorded", "cellpose_answer_missing",
     "region_input_file_missing", "region_input_file_size_mismatch", "region_input_file_hash_mismatch",
     "region_source_array_invalid", "region_source_shape_or_dtype_invalid",
     "region_source_snapshot_missing", "region_source_snapshot_mismatch", "region_field_kind_mismatch",
@@ -127,10 +132,18 @@ def _stored(has: Callable[..., bool], find: Callable[..., Path], *parts: str) ->
     return find(*parts)
 
 
+@lru_cache(maxsize=1024)
+def _hash_of(path: Path, *_state: int) -> str:
+    """The SHA-256 of a file, calculated once by this process while nothing about the file changes."""
+    return sha256(path)
+
+
 def _verify_file(path: Path, record: RegionStoredFile) -> None:
-    if path.stat().st_size != record.bytes:
+    state = path.stat()
+    if state.st_size != record.bytes:
         raise ValueError("region_input_file_size_mismatch")
-    if sha256(path) != record.sha256:
+    known = _hash_of(path, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns) if fast("corrections") else sha256(path)
+    if known != record.sha256:
         raise ValueError("region_input_file_hash_mismatch")
 
 
@@ -285,6 +298,14 @@ def _adopted_nucleoli(store, recipe, workspace_id, fid, image_info, folder: Path
         "effective_mask_sha256": _array_hash(labels, "<u4")}
 
 
+def nuclei_with_nucleoplasm(store, recipe: dict, workspace_id, fid, image_info: dict) -> set[int]:
+    """The nuclei of which this recipe leaves nucleoplasm: the numbers of its regions."""
+    chosen, info = RegionCompartmentRecipe.model_validate(recipe), RegionImageInfo.model_validate(image_info)
+    nuclei, _, _ = _compartment_nuclei(store, chosen, workspace_id, fid, info)
+    nucleoli, states, _ = _adopted_nucleoli(store, chosen, workspace_id, fid, info)
+    return set(label_areas(nucleoplasm_from_adopted_nucleoli(nuclei, nucleoli, states)[0]))
+
+
 def _sized_nuclei(image, recipe, destination, executable, scratch_root):
     """The detections of one field, one after another in the running engine; the folder of the kept one stays."""
     looks: list[Path] = []
@@ -309,9 +330,43 @@ def _sized_nuclei(image, recipe, destination, executable, scratch_root):
     return labels, engine_info, scale
 
 
-def run_region_analysis(store, settings, job, output):
-    """Measure manual/imported or confirmed nuclear regions without invented markers."""
-    revision = store.one(revisions, id=job["revision_id"])
+@dataclass(frozen=True)
+class Correction:
+    """That a run follows the correction of an outline: it measures only what this touched. It saves time and changes no file."""
+    replaced: dict | None = None  # the nucleoplasm that a new one takes the place of, after its nucleoli were corrected
+
+
+def _unchanged(store, source: dict, workspace_id: str, fid: str, image_info: RegionImageInfo,
+               specification: RegionMeasurementSpecType, channels: dict[str, np.ndarray], labels: np.ndarray, *,
+               checked: bool) -> Unchanged | None:
+    """What the table of an earlier revision still says of this field. None, and all is measured, where the revision has none, or
+    has it from other code, of another image or from another measurement, and where its files are not as they were saved."""
+    try:
+        snapshot = source["config"]["field_snapshot"][fid]
+        if (source["workspace_id"] != workspace_id or source["state"] != "succeeded"
+                or image_content(RegionImageInfo.model_validate(snapshot["image_info"]).model_dump(mode="json"))
+                != image_content(image_info.model_dump(mode="json"))):
+            return None
+        saved = partial(store.files.get, source["result_dir"])
+        if read_json(saved("provenance.json"))["software"] != software_identity():
+            return None
+        if not checked:
+            checked_outlines(saved("measurements.json"), source["config"])
+        report = read_report(saved("measurements.json"))
+        before = _load_array(saved(fid, "labels.npy"), RegionStoredFile.model_validate(report["field_masks"][fid]["file"]))
+        return unchanged_regions(report["field_tables"][fid], specification, channels, before, labels)
+    except STORAGE_FAULTS:
+        raise
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def run_region_analysis(store, settings, job, output, *, revision: dict | None = None, correction: Correction | None = None):
+    """Measure manual/imported or confirmed nuclear regions without invented markers.
+
+    ``revision`` is the row of a revision that is not in the database yet."""
+    if revision is None:
+        revision = store.one(revisions, id=job["revision_id"])
     if revision is None or revision["workspace_id"] != job["workspace_id"]:
         raise ValueError("revision_not_found")
     config = revision["config"]
@@ -668,11 +723,15 @@ def run_region_analysis(store, settings, job, output):
                 measurement=request.measurement,
             )
             _make_room(labels, len(channels), settings)
-            automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
+            earlier = (correction.replaced or parent) if correction is not None and fast("corrections") else None
+            unchanged = None if earlier is None else _unchanged(
+                store, earlier, revision["workspace_id"], fid, image_info, specification, channels, labels, checked=earlier is parent)
+            limits = (None if not intensities else limits_of(image_info, channels, outlines) if unchanged is None
+                      else limits_of_unchanged(unchanged.planes, outlines))
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None,
-                                              limits=limits_of(image_info, channels, outlines) if intensities else None)
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None,
+                                              limits=limits, unchanged=unchanged)
             if (summary_inputs is None and isinstance(recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)
                     and source_recipe.nucleolar_revision_id is not None):

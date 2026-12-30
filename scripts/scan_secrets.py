@@ -42,6 +42,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
+from tool_download import FAILURES, patiently, whole
+
 LOCK = Path(__file__).with_name("security-tools.lock.json")
 MAX_ARCHIVE = 64 * 1024 * 1024
 MAX_EXECUTABLE = 64 * 1024 * 1024
@@ -124,15 +126,18 @@ def get_tool(cache_dir: Path) -> tuple[Path, dict[str, Any]]:
     cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     archive_path = cache_dir / f"gitleaks-{lock['version']}-{platform_key()}.{entry['format']}"
     if not archive_path.exists():
-        try:
+        def fetch() -> bytes:
             with urllib.request.urlopen(entry["url"], timeout=60) as response:
-                archive = response.read(MAX_ARCHIVE + 1)
+                return whole(response, MAX_ARCHIVE)
+
+        try:
+            archive = patiently(fetch)
             if len(archive) > MAX_ARCHIVE:
                 raise ScanError("tool_archive_too_large")
             # Validate before writing a reusable cache or executing anything.
             executable_bytes(archive, entry)
             archive_path.write_bytes(archive)
-        except (OSError, ValueError):
+        except (*FAILURES, ValueError):
             raise ScanError("tool_download_failed") from None
     if archive_path.stat().st_size > MAX_ARCHIVE:
         raise ScanError("tool_archive_too_large")

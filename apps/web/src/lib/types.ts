@@ -2,7 +2,7 @@ import recipeDefaults from "./recipe-defaults.json";
 import type { components } from "./generated";
 import type {AdoptedPlan,PlanResolution} from "./analysis-plan";
 export type Point = [number,number];
-export type Session = {authenticated:boolean;retention_hours:number|null;retention_mode?:"ttl"|"manual";demo:boolean};
+export type Session = {authenticated:boolean;retention_hours:number|null;retention_mode?:"ttl"|"manual"};
 export type Workspace = {id:string;title:string;active_revision:string|null;expires:number|null;bytes:number;analysis_plan?:AdoptedPlan|null};
 export type Metadata = Required<components["schemas"]["FieldMetadata"]>;
 export type Field = {id:string;metadata:Metadata;image_info:{shape:[number,number];dtype:string;legacy:boolean;channel_roles?:string[]};synthetic:boolean};
@@ -15,7 +15,9 @@ export type Job = {id:string;revision_id:string;kind:string;state:string;created
   /** Server time the statistics behind the job were calculated (a re-drawn figure gives its original statistics'). */
   calculated_at?:number|null;
   /** The statistics job whose result a re-drawn figure shows. */
-  source_job_id?:string|null};
+  source_job_id?:string|null;
+  /** In the Web service: why the queued job waits for more than its turn. */
+  waiting?:components["schemas"]["JobView"]["waiting"]};
 export type Cell = Record<string,string|number|boolean|null> & {field_id:string;nucleus_id:number;condition:string;excluded:boolean;gfp_positive:boolean};
 export type Measurements = {cells:Cell[];nucleoli:Cell[];manual_rois?:Cell[];field_failures:Array<{field_id:string;reason:string;category?:string}>;invalidated_nucleoli?:string[];engine_provenance?:Record<string,{engine:string}>;nucleolar_failures?:Array<{field_id:string;nucleus_id:number}>;field_status?:Record<string,string>};
 export type Contour = {id:number;points:Point[]};

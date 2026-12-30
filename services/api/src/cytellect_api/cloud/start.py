@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from ..config import check_cloud_settings
+from . import logs
 
 # Keys and addresses arrive as the text of two JSON objects, {"CYTELLECT_DATABASE_URL": "…"}, so that values which belong
 # together change together. The second has those that only the jobs use.
@@ -40,5 +41,7 @@ def read_secrets() -> None:
 
 
 def prepare() -> None:
+    logs.install()
     read_secrets()
+    logs.connect()  # Its address is among the secrets.
     check_cloud_settings()

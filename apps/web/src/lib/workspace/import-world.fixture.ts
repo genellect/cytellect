@@ -3,6 +3,7 @@
  * answer, every reading of a file and every wait stands still until the test lets it happen, in the order that it likes.
  */
 import {ApiError, UNREACHABLE_CODE} from "../api";
+import {toApi, toStorage, type Put} from "./file-ways";
 import type {Claims} from "./import-claims";
 import {createImportService, Refused, type StoredFile} from "./import-service.fixture";
 import {createImports, type ImportPlan, type ImportsState} from "./imports";
@@ -26,9 +27,12 @@ export const planByName = (paths: readonly string[]): ImportPlan => {
 /** What stands still: a request that has not arrived, an answer, a file that is opened, a wait. */
 export interface Pending {what: string; window: number; kind: "request" | "answer" | "file"; go: () => void}
 interface Timer {at: number; window: number; go: () => void}
-export interface Window {number: number; imports: ReturnType<typeof createImports>; state: () => ImportsState; open: boolean;
+export interface Window {number: number; /** What the tab remembers of it. */ taken: Set<string>; imports: ReturnType<typeof createImports>; state: () => ImportsState; open: boolean;
   /** The images that the screen has read: after each word that they are others now. */
   seen: Set<string>}
+
+/** How the windows of these tests send: imports-to-storage.test.ts has all tests of the sending run once more with "storage". */
+export const sending: {by: "api" | "storage"} = {by: "api"};
 
 export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: number; plan?: (paths: readonly string[]) => ImportPlan} = {}) {
   const services = new Map<string, ReturnType<typeof createImportService<string>>>(), log: string[] = [], windows: Window[] = [];
@@ -39,6 +43,8 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
     service, serviceOf, log, windows,
     /** Nothing arrives, and no answer does. */
     offline: false,
+    /** Nothing gets to the storage, and the API answers. */
+    cut: false,
     /** Whether files of the kind "held" cannot be opened just now. */
     held: true,
     /** Files that the service cannot store, by their paths, with the code that it answers. */
@@ -74,11 +80,13 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       return await world.pass() || read;
     },
     /** `workspace`: the one that the images are added to. */
-    window(workspace: () => string | Promise<string> = () => "w"): Window {
+    window(workspace: () => string | Promise<string> = () => "w", taken = new Set<string>()): Window {
       const number = windows.length + 1;
+      const before = new Set(taken);
       const claims: Claims = {
-        take: async id => {const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},
-        leave: id => {if (holders.get(id) === number) holders.delete(id);},
+        before: id => before.has(id),
+        take: async id => {taken.add(id);const by = holders.get(id);if (by !== undefined && by !== number) return false;holders.set(id, number);return true;},
+        leave: id => {if (holders.get(id) === number) holders.delete(id);taken.delete(id);before.delete(id);},
         others: async () => new Set([...holders].filter(([, by]) => by !== number).map(([id]) => id)),
       };
       const send = <T,>(path: string, options: RequestInit = {}) => new Promise<T>((resolve, reject) => {
@@ -87,7 +95,8 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
         const arrive = () => {
           if (world.offline) {lost();return;}
           let answer: unknown, refusal: ApiError | null = null;
-          const at = /\/imports\/([^/]+)\/files\/(\d+)/.exec(short), fault = method === "PUT" && at ? world.faults.get(own.imports().find(({id}) => id === at[1])?.files[Number(at[2])]?.path ?? "") : undefined;
+          const at = /\/imports\/([^/]+)\/files\/(\d+)/.exec(short), asked = /\/imports\/([^/]+)\/addresses$/.exec(short), of = asked ? {id: asked[1], numbers: (JSON.parse(String(options.body)) as {numbers: number[]}).numbers} : method === "PUT" && at ? {id: at[1], numbers: [Number(at[2])]} : null;
+          const fault = of?.numbers.map(number => world.faults.get(own.imports().find(({id}) => id === of.id)?.files[number]?.path ?? "")).find(Boolean);
           try {
             if (fault) throw new Refused(fault.code, fault.status);
             answer = structuredClone(own.answer(method, short, typeof options.body === "string" ? JSON.parse(options.body) : options.body));
@@ -103,9 +112,24 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
           if (world.late() && !world.offline) try {own.answer(method, short, typeof options.body === "string" ? JSON.parse(options.body) : options.body);log.push(`${number}: too late ${what}`);} catch {/* refused, and nobody hears it */}
         });
       });
+      /** The storage: `what` reads like the same piece on its way to the API. */
+      const put: Put = (url, body, _headers, signal) => new Promise((resolve, reject) => {
+        const what = `PUT /imports/${url.replace("https://objects.example.com/", "").replace(/&.*/, "")}`, arrive = () => [...services.values()].reduce<number | null>((status, one) => status ?? one.toStorage(url, new Uint8Array(body)), null);
+        const request: Pending = {what, window: number, kind: "request", go: () => {
+          const status = world.offline || world.cut ? null : arrive();
+          pending.push({what, window: number, kind: "answer", go: () => resolve(world.offline || world.cut ? null : status)});
+        }};
+        pending.push(request);
+        signal.addEventListener("abort", () => {
+          reject(signal.reason);
+          if (!pending.includes(request)) return;
+          pending = pending.filter(one => one !== request);
+          if (world.late() && !world.offline) {arrive();log.push(`${number}: too late ${what}`);}
+        });
+      });
       const wait = (ms: number) => new Promise<void>(go => {timers.push({at: now + ms, window: number, go});});
-      const made: Window = {number, open: true, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
-        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims})};
+      const made: Window = {number, open: true, taken, seen: new Set(service.fields().map(({id}) => id)), state: () => made.imports.getSnapshot(),
+        imports: createImports({workspace: async () => workspace(), onFields: () => {made.seen = new Set(service.fields().map(({id}) => id));}, plan, send, wait, claims, way: sending.by === "storage" ? toStorage(put, () => now) : toApi})};
       windows.push(made);
       return made;
     },
@@ -115,6 +139,8 @@ export function createWorld({pieceBytes = 4, plan = planByName}: {pieceBytes?: n
       for (const [id, by] of holders) if (by === window.number) holders.delete(id);
       pending = pending.filter(one => one.window !== window.number);timers = timers.filter(one => one.window !== window.number);
     },
+    /** The page is loaded again, in the same tab. */
+    reload(window: Window): Window {const taken = new Set(window.taken);world.close(window);return world.window(undefined, taken);},
     /** A file to choose. */
     file(path: string, content: string, modified = 1): File {
       const own = new File([content], path.split("/").at(-1)!, {lastModified: modified}), slice = own.slice.bind(own);

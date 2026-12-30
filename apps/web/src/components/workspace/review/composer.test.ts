@@ -32,6 +32,8 @@ describe("Enter while the text cannot be sent (#347)", () => {
     // The groups the folder names propose are saved after the adding: the text waits for that too.
     expect(heldSend({...state, adding: false, opening: true})).toBe("keep");
     expect(heldSend({...state, adding: false, free: true})).toBe("send");
+    // The Web service holds the images back, for days if need be: the request does not go without them by itself.
+    expect(heldSend({...state, adding: false, free: true, heldBack: true})).toBe("drop");
   });
   it("counts reading and the automatic saves as the opening, not a run that is resumed", () => {
     for (const operation of ["画像と保存結果を読み込み中", "残りの視野を読み込み中", "群と染色を保存中", "ワークスペースを準備中"]) expect(opensWorkspace(operation)).toBe(true);

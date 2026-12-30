@@ -166,6 +166,19 @@ replaced_fields = Table(
     Column("said", JSON),
     Index("ix_replaced_fields_workspace_id", "workspace_id"),
 )
+# Of the Web service, empty on a PC: images that a container has read, and that take the place of others at the end of the reading
+# (cloud/reading.py). Their files are stored, so that whoever goes on with the reading has them. `request`: what was asked for when they
+# were read, `picture`: which one of the import each is, `found`: what else the end has to know of it.
+waiting_fields = Table(
+    "waiting_fields",
+    meta,
+    *(Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable) for column in fields.columns),
+    Column("request", String, nullable=False),
+    Column("picture", String, nullable=False),
+    Column("found", JSON, nullable=False),
+    Index("ix_waiting_fields_workspace_id", "workspace_id"),
+    Index("uq_waiting_fields_picture", "import_id", "picture", unique=True),
+)
 # The files that a researcher chose together, and what was read from them. A job of kind "import" does the reading; its
 # `revision_id` is the import. `revised` counts what was asked for (the first reading, more files, another way to read): a
 # reading that ends finds there whether more was asked meanwhile. `listed` counts the changes of the list of files, `version`
@@ -225,12 +238,13 @@ jobs = Table(
     Column("error", String),
     Column("result_dir", String),
     # Of the Web service, empty on a PC (cloud/job_queue.py). Written when the job is made: whose it is, the containers it is for (`cpu`,
-    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), and its
-    # place in a workspace run.
+    # `gpu`), its stage (`gpu`, then `main`), how many images its analysis measures (empty for what works on saved results), how long one
+    # run may take (of an import alone: for the others the stage and the images say it), and its place in a workspace run.
     Column("lab_id", String),
     Column("pool", String),
     Column("stage", String),
     Column("images", Integer),
+    Column("run_seconds", Integer),
     Column("run_created", Float),
     Column("run_field", Integer),
     Column("run_step", Integer),
@@ -504,6 +518,8 @@ def _opened(store: "Store", conn: Connection, *, writing: bool) -> Iterator[None
 
 DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
+BUDGET_JOBS_WAITING = 100
+"""Direct jobs of a laboratory that the month's budget of the Web service keeps back, behind which the next one is refused."""
 # Makes the originals of a workspace smaller in the Web service, which starts it on its own: nobody waits for it or behind it.
 ORIGINALS_COMPRESS = "originals-compress"
 
@@ -513,8 +529,8 @@ def direct_jobs_waiting(conn, workspace_id=None):
     bounds its queued steps on its own (`workspace_runs.run_step_limits`), and the claim keeps a slot for direct requests, so
     a run never refuses a correction, a statistic or a figure (#317 A1). Where the workspace is that of a laboratory (in the
     Web service), only the jobs of this laboratory count: the work of one refuses nothing to another. An import is not
-    counted either: it is read beside the analyses."""
-    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import")
+    counted either: it is read beside the analyses. Nor is a job that the month's budget keeps back (direct_refusal)."""
+    live = and_(jobs.c.state.in_(["queued", "running"]), jobs.c.kind != "import", func.coalesce(jobs.c.waiting, "") != "budget")
     lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
     if lab is not None:
         return conn.execute(select(func.count()).where(
@@ -522,17 +538,49 @@ def direct_jobs_waiting(conn, workspace_id=None):
     return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
 
 
-def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None):
-    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. The Web service finds out here, once, what
-    its queue has to know of the job."""
+def direct_refusal(conn, workspace_id) -> str | None:
+    """Why a direct request is refused now, or None. The jobs that the budget keeps back (cloud/job_queue.py) wait until it is larger
+    or the month is over: they have a limit of their own, and a refusal that says so."""
+    if direct_jobs_waiting(conn, workspace_id) >= DIRECT_JOBS_WAITING:
+        return "queue_full"
+    lab = select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id).scalar_subquery()
+    held = conn.execute(select(func.count()).where(
+        jobs.c.state == "queued", jobs.c.waiting == "budget", jobs.c.lab_id.is_not_distinct_from(lab), jobs.c.run_created.is_(None),
+        jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+    return "service_budget_exhausted" if held >= BUDGET_JOBS_WAITING else None
+
+
+def add_job(conn, settings, workspace_id, revision_id, kind, payload, config=None, *, finished=None):
+    """Makes a job: nothing else does. An analysis comes with the `config` of its revision. `finished`: the `id`, the `lease` and the
+    `result_dir` of one that a request has done itself (region_corrections.py), so that no worker gets it. The Web service finds out here, once,
+    what its queue has to know of the job."""
     job = {"id": uid(), "workspace_id": workspace_id, "revision_id": revision_id, "kind": kind, "state": "queued", "payload": payload,
            "created": time.time(), "attempts": 0}
     if settings.runtime == "cloud":
         from .cloud.job_queue import facts
 
-        job |= facts(conn, workspace_id, kind, payload, config)
+        job |= facts(conn, workspace_id, kind, payload, config, revision_id)
+        if finished is None and job["pool"] == "gpu" and not settings.gpu_containers:
+            from fastapi import HTTPException
+
+            raise HTTPException(409, "gpu_detection_unavailable")
+    if finished is not None:
+        job |= {**finished, "state": "succeeded", "lease_until": 0, "attempts": 1}
     conn.execute(jobs.insert().values(**job))
     return job["id"]
+
+
+def statistics_under_way(conn, revision_id, payload) -> str | None:
+    """The job that already calculates exactly this and has not ended. In the Web service it can wait for days, and each opening of
+    the statistics asks again: they all get the one."""
+    def asked(value):
+        return {**value, "_source_review": {**value["_source_review"], "confirmed_at": None}} if "_source_review" in value else value
+
+    for jid, waiting in conn.execute(select(jobs.c.id, jobs.c.payload).where(
+            jobs.c.revision_id == revision_id, jobs.c.kind == "statistics", jobs.c.state.in_(["queued", "running"])).order_by(*row_order(jobs))):
+        if asked(waiting) == asked(payload):
+            return jid
+    return None
 
 
 def rows_by_id(conn, table, ids, *columns) -> dict[str, dict]:
@@ -976,11 +1024,10 @@ class Store:
         # An already completed artifact stays immutable; only the running
         # attempt is rejected when another tab changed its selected inputs.
         if not error and job["kind"] == "statistics" and job["payload"].get("mode") in ("region-experimental-unit", "region-association"):
-            from .workspace_selection import same_selection, selection_at
+            from .workspace_selection import same_sources, selection_at
 
             source = c.execute(select(revisions).where(revisions.c.id == job["revision_id"])).mappings().first()
-            adoption = source["config"].get("workspace_selection") if source else None
-            if adoption and not same_selection(selection_at(c, job["workspace_id"]), adoption):
+            if source and source["config"].get("workspace_selection") and not same_sources(source["config"], selection_at(c, job["workspace_id"])):
                 state, error, result_dir = "failed", "workspace_selection_changed", None
         result = c.execute(
             update(jobs)
@@ -1000,6 +1047,12 @@ class Store:
                 .where(revisions.c.id == job["revision_id"])
                 .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
+            edit = job["payload"].get("adopt")
+            if edit and not error and edit["field_id"] not in (outcome or {}).get("failures", {}):
+                from .workspace_selection import adopt_edit
+
+                if adopt_edit(c, job["workspace_id"], edit, job["revision_id"]):
+                    c.execute(update(jobs).where(jobs.c.id == job["id"]).values(payload={**job["payload"], "adopt": {**edit, "kept": True}}))
         c.execute(
             events.insert().values(
                 id=uid(),

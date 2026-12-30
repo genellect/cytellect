@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .acquisition_record import acquisition_dates, image_type, types_differ
-from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter
+from .descriptive_contracts import GFP_FILTER, ExploratoryGfpGateFilter, positive_nuclei_of
 from .gfp_gate import (
     MINIMUM_CONTROL_NUCLEI,
     PROTOCOL,
@@ -54,7 +54,9 @@ NUCLEAR_SOURCES = ("stardist_nuclear",)
 
 
 def gate_of(selection):
-    return getattr(selection, "gfp_gate", None) or getattr(selection, "channel_gate", None) or getattr(selection, "positivity", None)
+    """The recorded gate that chooses or judges nuclei. Limits that a comparison finds by itself are none (``positive_nuclei_of``)."""
+    gate = getattr(selection, "gfp_gate", None) or getattr(selection, "channel_gate", None) or getattr(selection, "positivity", None)
+    return None if positive_nuclei_of(selection) is not None else gate
 
 
 def gate_record_key(record):
@@ -76,12 +78,18 @@ def uses_gfp_gate(spec) -> bool:
     return any(isinstance(item, dict) and item.get("gfp_gate") is not None for item in selections)
 
 
+def outlines_cells(recipe) -> bool:
+    """Whether a revision holds cells: drawn by hand or found by Cellpose. One rule for the API, the worker and the gates."""
+    recipe = recipe if isinstance(recipe, dict) else {}
+    return recipe.get("source") in ("manual", "cellpose_cell") and recipe.get("region_set_id") == "cell"
+
+
 def binding_kind(recipe, *, error_prefix="gfp_gate") -> str:
     """How measured observations map to nuclei for this revision recipe, or refuse."""
     recipe = recipe if isinstance(recipe, dict) else {}
     if recipe.get("source") in NUCLEAR_SOURCES:
         return "same_revision"
-    if recipe.get("source") in ("manual", "cellpose_cell") and recipe.get("region_set_id") == "cell":
+    if outlines_cells(recipe):
         return "same_revision"
     if recipe.get("source") == "fiji_nuclear_compartment" and recipe.get("compartment") == "nucleoplasm":
         # Nucleoplasm labels keep the parent nucleus ID (compartment engine
@@ -325,8 +333,7 @@ def gate_source_observations(report, recipe, snapshot, selection, observations, 
         from .channel_selection import gate_source_observations as channel_source
         return channel_source(report, recipe, snapshot, selection, observations, failed, summaries, nuclear)
     binding = binding_kind(recipe)
-    cell = recipe.get("source") == "manual" and recipe.get("region_set_id") == "cell"
-    if cell != (getattr(gate_of(selection), "unit", "nucleus") == "cell_roi"):
+    if outlines_cells(recipe) != (getattr(gate_of(selection), "unit", "nucleus") == "cell_roi"):
         raise ValueError("gfp_gate_nuclear_source_invalid")
     if report.get("recipe") != recipe:
         raise ValueError("gfp_gate_nuclear_source_unbound")

@@ -75,4 +75,6 @@
 .frame:has(.valueToggle){container-type:inline-size}
 .frame:has(.valueToggle) .legend{max-width:calc(100% - 270px)}
 @container (max-width:540px){.frame:has(.valueToggle) .legend{top:46px;max-width:calc(100% - 16px)}}
-
+/* A correction that waits to be measured. */
+.pending{fill:none;stroke:#ffe16c;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+.frame .outline[data-pending],.frame .selected[data-pending]{stroke-dasharray:5 4;stroke-width:2}

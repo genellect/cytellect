@@ -8,9 +8,12 @@
  * page believed. A file that cannot be sent stays behind with its reason and holds nothing up; whatever broke off goes on from what the
  * service has.
  */
-import {ApiError, UNREACHABLE_CODE, request} from "../api";
+import {ApiError, CLOUD_MODE, request} from "../api";
+import {WAITING_MESSAGES, waitingInFull} from "../cloud-messages";
 import type {components} from "../generated";
+import {HELD_POLL_MS} from "./api-adapter";
 import {intakePath} from "./dropped-files";
+import {away, codeOf, ofAll, out, toApi, toStorage, TRIES, within, type Carry, type FileWay} from "./file-ways";
 import {browserClaims, type Claims} from "./import-claims";
 import {laterPlan, namedBy} from "./later-plan";
 import {surelyNoImage} from "./not-images";
@@ -50,6 +53,8 @@ export interface UnderWay {
   bytes?: {done: number; of: number};
   /** The file that is read at this moment. */
   now: string | null;
+  /** Why the Web service holds the reading back, which can be for days: nobody has to wait for it. */
+  waiting?: ImportView["waiting"];
 }
 /** An import as the screen shows it. */
 export interface ImportItem {
@@ -98,13 +103,23 @@ export interface ImportsOptions {
   send?: Send;
   wait?: (ms: number) => Promise<void>;
   claims?: Claims;
+  /** How the bytes of the files get to the service. */
+  way?: FileWay;
 }
 export type Imports = ReturnType<typeof createImports>;
 
 const LARGE = 200 * 1024 ** 2;
+/** Why a reading is held back, in the words of every other job that is, and how far it is; empty when it is not. `whole`: with what goes on
+ * then, and when. Files that are all read already are read once more, in another way: their number would say that it is over. */
+export const heldImport = (own: UnderWay | null, {what = "画像の読み取り", whole = false}: {what?: string; whole?: boolean} = {}): string => {
+  const why = own?.waiting ? WAITING_MESSAGES[own.waiting] : undefined;
+  return !own || !why ? "" : `${whole ? waitingInFull(why) : `${why} · `}${what}${own.done < own.of ? `：${own.done} / ${own.of}` : ""}`;
+};
 /** What is under way, in one line; empty when nothing is. Where the files are large, their number alone would stand still. */
 export const underWay = ({under}: Pick<ImportsState, "under">): string => {
   if (!under) return "";
+  const held = heldImport(under);
+  if (held) return held;
   const share = under.bytes && under.bytes.of >= LARGE ? `（${Math.floor(100 * under.bytes.done / under.bytes.of)}%）` : "";
   return `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}${share}`;
 };
@@ -124,8 +139,9 @@ function imagesOf(paths: readonly string[], plan: ImportPlan): string[][] {
 }
 
 type Asks = (signal: AbortSignal) => Promise<ImportView | ImportView[]>;
-/** A change of what is read or used, which the researcher can stop: `former` has the service take it back. */
-interface Change {former: Asks; all: Own[]; stopped: boolean}
+/** A change of what is read or used, which the researcher can stop: `former` has the service take it back, and names the jobs that were
+ * to read it and had not begun (`unread`). `earlier`: those whose reading was held back when this one was asked for. */
+interface Change {former: (signal: AbortSignal, unread: string[]) => ReturnType<Asks>; all: Own[]; stopped: boolean; unread: string[]; earlier: Change[]}
 /** An import with all that this page knows of it. */
 interface Own {
   readonly key: string;
@@ -149,10 +165,12 @@ interface Own {
   walk: Promise<void> | null; stop: AbortController; ending: Promise<void> | null;
   /** How often its reading was looked at, and how many looks it may still seem that nobody sends its files. */
   looks: number; patience: number;
+  /** This page began to send its files before it was loaded again: what it sent last may still come. */
+  remains: boolean;
   named?: (key: string) => void;
 }
 
-const AT_ONCE = 4, TRIES = 5, LOOK_MS = 3000;
+const LOOK_MS = 3000;
 const ended = ({state}: ImportView) => state === "done" || state === "failed" || state === "cancelled";
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** Two files are one only when all of this agrees: uncompressed images of a camera all have the same size. */
@@ -163,21 +181,6 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const sum = (values: Iterable<number>) => {let all = 0;for (const value of values) all += value;return all;};
 const base = (workspace: string, id?: string) => `/v1/workspaces/${workspace}/imports${id ? `/${id}` : ""}`;
 const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
-/** The browser could not read a file from the disk: moved, renamed, changed, or kept in the cloud only. */
-class Unreadable extends Error {}
-const codeOf = (error: unknown) => error instanceof Unreadable ? "unreadable" : error instanceof ApiError ? error.code : "import_failed";
-/** No answer, or none for now: the service may answer when it is asked again. */
-const away = (error: unknown) => error instanceof ApiError && (error.code === UNREACHABLE_CODE || error.status === 429 || error.status >= 502);
-/** The file was taken out of the import, here or in another window. */
-const out = (error: unknown) => codeOf(error) === "import_file_not_found";
-/** What ends the sending of all files, and not of one. */
-const ofAll = (error: unknown) => away(error) || error instanceof ApiError && [401, 403, 404].includes(error.status) && !out(error);
-/** What is under way is waited for only until it is stopped, whether it can be stopped or not. */
-const within = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
-  const stop = () => reject(signal.reason);
-  if (signal.aborted) stop();else signal.addEventListener("abort", stop, {once: true});
-  work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-});
 const holds = ({files, there}: Own) => [...files].some(([number, file]) => (there.get(number) ?? 0) < file.size);
 /** All files have arrived, as far as this page knows. */
 const complete = ({known, there}: Own) => known.size > 0 && [...known].every(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes);
@@ -191,7 +194,7 @@ const lacks = ({view, stage}: Own) => !!view && ["unclear", "waiting", "stopped"
 const rest = (own: Own): Stage => !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
 const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, apart: null, arrived: [], promised: [], error: ""};
 
-export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims()}: ImportsOptions) {
+export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims(), way = CLOUD_MODE ? toStorage() : toApi}: ImportsOptions) {
   /** The imports of all workspaces that this page has something to do with: one that is sent goes on when another workspace is opened. */
   let owns: Own[] = [], opened: string | null = null, listed = true, trouble = "", leaving = new AbortController(), state = EMPTY;
   /** How often the researcher has stopped what was under way. */
@@ -199,7 +202,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   const listeners = new Set<() => void>();
   const here = () => owns.filter(own => own.workspace === opened), find = (key: string) => owns.find(own => own.key === key || own.view?.id === key);
   const make = (key: string, workspaceId: string | null, view: ImportView | null = null): Own => ({key, workspace: workspaceId, stage: "done", error: "", view, theirs: false, files: new Map(), known: new Map(), there: new Map(), given: [], todo: new Set(),
-    again: false, read: false, plan: null, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, looks: 0, patience: 1});
+    again: false, read: false, plan: null, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, remains: !!view && claims.before(view.id), looks: 0, patience: 1});
 
   function progressOf(own: Own): UnderWay {
     const {view, files, known, there} = own;
@@ -208,12 +211,13 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       return {phase: "sending", done: view ? of - own.todo.size - own.given.length : 0, of, bytes: {done: sum([...files.keys()].map(number => there.get(number) ?? 0)), of: sum([...files.values()].map(({size}) => size))}, now: null};
     }
     if (view?.state === "receiving") return {phase: "sending", done: [...known].filter(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes).length, of: view.progress.files, now: null};
-    return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null};
+    return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null, waiting: view?.waiting};
   }
   function together(all: readonly UnderWay[]): UnderWay | null {
-    const sending = all.filter(({phase}) => phase === "sending"), own = sending.length ? sending : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
+    // Of those that are held back, the ones that are only to be read in another way have nothing to count.
+    const sending = all.filter(({phase}) => phase === "sending"), unread = all.every(({waiting}) => waiting) ? all.filter(({done, of}) => done < of) : [], own = sending.length ? sending : unread.length ? unread : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
     if (!own.length) return null;
-    return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null,
+    return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null, ...(own.every(({waiting}) => waiting) ? {waiting: own[0].waiting} : {}),
       ...(own.some(({bytes}) => bytes) ? {bytes: {done: total(({bytes}) => bytes?.done ?? 0), of: total(({bytes}) => bytes?.of ?? 0)}} : {})};
   }
   const active = ({stage}: Own) => stage === "sending" || stage === "reading";
@@ -316,16 +320,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   }
 
   /** Sends one file in pieces from where the service has it. */
-  async function sendFile(own: Own, number: number, signal: AbortSignal) {
-    const file = own.files.get(number)!, piece = own.view!.piece_bytes;
+  async function sendFile(own: Own, number: number, carry: Carry, signal: AbortSignal) {
+    const file = own.files.get(number)!;
     let at = own.there.get(number) ?? 0, missed = 0;
     do {
-      const part = file.slice(at, Math.min(file.size, at + piece));
-      let content: ArrayBuffer;
-      try {content = await within(part.arrayBuffer(), signal);} catch (error) {throw signal.aborted ? error : new Unreadable();}
-      if (content.byteLength < part.size) throw new Unreadable();
       let received = at;
-      try {({received} = await ask<{received: number}>(`${place(own)}/files/${number}?offset=${at}`, signal, {method: "PUT", body: content, headers: {"Content-Type": "application/octet-stream"}}));}
+      try {received = await carry(number, file, at);}
       catch (error) {
         if (codeOf(error) !== "import_piece_missing") throw error;
         // The service has less than this page believed: what it has is what counts.
@@ -344,11 +344,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     own.theirs = false;enter(own, "sending");
     // Small ones first: many images are there soon, and one that finds no room ends when the others have arrived.
     const waiting = [...own.todo].sort((one, other) => (own.files.get(one)?.size ?? 0) - (own.files.get(other)?.size ?? 0));
-    await Promise.all(Array.from({length: AT_ONCE}, async () => {
+    const carry = way.open({place: place(own), pieceBytes: own.view!.piece_bytes, signal: broken.signal, ask: (path, options) => ask(path, broken.signal, options), wait});
+    await Promise.all(Array.from({length: way.files}, async () => {
       for (let number = waiting.shift(); number !== undefined && !broken.signal.aborted; number = waiting.shift()) {
         // (One may be taken out before its turn, or while it is sent: then it is not missed.)
         if (!own.files.has(number)) continue;
-        try {await sendFile(own, number, broken.signal);}
+        try {await sendFile(own, number, carry, broken.signal);}
         catch (error) {
           if (broken.signal.aborted) return;
           if (ofAll(error)) {cause = error;broken.abort();return;}
@@ -472,7 +473,10 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   async function watch(own: Own, signal: AbortSignal): Promise<boolean> {
     const before = own.there.size ? sum(own.there.values()) : Infinity;
     await filesOf(own, signal);
-    const claimed = (await within(claims.others(), signal)).has(own.view!.id), grows = sum(own.there.values()) > before;
+    const claimed = (await within(claims.others(), signal)).has(own.view!.id);
+    let grows = sum(own.there.values()) > before;
+    // What this page sent before it was loaded again may come only now. It is no other window: that one would go on sending.
+    if (grows && own.remains && !claimed) {own.remains = grows = false;own.patience = 1;}
     if (claimed || grows) {own.patience = claimed ? 1 : 10;own.theirs = true;enter(own, "elsewhere");}
     else if (own.patience-- <= 0) {
       own.theirs = false;
@@ -496,7 +500,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     else {
       own.theirs = !await within(claims.take(own.view!.id), signal);
       enter(own, own.theirs ? "elsewhere" : "reading");
-      await within(wait(own.looks++ < 10 ? 400 : 1000), signal);
+      await within(wait(own.view!.waiting ? HELD_POLL_MS : own.looks++ < 10 ? 400 : 1000), signal);
       await look(own, signal);
     }
     return true;
@@ -532,11 +536,22 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     own.stop.abort();own.stop = new AbortController();
     await own.walk;
   }
+  /** The service holds its reading back, for days if need be: nothing waits for the end of that. */
+  const heldBack = ({stage, view}: Own) => stage === "reading" && !!view?.waiting;
+  /** Until the walk of an import is over, or its reading is held back. */
+  async function free(own: Own) {
+    if (!own.walk || heldBack(own)) return;
+    let look = () => {/* set below */};
+    const held = new Promise<void>(resolve => {look = () => {if (heldBack(own)) resolve();};});
+    listeners.add(look);
+    try {await Promise.race([own.walk, held]);} finally {listeners.delete(look);}
+  }
   /** Goes on at once with something new to do, also with an import that is only watched. */
   async function onward(own: Own) {
     if (own.stage === "elsewhere" || own.stage === "unclear") await halt(own);
     own.patience = 1;
-    await carry(own);
+    void carry(own);
+    await free(own);
   }
 
   /** Forgets an import that gave no image. One that was stopped is held for a moment by the reading that ends. */
@@ -567,10 +582,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       }
       await look(own, signal);
       if (own.view!.job_id && !ended(own.view!)) {
-        await ask(`/v1/jobs/${own.view!.job_id}/cancel`, signal, {method: "POST"});
+        const {job_id: job, state: before} = own.view!;
+        await ask(`/v1/jobs/${job}/cancel`, signal, {method: "POST"});
         await look(own, signal);
+        if (own.view!.state === "cancelled") for (const change of own.change ? withEarlier(own.change) : []) {change.stopped = true;if (before === "queued") change.unread.push(job!);}
       }
-      if (own.change) {if (own.view!.state === "cancelled") own.change.stopped = true;}
+      if (own.change) {/* It is taken back below. */}
       else if (!own.view!.fields.length && !own.finished && !own.given.length) await drop(own, signal);
       else enter(own, rest(own));
     } catch (error) {
@@ -578,40 +595,45 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       if (codeOf(error) === "import_not_found") remove(own);else enter(own, "stopping", codeOf(error));
     }
   }
-  /** Takes a change back that was stopped before it was read: the service has saved it already. */
-  async function undo(change: Change) {
-    const {all, stopped} = change, concerned = all.filter(own => owns.includes(own));
+  const withEarlier = (change: Change): Change[] => [change, ...change.earlier.flatMap(withEarlier)];
+  /** Takes changes back that were stopped before they were read, the last one first: the service has saved them already. */
+  async function undo(changes: readonly Change[]) {
+    const concerned = [...new Set(changes.flatMap(({all}) => all))].filter(own => owns.includes(own));
     if (concerned.some(({stage, error}) => stage === "stopping" && error)) return;
-    const {signal} = leaving;
+    const {signal} = leaving, views = new Map<string, ImportView>();
     try {
-      const views = stopped ? [await change.former(signal)].flat() : [];
+      for (const change of changes) {
+        if (change.stopped) for (const view of [await change.former(signal, change.unread)].flat()) views.set(view.id, view);
+        change.stopped = false;
+      }
       for (const own of concerned) {
-        const view = views.find(({id}) => id === own.view!.id);
+        const view = views.get(own.view!.id);
         own.change = null;
         if (view) keep(own, view);else enter(own, rest(own));
       }
-      await Promise.all(concerned.filter(own => views.some(({id}) => id === own.view!.id)).map(carry));
+      await Promise.all(concerned.filter(own => views.has(own.view!.id)).map(async own => {void carry(own);await free(own);}));
     } catch (error) {if (!signal.aborted) for (const own of concerned) enter(own, "stopping", codeOf(error));}
   }
   async function quitAll(list: readonly Own[]) {
-    const changes = new Set(list.flatMap(({change}) => change ?? []));
+    const changes = [...new Set(list.flatMap(({change}) => change ? withEarlier(change) : []))];
     for (const own of list) {own.given = [];own.todo.clear();enter(own, "stopping");}
-    const ending = Promise.all(list.map(quit)).then(() => Promise.all([...changes].map(undo))).then(() => {for (const own of list) if (own.ending === ending) own.ending = null;});
+    const ending = Promise.all(list.map(quit)).then(() => undo(changes)).then(() => {for (const own of list) if (own.ending === ending) own.ending = null;});
     for (const own of list) own.ending = ending;
     await ending;
   }
   /** Has images read in another way, or others used (`asks`), and follows what comes of it. */
-  async function change(asks: Asks, former: Asks) {
+  async function change(asks: Asks, former: Change["former"]) {
     // What is under way ends first: a stop then takes back this change, and nothing else. One that comes meanwhile is meant for this too.
     const before = stops;
-    await Promise.all(here().map(own => own.ending ?? (active(own) ? own.walk : null)));
+    await Promise.all(here().map(own => own.ending ?? (active(own) ? free(own) : null)));
     if (stops !== before) return;
-    const views = [await asks(leaving.signal)].flat(), made: Change = {former, all: [], stopped: false};
+    const views = [await asks(leaving.signal)].flat(), made: Change = {former, all: [], stopped: false, unread: [], earlier: []};
     for (const view of views) {
       let own = owns.find(({key}) => key === view.client_import_id);
       if (!own) owns.push(own = make(view.client_import_id, opened, view));
       keep(own, view);
       if (own.stage === "elsewhere") continue;
+      if (own.change && !made.earlier.includes(own.change)) made.earlier.push(own.change);
       own.change = made;made.all.push(own);
       // The service goes on waiting for files that nobody sends: what has arrived is read.
       if (view.state === "receiving") own.read = true;
@@ -710,7 +732,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       await change(signal => arrange(own, () => {
         if (now().join() !== wanted) changed = pictures.filter(id => now().includes(id) !== used);
         const use = then(pictures, used);wanted = use.join();return {use};
-      }, signal), signal => arrange(own, () => ({use: then(changed, !used)}), signal));
+      }, signal), (signal, stopped) => arrange(own, () => ({use: then(changed, !used), stopped}), signal));
     },
     /** Takes files out of an import: the service forgets them. Those of the researcher are not touched. */
     async takeOut(key: string, numbers: readonly number[]) {
@@ -729,7 +751,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       if (!opened) return;
       const now = () => state.views.flatMap(({fields}) => fields).find(({field_id, replaces}) => field_id === wanted.field_id || replaces?.includes(wanted.field_id))?.field_id ?? wanted.field_id;
       const usual = !before || Object.values(before).every(value => value === null || value === undefined), path = `/v1/workspaces/${opened}/reading`;
-      await change(signal => ask(path, signal, json(wanted, "PUT")), signal => ask(path, signal, json({...wanted, field_id: now(), reading: usual ? null : before}, "PUT")));
+      await change(signal => ask(path, signal, json(wanted, "PUT")), (signal, stopped) => ask(path, signal, json({...wanted, field_id: now(), reading: usual ? null : before, stopped}, "PUT")));
     },
     /** Stops what this page has under way. Images that are there stay; an import without any is forgotten. */
     async cancel() {stops++;await quitAll(here().filter(active));},

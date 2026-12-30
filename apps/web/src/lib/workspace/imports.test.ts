@@ -1,9 +1,11 @@
 import {describe, expect, it, vi} from "vitest";
 import {UNREACHABLE_CODE} from "../api";
 import {planOf} from "./import-plan";
-import {createWorld, type Window} from "./import-world.fixture";
+import {createWorld, sending, type Window} from "./import-world.fixture";
 import {createImports, folderOf, underWay} from "./imports";
 
+/** What only the way to the API does; that to the storage has its own in file-ways.test.ts. */
+const itAtTheApi = it.runIf(sending.by === "api");
 /** A window with the workspace open. */
 async function opened(world = createWorld()) {
   const window = world.window();
@@ -46,7 +48,7 @@ describe("images on their way", () => {
     const world = createWorld(), window = world.window(), sent: string[] = [], plan = {fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false}]};
     const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => plan,
       send: async <T,>(path: string, options: RequestInit = {}) => {if (options.method === "POST" && path.endsWith("/imports")) sent.push(String(options.body));return world.service.answer(options.method ?? "GET", path.replace("/v1/workspaces/w", ""), typeof options.body === "string" ? JSON.parse(options.body) : options.body) as T;},
-      wait: async () => {world.service.work();}, claims: {take: async () => true, leave: () => {}, others: async () => new Set()}});
+      wait: async () => {world.service.work();}, claims: {take: async () => true, leave: () => {}, others: async () => new Set(), before: () => false}});
     void imports.open("w");await imports.add(["WT_c1.tif", "WT_c2.tif"].map(name => new File([`image ${name}`], name)));
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
@@ -117,7 +119,7 @@ describe("a file that cannot be sent", () => {
 });
 
 describe("a connection that ends", () => {
-  it("for a moment costs nothing: each file goes on from what the service has", async () => {
+  itAtTheApi("for a moment costs nothing: each file goes on from what the service has", async () => {
     const {world, window, imports, asked, choose} = await opened();
     void imports.add(choose(["a.tif", "image 123456"]));
     // The piece arrives, and its answer is lost.
@@ -137,13 +139,13 @@ describe("a connection that ends", () => {
     expect(asked("PUT")).toHaveLength(1);expect(window.state()).toMatchObject({error: "", items: [{stage: "done"}]});expect(paths(window)).toEqual(["a.tif", "b.tif"]);
     expect(world.service.imports()).toHaveLength(1);
   });
-  it("for a moment at the service, which says so, costs nothing either", async () => {
+  itAtTheApi("for a moment at the service, which says so, costs nothing either", async () => {
     const {world, window, imports, asked, choose} = await opened();
     world.faults.set("a.tif", {code: "service_unavailable", status: 503});
     void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.timers().length > 0);world.faults.clear();await world.rest();
     expect(paths(window)).toEqual(["a.tif"]);expect(asked("PUT").filter(line => line.endsWith("offset=0"))).toHaveLength(2);expect(asked("POST").filter(line => line.endsWith("/start"))).toHaveLength(1);
   });
-  it("and a service that lost a part of a file: it is sent from what is there", async () => {
+  itAtTheApi("and a service that lost a part of a file: it is sent from what is there", async () => {
     const {world, window, imports, asked, choose} = await opened();
     void imports.add(choose(["a.tif", "image 1234567890"]));await until(world, () => asked("PUT").length === 3);
     const [stored] = world.service.imports()[0].files;stored.content = stored.content.slice(0, 2);await world.rest();
@@ -535,6 +537,25 @@ describe("another window", () => {
     service.answer("PUT", "/imports/i1/files/0?offset=4", bytes.slice(4));service.answer("POST", "/imports/i1/start");await world.rest();
     expect(window.state().items[0].stage).toBe("done");expect(paths(window)).toEqual(["a.tif"]);
   });
+  itAtTheApi("is not what this page sent before it was loaded again, though it arrives only now: the files can be chosen at once", async () => {
+    const world = createWorld(), first = await opened(world), stages = new Set<string>();
+    void first.imports.add(first.choose(["a.tif", "image 123456"]));await until(world, () => first.asked("PUT").length === 1);
+    const window = world.reload(first.window);window.imports.subscribe(() => {for (const {stage} of window.state().items) stages.add(stage);});
+    void window.imports.open("w");await until(world, () => window.state().items[0]?.stage === "unclear" && world.timers().length > 0);
+    const since = world.time();world.service.answer("PUT", "/imports/i1/files/0?offset=4", new TextEncoder().encode("e 12"));
+    await until(world, () => window.state().items[0].stage === "waiting");
+    expect(stages).toEqual(new Set(["unclear", "waiting"]));expect(world.time() - since).toBeLessThanOrEqual(6000);
+    void window.imports.add([world.file("a.tif", "image 123456")]);await world.rest();
+    expect(paths(window)).toEqual(["a.tif"]);expect(world.service.imports()).toHaveLength(1);
+  });
+  itAtTheApi("is known by what arrives also where this page had sent the import before it was loaded again", async () => {
+    const world = createWorld(), first = await opened(world), content = new TextEncoder().encode("image 1234567890");
+    void first.imports.add(first.choose(["a.tif", "image 1234567890"]));await until(world, () => first.asked("PUT").length === 1);
+    const window = world.reload(first.window), looks = () => world.log.filter(line => line.startsWith(`${window.number}: answer GET /imports/i1/files`)).length;
+    void window.imports.open("w");
+    for (const at of [4, 8]) {await until(world, () => looks() === at / 4);world.service.answer("PUT", `/imports/i1/files/0?offset=${at}`, content.slice(at, at + 4));}
+    await until(world, () => window.state().items[0].stage === "elsewhere");
+  });
   it("may have gone on with an import that this one gives up: then nothing is deleted", async () => {
     const world = createWorld(), first = await opened(world);
     void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => first.asked("PUT").length === 1);world.close(first.window);
@@ -690,7 +711,7 @@ describe("a file that is taken out", () => {
   });
   it("is missed no more: what has arrived is read", async () => {
     const world = createWorld(), first = await opened(world);
-    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => first.asked("PUT").length >= 3);world.close(first.window);
+    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => world.service.imports()[0]?.files.some(({content, bytes}) => content.length === bytes));world.close(first.window);
     const {window, imports, item} = await opened(world), lacking = world.service.imports()[0].files.findIndex(({content, bytes}) => content.length < bytes);
     expect(item().stage).toBe("waiting");
     void imports.takeOut(item().key, [lacking]);await world.rest();
@@ -734,7 +755,8 @@ describe("a file that is taken out", () => {
     void imports.takeOut(item().key, [1, 5]);await until(world, () => world.service.imports()[0].files.filter(({out}) => out).length === 2);
     world.faults.set("b.tif", {code: "disk_full", status: 413});await world.rest();
     expect(item()).toMatchObject({stage: "done", failed: [], error: ""});expect(paths(window)).toEqual(["a.tif", "c.tif", "d.tif", "e.tif"]);
-    expect(asked("PUT /imports/i1/files/5")).toEqual([]);
+    // (More files are under way at once on the way to the storage: there the last one had begun.)
+    if (sending.by === "api") expect(asked("PUT /imports/i1/files/5")).toEqual([]);
   });
   it("is not, when there is an image of it, or is gone already", async () => {
     const {world, window, imports, item, choose} = await opened(), told = vi.fn();

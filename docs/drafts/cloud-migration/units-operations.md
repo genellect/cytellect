@@ -125,9 +125,9 @@
 **いまの動き** `analysis/synthetic.py` が、楕円を並べた 3 色の画像を作る。`POST /v1/workspaces/{wid}/synthetic` が 6 視野を登録し、前の画面のボタン「合成データで試す」が呼ぶ。`CYTELLECT_DEMO` を付けると、この画像だけを受け付ける。試験と `scripts/container_smoke.py` の 12 個のファイルが、この画像を使っている。
 
 **変えるもの**
-- 消す：上の窓口、ボタン、`analysis/synthetic.py`、`CYTELLECT_DEMO`（`config.py`、`upload_guard.py`、`compose.yaml`、コード `demo_accepts_synthetic_only`）。
-- 残す：DB の列 `fields.synthetic`。前に作った解析を読むため。
-- 試験は、公開の実画像か、計算の照合に使う最小の数値の配列に替える。替えられない試験は、何を確かめていたかを PR に書いて消す。
+- 消す：上の窓口、ボタン、`analysis/synthetic.py`、`CYTELLECT_DEMO`（`config.py`、`upload_guard.py`、`imports.py`、`local.py`、`compose.yaml`、答えの `demo`、コード `demo_accepts_synthetic_only` と `demo_uploads_disabled`）。計算機が作り物の画像の正解の輪郭（`synthetic-truth.npz`）を読む所と、そのためだけの核小体の検出（`masks.py` の `detect_nucleoli`）。
+- 残す：DB の列 `fields.synthetic` と、前の画面の「合成」の表示。前に作った解析を読むため。前に作った画像をもう一度解析すると、ほかの画像と同じく Fiji が輪郭を引く。
+- 試験は、公開の実画像か、計算の照合に使う最小の数値の配列に替える。替えられない試験は、何を確かめていたかを PR に書いて消す。前の形式の解析に渡す画像と輪郭は `tests/first_release.py` と `apps/web/tests/well-corners.ts` に置く。リポジトリに置ける NCL の実画像がないので、2 つ目の染色が要る所だけ、等しい間隔の四角の数値を使う。
 
 **試験** `git grep -n synthetic_field` が何も出さない。替えた試験が、守っていた処理を外すと落ちる（替える前と同じ数だけ確かめる）。
 
@@ -208,7 +208,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `traffic` は `render` が書く。いま通信を受けている版の名前を `CLOUD_SERVING` で渡し、すべての通信をその版に残す。最初の 1 回だけ `none` を渡し、新しい版に向ける。空なら止める（渡し忘れて、試していない版に向けないため）。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。
 
-検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、検証環境の研究室とメンバーは SQL で足す（W23 の `create-web-session.mjs` と同じ形）。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
+検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、検証環境の研究室とメンバーは、`scripts/cloud_setup.py person` が SQL（`services/proposal-worker/scripts/join-lab.sql`、`leave-lab.sql`）で足し、外す（[手順書](runbooks.md#1-検証環境を用意する)の 20 の後）。自動の利用の研究室は W23 の `create-web-session.mjs` で足す。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
 
 入口の設定。リポジトリにあるのは、検証環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
@@ -273,17 +273,19 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 **変えるもの**
 - `.github/workflows/cloud-staging.yml`（新規）：選ぶ、組み立てる、置く、失敗したら戻す。
 - `.github/workflows/cloud-place.yml`（新規。ほかの workflow から呼ぶ）：1 つの環境に 1 つの版を置く手順。向き（`back`）を受け取り、戻す時も同じ手順を使う。手動の実行の入力 `live`（空か `none`）は、`CLOUD_LIVE` として `front` に渡す。
-- `scripts/cloud_place.sh`（新規）：手順の中身。GitHub が使えない時に、手でも動かせる。部分は次だけ：`fetch`（成果物を取り、形と digest を確かめる。取ってあれば取りに行かない）、`database`、`api`、`containers`、`relay`、`front-settings`（入口の設定のファイルを書くだけ）、`front`、`check`、`api-kept`、`back`（`front`、`containers`、`api-kept`、ジョブの設定）。API の版にはラベル `commit` を付ける。`api-kept` は、`commit` が同じで、名前に `-off-` を含まない、最も新しい版を選ぶ（鍵の交換と、全部を止める操作は、同じコミットの版を増やすため）。
-- `scripts/cloud_release.py`：`decide`、`serving`、`artifact` を足す。
-- `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
+- `scripts/cloud_place.sh`（新規）：手順の中身。GitHub が使えない時に、手でも動かせる。部分は次だけ：`fetch`（成果物と、そのコミットのファイルを取り、イメージの名前と digest の形、画面の版を確かめる。取ってあれば取りに行かない）、`database`、`api`、`containers`、`relay`、`front-settings`（入口の設定のファイルを書くだけ）、`front`、`check`、`api-kept`、`back`（`front`、`containers`、`api-kept`、ジョブの設定）。API の版にはラベル `commit` を付ける。`api-kept` は、`commit` が同じで、名前に `-off-` を含まない、最も新しい版を選ぶ（鍵の交換と、全部を止める操作は、同じコミットの版を増やすため）。
+- `scripts/cloud_release.py`：`decide`、`unchanged`（`decide` が見た版が、まだ動いているか）、`checks`（4 つの検査が通ったか）、`artifact`、`fetched`、`serving`（いま通信を受けている API の版）、`kept`（残してある API の版）、`entry-live`、`entry-new`、`entry-commit`（入口の版の番号と、そのコミット）を足す。各社の道具の出力は、標準入力で受け、要る値 1 つだけを出す。
+- `scripts/cloud_check.py page` に `--screens`（画面だけを確かめ、`/v1/ready` はたずねない）を足す。
+- `infra/cloud/run/*.json`：`CYTELLECT_DISPATCH_MODE`、`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`、`MODAL_ENVIRONMENT`（環境の名前）と、API の版の名前 `${REVISION}`。
+- `scripts/ci_changes.py`：`scripts/cloud_*` を `python`（`scripts/*` より前。`cloud_stack.py` は、いまのまま `web` も選ぶ）、`infra/cloud/*` を `python`（`infra/*` より前）にする。`services/app-worker/*` は W03-1 が足す。
 - `.github/workflows/windows-msix.yml:13` の `services/**` の後に `'!services/app-worker/**'` を足す。
 - `tests/test_cloud_place.py`（新規）、`tests/test_ci_changes.py`、`docs/ci.md`、`docs/proposal-service.md:3`、`SECURITY.md:157`、`SECURITY.en.md:157`（鍵の置き場所に、`main` に限定した環境を足す）。
 
 **仕様**
 
-起動の条件。`workflow_run`（`Verify`、`main`、`completed`）と手動。次をすべて満たす時だけ動く：`github.ref` が `refs/heads/main`、変数 `CLOUD_STAGING_ENABLED` が `true`、`Verify` の実行が push で、`head_branch` が `main`、`head_repository.id` がこのリポジトリ。置くコミットは `workflow_run.head_sha`（手動では入力、空なら先頭）。`Verify` 全体の合否は見ず、そのコミットの `python`、`web`、`fiji-browser`、`browser-e2e` の 4 つが成功していることを API で確かめる。Windows だけの失敗で、Web アプリの検証を止めないため。何も置かない実行は `cloud-staging` の列に入れない（待っている実行を押し出すため。`local-release.yml:32-41` と同じ形）。`cancel-in-progress` は `false`。
+起動の条件。`workflow_run`（`Verify`、`main`、`completed`）と手動。次をすべて満たす時だけ動く：`github.ref` が `refs/heads/main`、変数 `CLOUD_STAGING_ENABLED` が `true`、`Verify` の実行が push で、`head_branch` が `main`、`head_repository.id` がこのリポジトリ。置くコミットは `workflow_run.head_sha`（手動では入力、空なら先頭）。`Verify` 全体の合否は見ず、そのコミットの、`main` への push の `Verify` で、`python`、`web`、`fiji-browser`、`browser-e2e` の 4 つが成功していることを API で確かめる。Windows だけの失敗で、Web アプリの検証を止めないため。4 つがそろわなければ置かず、Summary に書く（手動の実行は失敗にする）。何も置かない実行は `cloud-staging` の列に入れない。列は `queue: max`（[GitHub の説明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)）で、待っている実行を捨てずに順に動かす。既定では、後から来た実行が、待っている実行と入れ替わる。CI の終わる順番はマージの順番と違うことがあり、古いコミットの実行が、新しいコミットの実行を押し出しうる。`cancel-in-progress` は `false`。
 
-古い版で上書きしない。`cloud_release.py decide` が、いま置いてある版と比べて決める。版は、応答のヘッダー `X-Cytellect-Version` から読む（API が答えた 503 にも付く）。読めない時（初めて置く時、API が壊れている時）は `release` とし、Summary に「前の版：不明」と書く。手動でコミットを入れた時は、`older` でも置く。
+古い版で上書きしない。`cloud_release.py decide` が、いま置いてある版と比べて決める。版は、応答のヘッダー `X-Cytellect-Version` から読む（API が答えた 503 にも付く）。20 秒あけて 3 回たずね、読めない時（初めて置く時、API が壊れている時）は `release` とし、Summary に「前の版：不明」と書く。この時と、同じコミットを置き直した時は、失敗しても自動では戻さない（戻す先がない）。画面の版（`/version.json`）が API の版と違う時（公開の途中で取り消した後など）は、その版からの違いも見るので、文書だけのマージでも置き直す。画面の版を読めない時も置く。置く仕事は、始めに、動いている版が `decide` の見た版のままかを `unchanged` で確かめ、違えば止まる（古い実行の「失敗した仕事だけをやり直す」で、後から置いた版を上書きしないため）。DB の移行より前のコミットは、`database` で止まるので置けない。手動でコミットを入れた時は、`older` でも `nothing` でも置く。`main` にないコミットは、手動でも `cloud_release_commit_not_on_main` で止める。
 
 | 答え | 条件 | すること |
 |---|---|---|
@@ -292,29 +294,35 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | `nothing` | 文書だけが変わった | 置かない |
 | `older` | いま置いてある版のほうが新しい | 置かない。CI の終わる順番は、マージの順番と違うことがある |
 
-組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。同じコミットから同じ digest になるように、`--build-arg SOURCE_DATE_EPOCH=<コミットの時刻>`、`--provenance=false`、出力の `rewrite-timestamp=true` も付ける（W20-1 が、`docker build … --output type=oci,…` の 2 回の組み立てで確かめた。GHCR へ直接送る形では、まだ試していない）。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
-- 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
-- `cytellect-cloud-api` と `cytellect-cloud-check` は公開のパッケージにする（オーナーが 1 回だけ設定する）。Cloud Run は、公開の GHCR のイメージを直接読める。
-- `cytellect-cloud-worker` は非公開のままにする。Fiji を含み、公開すると GPL の部品のソースを添える義務が生じる（[docs/oss.md](../../oss.md#配布物ごとの構成)）。追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
+組み立て。1 つのコミットで 1 回だけ。段 `cloud-api`、`cloud-check`（W20-1）、`cloud-worker`（K12-3）を、`ghcr.io/<所有者>/cytellect-cloud-api`、`-worker`、`-check` に、コミットの番号のタグで置く。どの段にも `--build-arg CYTELLECT_CODE_REVISION=<コミット>` を渡す。同じコミットから同じ digest になるように、`--build-arg SOURCE_DATE_EPOCH=<コミットの時刻>`、`--provenance=false`、出力の `rewrite-timestamp=true` も付ける（W20-1 が、`docker build … --output type=oci,…` の 2 回の組み立てで確かめた。GHCR へ直接送る形では、まだ試していない）。GitHub の実行環境の Docker の版によらず同じに動くように、digest で固定した BuildKit を使う。タグがあれば作り直さない。以後は digest だけを使う。画面は、`CYTELLECT_BUILD_ID=<コミット>` で `apps/web/scripts/build-cloud.mjs`（W02）を動かして書き出す。成果物 `cloud-<コミット>-api`、`-worker`、`-check`、`-screen` を残す（90 日）。イメージの 3 つは、名前と digest を 1 行書いたファイル（`api.txt` など）。置き終わった時の成果物 `cloud-<コミット>-<環境>` は、`placed.json`（`{"commit", "before", "images", "at"}`。`before` は 1 つ前の版）。`cloud-worker` には、Fiji の確かめた写しを `ci.yml` の `fiji-browser` と同じキャッシュから渡す。
+- 4 つを並べて作る。前の実行が残した成果物があれば、その部品は作らない。GHCR に同じタグのイメージがあっても、使わずに作り直す（書き込める人なら、だれでも置けるため）。
+- 成果物は、名前だけで選ばない。PR の実行も、同じ名前の成果物を残せるため。`cloud_release.py artifact` が、このリポジトリの `main` で動いた実行（`workflow_run` の `head_branch` が `main` で、`head_repository_id` と `repository_id` が同じ。`head_sha` が `main` 自身の履歴にあり、実行した workflow が `cloud-staging.yml` で、始めた出来事が `workflow_run` か `workflow_dispatch`）の、期限の内で最も新しいものだけを選ぶ。イメージの名前と digest の形も確かめる。
+- 3 つのパッケージは公開（2026-12-30、オーナーの判断）。公開のリポジトリのワークフローが初めて置いた時から公開になり、設定は要らない。Cloud Run は、公開の GHCR のイメージを直接読める。
+- ソースの提供を求めるライセンスの部品のソースは、イメージより先に、同じパッケージに置く（タグ `sources-…`。[docs/oss.md](../../oss.md#イメージの横に公開するソース)）。毎回取り直して確かめ、1 つでも取れなければ、イメージも置かない。
+- パッケージやその版を消した時は、成果物 `cloud-<コミット>-…` が、消えたイメージを指したまま残る。新しいコミットなら、作り直される。同じコミットを置き直すなら、先にその成果物を Actions の画面で消す。
+- 追加学習した重みは、どのイメージにも入れない。Modal には、その実行だけで使える `GITHUB_TOKEN`（`packages: read`）を渡し、長く使う鍵を増やさない。
 
 置く順番。`cloud-place.yml` が `cloud_place.sh` の部分を順に呼ぶ。
 
 | 順 | 部分 | すること | 落ちた時に残るもの |
 |---|---|---|---|
-| 1 | `database` | ジョブの設定を新しいイメージに替え、`cloud migrate`、続けて `cloud check --skip-workers` | 前の版が動いたまま。足した列は残る |
-| 2 | `api` | 新しい版を通信なしで置き、動いたら全部の通信を向ける | 戻す |
-| 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`。API と同じ値）を渡す。続けて `cloud check`（台の関数があるかまで） | 戻す |
+| 1 | `database` | `cytellect-migrate` の設定を新しいイメージに替え、`cloud migrate`、続けて `cloud check --skip-workers`。通ったら `cytellect-nightly` の設定も替える | 前の版が動いたまま。2 つのジョブの設定は、替える前のものに戻す（解析を止める操作が、`cytellect-migrate` を使うため）。足した列は残る |
+| 2 | `api` | 新しい版を、名前を付けて通信なしで置き、動いたら、その名前に全部の通信を向ける。いま通信を受けている版を読めなければ、置かずに止まる | 戻す |
+| 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`）、仕事の渡し方（`CYTELLECT_DISPATCH_MODE`）を渡す。台の数と渡し方は、API と同じ値。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | 検証環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
 | 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
 | 6 | 確認 | `cloud_check.py closed` と、変数 `CHECK_LEVEL` の確認 | 戻す |
 
+- 置く版のファイル（設定、入口、台）は、そのコミットから取り出したものを使う。動かす手順（`cloud_place.sh` など）は、`main` の先頭のもの。戻す時も、直した手順で動く。
 - まだない部品は飛ばす。解析の台（`infra/modal_analysis.py`、段 `cloud-worker`）は、K12-3 が入った時から組み立てて置く。
 - API の切り替えを台より前にする。Modal には、版ごとに通信を分けるしくみがない。新しい台が古い API に話しかける組み合わせを作らないため。1 つ前の台と画面が新しい API で動くことは、[契約 §10](contracts.md#10-版と互換)が決めている。
 - 戻す時は、`front`、`containers`、`api-kept`（残してある API の版へ通信を向ける）の順にする。理由は同じ。続けて、`cytellect-nightly` と `cytellect-migrate` の設定も、前のコミットのイメージに替える（毎晩の処理を、取り下げた版で動かさないため）。どのジョブも動かさず、DB は戻さない（RB-4）。
+- 戻す時の `front` は、画面だけを確かめる（`--screens`）。壊れているのが API のことがあり、API はこの後に戻るため。入口がまだ前の版のまま（公開が `front` より前で止まった）なら、置き直さない。入口の公開には、毎回、使われる版のコミットを書き添え、`wrangler deployments status` の答えで見分ける（1 回の依頼では、まだ古い画面を返す場所に当たることがあるため）。公開が届かなかった `containers` と `front` は、たずねも置き直しもしない（置く仕事の出力 `containers-reached`、`front-reached`）。`containers` の後の `cloud check` も動かさない。すべて戻した後に、確認（表の 6）を動かす。
 - 入口は、前の版の番号へ戻すのではなく、前のコミットのファイルから新しい版を作る。Workers の版は秘密の値も含むので、番号で戻すと、交換する前の鍵に戻ってしまう。
-- 検証環境は、落ちたら自動で戻す。
+- 戻す途中で 1 つが落ちても、残りを続け、最後に失敗で終わり、できなかった部分を出す。直し方は、`back` をもう一度動かすこと。部分を 1 つずつ動かさない（`front` だけを動かすと API も確かめるので、API が壊れていると止まる）。台が落ちても API は戻す（新しい台と古い API は、短い間だけ許す。[手順書](runbooks.md#6-切り戻す)の 4）。画面が落ちた時は、API を戻さない。新しい画面が古い API で動くことは、[契約 §10](contracts.md#10-版と互換)が決めていないため。`back` をもう一度動かすか、オーナーの判断で API だけを急いで戻す。
+- 検証環境は、落ちたら自動で戻す。戻す仕事 `back` は別の実行環境で動くので、置く仕事が途中で消えても戻る。`database` までで止まった時は、何も替わっていないので、戻さない。人が実行を取り消した時も戻さない（その人が決める）。
 
-`CHECK_LEVEL` は、作業が進むごとに上げる：W20-2 では `page`。W06、W13、K12 が入ったら `cpu`（公開画像 1 枚を送って解析し、消す。W23 が作る）。
+`CHECK_LEVEL` は、作業が進むごとに上げる：W20-2 では `page`。W06、W13、K12 が入ったら `cpu`（公開画像 1 枚を送って解析し、消す。W23 が作る。それまでは、`page` のほかの値では、何も置かずに止まる）。
 
 GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）に置く値。アカウント、プロジェクト、保管先の名前は、記録に出た時に伏せられるように、変数ではなくシークレットにする。
 
@@ -324,16 +332,17 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 | 変数 | `DISPATCH_MODE`、`CPU_CONTAINERS`、`GPU_CONTAINERS`、`CHECK_LEVEL` |
 
 - Google には、鍵を置かずに入る。GitHub が実行ごとに出す証明を、Google が短い時間の権限に替える。新しい action は `google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0` の 1 つだけ。`gcloud` は GitHub の実行環境に入っているもの、`wrangler` は lockfile の版、`modal` は `infra/modal-requirements.txt` の版を使う。
-- 秘密の値は、使う段の `env` だけに渡す。各社の道具の出力は捨てる（`wrangler versions list` は、作った人のメールアドレスを出す）。
+- 秘密の値は、使う段の `env` だけに渡す。各社の道具の出力は捨てる（`wrangler deployments status` は、置いた人のメールアドレスを出す）。画面に出すのは、止まった部分と、決めたコードだけ。
+- 組み立てる仕事は環境に入らないので、シークレットを読めない。イメージを書く権限は、この仕事だけが持つ。`CHECK_SESSION` は、W23 まで使わない。
 
 **手順**
 1. `ci_changes.py` の規則と試験を足す。
 2. `cloud_place.sh` と `test_cloud_place.py` を作る。各社の道具の代わりに、呼ばれ方だけを書き残す偽物を使う。
-3. 2 つの workflow を作り、`actionlint` と `shellcheck` を手元で通す。
+3. 2 つの workflow を作り、`actionlint` と `shellcheck` を手元で通す（`actionlint` 1.7.12 は `queue` をまだ知らず、その 1 行だけを指摘する）。
 4. マージの後、変数を `true` にして手動で 1 回動かす。次のマージで、自動で動くことを確かめる。
 
 **試験**
-- `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチも断る。
+- `tests/test_cloud_release.py`：`decide` の 4 つの答え（小さな Git のリポジトリを作って試す）。`artifact` が、フォークの `main` という名前のブランチと、`main` という名前のタグからの実行、ほかの workflow も断る。2 つの workflow の部分の順番、`back` の条件、`queue: max`。
 - `tests/test_cloud_place.py`：新しい API は、切り替えまで通信を受けない。`cloud check` が落ちたら API に触らない。PR やフォークの実行が残した成果物、別の名前のイメージを使わない。入口は 0% で確かめ、落ちたら 100% にしない。戻す時は、API の後にジョブの設定だけを前のイメージに替え、どのジョブも動かさず、DB に触らない。どの部分も、標準出力に何も出さない。
 - `tests/test_ci_changes.py`：足した 2 つの規則と、`api/cloud/` がすべての区分を選ぶこと。
 - `tests/test_cellpose_modal.py` の既存の 2 つの試験が、新しい workflow にも通る（action はコミットで固定、checkout はトークンを残さない）。
@@ -344,7 +353,9 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 **戻し方** 変数 `CLOUD_STAGING_ENABLED` を消すと、自動の反映が止まる。前の版へは、W21 の `cloud-return.yml` か、手元の `scripts/cloud_place.sh back <コミット>`（RB-5、RB-6）。
 
 **注意**
-- 失敗した仕事の出力（前の版の番号）が、戻す仕事に渡ることは、最初の練習で確かめる。渡らない時は、最後に残した記録の成果物 `cloud-<コミット>-staging` から読む。
+- 前の版の番号は、最初の仕事 `decide` が出すので、置く仕事が失敗しても、戻す仕事に渡る。失敗した仕事の出力 `untouched`（`database` までで止まった）が渡ることは、最初の練習で確かめる。渡らない時は、替わっていないものを戻すだけで、害はない。
+- 前の版の成果物が 90 日で消えていると、自動では戻せない。長く置かなかった時は、いまの版を手動で置き直してから、次を置く。
+- W21 の `cloud-return.yml` は、`cancel-in-progress: true` で同じ列に入る。`queue: max` と `cancel-in-progress: true` は、1 つの workflow の中では一緒に書けない。待っている実行がどうなるかを、W21 で確かめる。
 - 段階 2 からは、検証用の DB を使う時だけ動かす。DB がない間は、変数を消しておく。
 
 ### W22 記録とエラーの規則
@@ -362,8 +373,8 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 - 入口の Worker はまだ記録しない。中継サービスは、決めたコードだけを 2 か所で出す（`relay/index.ts:312`、`relay/cloud.ts:562`）。
 
 **変えるもの**
-- `api/cloud/logs.py`（新規）：下の 4 つの関数。`worker/cloud/` も、これを使う。
-- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
+- `api/cloud/logs.py`（新規）：下の 5 つの関数。`worker/cloud/` も、これを使う。
+- `app.py:148`：`except Exception as error:` にし、`api.state.failed` があれば渡す。`create_app` の最後で、`cloud` の時だけ `logs.attach(api)` を呼ぶ（呼ぶのは `cloud/app.py` の `install`。依頼の番号を付ける層より内側に入れる）。`attach` は、W06-1 が用意した `api.state.refused` を、`cross_lab_refused` を記録する関数に、K2-2 が用意した `api.state.store.on_lock_wait` を、100 ミリ秒以上の時だけ `db_lock_wait` を記録する関数に替える。
 - `services/app-worker/src/log.ts`（新規）と `wrangler.toml` の `[observability]`。
 - `pyproject.toml` の任意の依存 `cloud` に `sentry-sdk>=3.1,<4`。
 - `tests/test_cloud_logs.py`、`services/app-worker/src/log.test.ts`（新規）。
@@ -374,10 +385,13 @@ GitHub の環境 `cloud-staging`（`main` だけ。承認者は置かない）�
 def log(event: str, severity: str = "INFO", **fields) -> None: ...   # 1 行の JSON を標準出力へ
 def described(error: BaseException) -> dict[str, str]: ...            # {"error": 型の名前, "where": 自分のコードの場所}
 def install() -> None: ...                                            # ライブラリの記録、警告、捕まえていない例外を log に通す
+def connect() -> None: ...                                            # CYTELLECT_ERROR_DSN があれば、エラーの連絡を始める。read_secrets() の後
 def attach(api: FastAPI) -> None: ...                                 # 依頼 1 件に 1 行。番号は K7 の ContextVar から読む
 ```
 
 - 残してよい項目、値の形、一覧にない項目の扱いは、[契約 §9](contracts.md#9-記録w22)のとおり。値も確かめるのは、名前が正しくても、中身が研究データのことがあるため（試作では、存在しない解析の番号として URL に書いた目印が、そのまま記録に出た）。
+- `described` が受け取る例外は、`app.py` と `cloud/app.py` の、例外を答えに変える所が `api.state.failed` に渡す。422 に変わる `ValueError` も渡す（自分たちのコードの誤りも、この答えになるため）。`request` の行に、型と場所が付く。
+- 番号（`request_id`、`job_id`、`attempt`、`workspace_id`、`lab_id`）のほかの、文字の項目には、自分たちのコードの決まった語だけを渡す。値の形だけでは、ファイル名と区別できない。
 - `route` は、番号を入れる前の型（`/v1/workspaces/{wid}/fields`）。`scope["route"].path` から取る。合う道がなければ `unmatched`。問い合わせ文字列は読まない。
 - `where` は、通った行のうち、`services/` か `packages/` の中の最後の 1 行（例：`cytellect_api/regions.py:212`）。例外の文は、どこにも書かない。
 - `install()` は、すべてのライブラリの記録を `event="library"`、`code=<記録した部品の名前>` に替え、文を捨てる。`warnings`、`sys.excepthook`、`threading.excepthook` も同じ。
@@ -386,7 +400,7 @@ def attach(api: FastAPI) -> None: ...                                 # 依頼 1
 
 出来事の名前は、[契約 §9](contracts.md#9-記録w22)の表が正本。足す作業は、その表も同じ PR で直す。
 
-エラーの連絡（Sentry）。環境変数 `CYTELLECT_ERROR_DSN` がある時だけ、API とジョブから送る。解析の台と入口からは送らない（台の失敗は、コードと仕事の番号で API の記録に残る）。設定は `default_integrations=False`、`auto_enabling_integrations=False`、`max_breadcrumbs=0`、`server_name=""`、`data_collection={"user_info": False, "stack_frame_variables": False, "frame_context_lines": 0}`、`send_client_reports=False`、`auto_session_tracking=False`。
+エラーの連絡（Sentry）。環境変数 `CYTELLECT_ERROR_DSN` がある時だけ、API とジョブから送る。解析の台と入口からは送らない（台の失敗は、コードと仕事の番号で API の記録に残る）。設定は `default_integrations=False`、`auto_enabling_integrations=False`、`max_breadcrumbs=0`、`server_name=""`、`data_collection={"user_info": False, "stack_frame_variables": False, "frame_context_lines": 0}`、`send_client_reports=False`、`auto_session_tracking=False`。宛先は `CYTELLECT_SECRETS` の中で届くので、`prepare()` は、`install()`、`read_secrets()`、`connect()`（宛先があれば送り始める）の順に呼ぶ。送るのは別のスレッドなので、サーバーとプロセスの終わりに、送り終わるのを最長 1.5 秒待つ（`flush`）。
 
 `before_send` は、受け取った内容を消していくのではなく、新しい内容を組み立てて返す。残すのは、番号、時刻、版、環境、例外の型、自分のコードの場所だけ。例外のない連絡は `None` を返して捨てる。試作（`sentry-sdk` 3.1.0、送信なし）では、目印のファイル名が、既定の設定で 8 か所、変数を送らない設定だけで 4 か所、組み立て直す形で 0 か所に出た。
 
@@ -663,7 +677,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | `23 * * * *` | `cpu`。画像を送り、核を解析し、消す。偶数の時は BBBC013 の A01（2 染色）、奇数の時は E2-1 の幅広い画像を番号の順に 1 点 | 同じ。または 180 秒を超える。A01 では核の数が E1 の基準と違う、ほかの画像では期待した答えと違う |
 | `37 1 * * *`（日本時間 10:37） | `gpu`。同じ画像で、GFP の染色を使い、細胞を GPU で検出する | 同じ。または 600 秒を超える、数の差が 1% を超える |
 
-`cpu` と `gpu` が呼ぶ順番。`GET /v1/auth/web/me`（ログインを延ばす）、解析を作る、選択に 1 枚分の行を足す、`uploads` で受け付け、保管先へ PUT、`complete`、染色の役割を保存（`dapi` を `nuclear`、`gfp` を `measure`）、条件を保存、`runs`（`purpose` は `measurement`）、1 秒ごとに状態を読む、採用、測定値を読む、書き出しを 1 つ作って受け取る、消す。`gpu` の条件は `cellDefinition = {"source": "cellpose", "channel": "gfp"}`、対象は `cell`。途中で失敗しても、最後に必ず消す。
+`cpu` と `gpu` が呼ぶ順番。`GET /v1/auth/web/me`（ログインを延ばす）、解析を作る、`imports` でファイルを告げる、`addresses`、保管先へ PUT、`arrived`、`start`、画像が出るのを待つ、染色の役割を保存（`dapi` を `nuclear`、`gfp` を `measure`）、条件を保存、`runs`（`purpose` は `measurement`）、1 秒ごとに状態を読む、採用、測定値を読む、書き出しを 1 つ作って受け取る、消す。`gpu` の条件は `cellDefinition = {"source": "cellpose", "channel": "gfp"}`、対象は `cell`。途中で失敗しても、最後に必ず消す。
 
 - ログインは、W23 の方法で作った確認用の研究室の値を、環境 `cloud-synthetic`（`main` だけ）のシークレット `CHECK_SESSION` に置く。画面の住所も、同じ環境のシークレット `APP_ORIGIN` に置く（変数は、CI の記録に伏せられずに出るため）。動かすのは、変数 `CLOUD_SYNTHETIC_ENABLED` が `true` の時だけ。この環境には、反映のための鍵を置かない。毎時使うので、90 日の期限は延び続ける。配置の記録を残さないように `deployment: false` を付ける。
 - 3 つの予定は、同じ種類どうしだけ重ならないようにする（`concurrency` に予定の文字を使う）。`run-name` に `page`、`cpu`、`gpu` を入れ、集計で種類を見分ける。

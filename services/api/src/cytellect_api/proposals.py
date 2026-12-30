@@ -28,6 +28,7 @@ from cytellect_analysis.acquisition_record import acquisition_dates
 from cytellect_analysis.experiment_design import parse_design
 from cytellect_analysis.experiment_layout import ComparedGroup, ExperimentLayout, field_metadata
 from cytellect_analysis.field_bands import closing_files
+from cytellect_analysis.gfp_selection import outlines_cells
 from cytellect_analysis.images import render_preview_with_display
 from cytellect_analysis.plane_pictures import reduction
 from cytellect_analysis.proposal_contracts import (
@@ -613,7 +614,7 @@ def build_context(store, wid: str, goal: str, field_id: str | None = None, *, pr
         if cell_revision:
             cell_record = store.one(revisions, id=cell_revision, workspace_id=wid)
             cell_recipe = cell_record["config"].get("recipe", {}) if cell_record else {}
-            if cell_record and cell_record["state"] == "succeeded" and cell_recipe.get("source") == "manual" and cell_recipe.get("region_set_id") == "cell":
+            if cell_record and cell_record["state"] == "succeeded" and outlines_cells(cell_recipe):
                 adopted_cells.add(entry["field_id"])
     sent = rows[:200]
     extended = protocol == "1.3.0"

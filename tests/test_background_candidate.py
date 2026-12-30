@@ -56,19 +56,24 @@ def disk(shape, cy, cx, radius):
     return (y - cy) ** 2 + (x - cx) ** 2 <= radius * radius
 
 
+def square(shape, cy, cx, half):
+    y, x = np.indices(shape)
+    return np.maximum(abs(y - cy), abs(x - cx)) <= half
+
+
 def nuclei_field(offset=100):
     image = plane(offset=offset)
     labels = np.zeros(image.shape, np.uint32)
     for index, (cy, cx) in enumerate([(40, 40), (40, 200), (200, 60), (180, 190), (128, 128)], 1):
-        mask = disk(image.shape, cy, cx, 12)
+        mask = square(image.shape, cy, cx, 12)
         labels[mask] = index
         image[mask] += 900 + 10 * index
     # A dim labelled region yields a native negative correction that must stay signed.
-    dim = disk(image.shape, 220, 220, 6)
+    dim = square(image.shape, 220, 220, 6)
     labels[dim] = 6
     image[dim] = offset - 40
     # An unlabelled bright object is excluded by the bright-pixel rule.
-    image[disk(image.shape, 100, 30, 6)] = 3000
+    image[square(image.shape, 100, 30, 6)] = 3000
     return image, labels
 
 
@@ -88,7 +93,7 @@ def test_known_offset_is_recovered_exactly_and_corrections_use_original_pixels()
     assert mask is not None and record["reason"] is None
     assert float(np.median(image[mask])) == 100.0
     assert not np.any(mask & (labels > 0))
-    assert not mask[disk(image.shape, 100, 30, 6)].any()
+    assert not mask[square(image.shape, 100, 30, 6)].any()
     assert record["quadrants"] == [0, 1, 2, 3] and record["retained_tile_count"] >= 4
     assert record["constants"] == CONSTANTS
 
@@ -192,7 +197,7 @@ def test_low_quantized_signal_is_not_excluded_by_zero_mad():
     y, x = np.indices((256, 256))
     image = (((x + 2 * y) % 7) == 0).astype(np.uint8)
     labels = np.zeros(image.shape, np.uint32)
-    labels[disk(image.shape, 128, 128, 10)] = 1
+    labels[square(image.shape, 128, 128, 10)] = 1
     image[labels > 0] = 2
     table = measure_regions_versioned({"ch1": image}, labels, {}, spec("ch1"))
     assert table.channel_provenance[0].background.background_median == 0.0

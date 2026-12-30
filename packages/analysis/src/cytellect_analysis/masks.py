@@ -1,12 +1,14 @@
 """Raster labels are canonical; polygons are edit inputs/display derivatives."""
+from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as ndi
-from skimage import draw, filters, measure, morphology, segmentation
+from skimage import measure
 
-from .contracts import MaskEdit, Recipe
-from .field_bands import band_rows, in_bands, label_areas, let_go, scratch_plane
+from .contracts import MaskEdit
+from .field_bands import band_rows, label_areas, let_go, scratch_plane
+from .outline_pixels import outline_pixels
 
 Window = tuple[slice, slice]
 
@@ -20,25 +22,7 @@ def polygon_window(shape, polygon) -> tuple[Window, np.ndarray]:
         raise ValueError("polygon_outside_image")
     if abs(np.dot(p[:, 0], np.roll(p[:, 1], 1)) - np.dot(p[:, 1], np.roll(p[:, 0], 1))) <= 1e-10:
         raise ValueError("degenerate_polygon")
-    if in_bands(shape) and in_bands(tuple(int(side) for side in np.ptp(p, axis=0))):
-        return _large_window(shape, p)
-    rows, columns = draw.polygon(p[:, 1] - 0.5, p[:, 0] - 0.5, shape)
-    if not len(rows):
-        raise ValueError("empty_polygon")
-    window = (slice(int(rows.min()), int(rows.max()) + 1), slice(int(columns.min()), int(columns.max()) + 1))
-    mask = np.zeros((window[0].stop - window[0].start, window[1].stop - window[1].start), dtype=bool)
-    mask[rows - window[0].start, columns - window[1].start] = True
-    return window, mask
-
-
-def _large_window(shape, p: np.ndarray) -> tuple[Window, np.ndarray]:
-    """The same for an outline around a large part of a field: ``draw.polygon`` gives two numbers for every pixel inside."""
-    left, top = (int(side) for side in p.min(axis=0))
-    right, bottom = (min(side, int(np.ceil(end)) + 1) for side, end in zip((shape[1], shape[0]), p.max(axis=0), strict=True))
-    mask = np.zeros((bottom - top, right - left), dtype=bool)
-    for rows in band_rows(mask.shape, 2 ** 22):
-        inside = draw.polygon(p[:, 1] - 0.5 - top - rows.start, p[:, 0] - 0.5 - left, mask[rows].shape)
-        mask[rows][inside] = True
+    (top, left), mask = outline_pixels(p[:, 1] - 0.5, p[:, 0] - 0.5, shape)
     used = [np.flatnonzero(mask.any(axis=axis)) for axis in (1, 0)]
     if not len(used[0]):
         raise ValueError("empty_polygon")
@@ -63,8 +47,8 @@ def validate_label_array(labels):
         let_go(labels)
 
 
-def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
-    """The bounding box of every nonzero label, in label order.
+def region_boxes(labels: np.ndarray, only: Collection[int] | None = None) -> dict[int, tuple[slice, slice]]:
+    """The bounding box of every nonzero label, or of those of ``only``, in label order.
 
     ``labels[box] == label`` selects the same pixels in the same (row) order as ``labels == label``, so every value read
     through it is the same, without reading the whole field once per region.
@@ -73,12 +57,19 @@ def region_boxes(labels: np.ndarray) -> dict[int, tuple[slice, slice]]:
     for rows in band_rows(labels.shape):
         # Saved labels can be large and sparse, so they are compacted for find_objects.
         band = labels[rows]
-        inside = band > 0
+        inside = band > 0 if only is None else np.isin(band, list(only))
+        top = left = 0
+        if only is not None:  # a few regions: what follows looks at the part of the field that they lie in
+            high, wide = (np.flatnonzero(inside.any(axis=axis)) for axis in (1, 0))
+            if not len(high):
+                continue
+            top, left = int(high[0]), int(wide[0])
+            band, inside = (part[top:high[-1] + 1, left:wide[-1] + 1] for part in (band, inside))
         present = np.unique(band[inside])
         compact = np.zeros(band.shape, np.int64)
         compact[inside] = np.searchsorted(present, band[inside]) + 1
         for label, (ys, xs) in zip(present.tolist(), ndi.find_objects(compact), strict=True):
-            ys = slice(ys.start + rows.start, ys.stop + rows.start)
+            ys, xs = slice(ys.start + top + rows.start, ys.stop + top + rows.start), slice(xs.start + left, xs.stop + left)
             if label in boxes:  # begun in an earlier band
                 above, beside = boxes[label]
                 ys, xs = slice(above.start, ys.stop), slice(min(beside.start, xs.start), max(beside.stop, xs.stop))
@@ -111,45 +102,13 @@ def label_pairs(labels: np.ndarray, under: np.ndarray) -> dict[int, dict[int, in
         let_go(labels, under)
     return dict(sorted(pairs.items()))
 
-def detect_nucleoli(nuclei, ncl, dapi, recipe: Recipe):
-    signal = ncl if recipe.nucleolar_method == "ncl-otsu" else dapi
-    detection = filters.gaussian(signal, sigma=recipe.smoothing_sigma_px, preserve_range=True) if recipe.smoothing_sigma_px else signal.astype(float)
-    labels = np.zeros_like(nuclei, dtype=np.uint32)
-    states = {}
-    next_id = 1
-    for nucleus in np.unique(nuclei):
-        if nucleus == 0:
-            continue
-        region = nuclei == nucleus
-        values = detection[region]
-        if np.ptp(values) <= 0:
-            states[int(nucleus)] = "indeterminate"
-            continue
-        if recipe.nucleolar_method == "ncl-otsu":
-            candidate = region & (detection > filters.threshold_otsu(values))
-        else:
-            candidate = region & (detection < np.percentile(values, recipe.dapi_low_percentile))
-        candidate = morphology.remove_small_objects(candidate, min_size=recipe.minimum_area_px)
-        if recipe.split_touching and candidate.any():
-            distance = ndi.distance_transform_edt(candidate)
-            maxima = morphology.local_maxima(distance) & candidate
-            markers = measure.label(maxima)
-            components = segmentation.watershed(-distance, markers, mask=candidate)
-        else:
-            components = measure.label(candidate, connectivity=2)
-        for component in range(1, int(components.max()) + 1):
-            if (components == component).sum() >= recipe.minimum_area_px:
-                labels[components == component] = next_id
-                next_id += 1
-        states[int(nucleus)] = "candidate" if (labels[region] > 0).any() else "none"
-    return labels, states
 
-def contours(labels, every: int = 1):
-    """The outline of every region. Of its corners, about one for each pixel along the line, every second, third ... can be
-    kept, but not fewer than eight: the outline then stays within half as many pixels."""
+def contours(labels, every: int = 1, only: Collection[int] | None = None):
+    """The outline of every region, or of those of ``only``. Of its corners, about one for each pixel along the line, every second,
+    third ... can be kept, but not fewer than eight: the outline then stays within half as many pixels."""
     result = []
     validate_label_array(labels)
-    for label, box in region_boxes(labels).items():
+    for label, box in region_boxes(labels, only).items():
         inside = labels[box] == label
         local = np.zeros((inside.shape[0] + 2, inside.shape[1] + 2))
         local[1:-1, 1:-1] = inside

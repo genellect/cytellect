@@ -20,12 +20,12 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/NotoSansJPVariable.woff2": {
-    "sha256": "d55d1f16d8c90390d523586ad290db936a4ed9e8185a6a37953f42ae027a762d",
+    "sha256": "d257e3efd44616142b108fb03903b4599a508b708ae2bb4a0ccd551ca1ce4d87",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "5dbdfdfa47156dacc89267e0d2c1363f70cf0a4955661804004a3a2293845672",
+    "sha256": "889e62cafb0441f05d2f7b149975a51482aafb915767e49643af50d0f7633859",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1770,7 +1770,7 @@
     "license": "PSF-2.0"
   },
   "apps/web/public/showcase/runtime/cytellect-0.1.0-py3-none-any.whl": {
-    "sha256": "e4481a708146b05cdedb31fb0a5b486f74f63f41be07d07e430b57a9083daa5f",
+    "sha256": "38046230bb33b7ba89d405add2e57c916ffeb8781e4c257412d7c3f970794575",
     "source": "Built from this repository by scripts/build_showcase_runtime.py",
     "license": "AGPL-3.0"
   },

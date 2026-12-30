@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -49,10 +50,12 @@ from fake_containers import (
     workspace,
 )
 from sqlalchemy import update
-from test_cloud_app import service, signed_in
+from test_cloud_app import service as as_it_is
+from test_cloud_app import signed_in
 from test_cloud_job_queue import CELLS, cancel
 from test_concurrent_actions import IMAGES, together, upload
 from test_region_cohorts import HEADERS, make_field, setup_cohort
+from web_service import registering
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -91,8 +94,10 @@ class Provider:
         self.calls.append((pool, ticket))
         return self._answer(ticket)
 
-    def wake(self, pool, count):
-        self.woken.append((pool, count))
+    def wake(self, pool, ticket):
+        claims = tickets.read(KEY, ticket, use="claim", environment="production", now=0)
+        assert claims["pool"] == pool and "job" not in claims
+        self.woken.append(pool)
         self._answer(None)
 
     def attempts(self):
@@ -181,7 +186,7 @@ def test_a_provider_that_fails_once_is_asked_again(store, settings):
     assert first == second and state(store, jid, "state", "call_id", "attempts", "dispatches") == ("running", "the second call", 1, 1)
 
 
-def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
+def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog, capsys):
     wid = workspace(store)
     lost, kept = job(store, wid, 1.0), job(store, wid, 2.0)
 
@@ -197,7 +202,8 @@ def test_a_job_that_the_provider_does_not_take_waits(store, settings, caplog):
     assert state(store, lost, "state", "waiting", "attempts", "dispatches", "lease_until") == ("queued", "workers", 0, 0, 0)
     assert state(store, kept, "state", "call_id") == ("running", "a call")
     # The log names what happened, and holds no ticket.
-    assert caplog.text.count("spawn_failed ConnectionError") == 2 and "v1." not in caplog.text
+    written = capsys.readouterr().out
+    assert written.count('"event": "spawn_failed"') == written.count('"error": "ConnectionError"') == 2 and "v1." not in written + caplog.text
     # Only the maintenance tries it again, until a container starts.
     assert dispatch(store, settings, provider) == 0 and len(provider.calls) == 3
     assert started(store, next(ticket for _, ticket in provider.calls if read(ticket)["job"] == kept)) is not None
@@ -409,10 +415,12 @@ def test_containers_that_fetch_their_jobs_are_woken(store):
     assert dispatch(store, settings, provider) == 0 and provider.woken == []
     waiting = [step(store, wid, field) for field in range(5)]
     assert dispatch(store, settings, provider) == 3
-    assert provider.woken == [("cpu", 3)] * 2 and provider.calls == []  # The first call failed.
+    assert provider.woken == ["cpu"] * 4 and provider.calls == []  # One of them failed, and only that one was asked for again.
     step(store, wid, config=CELLS)
     provider.woken.clear()
-    assert dispatch(store, settings, provider) == 4 and sorted(provider.woken) == [("cpu", 3), ("gpu", 1)]
+    assert dispatch(store, settings, provider) == 4 and sorted(provider.woken) == ["cpu"] * 3 + ["gpu"]
+    provider.woken.clear()  # One that fetches its next job itself is not started again, but the others are.
+    assert dispatch(store, settings, provider, staying="cpu") == 3 and sorted(provider.woken) == ["cpu"] * 2 + ["gpu"]
     assert {state(store, jid, "state") for jid in waiting} == {("queued",)}
 
 
@@ -421,11 +429,17 @@ def test_a_probe_reaches_the_queue(store, settings):
     assert dispatch(store, settings, Provider(ConnectionError())) == 0 and dispatch(store, settings, Provider()) == 0
     fetching, provider = cloud(store.root, dispatch_mode="pull"), Provider()
     assert dispatch(store, fetching, provider) == 0 and provider.woken == []
-    assert dispatch(store, fetching, provider, probe=True) == 1 and provider.woken == [("cpu", 1)]
+    assert dispatch(store, fetching, provider, probe=True) == 1 and provider.woken == ["cpu"]
     assert dispatch(store, settings, provider, probe=True) == 1 and provider.attempts()[0][0] == jid
 
 
 # Runs, through the API
+
+def service(folder, **settings):
+    """With images that come one by one: what is tried here is what becomes of their jobs."""
+    with registering():
+        return as_it_is(folder, **settings)
+
 
 @pytest.fixture
 def running(tmp_path):
@@ -455,6 +469,20 @@ def test_a_run_goes_on_from_one_job_to_the_next_until_its_end(running):
     seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
     assert (seen["state"], [found["state"] for found in seen["steps"]]) == ("succeeded", ["succeeded"] * 6)
     assert len(containers.asked) == len({claims["job"] for _, claims in containers.asked}) == 6
+
+
+@pytest.mark.parametrize("everywhere", [True, False])
+def test_a_run_shows_at_once_that_there_is_no_gpu_any_more(running, everywhere):
+    app, client, begin = running
+    store, settings = app.state.store, app.state.settings
+    app.state.spawner = Provider()
+    wid, run = begin(IMAGES[:1])
+    with store.transaction() as conn:  # Its step waits for a GPU.
+        conn.execute(update(jobs).where(jobs.c.workspace_id == wid).values(state="queued", stage="gpu", pool="gpu", lease=None, lease_until=0))
+    assert client.get(f"/v1/workspaces/{wid}/runs/{run}").json()["steps"][0]["state"] == "queued"
+    dispatch(store, replace(settings, gpu_containers=0), app.state.spawner, None if everywhere else ())
+    seen = client.get(f"/v1/workspaces/{wid}/runs/{run}").json()
+    assert seen["state"] == "failed" and seen["steps"][0]["error"] == "gpu_detection_unavailable"
 
 
 def test_a_run_whose_results_are_there_already_ends_without_a_job(running, monkeypatch):
@@ -603,6 +631,16 @@ def test_the_work_of_one_laboratory_refuses_no_request_of_another(running):
     assert (ask("a"), ask("b")) == ([429, 429], [202, 202])
 
 
+def test_a_job_says_that_it_waits_for_the_budget(running):
+    app, client, _ = running
+    store = app.state.store
+    wid = client.post("/v1/workspaces", json={"title": "a"}).json()["id"]
+    jid = job(store, wid)
+    assert client.get(f"/v1/jobs/{jid}").json()["waiting"] is None
+    do(store, job_queue.claim, 1.0, containers={"cpu": 9, "gpu": 4}, budget=0.0)
+    assert client.get(f"/v1/jobs/{jid}").json()["waiting"] == client.get(f"/v1/workspaces/{wid}/jobs").json()[0]["waiting"] == "budget"
+
+
 # Before the answer
 
 @pytest.fixture
@@ -645,14 +683,15 @@ def test_the_jobs_are_handed_over_under_the_number_of_the_request(answering, mon
 
 @pytest.mark.parametrize("error", [cloud_app.HTTPException(503, "busy_try_again"), CommitUnanswered(), RuntimeError("a private name")],
                          ids=lambda error: type(error).__name__)
-def test_the_answer_stays_202_when_nothing_could_be_handed_over(answering, caplog, error):
+def test_the_answer_stays_202_when_nothing_could_be_handed_over(answering, caplog, capsys, error):
     """The job is saved. The next one that ends hands it over, or the maintenance."""
     _, client, calls, outcomes = answering
     outcomes[:] = [error, None]
-    assert client.get("/v1/answer/202").status_code == 202 and len(calls) == 2 and "dispatch_failed" not in caplog.text
+    assert client.get("/v1/answer/202").status_code == 202 and len(calls) == 2 and "dispatch_failed" not in capsys.readouterr().out
     outcomes[:] = [error, error]
     assert client.get("/v1/answer/202").json() == {"status": 202} and len(calls) == 4
-    assert caplog.text.count(f"dispatch_failed {type(error).__name__}") == 1 and "a private name" not in caplog.text
+    written = capsys.readouterr().out
+    assert written.count("dispatch_failed") == written.count(f'"error": "{type(error).__name__}"') == 1 and "a private name" not in written + caplog.text
 
 
 def test_the_answer_waits_until_the_jobs_are_handed_over(tmp_path, monkeypatch):
@@ -706,4 +745,5 @@ def test_every_job_is_made_in_one_place_and_an_analysis_comes_with_its_configura
             elif name == "enqueue_region_job" or name in ("queue", "add_job") and "'analysis'" in map(ast.unparse, call.args):
                 analyses.append((path.name, ast.unparse(call.args[-1])))
     assert made == ["db.py"]
-    assert Counter(analyses) == {("app.py", "config"): 3, ("region_cohorts.py", "config"): 1, ("region_enqueue.py", "config"): 2}
+    assert Counter(analyses) == {("app.py", "config"): 3, ("region_cohorts.py", "config"): 1, ("region_enqueue.py", "config"): 2,
+                                 ("region_corrections.py", "one.row['config']"): 1}  # a correction that a request has already done

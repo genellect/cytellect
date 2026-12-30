@@ -14,6 +14,7 @@ import tifffile
 from cytellect_api.cloud import compression
 from cytellect_api.cloud.compression import BLOCK, pack, restore, unpacking
 from cytellect_api.files import StoredFileDamaged
+from traced_memory import start_tracing
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 EIGHT = PUBLIC / "bbbc013/A01-gfp.tif"
@@ -207,7 +208,7 @@ def packed_by_hand(length, *parts):
 def test_what_another_program_wrote_takes_no_memory(back, stored):
     """The containers of the analysis write objects with an address alone, so a length in one is only what it says."""
     record = {"codec": "cyz", "sha256": hashlib.sha256(bytes(1000)).hexdigest(), "bytes": 1000}
-    tracemalloc.start()
+    start_tracing()
     try:
         for size in (record["bytes"], int.from_bytes(stored[4:12], "little")):
             with pytest.raises(StoredFileDamaged):
@@ -223,7 +224,7 @@ def test_unpacking_takes_no_more_memory_than_is_counted_for_it(tmp_path, length)
     noise = np.random.default_rng(1).bytes(length // 2)
     (tmp_path / "source").write_bytes((noise + bytes(length - len(noise)))[::-1])
     record = pack(tmp_path / "source", tmp_path / "kept")
-    tracemalloc.start()
+    start_tracing()
     try:
         restore(in_pieces((tmp_path / "kept").read_bytes()), record, tmp_path / "back")
         taken = tracemalloc.get_traced_memory()[1] - record["stored_bytes"]  # What the storage would send is in memory here.
@@ -242,7 +243,7 @@ def test_a_large_file_is_never_in_memory(tmp_path):
             while piece := file.read(1024**2):
                 yield piece
 
-    tracemalloc.start()
+    start_tracing()
     try:
         record = pack(source, stored)
         restore(pieces(), record, target)

@@ -145,23 +145,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/workspaces/{wid}/synthetic": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Synthetic */
-        post: operations["synthetic_v1_workspaces__wid__synthetic_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/fields/{fid}/preview": {
         parameters: {
             query?: never;
@@ -593,7 +576,7 @@ export interface paths {
         /**
          * Acquisition
          * @description What the workspace's files record, compared by the shared implementation the statistics use: the settings of
-         *     every channel together and of each channel, the pixel sizes, and each field's acquisition date.
+         *     every channel together, as comparisons 2.x weigh them, and of each channel, the pixel sizes, and each field's acquisition date.
          */
         get: operations["acquisition_v1_workspaces__wid__acquisition_get"];
         put?: never;
@@ -839,7 +822,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Edit */
+        /**
+         * Edit
+         * @description `adopt`: the field uses the corrected outlines as soon as they are measured, also when the screen that asked for them
+         *     is closed by then, unless it uses other ones than those of this revision.
+         */
         post: operations["edit_v1_revisions__rid__region_edits_post"];
         delete?: never;
         options?: never;
@@ -856,8 +843,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reconfigure */
+        /**
+         * Reconfigure
+         * @description `adopt`: as for `region-edits`, of a revision of one field.
+         */
         post: operations["reconfigure_v1_revisions__rid__region_reconfigure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/waiting-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waiting Edits
+         * @description The corrections asked for with `adopt` that are not measured yet, or were kept and can still be adopted, oldest first.
+         */
+        get: operations["waiting_edits_v1_workspaces__wid__waiting_edits_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -875,6 +885,27 @@ export interface paths {
         put?: never;
         /** Metadata */
         post: operations["metadata_v1_revisions__rid__region_metadata_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/revisions/{rid}/region-corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Regions
+         * @description Correct the adopted regions of one image, measure what that touches and adopt the result, all in this request. The same
+         *     request sent again, as when the answer was lost, changes nothing more and is answered as the first one was.
+         */
+        post: operations["correct_regions_v1_revisions__rid__region_corrections_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2295,6 +2326,13 @@ export interface components {
             /** Reason */
             reason: ("automatic_background_insufficient_tiles" | "automatic_background_insufficient_coverage") | null;
         };
+        /** AxisTick */
+        AxisTick: {
+            /** Value */
+            value: number;
+            /** At */
+            at: number;
+        };
         /** Background */
         Background: {
             /** Polygon */
@@ -2307,6 +2345,73 @@ export interface components {
              * @default false
              */
             confirmed: boolean;
+        };
+        /** BackgroundLevelConstants */
+        BackgroundLevelConstants: {
+            /** Block Px */
+            block_px: number;
+            /** Perinuclear Margin Px */
+            perinuclear_margin_px: number;
+            /** Margin Metric */
+            margin_metric: string;
+            /** Min Free Fraction */
+            min_free_fraction: number;
+            /** Level Of Block */
+            level_of_block: string;
+            /** Quantile Of Levels */
+            quantile_of_levels: number;
+            /** Quantile Method */
+            quantile_method: string;
+        };
+        /**
+         * BackgroundLevelProvenance
+         * @description The level of the background of one colour (background_level.py), found in ``blocks_used`` of the blocks of the image.
+         */
+        BackgroundLevelProvenance: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "established" | "not_established";
+            /**
+             * Background Source
+             * @default automatic_level
+             * @constant
+             */
+            background_source: "automatic_level";
+            /**
+             * Confirmed
+             * @default false
+             * @constant
+             */
+            confirmed: false;
+            /**
+             * Algorithm
+             * @default cytellect-background-level
+             * @constant
+             */
+            algorithm: "cytellect-background-level";
+            /**
+             * Algorithm Version
+             * @default 2.0.0
+             * @constant
+             */
+            algorithm_version: "2.0.0";
+            constants: components["schemas"]["BackgroundLevelConstants"];
+            /** Exclusion Mask Sha256 */
+            exclusion_mask_sha256: string;
+            /** Additional Exclusion */
+            additional_exclusion: boolean;
+            /** Block Count */
+            block_count: number;
+            /** Blocks Used */
+            blocks_used: number;
+            /** Uniform Block Count */
+            uniform_block_count: number;
+            /** Level */
+            level: number | null;
+            /** Reason */
+            reason: ("background_level_no_free_block" | "background_level_saturated") | null;
         };
         /** Body_import_table_v1_workspaces__wid__tables_post */
         Body_import_table_v1_workspaces__wid__tables_post: {
@@ -2380,6 +2485,49 @@ export interface components {
             ch3?: string | null;
             /** Labels */
             labels?: string | null;
+        };
+        /**
+         * BrightnessAxis
+         * @description The common axis of the histograms: ``edges`` are the brightnesses at the ends of its bins, which are drawn equally wide.
+         */
+        BrightnessAxis: {
+            /** Edges */
+            edges: number[];
+            /** Ticks */
+            ticks: components["schemas"]["AxisTick"][];
+        };
+        /** BrightnessDecision */
+        BrightnessDecision: {
+            /**
+             * Version
+             * @default brightness/1.0.0
+             * @constant
+             */
+            version: "brightness/1.0.0";
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "above_background" | "as_recorded";
+            /** Without Background */
+            without_background: string[];
+            /** Crowded */
+            crowded?: string[];
+            /** Exposures */
+            exposures: components["schemas"]["ExposureTaken"][];
+            /** Exposure Ms */
+            exposure_ms: number | null;
+            /** Exported */
+            exported: string[];
+            stacks: components["schemas"]["StacksTaken"] | null;
+            /** Images */
+            images: {
+                [key: string]: components["schemas"]["ImageBrightness"];
+            };
+            /** Settings Left */
+            settings_left: components["schemas"]["SettingLeft"][];
+            /** Comparable */
+            comparable: boolean;
         };
         /**
          * Calibration2D
@@ -2538,6 +2686,15 @@ export interface components {
             binning?: string | null;
             /** Detector */
             detector?: string | null;
+            /** Digital Gain */
+            digital_gain?: number | null;
+            /** Light Power */
+            light_power?: number | null;
+            /** Pinhole Um */
+            pinhole_um?: number | null;
+            /** Scanned */
+            scanned?: boolean | null;
+            before?: components["schemas"]["SettingsBefore"] | null;
         };
         /** ChannelAssignment */
         ChannelAssignment: {
@@ -2793,7 +2950,8 @@ export interface components {
             saturation?: components["schemas"]["SaturationRecord"] | null;
             /** Missing Pixels */
             missing_pixels?: number | null;
-            background: components["schemas"]["RawBackgroundProvenance"];
+            /** Background */
+            background: components["schemas"]["RawBackgroundProvenance"] | components["schemas"]["BackgroundLevelProvenance"];
         };
         /** ChannelProvenanceV4 */
         ChannelProvenanceV4: {
@@ -3223,13 +3381,21 @@ export interface components {
          *     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
          *     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
          *     them (``compared`` of their unit is false).
+         *     ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
+         *     negative ones, and ``limit_from`` says where their limit is from ("undivided": the researcher set it).
+         *     ``control_without_nuclei``: the group that was named as the control without the first antibody (``conditions``) holds no nucleus
+         *     with this stain, and says nothing. ``limit_unconfirmed``: the limits between positive and negative nuclei were found in one experiment alone, or in experiments
+         *     whose brightness cannot be compared: dark nuclei can have been divided among themselves, and the histogram shows it. ``few_positive``: only this ``share`` of the nuclei of the ``units`` (without them: of all, which
+         *     have one limit) is positive, or none (0); they lie in these ``images``, those with the most first. ``exported_pictures``: so many ``fields`` are pictures
+         *     made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
+         *     exposure than the others; what the brightness does about it is in ``BrightnessDecision``.
          */
         ComparisonNote: {
             /**
              * Code
              * @enum {string}
              */
-            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "threshold_types_differ" | "storage_differs" | "nuclear_stains_differ" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
+            code: "one_unit" | "units_needed" | "groups_not_tested" | "no_variation" | "units_not_compared" | "units_without_value" | "images_without_unit" | "one_population" | "control_without_nuclei" | "limit_unconfirmed" | "few_positive" | "threshold_types_differ" | "storage_differs" | "nuclear_stains_differ" | "settings_differ" | "settings_differ_in_units" | "settings_differ_in_part" | "exported_pictures" | "exposure_differs" | "pixel_sizes_differ" | "pixel_sizes_differ_in_part" | "days_differ" | "not_recorded" | "without_pixel_size";
             /** Conditions */
             conditions?: string[];
             /** Units */
@@ -3238,6 +3404,12 @@ export interface components {
             needed?: number | null;
             /** Fields */
             fields?: number | null;
+            /** Limit From */
+            limit_from?: ("control" | "undivided") | null;
+            /** Share */
+            share?: number | null;
+            /** Images */
+            images?: string[];
         };
         /**
          * ComparisonRecord
@@ -3400,6 +3572,34 @@ export interface components {
                 number,
                 number
             ][];
+        };
+        /** CorrectedOutlines */
+        CorrectedOutlines: {
+            /**
+             * Changed
+             * @description The outlines of the regions that are new or have other pixels
+             */
+            changed: components["schemas"]["ContourView"][];
+            /** Removed Ids */
+            removed_ids: number[];
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
+        };
+        /** CorrectedRegions */
+        CorrectedRegions: {
+            /** Target */
+            target: ("nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell") | null;
+            /** Revision Id */
+            revision_id: string;
+            /** Report */
+            report: components["schemas"]["RegionReport"] | components["schemas"]["RegionReportV2"] | components["schemas"]["RegionReportV3"] | components["schemas"]["RegionReportV4"];
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            masks: components["schemas"]["CorrectedOutlines"];
         };
         /** DescriptiveFigurePolicy */
         DescriptiveFigurePolicy: {
@@ -3760,6 +3960,16 @@ export interface components {
             x?: components["schemas"]["DraftMetric"] | null;
             y?: components["schemas"]["DraftMetric"] | null;
         };
+        /** DroppedResult */
+        DroppedResult: {
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell";
+            /** Revision Id */
+            revision_id: string;
+        };
         /** EstimateInterval */
         EstimateInterval: {
             /** Estimate */
@@ -3912,8 +4122,15 @@ export interface components {
             estimates?: components["schemas"]["ComparisonEstimates"] | null;
             compartment_missing?: components["schemas"]["CompartmentMissingSummary"] | null;
             stratum?: components["schemas"]["StratumRecord"] | null;
+            brightness?: components["schemas"]["BrightnessDecision"] | null;
+            positive?: components["schemas"]["PositiveDecision"] | null;
+            /** Nucleus Ledger */
+            nucleus_ledger?: {
+                [key: string]: unknown;
+            }[];
             /** Changes */
             changes: components["schemas"]["ComparedChange"][];
+            without_other_settings?: components["schemas"]["WithoutOtherSettings"] | null;
             record?: components["schemas"]["ComparisonRecord"] | null;
             p_value: components["schemas"]["PValueState"];
             /** Notes */
@@ -4072,6 +4289,13 @@ export interface components {
              * @enum {string}
              */
             keep: "positive" | "negative";
+        };
+        /** ExposureTaken */
+        ExposureTaken: {
+            /** Exposure Ms */
+            exposure_ms: number;
+            /** Field Ids */
+            field_ids: string[];
         };
         /** FieldAssignment */
         FieldAssignment: {
@@ -4268,7 +4492,8 @@ export interface components {
          *
          *     Positivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0
          *     or exploratory gfp-gate/3.0.0) with keep="positive"; the gate channel is the
-         *     channel that is judged, whatever its stain.
+         *     channel that is judged, whatever its stain. In a comparison 3.0.0 the limits can
+         *     follow from the brightness of the compared nuclei (positive-nuclei/1.0.0).
          */
         FieldSummarySelection: {
             /**
@@ -4290,7 +4515,7 @@ export interface components {
              */
             metric: "nucleus_count" | "nucleus_density_per_mm2" | "positive_count" | "positive_fraction";
             /** Positivity */
-            positivity?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | components["schemas"]["ChannelGateFilter"] | null;
+            positivity?: components["schemas"]["GfpGateFilter"] | components["schemas"]["ExploratoryGfpGateFilter"] | components["schemas"]["ChannelGateFilter"] | components["schemas"]["PositiveNucleiFilter"] | null;
         };
         /** FieldView */
         FieldView: {
@@ -4576,6 +4801,18 @@ export interface components {
             /** Step Um */
             step_um?: number | null;
         };
+        /**
+         * ImageBrightness
+         * @description What becomes of the measured values of one image: (value - background) * factor.
+         */
+        ImageBrightness: {
+            /** Background */
+            background: number | null;
+            /** Background From */
+            background_from: ("image" | "unit") | null;
+            /** Factor */
+            factor: number;
+        };
         /** ImageInfo */
         ImageInfo: {
             /** Shape */
@@ -4635,6 +4872,11 @@ export interface components {
              * @description The fields whose files the plan puts together or takes apart
              */
             change?: string[];
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /** ImportFile */
         ImportFile: {
@@ -4758,6 +5000,11 @@ export interface components {
             /** Without Picture */
             without_picture: components["schemas"]["WithoutPicture"][];
             problem?: components["schemas"]["ImportProblem"] | null;
+            /**
+             * Waiting
+             * @description In the Web service: why the reading waits for more than its turn, as of a job
+             */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /** ImportedField */
         ImportedField: {
@@ -4877,6 +5124,8 @@ export interface components {
             calculated_at?: number | null;
             /** Source Job Id */
             source_job_id?: string | null;
+            /** Waiting */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /**
          * LabelSource
@@ -4966,6 +5215,23 @@ export interface components {
             metric: "ncl_nucleus_mean" | "ncl_nucleus_median" | "ncl_nucleus_integrated" | "ncl_nucleus_mean_corrected" | "ncl_nucleus_median_corrected" | "ncl_nucleus_integrated_corrected" | "ncl_nucleoli_mean" | "ncl_nucleoli_median" | "ncl_nucleoli_integrated" | "ncl_nucleoli_mean_corrected" | "ncl_nucleoli_median_corrected" | "ncl_nucleoli_integrated_corrected" | "ncl_nucleoplasm_mean" | "ncl_nucleoplasm_median" | "ncl_nucleoplasm_integrated" | "ncl_nucleoplasm_mean_corrected" | "ncl_nucleoplasm_median_corrected" | "ncl_nucleoplasm_integrated_corrected" | "gfp_mean" | "gfp_median" | "gfp_integrated" | "gfp_mean_corrected" | "gfp_median_corrected" | "gfp_integrated_corrected" | "nucleus_area_px" | "nucleus_area_um2" | "nucleolar_area_px" | "nucleolar_area_um2" | "nucleoplasm_area_px" | "nucleoplasm_area_um2" | "nucleolar_count" | "nucleolar_area_fraction" | "ncl_nucleoplasm_over_nucleoli" | "ncl_log2_nucleoplasm_over_nucleoli" | "ncl_legacy_release";
         };
         /**
+         * LiveBrightness
+         * @description How the brightness was compared, in short; what is said beside the figure stands in ``notes``.
+         */
+        LiveBrightness: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "above_background" | "as_recorded";
+            /** Without Background */
+            without_background: string[];
+            /** Crowded */
+            crowded: string[] | null;
+            /** Exposure Ms */
+            exposure_ms: number | null;
+        };
+        /**
          * LiveChange
          * @description What changes from b to a, whether or not it is tested, with the means of both over the values that this difference
          *     compares. The lines of the figure (``means``) can be others: a group can have further units, which another difference
@@ -5018,6 +5284,9 @@ export interface components {
             notes: components["schemas"]["ComparisonNote"][];
             /** Legend */
             legend: string[];
+            brightness: components["schemas"]["LiveBrightness"] | null;
+            without_other_settings: components["schemas"]["WithoutOtherSettings"] | null;
+            positive: components["schemas"]["LivePositive"] | null;
         };
         /** LiveComparisonAnswer */
         LiveComparisonAnswer: {
@@ -5026,7 +5295,7 @@ export interface components {
             /** Groups */
             groups: components["schemas"]["LiveGroup"][];
             /** Comparisons */
-            comparisons: (components["schemas"]["LiveComparison"] | string)[];
+            comparisons: (components["schemas"]["LiveComparison"] | components["schemas"]["LiveUndivided"] | string)[];
             /** Without Result */
             without_result: string[];
             /** Measured Otherwise */
@@ -5154,6 +5423,19 @@ export interface components {
              */
             p_from: 2 | 3;
         };
+        /**
+         * LiveNuclei
+         * @description Every nucleus that was judged, column by column: its image by its place in ``images``, its number there, and whether
+         *     it is positive (None as long as that is not known). Only the last changes with the slider.
+         */
+        LiveNuclei: {
+            /** Image */
+            image: number[];
+            /** Region */
+            region: number[];
+            /** Positive */
+            positive: boolean[] | null;
+        };
         /** LiveOmnibus */
         LiveOmnibus: {
             /** Method */
@@ -5175,6 +5457,63 @@ export interface components {
             /** Value */
             value: number[];
         };
+        /** LivePositive */
+        LivePositive: {
+            /** Shift */
+            shift: number | null;
+            axis: components["schemas"]["BrightnessAxis"];
+            /** Units */
+            units: components["schemas"]["LivePositiveUnit"][];
+            nuclei: components["schemas"]["LiveNuclei"];
+        };
+        /**
+         * LivePositiveUnit
+         * @description The limit of one experiment (or animal), and the histogram of all its nuclei on the common axis.
+         */
+        LivePositiveUnit: {
+            /** Unit */
+            unit: string;
+            /** Conditions */
+            conditions: string[];
+            /** Nuclei */
+            nuclei: number;
+            /** Positive */
+            positive: number | null;
+            /** Limit */
+            limit: number;
+            /** Limit At */
+            limit_at: number;
+            /** Counts */
+            counts: number[];
+            /** Divided */
+            divided: boolean;
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "own" | "all_units" | "control" | "undivided";
+        };
+        /**
+         * LiveUndivided
+         * @description The answer about positive nuclei whose nuclei make one population in an experiment ("undivided" in ``positive.units``): whether
+         *     all of them are positive or none is not known, so there is no share. The histogram and the limit where the slider starts are
+         *     there; once the researcher sets the slider, also to 0, or names a control without the first antibody (``negative_control``), there is a ``LiveComparison``. The brightness is measured all the same.
+         */
+        LiveUndivided: {
+            /**
+             * Reason
+             * @default positive_nuclei_not_divided
+             * @constant
+             */
+            reason: "positive_nuclei_not_divided";
+            /** Images */
+            images: string[];
+            positive: components["schemas"]["LivePositive"];
+            /** Other Stains */
+            other_stains: components["schemas"]["OtherStain"][];
+            /** Notes */
+            notes: components["schemas"]["ComparisonNote"][];
+        };
         /** LiveUnit */
         LiveUnit: {
             /** Condition */
@@ -5191,6 +5530,8 @@ export interface components {
             images: number;
             /** Compared */
             compared: boolean;
+            /** Other Settings */
+            other_settings: boolean;
         };
         /** MaskEdit */
         MaskEdit: {
@@ -6571,6 +6912,79 @@ export interface components {
             /** Point Size */
             point_size?: number | null;
         };
+        /** PositiveDecision */
+        PositiveDecision: {
+            /**
+             * Version
+             * @default positive-nuclei/1.0.0
+             * @constant
+             */
+            version: "positive-nuclei/1.0.0";
+            /** Shift */
+            shift: number | null;
+            /** Measured */
+            measured: boolean;
+            /** One Limit */
+            one_limit: boolean;
+            /** Units */
+            units: components["schemas"]["PositiveUnit"][];
+            axis: components["schemas"]["BrightnessAxis"];
+        };
+        /**
+         * PositiveNucleiFilter
+         * @description The nuclei that are brighter in a colour than the limit of their experiment. The limits follow from all nuclei that are
+         *     compared, so only a comparison 3.0.0 can ask for them.
+         */
+        PositiveNucleiFilter: {
+            /**
+             * Gate Protocol
+             * @constant
+             */
+            gate_protocol: "positive-nuclei/1.0.0";
+            /** Channel Id */
+            channel_id: string;
+            /**
+             * Shift
+             * @default null
+             */
+            shift: number | null;
+            /**
+             * Negative Control
+             * @default null
+             */
+            negative_control: string | null;
+        };
+        /**
+         * PositiveUnit
+         * @description The limit of one experiment or animal, and its histogram on the axis that all of them share.
+         */
+        PositiveUnit: {
+            /** Unit */
+            unit: string;
+            /** Conditions */
+            conditions: string[];
+            /** Nuclei */
+            nuclei: number;
+            /** Positive */
+            positive: number | null;
+            /** Limit */
+            limit: number;
+            /** Found */
+            found: number;
+            /** Zero */
+            zero: number;
+            /**
+             * Found From
+             * @enum {string}
+             */
+            found_from: "own" | "all_units" | "control" | "undivided";
+            /** Divided */
+            divided: boolean;
+            /** Counts */
+            counts: number[];
+            /** Limit At */
+            limit_at: number;
+        };
         /**
          * PrimaryOutcome
          * @description The measure declared primary before results are read (genellect/cytellect#257 RP-04); any other measure is
@@ -6729,13 +7143,17 @@ export interface components {
              */
             reason: "raw_measurement_only";
         };
-        /** RawIntensityPolicy */
+        /**
+         * RawIntensityPolicy
+         * @description Raw values, the same in both versions. 1.3.0 also records the level of the background of every colour
+         *     (background_level.py), which is subtracted from none of them: a comparison decides that for all its images.
+         */
         RawIntensityPolicy: {
             /**
              * Version
-             * @constant
+             * @enum {string}
              */
-            version: "1.1.0";
+            version: "1.1.0" | "1.3.0";
             /**
              * Mode
              * @constant
@@ -6758,6 +7176,11 @@ export interface components {
             scope: "form" | "field";
             /** @description Null: back to the usual way (for one field: to that of its form) */
             reading: components["schemas"]["ReadingChoice"] | null;
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /**
          * ReadingChoice
@@ -7385,6 +7808,53 @@ export interface components {
             /** Nucleolar Revision Id */
             nucleolar_revision_id?: string | null;
         };
+        /**
+         * RegionCorrection
+         * @description The change, and what the page showed when it was drawn.
+         */
+        RegionCorrection: {
+            /** Field Id */
+            field_id: string;
+            /** Region Set Id */
+            region_set_id: string;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "split" | "merge" | "delete" | "exclude";
+            /** Ids */
+            ids?: number[];
+            /** Polygon */
+            polygon?: number[][];
+            /**
+             * Reason
+             * @description Why the regions are left out (`exclude` only)
+             */
+            reason?: string | null;
+            /** Expected Mask Revision Id */
+            expected_mask_revision_id: string;
+            /** Selection Version */
+            selection_version: number;
+            /** Channel Assignment Version */
+            channel_assignment_version: number;
+        };
+        /**
+         * RegionCorrectionView
+         * @description What the page needs to show the correction without reading anything again.
+         */
+        RegionCorrectionView: {
+            /**
+             * Results
+             * @description The corrected regions, then the nucleoplasm that was made again from them
+             */
+            results: components["schemas"]["CorrectedRegions"][];
+            selection: components["schemas"]["WorkspaceSelection"];
+            /**
+             * Dropped
+             * @description Results that were adopted and belong to the earlier outlines
+             */
+            dropped: components["schemas"]["DroppedResult"][];
+        };
         /** RegionExcludedFailure */
         RegionExcludedFailure: {
             /** Field Id */
@@ -7514,6 +7984,10 @@ export interface components {
             /** Value Ranges */
             value_ranges?: {
                 [key: string]: components["schemas"]["ValueRange"];
+            };
+            /** Plane Types */
+            plane_types?: {
+                [key: string]: "uint8" | "uint16" | "int8" | "int16" | "int32" | "uint32" | "int64" | "uint64" | "float16" | "float32" | "float64";
             };
             reading?: components["schemas"]["FieldReading"] | null;
         };
@@ -8600,11 +9074,6 @@ export interface components {
             retention_mode: "ttl" | "manual";
             /** Retention Hours */
             retention_hours: number | null;
-            /**
-             * Demo
-             * @default false
-             */
-            demo: boolean;
             /** Mode */
             mode?: "local" | null;
         };
@@ -8650,6 +9119,40 @@ export interface components {
              * @default false
              */
             used: boolean;
+        };
+        /**
+         * SettingLeft
+         * @description A recorded setting that differs between the images and that the brightness is not corrected for.
+         */
+        SettingLeft: {
+            /**
+             * Item
+             * @enum {string}
+             */
+            item: "exposure_ms" | "gain" | "digital_gain" | "binning" | "detector" | "light_power" | "pinhole_um" | "scanned" | "objective_na" | "objective_magnification" | "storage" | "exported" | "stack" | "planes" | "step_um" | "depth_um";
+            /** Values */
+            values: components["schemas"]["SettingValue"][];
+        };
+        /** SettingValue */
+        SettingValue: {
+            /** Value */
+            value: number | boolean | string;
+            /** Field Ids */
+            field_ids: string[];
+        };
+        /**
+         * SettingsBefore
+         * @description The four settings of a colour as they were read before 2026-12-25.
+         */
+        SettingsBefore: {
+            /** Exposure Ms */
+            exposure_ms?: number | null;
+            /** Gain */
+            gain?: number | null;
+            /** Binning */
+            binning?: string | null;
+            /** Detector */
+            detector?: string | null;
         };
         /**
          * ShownSummary
@@ -8742,6 +9245,18 @@ export interface components {
             /** Nucleus Diameter Px */
             nucleus_diameter_px?: number | null;
             detector?: components["schemas"]["NuclearDetectorSpec"];
+        };
+        /**
+         * StacksTaken
+         * @description The stacks among the images: the numbers of their planes and the distances of these, where they are known.
+         */
+        StacksTaken: {
+            /** Planes */
+            planes: number[];
+            /** Step Um */
+            step_um: number[];
+            /** Per Um */
+            per_um: boolean;
         };
         /** StatisticsDraft */
         StatisticsDraft: {
@@ -9081,6 +9596,55 @@ export interface components {
             largest: number;
         };
         /**
+         * WaitingEdit
+         * @description A correction of a field's outlines (`target`) that was accepted: its job, the revision it makes and the one it corrects. It is
+         *     not measured yet (`waiting`: why it waits for more than its turn), or `kept`: measured and not adopted, because that would take away
+         *     outlines that were adopted while it waited. `operation`, `ids` and `polygon`: what was corrected, as it was asked for.
+         */
+        WaitingEdit: {
+            /** Job Id */
+            job_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Corrected Revision Id */
+            corrected_revision_id: string;
+            /** Field Id */
+            field_id: string;
+            /** Target */
+            target: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "kept";
+            /** Waiting */
+            waiting: string | null;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "add" | "replace" | "delete" | "merge" | "split" | "exclude";
+            /** Ids */
+            ids: number[];
+            /** Polygon */
+            polygon: [
+                number,
+                number
+            ][];
+        };
+        /**
+         * WithoutOtherSettings
+         * @description What the wanted differences would be without the ``units`` whose groups were taken with other settings, or that were
+         *     themselves taken in another way than most (``other_settings`` of a unit: drawn hollow). A difference that they leave no
+         *     value for is absent.
+         */
+        WithoutOtherSettings: {
+            /** Units */
+            units: string[];
+            /** Changes */
+            changes: components["schemas"]["ComparedChange"][];
+        };
+        /**
          * WithoutPicture
          * @description Files that gave no picture, for one reason.
          */
@@ -9089,7 +9653,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "too_much_at_once" | "disk_full";
             /**
              * Reason
              * @description In words, for the screen
@@ -9648,6 +10212,64 @@ export interface components {
              */
             expires: number;
         };
+        /** AddressesRequest */
+        AddressesRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
+        };
+        /** PartAddress */
+        PartAddress: {
+            /** Offset */
+            offset: number;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Url
+             * @description Where to PUT these bytes of the file
+             */
+            url: string;
+            /**
+             * Headers
+             * @description What has to be sent with them, and nothing else
+             */
+            headers: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * FileAddresses
+         * @description Where the browser sends what the object storage of the Web service lacks of a file (cloud/arrivals.py).
+         */
+        FileAddresses: {
+            /** Number */
+            number: number;
+            /**
+             * Received
+             * @description Bytes that lie in the storage
+             */
+            received: number;
+            /**
+             * Url Expires
+             * @description When the addresses end, in seconds since 1970
+             */
+            url_expires: number;
+            /**
+             * Parts
+             * @description What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there
+             */
+            parts: components["schemas"]["PartAddress"][];
+        };
+        /** ArrivedRequest */
+        ArrivedRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
+        };
     };
     responses: never;
     parameters: never;
@@ -9978,37 +10600,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FieldView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    synthetic_v1_workspaces__wid__synthetic_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                wid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -11338,7 +11929,9 @@ export interface operations {
     };
     edit_v1_revisions__rid__region_edits_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11373,7 +11966,9 @@ export interface operations {
     };
     reconfigure_v1_revisions__rid__region_reconfigure_post: {
         parameters: {
-            query?: never;
+            query?: {
+                adopt?: boolean;
+            };
             header?: never;
             path: {
                 rid: string;
@@ -11393,6 +11988,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    waiting_edits_v1_workspaces__wid__waiting_edits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingEdit"][];
                 };
             };
             /** @description Validation Error */
@@ -11428,6 +12054,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_regions_v1_revisions__rid__region_corrections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionCorrection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionCorrectionView"];
                 };
             };
             /** @description Validation Error */

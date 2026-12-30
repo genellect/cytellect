@@ -2,24 +2,46 @@
 import copy
 import csv
 import hashlib
+import io
+import json
+import threading
+import time
 from collections import Counter
 
 import numpy as np
 import pytest
-from cytellect_analysis.experiment_comparison_text import acquisition_sentences, methods
+import tifffile
+from bundles import work_of
+from cytellect_analysis.common_statistics_contracts import RegionComparisonRequestV3
+from cytellect_analysis.experiment_comparison_result import compare_source
+from cytellect_analysis.experiment_comparison_text import (
+    acquisition_sentences,
+    brightness_sentences,
+    methods,
+    positive_sentences,
+)
 from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.saturation import methods_lines as saturation_lines
+from cytellect_api import live_comparison
+from cytellect_api.cloud.outputs import kept_files
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
+from cytellect_worker.cloud.run import run_bundle
 from fastapi.testclient import TestClient
 from kept_child import kept_child, process_one  # noqa: F401
 from open_files import answers_close_files  # noqa: F401
+from region_bundles import unpacked
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
+from test_import_worker import bench  # noqa: F401 (a fixture)
+from test_imports import lab  # noqa: F401 (a fixture)
 from test_region_comparison_api import comparison_request, reviewed_units
 
-SELECTION = comparison_request()["selection"]
+SELECTION = {**comparison_request()["selection"], "metric": "mean"}
+POSITIVE = {"source": "field-summary", "region_set_id": "objects", "metric": "positive_count",
+            "positivity": {"gate_protocol": "positive-nuclei/1.0.0", "channel_id": "marker"}}
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +84,7 @@ def same(answer, saved):
         assert answer[key] == saved[key], key
     assert (answer["omnibus"] is None) == (saved["omnibus"] is None)
     # What stands beside the figure is that of the saved one, and nothing of it twice.
-    legend = [*saturation_lines(saved["selection"]), *annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
+    legend = [*brightness_sentences(saved), *positive_sentences(saved), *saturation_lines(saved["selection"]), *annotations(saved, saved["spec"]["conditions"], "value").legend, *acquisition_sentences(saved)]
     assert answer["legend"] == legend and len(set(legend)) == len(legend)
     assert len({note["code"] for note in answer["notes"]}) == len(answer["notes"])
 
@@ -149,6 +171,55 @@ def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_fact
     assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)
 
 
+def test_a_comparison_saved_before_the_type_of_the_planes_was_recorded_is_exported_as_it_was(bench):  # noqa: F811
+    """Stacks of fractions with 32 and with 64 bits were said to differ, and the saved figure has no p value: an export finds the same.
+    The images are read by the import, so that their files, planes and records are those that such an image has."""
+    from cytellect_analysis.common_statistics import comparison_source
+    from cytellect_analysis.older_results import BRIGHTNESS, as_before
+
+    client, store, wid, chosen = bench.client, bench.store, bench.wid, []
+    settings = client.app.state.settings
+    for place, value in enumerate((200, 230, 185, 260, 280, 235)):
+        planes = np.full((5, 12, 12), .01, np.float32 if place < 3 else np.float64)
+        planes[:, 4:6, 4:6] = (10 + value) / 1000
+        file = io.BytesIO()
+        tifffile.imwrite(file, planes, ome=True, metadata={"axes": "ZYX"})
+        chosen.append((f"{place}.ome.tif", file.getvalue()))
+    assert bench.read(bench.choose(chosen)["id"])["state"] == "done"
+    rows = [row for _, row in sorted(bench.fields().items())]
+    fids, [marker] = [row["id"] for row in rows], {channel["channel_id"] for row in rows for channel in row["image_info"]["channels"]}
+    assert [row["image_info"]["plane_types"][marker] for row in rows] == ["float32"] * 3 + ["float64"] * 3
+    design = layout(fids, "AAABBB", "123123")
+    with store.transaction() as conn:
+        for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items():
+            info = {name: value for name, value in store.one(fields, id=fid)["image_info"].items() if name != "plane_types"}  # read by an earlier version
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info, metadata=place.model_dump(mode="json")))
+
+    def queued(url, body):
+        response = client.post(f"/v1/{url}", headers=HEADERS, json=body)
+        assert response.status_code == 202, response.text
+        assert process_one(store, settings)
+        return response.json()
+    result = queued(f"workspaces/{wid}/region-analyses", {"field_ids": fids, "backgrounds": {}, "measurement": {"version": "1.1.0", "mode": "raw_intensity"},
+                    "recipe": {"region_set_id": "objects", "label": "Drawn regions", "source": "manual"}})["revision_id"]
+    for fid in fids:
+        result = queued(f"revisions/{result}/region-edits", {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[4, 4], [6, 4], [6, 6], [4, 6]]})["revision_id"]
+    selection = {**SELECTION, "channel_id": marker}
+    answer = live((client, client.app, settings, wid, result, fids), measure(selection=selection, p_from=3), design=design)["comparisons"][0]
+    assert answer["p_value"]["shown"]
+    assert client.post(f"/v1/revisions/{result}/review", headers=HEADERS, json={}).status_code == 200
+    job = queued(f"revisions/{result}/common-statistics", answer["spec"])["job_id"]
+    path = store.files.get(store.one(jobs, id=job)["result_dir"], "result.json")
+    saved, row = read_json(path), store.one(revisions, id=result)
+    report, request = read_json(store.files.get(row["result_dir"], "measurements.json")), RegionComparisonRequestV3.model_validate(saved["spec"])
+    with as_before(BRIGHTNESS):
+        before = compare_source(comparison_source(report, {**row["config"], "review_record": row["review_record"]}, request), request)
+    assert before["p_value"]["reason"] == "storage_differs" and saved["p_value"]["shown"]
+    path.write_text(json.dumps({**saved, **{key: value for key, value in before.items() if key in saved}}), encoding="utf-8")
+    done = store.one(jobs, id=queued(f"revisions/{result}/export?include_raw=false", None)["job_id"])
+    assert done["state"] == "succeeded", done["error"]
+
+
 def recorded(app, name, rid, fids, metadata, exposures):
     """The result ``rid`` under another name, as if the images had been placed so and their files recorded these exposure times."""
     store = app.state.store
@@ -168,6 +239,8 @@ def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_fact
     client, app, settings = authenticated(tmp_path_factory.mktemp("random"))
     rng, seen = np.random.default_rng(417), Counter()
     wid, rid, fids = reviewed_units(client, app, settings, values=[int(value) for value in rng.integers(40, 160, 18)])
+    as_recorded = measured_anew((client, app, settings, wid, rid, fids), fids, "raw_intensity", "1.1.0")
+    assert client.post(f"/v1/revisions/{as_recorded}/review", headers=HEADERS, json={}).status_code == 200
     for number in range(14):
         groups, longer = "ABC"[:int(rng.integers(2, 4))], float(rng.choice([1, 1.04, 2]))
         places = [(group, unit) for unit in range(18 // len(groups)) for group in groups]
@@ -175,7 +248,8 @@ def test_random_experiments_have_the_same_answer_at_once_and_saved(tmp_path_fact
         design = {"version": "2.0.0", "control_group_id": "A", "unit": str(rng.choice(["run", "run", "animal"])), "groups": [{"id": name, "label": name} for name in groups],
                   "units": [{"id": f"u{unit}", "label": f"Rep {unit}"} for unit in range(9)], "fields": fields_}
         name = f"random-{number}"
-        recorded(app, name, rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids),
+        # Above their background the values are divided by the exposure; as recorded it is one of the settings.
+        recorded(app, name, (rid, as_recorded)[number % 3 > 0], fids, field_metadata(ExperimentLayout.model_validate(design), fids),
                  [100.0 * (longer if group == "B" and (longer < 2 or unit < number % 3) else 1) for group, unit in places])
         selection = {**SELECTION, "metric": "mean"}
         answer = live((client, app, settings, wid, rid, fids), measure(selection=selection, p_from=int(rng.choice([2, 3])), method=str(rng.choice(["automatic", "automatic", "rank"]))),
@@ -301,11 +375,11 @@ def test_nothing_is_said_about_images_left_out_where_nobody_told(experiment):
 
 
 def test_settings_that_can_make_the_difference_leave_no_p_value_and_no_size(experiment):
-    """Group B was exposed twice as long in every culture: the reason is the one of the saved comparison, said once."""
+    """Group B was exposed twice as long in every culture, and no background is known: the reason is the one of the saved comparison, said once."""
     client, app, settings, wid, rid, fids = experiment
     design = layout(fids, units="1212")
     kept = {fid: app.state.store.one(fields, id=fid)["image_info"] for fid in fids}
-    recorded(app, "exposed-longer", rid, fids, field_metadata(ExperimentLayout.model_validate(design), fids), [100.0, 100.0, 200.0, 200.0])
+    recorded(app, "exposed-longer", measured_anew(experiment, fids, "raw_intensity", "1.1.0"), fids, field_metadata(ExperimentLayout.model_validate(design), fids), [100.0, 100.0, 200.0, 200.0])
     try:
         answer = live(experiment, design=design, results=images("exposed-longer", fids))["comparisons"][0]
     finally:
@@ -343,15 +417,112 @@ def measured_anew(experiment, fids, mode, version, **more):
     return response.json()["revision_id"]
 
 
-def test_values_that_were_measured_as_they_are_or_above_an_automatic_background(experiment):
+def test_the_brightness_is_above_the_background_where_every_image_has_one(experiment):
     fids = experiment[-1]
+    outlined = live(experiment)["comparisons"][0]
+    assert outlined["brightness"] == {"basis": "above_background", "without_background": [], "crowded": None, "exposure_ms": None}
+    assert [row["value"] for row in outlined["units"]] == [2, 4, 5, 7] and not any(row["other_settings"] for row in outlined["units"])
     raw = measured_anew(experiment, fids, "raw_intensity", "1.1.0")
-    mean = measure(selection={**SELECTION, "metric": "mean"})
-    answer = live(experiment, mean, results=images(raw, fids))
+    answer = live(experiment, results=images(raw, fids))
     assert [row["value"] for row in answer["comparisons"][0]["units"]] == [12, 14, 15, 17] and answer["without_result"] == []
+    assert answer["comparisons"][0]["brightness"] == {"basis": "as_recorded", "without_background": sorted(fids), "crowded": None, "exposure_ms": None}
     # One image measured in another way than the others is named, not mixed with them.
-    mixed = live(experiment, mean, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
+    mixed = live(experiment, results=[*images(raw, fids)[:3], *images(experiment[4], fids)[3:]])
     assert mixed["measured_otherwise"] == [fids[3]] and mixed["without_result"] == [] and len(mixed["comparisons"][0]["units"]) == 3
+
+
+def test_positive_nuclei_come_with_their_limits_and_the_slider_reads_nothing_again(experiment, monkeypatch, tmp_path):
+    client, app, settings, wid, rid, fids = experiment
+    read = []
+    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    positive = measure(selection=POSITIVE)
+    found = live(experiment, positive)["comparisons"][0]
+    decided = found["positive"]
+    assert [path.name for path in read] == ["measurements.json", "provenance.json"] and decided["shift"] is None
+    # Four cultures with one nucleus each: nothing says whether they are positive, so there is no share and no figure of one.
+    assert found.keys() == {"reason", "images", "positive", "other_stains", "notes"} and found["other_stains"] == [] and [note["code"] for note in found["notes"]] == ["one_population"] and found["reason"] == "positive_nuclei_not_divided" and decided["nuclei"]["positive"] is None
+    assert {own["positive"] for own in decided["units"]} == {None}
+    assert [(own["unit"], own["conditions"], own["nuclei"], own["divided"], sum(own["counts"])) for own in decided["units"]] == [
+        (f"culture {number}", [group], 1, False, 1) for number, group in zip("1234", "AABB", strict=True)]
+    assert len(decided["axis"]["edges"]) == len(decided["units"][0]["counts"]) + 1
+    agreed = live(experiment, measure(selection={**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": 0}}))["comparisons"][0]
+    assert agreed["positive"]["shift"] == 0 and [own["limit"] for own in agreed["positive"]["units"]] == [own["limit"] for own in decided["units"]]
+    lower = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": -2}}
+    moved = live(experiment, measure(selection=lower))["comparisons"][0]
+    assert len(read) == 2 and moved["positive"]["axis"] == decided["axis"] and moved["brightness"]["basis"] == "above_background"
+    assert "one_population" in [note["code"] for note in moved["notes"]]
+    assert all(after["limit"] == pytest.approx(before["limit"] / 4) for before, after in zip(decided["units"], moved["positive"]["units"], strict=True))
+    nuclei, limits = moved["positive"]["nuclei"], {own["unit"]: own["limit"] for own in moved["positive"]["units"]}
+    brightness = dict(zip(fids, (2, 4, 5, 7), strict=True))
+    place = {fid: f"culture {number}" for fid, number in zip(fids, "1234", strict=True)}
+    assert nuclei["region"] == [1] * 4 and nuclei["positive"] == [brightness[moved["images"][index]] > limits[place[moved["images"][index]]] for index in nuclei["image"]]
+    assert any(nuclei["positive"]) and [row["value"] for row in moved["units"]] == [
+        sum(positive for index, positive in zip(nuclei["image"], nuclei["positive"], strict=True) if place[moved["images"][index]] == row["unit"]) for row in moved["units"]]
+    # The figure that is kept has the same limits, and lists the nuclei.
+    job = client.post(f"/v1/revisions/{rid}/common-statistics", headers=HEADERS, json=moved["spec"]).json()["job_id"]
+    process_one(app.state.store, settings)
+    saved = client.get(f"/v1/jobs/{job}/common-statistics").json()
+    same(moved, saved)
+    assert [own["limit"] for own in saved["positive"]["units"]] == [own["limit"] for own in moved["positive"]["units"]] and len(saved["nucleus_ledger"]) == 4
+    assert {"positive-limits.csv", "positive-nuclei.csv"} <= set(saved["figure"]["source_files"])
+    assert {name: client.get(f"/v1/jobs/{job}/files/{name}").status_code for name in saved["figure"]["source_files"]} == dict.fromkeys(saved["figure"]["source_files"], 200)
+    # A container of the Web service has nothing but what the bundle names, and keeps the same files.
+    done = run_bundle(tmp_path / "container", work_of(app.state.store, app.state.store.one(jobs, id=job)))
+    assert done.error is None
+    there = read_json(done.output / "result.json")
+    assert there["positive"] == saved["positive"] and there["unit_summary"] == saved["unit_summary"] and sorted(there["figure"]["source_files"]) == sorted(saved["figure"]["source_files"])
+    assert {"positive-limits.csv", "positive-nuclei.csv"} <= set(kept_files("statistics", None, done.output))
+    # With the analysis it is written into the ZIP, from which both are calculated again.
+    exported = client.post(f"/v1/revisions/{rid}/export?include_raw=true", headers=HEADERS).json()["job_id"]
+    process_one(app.state.store, settings)
+    bundle = unpacked(app.state.store.safe_path(app.state.store.one(jobs, id=exported)["result_dir"]))
+    again = replay_region_bundle(bundle, bundle / "raw", tmp_path / "again")
+    assert again["matched_saved_measurements"] and again["matched_saved_comparisons"] and len(list(bundle.glob("statistics/*/positive-nuclei.csv"))) == 1
+    # Another experiment, or other results, are read; what was read before is not held for ever.
+    live(experiment, positive, design=layout(fids, units="1212"))
+    assert len(read) == 4
+
+
+def test_a_control_without_the_first_antibody_is_named_by_its_group(experiment):
+    """Culture 1 and 2 are the control: they say how bright negative nuclei are, and stand in no figure of the positive ones."""
+    judged = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "negative_control": "A"}}
+    own, light = live(experiment, measure(selection=judged), measure())["comparisons"]
+    assert own["spec"]["conditions"] == ["B"] == [row["condition"] for row in own["counts"]] and own["spec"]["control"] is None
+    assert {row["found_from"] for row in own["positive"]["units"]} == {"control"} and [row["condition"] for row in light["counts"]] == ["A", "B"]
+    assert live(experiment, measure(selection={**judged, "positivity": {**judged["positivity"], "negative_control": "nobody"}}))["comparisons"][0]["reason"] == "positive_nuclei_not_divided"
+
+
+@pytest.mark.parametrize("region", [1, None])
+def test_a_control_with_nuclei_and_no_others_leaves_the_other_measures_their_answers(experiment, region):
+    """Every nucleus of the compared group, or its images, were taken out: that one figure has no values, and the others are there."""
+    fids = experiment[-1]
+    left = measured_anew(experiment, fids, "raw_intensity", "1.1.0", exclusions=[{"field_id": fid, "region_id": region, "reason": "Debris"} for fid in fids[2:]])
+    judged = {**POSITIVE, "positivity": {**POSITIVE["positivity"], "negative_control": "A"}}
+    own, moved, light = live(experiment, measure(selection=judged), measure(selection={**judged, "positivity": {**judged["positivity"], "shift": 0}}),
+                             measure(selection={**SELECTION, "metric": "mean"}), results=images(left, fids))["comparisons"]
+    assert own == moved == "no_valid_selected_measurements" and [row["value"] for row in light["units"]] == [12, 14]
+
+
+def test_two_answers_that_ask_at_once_get_the_same_record():
+    """How the values came about is worked out once, and nobody gets an answer without it."""
+    begun, go, asked = threading.Event(), threading.Event(), []
+
+    def record(value):
+        asked.append(value)
+        begun.set()
+        go.wait(10)
+        return {"images": 4}
+    read, answers = live_comparison.Read(None, ([], []), record), []
+    threads = [threading.Thread(target=lambda: answers.append(read.told({"n": 1}))) for _ in range(2)]
+    threads[0].start()
+    begun.wait(10)
+    threads[1].start()
+    time.sleep(.1)
+    assert not answers  # the second waits
+    go.set()
+    for thread in threads:
+        thread.join(10)
+    assert answers == [{"n": 1, "record": {"images": 4}}] * 2 and len(asked) == 1
 
 
 def copied(experiment, name, **config):
@@ -411,6 +582,23 @@ def test_an_image_that_shows_another_stain_in_this_channel_is_named_and_not_in_t
     assert size["other_stains"] == [] and len(size["images"]) == 4  # a size reads no stain
 
 
+def test_the_slider_names_the_images_that_are_not_in_the_figure_each_time(experiment, monkeypatch):
+    """What was read is held while the limit moves, and with it which images it does not hold."""
+    _, app, _, _, rid, fids = experiment
+    recipe, read = app.state.store.one(revisions, id=rid)["config"]["recipe"], []
+    monkeypatch.setattr(live_comparison, "read_json", lambda path: read.append(path) or read_json(path))
+    other = copied(experiment, "found-otherwise", recipe={**recipe, "label": "Found with yet another threshold"})
+    with app.state.store.transaction() as conn:
+        conn.execute(revisions.insert().values(**{**app.state.store.one(revisions, id=rid), "id": "files-gone", "result_dir": "results/files-gone"}))
+    results = [*images(rid, fids)[:2], *images(other, fids)[2:3], *images("files-gone", fids)[3:]]
+    answers = [live(experiment, measure(selection={**POSITIVE, "positivity": {**POSITIVE["positivity"], "shift": shift}}), results=results) for shift in (.5, 1, -1)]
+    assert [(answer["measured_otherwise"], answer["without_result"]) for answer in answers] == [([fids[2]], [fids[3]])] * 3
+    assert len({len(answer["comparisons"][0]["units"]) for answer in answers}) == 1 and [path.name for path in read].count("measurements.json") == 2  # the two results that are there, once
+    # Another image in the figure is read, and is named no more.
+    whole = live(experiment, measure(selection=POSITIVE), results=[*results[:2], *images(rid, fids)[2:3], *results[3:]])
+    assert (whole["measured_otherwise"], whole["without_result"]) == ([], [fids[3]])
+
+
 def test_nucleoli_are_left_to_the_statistics_job(experiment):
     _, app, _, _, rid, fids = experiment
     recipe = app.state.store.one(revisions, id=rid)["config"]["recipe"]
@@ -446,8 +634,6 @@ def test_a_line_is_the_mean_of_the_points_that_are_drawn_full(experiment, groups
 
 
 def test_values_that_were_cut_off_are_counted(experiment, monkeypatch):
-    from cytellect_api import live_comparison
-
     read = live_comparison.read_json
 
     def cut(path):

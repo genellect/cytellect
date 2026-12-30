@@ -32,7 +32,7 @@ describe("why an edit of the outlines was not saved", () => {
       await expect(sendEdit(async () => {throw error;})).rejects.toBe(error);
     expect(errorCodeMessage("queue_full")).toContain("しばらく待って");
     // After the edit was accepted, a read that fails does not say that nothing was saved.
-    for (const error of [new ApiError("request_failed", 502), new ApiError("revision_not_found", 404), new Error("別のタブで採用状態が更新されました。再読み込みしてください。")])
+    for (const error of [new ApiError("request_failed", 502), new ApiError("revision_not_found", 404), new Error("採用した輪郭か除外が、画面に出ているものから変わっています。再読み込みしてください。")])
       await expect(editOutcome(async () => {throw error;})).rejects.toBe(error);
   });
 });

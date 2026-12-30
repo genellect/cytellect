@@ -5,6 +5,7 @@ import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
+import {WAITING_MESSAGES} from "../cloud-messages";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
 import type { ChannelDefinition } from "./grouping";
@@ -78,10 +79,11 @@ export interface MeasuredChannelProvenance {
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */
 /** Mask corrections the workspace offers; delete goes through the exclusion/delete path. */
 export type MaskOperation = "add" | "replace" | "split" | "merge";
-export type MeasurementPolicy = {version: "1.1.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
-export const rawMeasurement: MeasurementPolicy = {version: "1.1.0", mode: "raw_intensity"};
+export type MeasurementPolicy = {version: "1.1.0" | "1.3.0"; mode: "raw_intensity"} | {version: "1.2.0"; mode: "automatic_background"};
+/** Raw values with the level of the background beside them. The API measures an analysis that already holds raw values in the version of these. */
+export const rawMeasurement: MeasurementPolicy = {version: "1.3.0", mode: "raw_intensity"};
 export const automaticBackground: MeasurementPolicy = {version: "1.2.0", mode: "automatic_background"};
-const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : rawMeasurement;
+const measurementOf = (result: SavedResult) => result.measurement !== undefined ? result.measurement : result.protocol === "1.0.0" ? null : result.protocol === "2.0.0" ? {version:"1.0.0",mode:"area_only"} : result.protocol === "4.0.0" ? automaticBackground : {version:"1.1.0",mode:"raw_intensity"};
 interface Report {
   revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: MeasurementRow[]; channel_provenance?: MeasuredChannelProvenance[]}>;
   field_failures: Array<{field_id: string; reason: string}>;
@@ -141,7 +143,7 @@ export interface CompartmentSummaryFile {
   corrected_channels?: Record<string, {protocol: string; rows: CompartmentSummaryRow[]; missing_reason?: string | null}>;
 }
 export type RunTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
-export interface WorkspaceRun {id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;/** Which changes of the steps this reading holds; asked with, the API answers with the later ones. */sequence?:number;steps:Array<{field_id:string;target:RunTarget;/** What a finished step measured, without its regions. */result?:FieldResult|null;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
+export interface WorkspaceRun {/** Of a run that was just adopted: its fields that kept newer outlines. */kept?:string[];id:string; workspace_id:string;spec_version:number;/** From the run list: the run answers the saved specification (same version, or same content apart from the primary-measure declaration). */spec_current?:boolean;target:RunTarget;state:"queued"|"running"|"succeeded"|"failed"|"cancelled"|"adopted";created:number;updated:number;/** Which changes of the steps this reading holds; asked with, the API answers with the later ones. */sequence?:number;steps:Array<{field_id:string;target:RunTarget;/** What a finished step measured, without its regions. */result?:FieldResult|null;/** `running`: a worker is executing the step's job (#317 A3). */state:"pending"|"queued"|"running"|"succeeded"|"reused"|"failed"|"blocked";revision_id:string|null;job_id:string|null;recipe:Recipe|null;error:string|null;background_pending?:boolean;/** When the step's job started and when the run recorded its end (epoch seconds). */started?:number;finished?:number}>}
 export interface RevisionRecord {id: string; state: string; created: number; config: {recipe: Recipe; field_ids: string[]; exclusions?: SavedResult["exclusions"];measurement?:SavedResult["measurement"];backgrounds?:SavedResult["backgrounds"];confirmed_channel_ids?:string[]}}
 export interface Transport {
   /** Waits before the next poll: `ms` when given (a followed run), otherwise the usual 1.2 s. */
@@ -174,7 +176,39 @@ export async function readJob(client: Pick<Transport, "request">, workspace: str
   if (recorded()) return (await client.request<Job[]>(`/v1/workspaces/${workspace}/jobs`)).find(job => job.id === id);
   return client.request<Job>(`/v1/jobs/${id}`).catch(error => {if (error instanceof ApiError && error.status === 404) return undefined; throw error;});
 }
+/** Why the Web service holds a job back (`waiting`), in the words that a held step of a run has; undefined where it only
+ * waits for its turn, and always in the other editions. */
+export const heldBack = (job: {state: string; waiting?: string | null}): string | undefined => job.state === "queued" ? WAITING_MESSAGES[String(job.waiting)] : undefined;
+/** How often a job that is held back is read: it can be for days, until the month's budget is back. */
+export const HELD_POLL_MS = 5000;
+const unanswered = (error: unknown) => connectionLost(error) || error instanceof ApiError && (error.status >= 500 || error.status === 429);
+/** Follows a job to its end; undefined when there is none. The next request of the screen can depend on it, so one that is
+ * held back is followed as well, however long, and a read that got no answer meanwhile (the computer slept, the service was
+ * replaced) is repeated. `onJob` gets each reading, `delay` the wait before the next one. */
+export async function followJob(client: Pick<Transport, "request" | "wait">, workspace: string, id: string, onJob?: (job: Job) => void, delay?: () => number): Promise<Job | undefined> {
+  for (let held = false;;) {
+    let job: Job | undefined;
+    try {job = await readJob(client, workspace, id);}
+    catch (error) {
+      if (!held || !unanswered(error)) throw error;
+      await client.wait(HELD_POLL_MS);
+      continue;
+    }
+    if (!job) return undefined;
+    onJob?.(job);
+    if (job.state !== "queued" && job.state !== "running") return job;
+    held = !!heldBack(job);
+    await client.wait(held ? HELD_POLL_MS : delay?.());
+  }
+}
+/** Said wherever what is saved is no longer what this screen shows, whoever changed it. */
+export const SELECTION_CHANGED = "採用した輪郭か除外が、画面に出ているものから変わっています。再読み込みしてください。";
 class TerminalJobError extends Error {}
+/** A correction that was accepted: its job, the revision it makes and the field it is of; and one that waits, as the API lists it. */
+export type AcceptedEdit = Pick<WaitingEdit, "job_id" | "revision_id" | "field_id">;
+export type WaitingEdit = components["schemas"]["WaitingEdit"];
+const adoptedIn = (row: SelectionEntry | undefined): Array<string | null> => row ? [row.revision_id, ...Object.values(row.target_revisions ?? {})] : [];
+const ADOPTED_BY_API = CLOUD_MODE ? "?adopt=true" : "";
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
 export const refusedWrite = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
 export function assertWorkspaceConnection(host: string, origin: string) {
@@ -241,7 +275,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   }
   async function assertSelection(workspace: string) {
     if (!selection) await loadSelection(workspace);
-    if (!await upToDate(workspace)) throw new Error("別のタブで採用状態が更新されました。再読み込みしてください。");
+    if (!await upToDate(workspace)) throw new Error(SELECTION_CHANGED);
   }
   async function adopt(workspace: string, result: SavedResult) {
     // Re-adopting the already adopted revision is not a change and writes nothing.
@@ -251,16 +285,24 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   }
   const revisionRecipes = new Map<string, Recipe>();
   const runs = new Map<string, {job_id: string; revision_id: string; recipe: string} | "uncertain">();
-  async function waitJob(workspace: string, id: string, onState?: (state: string) => void): Promise<Job> {
+  async function waitJob(workspace: string, id: string, onJob?: (job: Job) => void): Promise<Job> {
     // Polling reads do not extend retention. A lost connection never resubmits a job.
-    for (;;) {
-      const job = await readJob(client, workspace, id);
-      if (job) onState?.(job.state);
-      if (!job) throw new Error(`処理が見つかりません。${CLOUD_MODE ? "画面を再読み込みしてください。" : "作業の保存期限を確認してください。"}`);
-      if (job.state === "succeeded") return job;
-      if (job.state === "failed" || job.state === "cancelled") throw new TerminalJobError(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");
-      await client.wait();
-    }
+    const job = await followJob(client, workspace, id, onJob);
+    if (!job) throw new Error(`処理が見つかりません。${CLOUD_MODE ? "画面を再読み込みしてください。" : "作業の保存期限を確認してください。"}`);
+    if (job.state !== "succeeded") throw new TerminalJobError(job.error ? errorCodeMessage(job.error) : "処理を中止しました。");
+    return job;
+  }
+  /** What a correction made, once it is measured. */
+  const measured = (workspace: string, edit: AcceptedEdit, recipe?: Recipe, onJob?: (job: Job) => void) =>
+    editOutcome(async () => {await waitJob(workspace, edit.job_id, onJob); return readResult(edit.revision_id, edit.field_id, recipe);});
+  /** The corrected field once it is measured and adopted. In the Web service the correction can wait for days, also with no
+   * screen open: the API adopts it as it finishes (`adopt=true`), if what was corrected is adopted then, and only that is read here. */
+  async function corrected(workspace: string, edit: AcceptedEdit, recipe: Recipe, onJob?: (job: Job) => void): Promise<SavedResult> {
+    const saved = await measured(workspace, edit, recipe, onJob);
+    if (!CLOUD_MODE) return adopt(workspace, saved);
+    const row = (await loadSelection(workspace)).entries.find(entry => entry.field_id === saved.field);
+    if (!adoptedIn(row).includes(saved.revision)) throw new Error(SELECTION_CHANGED);
+    return saved;
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
     if (recipe) revisionRecipes.set(revision, recipe);
@@ -322,7 +364,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         }).catch(error => {if (refusedWrite(error)) runs.delete(key); throw error;});
         created = {...accepted, recipe: JSON.stringify(recipe)}; runs.set(key, created);
       }
-      try {await waitJob(workspace, created.job_id, onState); onState?.("reading_results"); const saved = await readResult(created.revision_id, field, recipe); return options.adopt === false ? saved : await adopt(workspace, saved);}
+      try {await waitJob(workspace, created.job_id, job => onState?.(job.state)); onState?.("reading_results"); const saved = await readResult(created.revision_id, field, recipe); return options.adopt === false ? saved : await adopt(workspace, saved);}
       catch (error) {if (error instanceof TerminalJobError) runs.delete(key); throw error;}
     },
     startWorkspaceRun(workspace:string,body:{request_id:string;spec_version:number;target:RunTarget;field_ids:string[];purpose?:"preview"|"measurement";nuclear_channels?:Record<string,string>}){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs`,body);},
@@ -360,20 +402,42 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const adopted = await loadSelection(workspace);
       return {record, fields, revisions, results, selection: adopted};
     },
-    async resume(workspace: string, job: Job, field: string) {await waitJob(workspace, job.id); return adopt(workspace, await readResult(job.revision_id, field));},
-    async correct(workspace: string, result: SavedResult, kind: "exclude" | "delete", region: number, recipe: Recipe) {
+    /** Reads the corrections that wait, are measured or were kept (`WaitingEdit`), again and again until `told` says no. The other
+     * editions have none: their screen adopts a correction itself. */
+    async followEdits(workspace: string, told: (edits: WaitingEdit[]) => boolean | Promise<boolean>) {
+      if (!CLOUD_MODE) return;
+      for (let edits: WaitingEdit[] = [];;) {
+        try {edits = await client.request<WaitingEdit[]>(`/v1/workspaces/${workspace}/waiting-edits`); if (!await told(edits)) return;}
+        catch (error) {if (!unanswered(error)) throw error;}
+        await client.wait(edits.some(edit => edit.state === "running" || edit.state === "queued" && !heldBack(edit)) ? undefined : HELD_POLL_MS);
+      }
+    },
+    /** Why a correction that has ended is not there, in the words for an edit; undefined where it was measured, or withdrawn. */
+    async editFailure(workspace: string, edit: AcceptedEdit): Promise<unknown> {
+      if ((await readJob(client, workspace, edit.job_id))?.state === "cancelled") return undefined;
+      try {await measured(workspace, edit); return undefined;} catch (error) {return error;}
+    },
+    /** Whether what is saved differs from what is held here by nothing but these corrections, which the API has adopted since. */
+    async changedByEdits(workspace: string, edits: readonly AcceptedEdit[]) {
+      const now = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`), known = new Map(selection?.entries.map(entry => [entry.id, entry]));
+      return now.entries.length === known.size && now.entries.every(entry => JSON.stringify(entry) === JSON.stringify(known.get(entry.id))
+        || edits.some(edit => edit.field_id === entry.field_id && adoptedIn(entry).includes(edit.revision_id)));
+    },
+    /** Whether it was still to be cancelled: false for one that has ended. */
+    async cancelJob(id: string) {return (await client.post<{cancelled: boolean}>(`/v1/jobs/${id}/cancel`, {})).cancelled;},
+    async correct(workspace: string, result: SavedResult, kind: "exclude" | "delete", region: number, recipe: Recipe, onJob?: (job: Job) => void) {
       await assertSelection(workspace);
       await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
       const created = await sendEdit(() => kind === "delete"
-        ? client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
+        ? client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits${ADOPTED_BY_API}`, {
           field_id: result.field, region_set_id: recipe.region_set_id, operation: "delete", ids: [region], polygon: [], expected_mask_revision_id: result.masks.metadata.mask_revision_id,
         })
-        : client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-reconfigure`, {
+        : client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-reconfigure${ADOPTED_BY_API}`, {
           field_ids: [result.field], recipe, measurement: measurementOf(result), backgrounds: result.backgrounds??{},
           ...(result.confirmedChannelIds?.length?{confirmed_channel_ids:result.confirmedChannelIds}:{}),
           exclusions: [...result.exclusions, {field_id: result.field, region_id: region, reason: "ワークスペースで対象から除外（利用者の操作）"}],
         }));
-      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
+      return corrected(workspace, {...created, field_id: result.field}, recipe, onJob);
     },
     async selectRevision(workspace: string, revision: string, field: string) {
       await assertSelection(workspace);
@@ -384,22 +448,25 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     async selectRevisions(workspace: string, sources: readonly {revision: string; field: string}[]) {
       await assertSelection(workspace);
       for (const {revision, field} of sources) {
-        if (selection!.entries.some(entry => entry.field_id === field && entry.revision_id === revision)) continue;
+        const row = selection!.entries.find(entry => entry.field_id === field);
+        if (row?.revision_id === revision) continue;
+        // A correction that was adopted since these sources were read is not taken back.
+        if (CLOUD_MODE && row?.target_revisions && !adoptedIn(row).includes(revision)) throw new Error(SELECTION_CHANGED);
         await assertSelection(workspace);
         await adopt(workspace, await readResult(revision, field));
       }
       return selection;
     },
-    async editMask(workspace: string, result: SavedResult, recipe: Recipe, operation: MaskOperation, polygon: Point[], region?: number, merged: number[] = []) {
+    async editMask(workspace: string, result: SavedResult, recipe: Recipe, operation: MaskOperation, polygon: Point[], region?: number, merged: number[] = [], onJob?: (job: Job) => void) {
       if (operation === "merge" ? merged.length < 2 : polygon.length < 3 || (operation !== "add" && !region)) throw new Error("修正する領域と輪郭を指定してください。");
       await assertSelection(workspace);
       await client.post(`/v1/workspaces/${workspace}/current`, {revision_id: result.revision});
-      const created = await sendEdit(() => client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits`, {
+      const created = await sendEdit(() => client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-edits${ADOPTED_BY_API}`, {
         field_id: result.field, region_set_id: recipe.region_set_id, operation,
         ids: operation === "add" ? [] : operation === "merge" ? merged : [region], polygon: operation === "merge" ? [] : polygon,
         expected_mask_revision_id: result.masks.metadata.mask_revision_id,
       }));
-      return adopt(workspace, await editOutcome(async () => {await waitJob(workspace, created.job_id); return readResult(created.revision_id, result.field, recipe);}));
+      return corrected(workspace, {...created, field_id: result.field}, recipe, onJob);
     },
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);

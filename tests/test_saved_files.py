@@ -15,18 +15,25 @@ import numpy as np
 import pytest
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.replay import replay
-from cytellect_api.db import fields, jobs
+from cytellect_api.db import jobs
 from cytellect_api.files import LocalFiles
 from cytellect_api.storage import read_json
 from cytellect_showcase._executor import run_job
 from cytellect_worker.main import run_export
+from first_release import CORNER, number_outlines
 from region_bundles import unpacked
-from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
 from test_public_bbbc039 import benchmark
 from test_region_api import tiff_bytes
 
+OUTLINES = np.zeros((2, 16, 16), np.uint32)
+OUTLINES[0, 5:11, 5:11] = OUTLINES[1, 7:9, 7:9] = 1
 PAGES = {"version": "2.0.0", "layout": "field-pages"}
+
+
+@pytest.fixture(autouse=True)
+def _outlines_without_fiji(monkeypatch):
+    number_outlines(monkeypatch, *OUTLINES)
 
 
 class Workspace:
@@ -77,16 +84,12 @@ def public_regions(folder):
 
 def first_field(space, index, condition):
     """A field of the first releases with one nucleus and its nucleolus: its number, and the background of its analysis."""
-    nuclei, nucleoli = np.zeros((2, 16, 16), np.uint32)
-    nuclei[5:11, 5:11] = nucleoli[7:9, 7:9] = 1
+    nuclei, nucleoli = OUTLINES
     planes = {"dapi": np.where(nuclei, 40, 4), "ncl": 10 + 20 * nuclei + (30 + 5 * index) * nucleoli, "gfp": np.where(nuclei, 8, 2)}
     fid = space.post(f"workspaces/{space.id}/fields", 201, data={"metadata": json.dumps({
         "condition": condition, "experimental_unit": f"culture-{index}", "sample": f"sample-{index}", "acquisition_date": "batch-1"})}, files={
         role: (f"{role}.tif", tiff_bytes(plane.astype(np.uint16)), "image/tiff") for role, plane in planes.items()})["id"]
-    np.savez(space.store.root / "workspaces" / space.id / "fields" / fid / "synthetic-truth.npz", nuclei=nuclei, nucleoli=nucleoli)
-    with space.store.transaction() as conn:
-        conn.execute(update(fields).where(fields.c.id == fid).values(synthetic=True))
-    return fid, {"confirmed": True, "polygon": [[0, 0], [3, 0], [3, 3], [0, 3]]}
+    return fid, CORNER
 
 
 def first_fields(folder, conditions):
@@ -159,7 +162,7 @@ def test_a_field_of_the_first_releases_without_a_file_is_recorded_as_failed_and_
     report = read_json(space.store.files.get(job["result_dir"], "measurements.json"))
     assert not report["field_failures"]
     assert {fid: record["engine"] for fid, record in report["engine_provenance"].items()} == {
-        whole: "reused-reviewed-labels", lost: "synthetic-truth", new: "synthetic-truth"}
+        whole: "reused-reviewed-labels", lost: "given-outlines", new: "given-outlines"}
 
 
 @pytest.mark.parametrize(("lost", "category"), [("gone", "FileNotFoundError"), ("a folder", "FileNotFoundError"), ("a link", "StoredLinkError")])
