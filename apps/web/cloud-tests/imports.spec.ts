@@ -45,15 +45,25 @@ test("18 files go straight to the storage, each once, and none of their bytes to
   expect(asked.filter(line => line.endsWith("addresses")).length).toBeLessThanOrEqual(6);
 });
 
-test("after a lost connection and a new page, the same files go on: what has come is not sent again", async ({ page }) => {
+// The page is gone before the service has heard of what it sent last: that may be noted before the new page looks, or only after.
+for (const late of [false, true]) test(`after a lost connection and a new page, the same files go on: what has come is not sent again${late ? ", also when it is noted late" : ""}`, async ({ page, context }) => {
   let on = 0;
+  const notes: Array<{ url: string; numbers: number[] }> = [];
+  if (late) await context.route(/\/imports\/[^/]+\/arrived$/, async route => { notes.push({ url: route.request().url(), numbers: (route.request().postDataJSON() as { numbers: number[] }).numbers }); });
   await storage.meanwhile(route => ++on <= 7 ? route.continue() : route.abort("connectionreset"));
   await add(page);
   await expect.poll(() => on).toBeGreaterThan(10);
   // Nothing is said of a connection that may come back at once: the line counts on.
   await expect(page.getByText(/ファイルを取り込み中：\d+ \/ 18/).first()).toBeVisible();
-  const before = [...storage.puts]; expect(before).toHaveLength(7);
+  await expect.poll(() => storage.puts.length).toBe(7);
+  const before = [...storage.puts];
+  const looked = page.waitForResponse(answer => /\/imports\/[^/]+\/files$/.test(answer.url()) && answer.request().method() === "GET");
   await page.reload();
+  await looked;
+  if (late) {
+    await context.unroute(/\/imports\/[^/]+\/arrived$/); expect(notes.length).toBeGreaterThan(0);
+    for (const { url, numbers } of notes) expect(await page.evaluate(async ([url, numbers]) => (await fetch(url, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-Cytellect-Request": "1" }, body: JSON.stringify({ numbers }) })).status, [url, numbers] as const)).toBe(200);
+  }
   await storage.free();
   await expect(page.getByText("同じファイルをもう一度選ぶと、続きから始まる。")).toBeVisible();
   await add(page);
