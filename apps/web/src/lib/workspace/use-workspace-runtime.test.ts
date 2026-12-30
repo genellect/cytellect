@@ -127,7 +127,9 @@ describe("functional workspace runtime",()=>{
     let finish:()=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
     Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun:vi.fn(),currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
     await runtime.load("w");
-    const detection=runtime.detectNuclei(["f1"]);
+    // What is told of it from the first moment on: a screen that took it for an action that holds the others would lose a press.
+    let told=true;const stop=runtime.subscribe(()=>{told=runtime.detecting;});
+    const detection=runtime.detectNuclei(["f1"]);expect(told).toBe(true);stop();
     await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
     let confirmed=false;const confirming=runtime.applySetup({stains:[],design:null}).then(()=>{confirmed=true;});
     await new Promise(resolve=>setTimeout(resolve,10));expect(confirmed).toBe(false);
@@ -882,6 +884,16 @@ describe("the kind of request (#284 W7)",()=>{
     expect(runtime.canRun(id,"f1")).toBe(true);
     await runtime.runAnswer(id,"f1");
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
+    // An action pressed while such a save is under way waits for it, and is neither refused nor lost.
+    const save=(context.adapter as unknown as {saveChannelAssignments:{mockImplementationOnce:(run:()=>Promise<void>)=>void}}).saveChannelAssignments;
+    let end:()=>void=()=>undefined;const held=new Promise<void>(resolve=>{end=resolve;}),order:string[]=[];
+    save.mockImplementationOnce(async()=>{await held;order.push("settled");});
+    const settling=runtime.applySetup({stains:[{fieldIds:["f1"],assignments:settled}],design:null});
+    expect(runtime.settingUp).toBe("stains");
+    const own=Promise.all([runtime.saveAssignments(settled,["f1"]).then(()=>{order.push("own");}),runtime.saveSettings("nuclei").then(()=>{order.push("next");})]);
+    await new Promise(resolve=>setTimeout(resolve,10));expect(order).toEqual([]);
+    end();await settling;await own;expect(order).toEqual(["settled","own","next"]);expect(runtime.settingUp).toBeNull();expect(runtime.getSnapshot().error).toBe("");
+    expect(saved).toHaveLength(2);saved.length=1;
     // An image that is not there any more is refused before anything is saved.
     await expect(runtime.applySetup({stains:[{fieldIds:["gone"],assignments:settled}],design:null})).rejects.toThrow();
     expect(saved).toHaveLength(1);

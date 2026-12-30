@@ -404,6 +404,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // The experiment design is no condition of the detection, and what that finds stays usable when the design changes
   // (workspace_runs.same_detection_spec): it is saved beside it, so that 実験 goes on while the nuclei are being found.
   let arranging:Promise<unknown>|null=null;
+  // What new images settle (stains, groups and runs) is being saved, by the screen and not by the researcher: an action waits for it, and
+  // is neither refused nor lost. "stains": the experiment is not touched.
+  let settingUp:{run:Promise<unknown>;saves:"stains"|"design"}|null=null;
+  let line:Promise<unknown>=Promise.resolve();
+  /** Runs the actions that came meanwhile once it is saved, one after the other. */
+  async function settled(){while(settingUp)await settingUp.run.catch(()=>undefined);}
+  function afterSetUp<T>(action:()=>Promise<T>){const before=line,own=(async()=>{await before;await settled();return action();})();
+    line=own.catch(()=>undefined);return own;}
   const arranged=async()=>{while(arranging)await arranging.catch(()=>undefined);};
   const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。";
   // The measure on screen is saved behind the researcher's work: no operation is shown, no button closes, and what they
@@ -426,7 +434,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unsure=false;
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>){
+  /** `setup`: it is that saving itself. */
+  async function exclusive<T>(operation:string,task:()=>Promise<T>,setup=false):Promise<T>{
+    if(settingUp&&!setup)return afterSetUp(()=>exclusive(operation,task));
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
@@ -438,6 +448,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // 実行を中止 while an analysis waited ends that analysis too; what was to be saved is still saved.
       if(stops!==before&&/(解析|試行|実行|プレビュー)中$/.test(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     }
+    // New images can settle something again while this waited, such as their places in a design that was just made.
+    if(settingUp&&!setup)await settled();
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
     publish({busy:true,error:"",operation});
@@ -446,18 +458,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
-  async function arrange(operation:string,task:()=>Promise<void>){
+  async function arrange(operation:string,task:()=>Promise<void>,setup=false):Promise<void>{
+    if(settingUp&&!setup)return afterSetUp(()=>arrange(operation,task));
     if(savingMeasure)await measureSaved();
     // Both save the conditions, and the run is bound to the version it starts from.
     if(detectionStart)await detectionStart;
     if(arranging)await arranged();
-    if(!detectionRunning||asking)return exclusive(operation,task);
+    if(!detectionRunning||asking)return exclusive(operation,task,setup);
     const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:""});
     try{await saving;}catch(error){publish({error:message(error)});throw error;}
     finally{arranging=null;publish({});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
-  async function ask<T>(task:()=>Promise<T>){
+  async function ask<T>(task:()=>Promise<T>):Promise<T>{
+    if(settingUp)return afterSetUp(()=>ask(task));
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
@@ -1288,6 +1302,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
     get detecting(){return state.busy&&background!==null&&!asking;},
+    /** What new images settle is being saved, and nothing else runs: actions stay available and wait for it. */
+    get settingUp(){return state.busy&&!asking?settingUp?.saves??null:null;},
     /** The field has an adopted analysis, or candidates of another region, which nothing measures again by itself. Nuclei
      * candidates are not counted: they are detected again when their stain changes. */
     hasAnalysis(field:string){return Object.keys(currentTargets.get(field)??{}).length>0||OTHER_REGIONS.some(target=>!!candidate(field,target));},
@@ -1305,7 +1321,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
       const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
         try{await runInternal("nuclei",[...ready,...left],true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
-      background=run;void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
+      // Told at once: until then it looked like an action that holds the others, and a press in that moment was lost.
+      background=run;publish({});void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;});
       return run;
     },
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
@@ -1415,7 +1432,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Saves what the names of the images settle (genellect/cytellect#337): the stains of images that have none yet, as
      * 染色対応 records them, then the experiment design with the runs and groups of the folders. It applies no AI settings
      * and runs nothing; the researcher changes either where it is shown. */
-    applySetup(choice:AutomaticSetup){return (choice.design&&!choice.stains.length?arrange:exclusive<void>)("群と染色を保存中",async()=>{
+    applySetup(choice:AutomaticSetup){const run=(choice.design&&!choice.stains.length?arrange:exclusive<void>)("群と染色を保存中",async()=>{
       await checkCurrent();
       for(const {fieldIds,assignments} of choice.stains)await storeAssignments(assignments,fieldIds);
       // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
@@ -1425,7 +1442,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
       if(choice.design)await writeDesign(choice.design);
       publish({});
-    });},
+    },true);
+      const own={run,saves:choice.design?"design" as const:"stains" as const},ended=()=>{if(settingUp===own){settingUp=null;publish({});}};
+      settingUp=own;publish({});run.then(ended,ended);return run;},
     /** Another pixel size for the fields (M-02, genellect/cytellect#337), before or after they are measured. Outlines and
      * intensities stay; the areas in µm² are read again from the API, candidates included. */
     setPixelSize(ids:readonly string[],x:number,y:number){return exclusive("画素の大きさを保存中",async()=>{
