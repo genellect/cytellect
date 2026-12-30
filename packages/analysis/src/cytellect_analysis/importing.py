@@ -50,6 +50,7 @@ from .import_planes import (
     Position,
     Taken,
     View,
+    called_regions,
     colours_in,
     colours_of,
     form_of,
@@ -988,7 +989,7 @@ class Reading:
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
                 planes = taken[0].read()
                 taken[0].read = lambda: planes
-                if planes.values is not None and holds_regions(planes.values):
+                if planes.values is not None and holds_regions(planes.values, called_regions(seen.path)):
                     report.record["regions"].append(seen.key)
                     if seen.key not in self.images.use:
                         return None

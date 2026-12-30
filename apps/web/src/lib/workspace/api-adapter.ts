@@ -348,8 +348,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const left = selection!.entries.filter(entry => entry.field_id || !ids.includes(entry.id));
       if (left.length < selection!.entries.length) await saveSelection(workspace, left);
     },
-    async excludeField(workspace: string, id: string, reason: string | null) {
-      return saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, exclusion_reason: reason} : entry));
+    /** Of entries of the selection, in one save. */
+    async excludeField(workspace: string, id: string | readonly string[], reason: string | null) {
+      const ids = new Set([id].flat());
+      return saveSelection(workspace, selection!.entries.map(entry => ids.has(entry.id) ? {...entry, exclusion_reason: reason} : entry));
     },
     async run(workspace: string, field: string, recipe: Recipe, onState?: (state: string) => void, measurement: MeasurementPolicy = rawMeasurement, options: {adopt?: boolean} = {}) {
       await assertSelection(workspace);

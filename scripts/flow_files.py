@@ -343,7 +343,8 @@ def write_qptiff(path: Path, planes: list[np.ndarray], how: dict) -> None:
     """A QPTIFF of a PhenoImager: a page for each colour of the whole slide, a thumbnail, and the same at half the size."""
     def about(kind: str, channel: dict | None) -> str:
         named = "" if channel is None else (
-            f'<ExposureTime>{round(channel["ms"] * 1000)}</ExposureTime><Name>{escape(channel["name"])}</Name>')
+            f'<ExposureTime>{round(channel["ms"] * 1000)}</ExposureTime><Name>{escape(channel.get("dye", channel["name"]))}</Name>'
+            + (f'<Biomarker>{escape(channel["name"])}</Biomarker>' if "dye" in channel else ""))
         return ('<?xml version="1.0" encoding="utf-16"?><PerkinElmer-QPI-ImageDescription><DescriptionVersion>2'
                 f'</DescriptionVersion><ImageType>{kind}</ImageType><IsUnmixedComponent>False</IsUnmixedComponent>{named}'
                 '</PerkinElmer-QPI-ImageDescription>')

@@ -1369,7 +1369,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     adoptEdit(edit:WaitingEdit){return exclusive("直した輪郭を採用中",async()=>{await checkCurrent();const target=edit.target as ReviewTarget,source=bound(edit.field_id,target,edit.corrected_revision_id),result=await adapter.selectRevision(workspace(),edit.revision_id,edit.field_id);
       history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);await refresh(workspace());void followEdits();});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
-    excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
+    excludeField(field:string|readonly string[],reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const ids=[field].flat(),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.includes(value.field_id))??[];if(entries.length<ids.length)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entries.length===1?entries[0].id:entries.map(value=>value.id),reason);await refresh(workspace());});},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,
     undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();
       // An answer that changed the figure alone takes back that alone: what was saved since stays.

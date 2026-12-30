@@ -2239,7 +2239,8 @@ class _Tiff(ImageFile):
             empty = replace(empty, pixel_size_um=(size["pixel_size_x_um"], size["pixel_size_y_um"]))
         if len(known) == 1:  # which plane is which it does not say, or not so that it fits
             empty = replace(known[0], channels=(), z_step_um=None, time_step_s=None)
-        kinds = (("is_micromanager", self._micromanager), ("is_imagej", self._imagej), ("is_metaseries", self._metaseries), ("is_stk", self._metamorph))
+        kinds = (("is_micromanager", self._micromanager), ("is_imagej", self._imagej), ("is_metaseries", self._metaseries), ("is_stk", self._metamorph),
+                 ("is_qpi", self._qpi))
         reading = next((reading for kind, reading in kinds if getattr(self._file, kind) and self._told.get(kind, True)), None)
         with _tolerant():
             return [reading(empty)] * len(series) if reading else [empty] * len(series)
@@ -2291,6 +2292,17 @@ class _Tiff(ImageFile):
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")), numerical_aperture=_positive(plane.get("_MagNA_")),
                        acquired=_moment(record.get("CreateTime")), place_um=(_below_zero(stage[0, 0]), _below_zero(stage[0, 1])) if stage.shape == (1, 2) else None)
+
+    def _qpi(self, picture: Picture) -> Picture:
+        """The slides of PerkinElmer and Akoya: each colour is a page, whose text names the fluorophore or the filter (``Name``), mostly what it
+        shows as well (``Biomarker``), and the exposure in microseconds."""
+        from defusedxml import ElementTree
+        colours = list[Channel]()
+        for page in self._file.series[0].pages:
+            root = ElementTree.fromstring(str(page.description or "<none/>"))
+            shows, name, exposure = _text(root.findtext("Biomarker")), _text(root.findtext("Name")), _positive(root.findtext("ExposureTime"), 1e-3)
+            colours.append(Channel(name=shows or name, dye=name if shows and name != shows else None, exposure_ms=exposure, scanned=False if exposure else None))
+        return replace(picture, channels=tuple(colours) if any(one.name for one in colours) else ())
 
     def _lsm(self) -> Picture:
         record = self._file.lsm_metadata or {}

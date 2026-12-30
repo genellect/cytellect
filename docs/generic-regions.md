@@ -292,7 +292,8 @@ for. Then ([`importing.py`](../packages/analysis/src/cytellect_analysis/importin
    same place are one field.
 2. **Every place that was imaged is one field.** A picture that only shows another one once more is set aside with a line
    that says so: the tiles of a joined picture, an overlay of single colours, a projection, a snapshot, a reduced copy, a
-   copy with the same bytes. So are the numbers of regions and the label of a slide. The researcher can use it all the same.
+   copy with the same bytes. So are the label of a slide and the masks that programs write beside the images ([below](#masks-beside-the-images)). The researcher can
+   use it all the same.
    A joined picture or a stack that is added after its tiles or its projection is set aside itself (`instead`), and says how
    many images it would take the place of. When the picture that is used for others cannot be an image, those are.
 3. **The planes are chosen and the choice is recorded** ([methods](methods.md#planes-of-an-imported-field-field-reading100)):
@@ -317,6 +318,26 @@ and in time, what the file does not say and what could not be read. A field that
 record, and its saved bytes are the same as before. `reading_lines` and `axis_note` of a listed field say the same in words
 for the screen and for the axis of a figure; exports and the Methods say it in English
 ([`import_words.py`](../packages/analysis/src/cytellect_analysis/import_words.py)).
+
+### Masks beside the images
+
+Programs that outline cells save their result beside the image, as an image of its own (`a1.tif`, `a1_cp_masks.tif`; a folder `masks`). Such
+a file is not a photograph: its brightness is the number of a region. It is set aside with a line that says so, becomes no field and no
+member of a group, and one press takes it as an image all the same. A single plane of whole numbers is looked at (`holds_regions` in
+`import_planes.py`), in which at least 90% of the neighbours are equal, and then:
+
+- **By its pixels alone.** There are at least two numbers, and no more than one for 16 pixels; half of them have 9 pixels or more; 99% of the
+  pixels, and 99% of those of at least half the numbers, lie in the largest piece of their number; and where two areas touch, at least half
+  of the borders are between numbers that do not follow each other. In a picture with few steps the steps follow each other.
+- **By its name and its pixels.** A mask of one value (0 and 255) looks like the picture of a camera of one bit, or like one that was made
+  black and white. It is a mask only when the file or a folder of it is called so (mask, label, segmentation, outline, contour, foreground,
+  ground truth, annotation, ROI) and it has at most 16 values. A name alone sets nothing aside.
+
+What it does not find is read as an image, which can be left out of the analysis like any other: an outline of one value whose name does not
+say what it is, labels in colours or as fractions, and stacks of labels. Tried on 2026-12-30: by the pixels alone 101 of 102
+label files of four public sources were found (the one that is missed has three regions, two of them touching); with the names 560 of 564
+files of BBBC004 to BBBC039, all but four outlines with soft edges. Of 346 different public pictures none was taken for regions. Three of
+these would be if they were called masks: two drawn or nearly empty panels, and a test picture of blocks.
 
 ### Names that can be read in two ways
 

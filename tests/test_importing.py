@@ -15,7 +15,14 @@ from cytellect_analysis import importing
 from cytellect_analysis.acquisition_record import image_type
 from cytellect_analysis.colour_identity import Colour, KnownColours
 from cytellect_analysis.import_images import Images
-from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
+from cytellect_analysis.import_planes import (
+    called_regions,
+    holds_regions,
+    hue_of,
+    positions,
+    put_together,
+    type_of_sum,
+)
 from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, named, with_gaps
@@ -943,3 +950,50 @@ def test_the_type_of_the_numbers_of_a_colour_and_the_range_of_fractions(root):
     assert list(ranges) == [read.info("three").channels[1].channel_id] and "value_ranges" not in read.info("two").model_dump(mode="json")
     own = next(iter(ranges.values()))
     assert own.largest == 1 and 0 <= own.smallest <= own.background < 1
+
+
+# --- images of regions, beside the images they were drawn on ---
+
+BBBC039 = Path(__file__).parents[1] / "fixtures/public/bbbc039"
+
+
+def test_the_masks_of_a_public_set_are_set_aside_and_its_images_are_not(root):
+    """BBBC039: nuclei that touch have 1, 2 and 3, all others have 1, so a number is many pieces. The folder says what they are."""
+    images, masks = (sorted((BBBC039 / name).iterdir()) for name in ("image", "mask"))
+    for name, files in (("images", images), ("masks", masks)):
+        (root / name).mkdir()
+        for index, file in enumerate(files):
+            shutil.copyfile(file, root / name / f"{name[0]}{index}{file.suffix}")
+    read = Import(root)
+    assert len(read.fields) == len(images) == 5 and {(one["path"].split("/")[0], one["why"]) for one in read.aside} == {("masks", "regions")}
+    assert len(Import(root, use=frozenset(one["id"] for one in read.aside)).fields) == 10  # one press takes them as images
+    # The name alone says nothing: the same images are images in a folder of that name, too.
+    shutil.rmtree(root / "masks")
+    (root / "images").rename(root / "masks")
+    read = Import(root)
+    assert len(read.fields) == 5 and not read.aside
+
+
+def test_numbered_regions_are_known_by_their_pixels_with_crumbs_and_where_they_touch():
+    drawn = np.zeros((200, 200), np.uint16)
+    for number in range(16):  # squares that touch, in no order, as a program numbers them
+        y, x = divmod(number, 4)
+        drawn[20 + 40 * y:60 + 40 * y, 20 + 40 * x:60 + 40 * x] = 1 + number * 5 % 16
+    drawn[0:8:2, 0:8:2] = np.arange(1, 17).reshape(4, 4)  # a crumb of each: twice as many pieces as numbers
+    assert holds_regions(drawn) and holds_regions(drawn[10:110, 10:110]) and holds_regions(drawn + 7)
+    assert not holds_regions((drawn > 0).astype(np.uint8)) and holds_regions((drawn > 0).astype(np.uint8), called=True)
+    assert [called_regions(path) for path in ("a/img_cp_masks.tif", "GroundTruth/1.png", "ground truth/1.png", "imgMask.png", "a/Masked1.tif", "Label-free/1.tif", "roist.tif")] == [
+        True, True, True, True, False, True, False]
+
+
+@pytest.mark.parametrize("file", sorted((BBBC039 / "image").iterdir()), ids=lambda file: file.name[8:14])
+def test_a_picture_is_never_taken_for_regions_however_few_steps_it_has(file):
+    """Of a real image: dark, with two values (a camera of one bit, or made black and white), saturated, and smoothed before."""
+    from scipy.ndimage import gaussian_filter
+    picture_ = tifffile.imread(file).astype(float)
+    low, top = np.percentile(picture_, (1, 99.9))
+    for shown in (picture_, gaussian_filter(picture_, 4)):
+        part = (shown - low) / (top - low)
+        for levels in (1, 2, 3, 6, 12, 40):
+            for gain in (1, 8):
+                assert not holds_regions(np.clip(part * levels * gain, 0, levels).astype(np.uint8)), (levels, gain)

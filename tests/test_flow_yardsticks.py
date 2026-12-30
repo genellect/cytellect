@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import tifffile
+from cytellect_analysis.open_images import open_images
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -383,6 +384,13 @@ def test_the_forms_of_microscopes_hold_the_pixels_as_they_are(tmp_path):
     with tifffile.TiffFile(tmp_path / "a.qptiff") as slide:
         assert slide.is_qpi
         np.testing.assert_array_equal(slide.series[0].asarray(), np.stack(planes))
+    # The product reads the names from the pages, not from the name of the file: what a colour shows, and its fluorophore where both are written.
+    how["channels"][1]["dye"] = "Opal 520"
+    files.write_qptiff(tmp_path / "GFP.qptiff", planes, how)
+    for name, dye in (("a", None), ("GFP", "Opal 520")):
+        with open_images(tmp_path / f"{name}.qptiff") as slide:
+            [scan] = [one for one in slide.pictures if not one.beside]
+            assert [(one.name, one.dye, one.exposure_ms) for one in scan.channels] == [("DAPI", None, 5), ("CD8", dye, 50)]
     colours = np.full((48, 64, 3), (200, 90, 120), np.uint8)
     files.write_ndpi(tmp_path / "a.ndpi", [colours], how)
     with tifffile.TiffFile(tmp_path / "a.ndpi") as slide:

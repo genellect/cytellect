@@ -90,6 +90,8 @@ export interface ConnectedResultsProps {
   onOpeningTarget?:(target:ReviewTarget)=>void;
   /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
   onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
+  /** Leaves these images out of the analysis, for which nothing is measured. */
+  onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;
   /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
    * or still running (measuring other fields first would change what the run was made from), and its actions. */
   candidates?:{fields:readonly string[];adoptable:boolean;actions:ReactNode}|null;
@@ -190,7 +192,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,onLeaveOut,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -891,7 +893,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       {!!saved&&!!beside[`zip:${saved.job}`]&&<p role="status" className={styles.figureHint}>{beside[`zip:${saved.job}`]}</p>}
       {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
-      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}</>}
+      {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}
+        {/* An image that cannot be measured does not hold up the others: it is left out by name, by the researcher. */}
+        {onLeaveOut&&sources.length>0&&<NotMeasured fields={unmeasured} disabled={!!busy||disabled} onLeaveOut={()=>{setBusy("解析対象を更新中…");void onLeaveOut(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}/>}</>}
       {!noticesAbove&&notices}
       {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}{/* Not disabled while it works, so that the focus stays. */}<button disabled={stale||disabled} aria-disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||undefined} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
@@ -1154,6 +1158,12 @@ const percent=(part:number,whole:number)=>whole?`${(part/whole*100).toLocaleStri
 
 /** The one piece of earlier work a result waits for (genellect/cytellect#257 decision 11), in one line that opens that
  * screen: 「画像：未測定 3 視野 →」. The arrow is a mark, not part of the name read aloud. */
+/** The images without a measurement, each by its name, and the press that leaves them out of the analysis. */
+function NotMeasured({fields,disabled,onLeaveOut}:{fields:readonly ConnectedResultItem[];disabled:boolean;onLeaveOut:()=>void}){
+  return <div className={styles.notMeasured} role="group" aria-label="未測定の視野"><ul>{fields.map(field=><li key={field.fieldId}>{field.label}</li>)}</ul>
+    <button type="button" disabled={disabled} onClick={onLeaveOut}>この {fields.length} 視野を除外</button></div>;
+}
+
 function RemainingLine({work,onOpen}:{work:RemainingWork;onOpen:(work:RemainingWork)=>void}){
   return <button type="button" className={styles.remaining} onClick={()=>onOpen(work)}>{work.label}<span aria-hidden="true"> →</span></button>;
 }

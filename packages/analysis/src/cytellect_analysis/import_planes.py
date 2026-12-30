@@ -11,6 +11,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -158,17 +159,46 @@ def colours_in(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> int:
     return max(1, len(found))
 
 
-def holds_regions(plane: np.ndarray) -> bool:
-    """Whether a plane holds the numbers of regions and no picture: each number is one piece. A mask of one value is looked at as
-    a picture."""
+# How files with the outlines or the areas of cells are called, and the folders that hold them.
+REGION_WORDS = frozenset("""mask masks label labels labelled labeled segmentation segmentations segmented seg outline outlines contour contours
+    foreground groundtruth annotation annotations roi rois""".split())
+
+
+def called_regions(path: str) -> bool:
+    """Whether the name of a file or of one of its folders says that it holds regions. A name alone proves nothing (holds_regions)."""
+    words = [word.casefold() for word in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", path)]
+    return not REGION_WORDS.isdisjoint(words) or ("ground", "truth") in pairwise(words)
+
+
+def holds_regions(plane: np.ndarray, called: bool = False) -> bool:
+    """Whether a plane holds the numbers of regions and no picture. A number is a name there: nearly all of its pixels are one piece (a hand or
+    a program leaves crumbs), it covers an area, and regions that touch have any two numbers. In a picture with few steps, which has areas
+    of one value too, the steps follow each other at the border of an area. ``called``: its name says that it holds regions (called_regions). Then a flat plane of
+    a few values is enough, as a mask of one value or of three that keep touching regions apart. Without such a name it is looked at as a
+    picture: a camera of one bit and a picture made black and white have two values, too."""
     if plane.dtype.kind not in "ui" or plane.size < 64 or float(np.mean(plane[::4, 1:] == plane[::4, :-1])) < 0.9:
         return False
-    numbers = np.unique(plane)
-    count = int((numbers != 0).sum())
-    if count < 2 or count > plane.size / 16:
+    numbers, order, pixels = np.unique(plane, return_inverse=True, return_counts=True)
+    if called and len(numbers) <= 16:
+        return True
+    first = int(numbers[0] == 0)  # what is not background
+    pixels = pixels[first:]
+    if len(pixels) < 2 or len(pixels) > plane.size / 16 or np.median(pixels) < 9:
         return False
     from skimage.measure import label
-    return int(label(plane, background=0, connectivity=2, return_num=True)[1]) <= 1.05 * count
+    order = order.reshape(plane.shape)
+    pieces, count = label(order + 1 - first, background=0, connectivity=2, return_num=True)
+    of = np.zeros(count + 1, dtype=np.int64)
+    of[pieces.ravel()] = order.ravel()
+    largest = np.zeros(len(numbers), dtype=np.int64)
+    np.maximum.at(largest, of[1:], np.bincount(pieces.ravel(), minlength=count + 1)[1:])
+    # Of all pixels, and of most numbers: a single large area does not speak for the others.
+    if largest[first:].sum() < 0.99 * pixels.sum() or np.median(largest[first:] / pixels) < 0.99:
+        return False
+    steps = np.concatenate([np.abs(np.diff(order, axis=axis))[np.maximum(*sides) > first] for axis, sides in (
+        (0, (order[1:], order[:-1])), (1, (order[:, 1:], order[:, :-1])))])
+    steps = steps[steps > 0]
+    return 2 * int((steps > 1).sum()) >= max(len(steps), 1)
 
 
 # --- A picture with its axes settled --------------------------------------------------------------------------------------

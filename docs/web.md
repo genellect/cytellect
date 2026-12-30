@@ -105,7 +105,8 @@ called. Pressed while the workspace is still opening, Enter keeps the text and s
 (「読み込みが終わりしだい送ります」), and pressed while images are being added it sends it once they are all in
 (「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
 When the adding is stopped or breaks off, nothing is sent and the text stays; a file that gave no image holds no request. While anything else holds the sending, it says what it waits for and
-sends nothing later. A message does not wait for the nuclear detection after registration
+sends nothing later. Every image can be left out of the analysis (「この視野を除外」), also while it asks which stain shows the nuclei. In
+統計 the images without a measurement are named, and one press leaves them out, so that they do not hold up the others. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action

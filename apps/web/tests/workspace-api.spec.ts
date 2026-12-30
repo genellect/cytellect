@@ -144,13 +144,12 @@ test("without a design, the typed groups and runs are compared at once, and one 
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"画像：未測定 2 視野",exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"計算",exact:true})).toHaveCount(0);
+  // Images that cannot be measured do not hold up the others: they are named here, and one press leaves them out.
+  const left=panel.getByRole("group",{name:"未測定の視野",exact:true});
+  await expect(left.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
+  await left.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();
+  await expect.poll(()=>fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,"利用者が解析対象から除外","利用者が解析対象から除外"]);
   await navigation.getByRole("button",{name:"画像",exact:true}).click();
-  for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
-    await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
-    await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
-    await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
-  }
   // The measure chosen in 統計 is the one the image shows (#317 B6): once it is saved, a region's name carries its value
   // (「領域 1 · 核の面積（px²）：144」). It is saved at once when nothing else runs, otherwise with the next save, so either
   // name means the field's regions are drawn again after the reload.
