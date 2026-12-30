@@ -1,12 +1,50 @@
-"""Real Fiji tests are opt-in and never replaced by synthetic ground-truth masks."""
+"""Real Fiji tests are opt-in and never replaced by given outlines.
+
+The nuclei are those of registered public images. No registered image that may be kept here has the NCL stain: where the
+second channel is needed, it is 合成の数値 (`squares`), bright squares at equal distances. What is found in it is counted
+from the numbers, and says nothing about nucleoli.
+"""
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
+import tifffile
 from cytellect_analysis.contracts import Recipe
 from cytellect_analysis.engine import EngineUnavailable, detect
 from cytellect_analysis.masks import validate_labels
-from cytellect_analysis.synthetic import synthetic_field
+
+PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
+
+
+def dna_image(name):
+    """A registered DNA image, as "bbbc013/A06" or the well of one of BBBC039."""
+    path, = PUBLIC.glob(f"{name}-dapi.tif" if "/" in name else f"bbbc039/image/IXMtest_{name}_*.tif")
+    return tifffile.imread(path)
+
+
+def recorded_nuclei(name):
+    """The outlines that Fiji drew on it."""
+    with np.load(PUBLIC / "baseline/outlines.npz") as saved:
+        key, = (key for key in saved.files if name in key)
+        return saved[key]
+
+
+def squares(shape):
+    rows, columns = np.indices(shape)
+    return np.where((rows % 12 < 4) & (columns % 12 < 4), 900, 100).astype(np.uint16)
+
+
+def otsu_lowest(values):
+    """The lowest value above Otsu's threshold, from its definition: of all splits, the one with the most variance between."""
+    levels = np.unique(values)
+    parts = [(values < level, level) for level in levels[1:]]
+    return max(parts, key=lambda part: part[0].mean() * (1 - part[0].mean())
+               * (values[part[0]].mean() - values[~part[0]].mean()) ** 2)[1]
+
+
+def count(labels):
+    return len(np.unique(labels[labels > 0]))
 
 
 @pytest.mark.parametrize("shape,automatic", [
@@ -40,7 +78,7 @@ def test_what_one_run_cannot_hold_is_detected_in_two_steps(tmp_path, monkeypatch
 
 
 def test_unconfigured_engine_fails_closed(tmp_path):
-    channels, *_ = synthetic_field()
+    channels = {"dapi": dna_image("A09"), "ncl": squares((520, 696))}
     with pytest.raises(EngineUnavailable, match="fiji_not_configured"):
         detect(channels, Recipe(), tmp_path, "")
 
@@ -78,13 +116,19 @@ def fiji():
 
 @pytest.mark.fiji
 def test_real_cpu_stardist_and_nucleoli(tmp_path, fiji):
-    channels, *_ = synthetic_field()
+    image = dna_image("A22")
+    # Stripes of eight values, 2 px each: where the threshold lies between them shows in what is taken.
+    stripes = np.broadcast_to(100 + 100 * (np.arange(image.shape[1]) // 2 % 8), image.shape).astype(np.uint16)
+    channels = {"dapi": image, "ncl": stripes}
     original = {key: value.copy() for key, value in channels.items()}
     nuclei, nucleoli, provenance = detect(channels, Recipe(), tmp_path, fiji)
-    assert nuclei.shape == (256, 256)
-    assert len(np.unique(nuclei)) - 1 == 9
-    assert len(np.unique(nucleoli)) - 1 == 18
+    assert nuclei.shape == image.shape
+    assert count(nuclei) == count(recorded_nuclei("A22")) == 93
     validate_labels(nuclei, nucleoli)
+    for label in range(1, 94):
+        inside = nuclei == label
+        np.testing.assert_array_equal(nucleoli[inside] > 0, stripes[inside] >= otsu_lowest(stripes[inside]), str(label))
+    assert set(provenance["nucleolar_states"].values()) == {"candidate"}
     assert provenance["headless"] is True
     assert provenance["automatic_detection_admission"] == {
         "profile": "standard-2g", "applied": True, "max_side_px": 2048, "max_pixels": 2_700_000,
@@ -96,12 +140,7 @@ def test_real_cpu_stardist_and_nucleoli(tmp_path, fiji):
 
 @pytest.mark.fiji
 def test_public_gfp_in_long_attempt_path_uses_short_private_model_scratch(tmp_path, fiji):
-    from pathlib import Path
-
-    import tifffile
-
-    root = Path(__file__).resolve().parents[1]
-    channels = {role: tifffile.imread(root / "fixtures/public/bbbc013" / f"A01-{role}.tif")
+    channels = {role: tifffile.imread(PUBLIC / "bbbc013" / f"A01-{role}.tif")
                 for role in ("dapi", "gfp")}
     attempt = tmp_path.parent / "long-path-attempt"
     output = attempt / ("a" * 36) / "output" / ("b" * 36) / "engine"
@@ -115,8 +154,9 @@ def test_public_gfp_in_long_attempt_path_uses_short_private_model_scratch(tmp_pa
 
 @pytest.mark.fiji
 def test_edited_nuclei_preserved_and_uniform_signal_not_substituted(tmp_path, fiji):
-    channels, nuclei, _ = synthetic_field()
-    channels["ncl"] = np.full_like(channels["ncl"], 500)
+    image, nuclei = dna_image("B02"), recorded_nuclei("B02")
+    nuclei[nuclei == 1] = 0  # as a researcher deletes one that Fiji would find again
+    channels = {"dapi": image, "ncl": np.full_like(image, 500)}
     detected, nucleoli, info = detect(channels, Recipe(), tmp_path, fiji, nuclei=nuclei)
     np.testing.assert_array_equal(detected, nuclei)
     assert np.count_nonzero(nucleoli) == 0
@@ -126,7 +166,8 @@ def test_edited_nuclei_preserved_and_uniform_signal_not_substituted(tmp_path, fi
 
 @pytest.mark.fiji
 def test_explicit_auxiliary_and_size_filters(tmp_path, fiji):
-    channels, nuclei, _ = synthetic_field()
+    image, nuclei = dna_image("A16"), recorded_nuclei("A16")
+    channels = {"dapi": image, "ncl": squares(image.shape)}
     _, nucleoli, info = detect(channels, Recipe(minimum_area_px=100000, nucleolar_method="dapi-low",
                                                smoothing_sigma_px=1, split_touching=True),
                                tmp_path, fiji, nuclei=nuclei)
@@ -158,16 +199,14 @@ def test_actual_imagej_roi_decoder_preserves_holes_labels_and_edges(tmp_path, fi
 
 @pytest.mark.fiji
 def test_legacy_actual_stardist_restores_original_coordinates(tmp_path, fiji):
-    from skimage.transform import resize
-    channels, *_ = synthetic_field()
-    channels = {key: np.rint(resize(value, (512,512), preserve_range=True)).astype(np.uint16)
-                for key, value in channels.items()}
+    image = dna_image("bbbc013/A06")
+    channels = {"dapi": image, "ncl": squares(image.shape)}
     nuclei, nucleoli, info = detect(channels, Recipe(id="ncl-legacy-rgb"), tmp_path, fiji)
-    assert nuclei.shape == (512,512)
-    assert len(np.unique(nuclei)) - 1 == 9
-    validate_labels(nuclei,nucleoli)
+    assert nuclei.shape == image.shape
+    assert count(nuclei) == 225  # At its fixed 320 px. At the size of the image, the other recipes find 242.
+    validate_labels(nuclei, nucleoli)
     assert info["coordinate_transform"]["measurement_shape"] == [320,320]
-    assert info["coordinate_transform"]["scale_x"] == 0.625
+    assert info["coordinate_transform"]["scale_x"] == 0.5
     assert info["recipe"] == "ncl-legacy-rgb"
 
 
@@ -175,14 +214,11 @@ def test_legacy_actual_stardist_restores_original_coordinates(tmp_path, fiji):
 def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, monkeypatch):
     """Nuclei, positive regions, the former NCL procedure and the legacy one, on public images, one JVM for each way to start
     it. Only whether the numbers are the same counts: the last two are given the GFP stain as mere pixels of a second channel."""
-    from pathlib import Path
-
-    import tifffile
     from cytellect_analysis import engine
     from cytellect_analysis.region_contracts import NuclearDetectorSpec
     from cytellect_analysis.signal_engine import SignalDetectorSpec, detect_positive_regions
 
-    public = Path(__file__).resolve().parents[1] / "fixtures/public"
+    public = PUBLIC
     dense, gfp = (tifffile.imread(public / f"bbbc013/{name}.tif") for name in ("A12-dapi", "A01-gfp"))
     fine = tifffile.imread(public / "nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif")
     pixels = {"dapi": tifffile.imread(public / "bbbc013/A01-dapi.tif"), "ncl": gfp}
@@ -230,8 +266,7 @@ def test_a_prepared_engine_gives_the_same_labels_and_records(tmp_path, fiji, mon
 @pytest.mark.fiji
 @pytest.mark.parametrize("fatal", [False, True])
 def test_candidate_failure_retains_nuclei_but_fatal_errors_stop_field(tmp_path, fiji, monkeypatch, fatal):
-    from pathlib import Path
-
+    """合成の数値: three squares as nuclei, each with two squares inside. The first one's second channel fails."""
     from cytellect_analysis import engine
     from cytellect_analysis.measurement import measure
 
@@ -262,7 +297,12 @@ public class CytellectFailureProbe {
             command[command.index("CytellectEngine")] = "CytellectFailureProbe"
         return original_run(command, directory, timeout, env)
     monkeypatch.setattr(engine, "_run", test_run)
-    channels, nuclei, _ = synthetic_field()
+    nuclei, inside = np.zeros((2, 48, 144), np.uint32)
+    for index in range(3):
+        nuclei[8:40, 48 * index + 8:48 * index + 40] = index + 1
+        inside[14:20, 48 * index + 14:48 * index + 20] = inside[28:34, 48 * index + 28:48 * index + 34] = 1
+    channels = {"dapi": 100 + 900 * (nuclei > 0), "ncl": 100 + 200 * (nuclei > 0) + 700 * inside, "gfp": 50 + 100 * nuclei}
+    channels = {role: plane.astype(np.uint16) for role, plane in channels.items()}
     output = tmp_path / "run"
     if fatal:
         with pytest.raises(EngineUnavailable, match="fiji_execution_failed"):
@@ -274,7 +314,7 @@ public class CytellectFailureProbe {
     assert info["nucleolar_states"][1] == "processing_failed"
     assert set(info["nucleolar_states"].values()) == {"processing_failed", "candidate"}
     assert not nucleoli[nuclei == 1].any()
-    assert len(np.unique(nucleoli)) - 1 == 16
+    assert np.array_equal(nucleoli > 0, (inside > 0) & (nuclei > 1)) and count(nucleoli) == 4
     assert info["nucleolar_status_protocol_version"] == "1.1.0"
     background = np.zeros_like(nuclei, dtype=bool)
     background[:4, :4] = True

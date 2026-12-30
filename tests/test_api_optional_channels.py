@@ -53,7 +53,7 @@ def test_two_channel_upload_analysis_measurement_and_private_preview(tmp_path, m
     body = {"recipe": {"id": recipe_id}, "backgrounds": {fid: {"polygon": [[0, 0], [3, 0], [3, 3], [0, 3]], "confirmed": True}}}
     queued = client.post(f"/v1/workspaces/{workspace['id']}/analyses", json=body, headers=HEADERS)
     assert queued.status_code == 202, queued.text
-    def deterministic_masks(field, folder, channels, recipe, settings, destination, nuclei=None):
+    def deterministic_masks(channels, recipe, settings, destination, nuclei=None):
         assert set(channels) == {"dapi", signal_role}
         n = np.zeros(shape, np.uint32)
         n[5:11, 5:11] = 1

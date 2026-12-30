@@ -11,6 +11,7 @@ from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import fields, jobs, revisions, workspaces
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from first_release import CORNER, GFP, analyse, public_wells, recorded_outlines
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field, region_request
 
@@ -36,10 +37,10 @@ def request_for(workspace, fid, *, source="imported"):
     return request
 
 
-def execute(client, app, settings, queued):
+def execute(client, app, settings, queued, run=process_one):
     assert queued.status_code == 202, queued.text
     value = queued.json()
-    assert process_one(app.state.store, settings)
+    assert run(app.state.store, settings)
     job = client.get(f"/v1/jobs/{value['job_id']}").json()
     assert job["state"] == "succeeded", job
     return value.get("revision_id"), value["job_id"]
@@ -242,19 +243,17 @@ def test_no_plan_keeps_previous_region_requests_and_rejects_unattached_resolutio
     assert row["mean_corrected"] == 25
 
 
-def legacy_fixture(client):
-    """Fixed synthetic truth tests legacy routing, not nuclear-model performance."""
+def legacy_fixture(client, monkeypatch):
+    """A real image and its recorded outlines (first_release.py), for the workflow of the first releases."""
     value = plan()
     value["answers"].update(region="nucleus", definition="nuclear-stain", nuclear_stain="yes", signal="gfp")
     created = client.post("/v1/workspaces", headers=HEADERS, json={
         "title": "Legacy numerical fixture", "plan": value, "plan_candidate_id": "legacy-gfp-nuclear"})
     assert created.status_code == 201, created.text
     workspace = created.json()
-    generated = client.post(f"/v1/workspaces/{workspace['id']}/synthetic", headers=HEADERS)
-    assert generated.status_code == 201, generated.text
-    fid = generated.json()["field_ids"][0]
-    request = {"field_ids": [fid], "recipe": {"id": "gfp-nuclear-2d"},
-               "backgrounds": {fid: {"confirmed": True, "polygon": [[0, 0], [3, 0], [3, 3], [0, 3]]}},
+    recorded_outlines(monkeypatch)
+    fid, = public_wells(client, workspace["id"], ("A06",))
+    request = {"field_ids": [fid], "recipe": GFP, "backgrounds": {fid: CORNER},
                "plan_resolution": {"plan_sha256": workspace["analysis_plan"]["sha256"],
                                    "candidate_id": "legacy-gfp-nuclear", "metric": "gfp_integrated_corrected",
                                    "channel_id": "gfp", "changes_acknowledged": True}}
@@ -263,18 +262,20 @@ def legacy_fixture(client):
 
 @pytest.mark.parametrize("workflow", ["regions", "legacy"])
 @pytest.mark.parametrize("operation", ["batch", "reconfigure"])
-def test_omitted_resolution_inherits_same_recipe_but_explicit_null_never_discards_plan(tmp_path, workflow, operation):
+def test_omitted_resolution_inherits_same_recipe_but_explicit_null_never_discards_plan(tmp_path, monkeypatch, workflow, operation):
     client, app, settings = authenticated(tmp_path)
+    run = process_one
     if workflow == "regions":
         workspace = planned_workspace(client)
         fid = make_field(client, workspace["id"]).json()["id"]
         request = request_for(workspace, fid)
         request["plan_resolution"].update(metric="integrated_corrected", changes_acknowledged=True)
     else:
-        workspace, request = legacy_fixture(client)
+        workspace, request = legacy_fixture(client, monkeypatch)
+        run = analyse
     wid = workspace["id"]
     start_url = f"/v1/workspaces/{wid}/" + ("region-analyses" if workflow == "regions" else "analyses")
-    rid, _ = execute(client, app, settings, client.post(start_url, headers=HEADERS, json=request))
+    rid, _ = execute(client, app, settings, client.post(start_url, headers=HEADERS, json=request), run)
     parent = app.state.store.one(revisions, id=rid)
     child = deepcopy(request)
     child["recipe"] = parent["config"]["recipe"]
@@ -289,7 +290,7 @@ def test_omitted_resolution_inherits_same_recipe_but_explicit_null_never_discard
     assert rejected.headers["cache-control"] == "no-store"
     assert app.state.store.one(workspaces, id=wid)["active_revision"] == rid
     del child["plan_resolution"]
-    accepted, _ = execute(client, app, settings, client.post(url, headers=HEADERS, json=child))
+    accepted, _ = execute(client, app, settings, client.post(url, headers=HEADERS, json=child), run)
     config = app.state.store.one(revisions, id=accepted)["config"]
     assert config["plan_resolution"] == parent["config"]["plan_resolution"]
     assert config["plan_resolution"]["changes_acknowledged"] is True
@@ -297,11 +298,11 @@ def test_omitted_resolution_inherits_same_recipe_but_explicit_null_never_discard
 
 
 @pytest.mark.parametrize("operation", ["reconfigure", "resegment"])
-def test_old_acknowledgment_cannot_authorize_new_legacy_recipe_change(tmp_path, operation):
+def test_old_acknowledgment_cannot_authorize_new_legacy_recipe_change(tmp_path, monkeypatch, operation):
     client, app, settings = authenticated(tmp_path)
-    workspace, request = legacy_fixture(client)
+    workspace, request = legacy_fixture(client, monkeypatch)
     wid = workspace["id"]
-    rid, _ = execute(client, app, settings, client.post(f"/v1/workspaces/{wid}/analyses", headers=HEADERS, json=request))
+    rid, _ = execute(client, app, settings, client.post(f"/v1/workspaces/{wid}/analyses", headers=HEADERS, json=request), analyse)
     parent = app.state.store.one(revisions, id=rid)
     assert parent["config"]["analysis_plan"]["changes"] == ["measurement"]
     changed_recipe = {**parent["config"]["recipe"], "gfp_gate": "manual", "gfp_threshold": 1.0}

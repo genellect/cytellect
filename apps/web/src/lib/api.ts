@@ -464,7 +464,6 @@ export const messages:Record<string,string> = {
  session_required:LOCAL_MODE ? "作業画面のセッション：終了。再開には、デスクトップの「Cytellect」から開いた画面が必要です。" :"セッションが失効しました。新しい招待で接続してください。",
  too_many_attempts:"試行回数が多すぎます。1分後にもう一度お試しください。",
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
- demo_accepts_synthetic_only:"この環境では実画像の解析を実行できません。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",
  // Also of tables and analyses; the reasons of images (intake-reasons.ts) have texts of their own for this one.
  workspace_limit:"作業の容量の上限を超えています。",

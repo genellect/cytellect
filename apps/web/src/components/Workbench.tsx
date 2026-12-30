@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request, post, errorMessage, errorCodeMessage, download } from "@/lib/api";
-import { availableMetricIds,metricLabels,defaultRecipe, fieldRoles, formatValue, qualityReasonLabel, type Background, type Config, type Field, type Job, type Layer, type Masks, type Measurements, type Operation, type Point, type Revision, type Session, type Workspace } from "@/lib/types";
+import { availableMetricIds,metricLabels,defaultRecipe, fieldRoles, formatValue, qualityReasonLabel, type Background, type Config, type Field, type Job, type Layer, type Masks, type Measurements, type Operation, type Point, type Revision, type Workspace } from "@/lib/types";
 import { RevisionNavigation } from "@/lib/revision-navigation";
 import { signalQualityItems } from "@/lib/signal-quality";
 import { analysisSubmission, missingBackgroundFields, sameRecipe, type AnalysisScope } from "@/lib/analysis-submission";
@@ -16,13 +16,13 @@ import PlanResolutionPanel,{planChanges} from "./PlanResolutionPanel";
 import styles from "./workspace.module.css";
 const FieldCanvas=dynamic(()=>import("./FieldCanvas"),{ssr:false,loading:()=> <div className={styles.canvasLoading}>ビューアを読み込み中…</div>});
 const operationNames:Record<Operation,string>={select:"選択",background:"背景ROI",add:"追加",replace:"輪郭修正",delete:"削除",merge:"結合",split:"分割"};
-type Props={id:string;session:Session;onBack:()=>void;onError:(error:string)=>void};
+type Props={id:string;onBack:()=>void;onError:(error:string)=>void};
 function SignalQuality({cell}:{cell:Cell}){
  const items=signalQualityItems(cell);
  if(!items.length)return null;
  return <details data-testid="signal-quality"><summary>{items.some(item=>item.weak)?"弱い信号・要確認":"信号 / 背景ばらつき"}</summary>{items.map(item=><div key={item.prefix}><b>{item.label}</b> {item.value}<small> · {item.reason}</small></div>)}</details>;
 }
-export default function Workbench({id,session,onBack,onError}:Props){
+export default function Workbench({id,onBack,onError}:Props){
  const qc=useQueryClient();const loadedRevision=useRef<string | undefined>(undefined);const [navigation,setNavigation]=useState(()=>new RevisionNavigation());const [busy,setBusy]=useState(false);const [fieldId,setFieldId]=useState("");const [tab,setTab]=useState("analysis");
  const [config,setConfig]=useState<Config>({recipe:{...defaultRecipe},backgrounds:{},exclusions:[]});const [dirty,setDirty]=useState(false);
  const [layer,setLayer]=useState<Layer>("nuclei");const [operation,setOperation]=useState<Operation>("select");const [selected,setSelected]=useState<number[]>([]);const [polygon,setPolygon]=useState<Point[]>([]);
@@ -100,10 +100,10 @@ export default function Workbench({id,session,onBack,onError}:Props){
   <nav className={styles.tabs} aria-label="解析工程"><button className={tab==="analysis"?styles.activeTab:""} onClick={()=>setTab("analysis")}>01 <b>画像と領域</b></button><button className={tab==="statistics"?styles.activeTab:""} onClick={()=>setTab("statistics")}>02 <b>統計解析</b></button><button className={tab==="export"?styles.activeTab:""} onClick={()=>setTab("export")}>03 <b>保存と履歴</b></button><span className={styles.tabStatus}>{running?"● 解析を実行中":dirty?"● 未反映の変更あり":active?.reviewed?"✓ 確認済みの解析版":"修正は新しい解析版として保存されます"}</span></nav>
   {(space.error||fields.error)&&<div className={styles.error} role="alert">{errorMessage(space.error||fields.error)}</div>}
   {tab==="analysis"&&<>
-   <UploadPanel wid={id} demo={session.demo} run={run} onDone={recipeId=>{if(!fields.data?.length&&!active)change({recipe:{...config.recipe,id:recipeId}});void refresh();}}/>
+   <UploadPanel wid={id} run={run} onDone={recipeId=>{if(!fields.data?.length&&!active)change({recipe:{...config.recipe,id:recipeId}});void refresh();}}/>
    <PlanResolutionPanel plan={space.data?.analysis_plan} recipe={config.recipe} options={planOptions} value={config.plan_resolution} blocked={blocked} saved={!!active?.config.plan_resolution&&!dirty} onChange={value=>change({plan_resolution:value})}/>
    {!!fields.data?.length&&<div className={styles.nextStep} aria-label="次の操作"><p>{nextStep.text}</p>{nextStep.action&&<button className={styles.secondary} disabled={blocked} onClick={followNextStep}>{nextStep.label} →</button>}</div>}
-   {!fields.data?.length?<section className={styles.emptyWorkspace}><h2>画像未登録</h2><p>チャンネル別のTIFFを登録してください。</p><button className={styles.primary} disabled={blocked} onClick={()=>run(async()=>{const data=await post<{field_ids:string[];background_polygon:Point[]}>(`/v1/workspaces/${id}/synthetic`);setConfig(c=>({...c,backgrounds:Object.fromEntries(data.field_ids.map(fid=>[fid,{polygon:data.background_polygon,confirmed:true}]))}));setFieldId(data.field_ids[0]);setDirty(true);})}>合成データで試す</button><p className={styles.small}>6視野 / 2群 / 3独立反復。操作確認用の合成画像で、実画像での検出性能は示しません。</p></section>:
+   {!fields.data?.length?<section className={styles.emptyWorkspace}><h2>画像未登録</h2><p>チャンネル別のTIFFを登録してください。</p></section>:
    <div className={styles.analysisGrid}>
     <aside className={styles.fieldSidebar}><div className={styles.sidebarTitle}><b>視野</b><span>{fields.data?.length}</span></div>{fields.data?.map((f,i)=><button key={f.id} className={f.id===fid?styles.activeField:styles.field} onClick={()=>setFieldId(f.id)}><div><span className={styles.fieldNumber}>{String(i+1).padStart(2,"0")}</span><b>{f.metadata.condition}</b></div><small>{f.metadata.sample}</small><small>{f.metadata.acquisition_date} · {f.image_info.dtype}</small><div className={styles.fieldBadges}>{f.synthetic&&<span>合成</span>}<span>{config.backgrounds[f.id]?.confirmed?"背景 ✓":"背景未設定"}</span>{config.exclusions.some(e=>e.field_id===f.id&&e.nucleus_id===null)&&<span>除外予定</span>}</div></button>)}</aside>
     <section className={styles.viewer}><div className={styles.viewerToolbar}><div className={styles.segmented}>{[["merge","重ね合わせ"],["dapi","核染色"],["ncl","NCL"],["gfp","GFP"]].filter(([value])=>value==="merge"||roles.includes(value)).map(([value,label])=><button key={value} className={previewChannel===value?styles.segmentActive:""} onClick={()=>setChannel(value)}>{label}</button>)}</div><label className={styles.inlineLabel}>表示ゲイン<input aria-label="表示ゲイン" type="range" min={.1} max={5} step={.1} value={gain} onChange={e=>setGain(Number(e.target.value))}/></label><label className={styles.checkbox}><input type="checkbox" checked={showMasks} onChange={e=>setShowMasks(e.target.checked)}/>輪郭</label></div>

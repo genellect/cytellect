@@ -14,9 +14,11 @@ from cytellect_api.db import jobs, revisions, uid
 from cytellect_api.storage import read_json, write_json
 from cytellect_worker.main import process_one
 from fastapi.testclient import TestClient
+from first_release import NUCLEOLI, analyse, number_fields, number_outlines
+from scipy import ndimage
 from sqlalchemy import update
 from test_api_worker import HEADERS, authenticated
-from test_lifecycle import demo
+from test_lifecycle import asked
 
 
 def configs():
@@ -83,24 +85,29 @@ def test_failed_or_stale_review_does_not_qualify_as_completed_alternative():
                                                       "nucleolar_status": "processing_failed"}]})
 
 
-def reviewed_pair(tmp_path):
+def reviewed_pair(tmp_path, monkeypatch):
+    """合成の数値: the alternative has nucleoli that are one pixel wider on each side."""
+    number_outlines(monkeypatch)
     client, app, settings = authenticated(tmp_path)
-    wid, fids, primary, _ = demo(client, app, settings)
+    wid, fids, job, _ = asked(client, number_fields)
+    primary = job["revision_id"]
+    assert analyse(app.state.store, settings)
     assert client.post(f"/v1/revisions/{primary}/review", json={}, headers=HEADERS).status_code == 200
     config = app.state.store.one(revisions, id=primary)["config"]
     recipe = {**config["recipe"], "smoothing_sigma_px": 1.5}
     reply = client.post(f"/v1/revisions/{primary}/resegment", json={"field_ids": fids, "recipe": recipe}, headers=HEADERS)
     assert reply.status_code == 202, reply.json()
     alternate = reply.json()["revision_id"]
-    assert process_one(app.state.store, settings)
+    number_outlines(monkeypatch, nucleoli=ndimage.grey_dilation(NUCLEOLI, 3))
+    assert analyse(app.state.store, settings)
     assert client.post(f"/v1/revisions/{alternate}/review", json={}, headers=HEADERS).status_code == 200
     spec = {"metric": "ncl_nucleoli_mean_corrected", "baseline": "Control", "comparisons": [["Control", "Treatment"]],
             "paired": True, "independent_units_confirmed": True, "sensitivity_region_revision_ids": [alternate]}
     return client, app, settings, wid, primary, alternate, spec
 
 
-def test_reviewed_region_comparison_uses_new_measurements_and_saves_masks(tmp_path):
-    client, app, settings, _, primary, alternate, spec = reviewed_pair(tmp_path)
+def test_reviewed_region_comparison_uses_new_measurements_and_saves_masks(tmp_path, monkeypatch):
+    client, app, settings, _, primary, alternate, spec = reviewed_pair(tmp_path, monkeypatch)
     posted = client.post(f"/v1/revisions/{primary}/statistics", json=spec, headers=HEADERS)
     assert posted.status_code == 202, posted.json()
     jid = posted.json()["job_id"]
@@ -111,7 +118,7 @@ def test_reviewed_region_comparison_uses_new_measurements_and_saves_masks(tmp_pa
     scenario = result["sensitivities"][0]
     assert scenario["scenario"] == f"region_revision:{alternate}"
     assert scenario["status"] == "succeeded"
-    # Real per-nucleus resegmentation changes the union-measurement distribution.
+    # Other outlines change what is measured in the union of a nucleus's nucleoli.
     assert scenario["result"]["means"] != result["means"]
     source = result["region_sensitivity_sources"][0]
     assert source["revision_id"] == alternate
@@ -127,8 +134,8 @@ def test_reviewed_region_comparison_uses_new_measurements_and_saves_masks(tmp_pa
         analyze_sensitivity(result["plot_data"], StatisticsRequest.model_validate(spec))
 
 
-def test_api_checks_other_owner_unreviewed_different_input_and_stale_review(tmp_path):
-    client, app, _, _, primary, alternate, spec = reviewed_pair(tmp_path)
+def test_api_checks_other_owner_unreviewed_different_input_and_stale_review(tmp_path, monkeypatch):
+    client, app, _, _, primary, alternate, spec = reviewed_pair(tmp_path, monkeypatch)
     second = TestClient(app)
     token = app.state.store.invite()
     assert second.post("/v1/invitations/redeem", json={"token": token}, headers=HEADERS).status_code == 200

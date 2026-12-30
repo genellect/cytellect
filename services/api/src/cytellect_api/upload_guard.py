@@ -87,8 +87,6 @@ class UploadGuardMiddleware:
                 if workspace and workspace["owner"] != who.owner:
                     self.refused(wid)
                 raise HTTPException(404, "workspace_not_found")
-        if self.settings.demo:
-            raise HTTPException(403, "demo_uploads_disabled")
         limit = self.table_limit if kind == "tables" else self.field_limit
         # An inspection stores nothing, so no workspace quota applies to it; the per-file limit does.
         # Generic uploads carry their retry key inside the multipart JSON. A

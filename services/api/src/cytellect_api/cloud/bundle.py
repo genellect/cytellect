@@ -149,7 +149,7 @@ class _Collected:
         if info.get("kind") == "region-2d":
             names = [*kept_files(info), *kept_files((saved or {}).get("image_info") or info)]
         else:  # An image of the first releases, whose arrays nobody makes again.
-            names = [*(f"{role}.tif" for role in info.get("inputs", ())), "synthetic-truth.npz",
+            names = [*(f"{role}.tif" for role in info.get("inputs", ())),
                      *(f"{role}.npy" for role in info.get("channel_roles", ("dapi", "ncl", "gfp")))]
         self.files(place, [name for name in names if name.startswith(only)])
 
