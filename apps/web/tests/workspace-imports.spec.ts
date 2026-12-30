@@ -377,7 +377,8 @@ test("images that come later are read with the nuclear stain of the ones before,
   await expect.poll(()=>state.roles.groups[0]?.field_ids).toEqual(["field-1"]);
   await page.getByTestId("file-input").setInputFiles([chosenFile("b.czi")]);
   await expect(cards(page)).toHaveCount(2);
-  await expect.poll(()=>state.roles.groups[0]?.field_ids).toEqual(["field-1","field-2"]);
+  // The choice is the researcher's for the first one, and follows from it for the second one.
+  await expect.poll(()=>state.roles.groups.map(({field_ids,decided,assignments})=>[field_ids,decided,(assignments as Array<{channel_id:string;role:string}>).find(({role})=>role==="nuclear")?.channel_id])).toEqual([[["field-1"],undefined,"c1"],[["field-2"],"image","c1"]]);
   await expect(page.getByRole("region",{name:"核の画像"})).toHaveCount(0);expect(state.pageErrors).toEqual([]);
 });
 
