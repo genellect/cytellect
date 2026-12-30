@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 1 | 1-9 | 小 | なし | 画面の中身は変わらない |
 
-**目的** `apps/web` から、解析、ログイン、アカウントだけの画面を静的なファイルに書き出す。検証環境と本番環境は、同じファイルを使う。
+**目的** `apps/web` から、解析、ログイン、アカウントだけの画面を静的なファイルに書き出す。テスト環境と本番環境は、同じファイルを使う。
 
 **いまの動き**
 - 作り方は 2 つ。`CYTELLECT_WEB_MODE=local` は静的な書き出し（`apps/web/next.config.ts:4`、`:19-21`）、それ以外はサーバーで動く形。後者は API の住所を作る時に決めるので（`web/lib/api.ts:4`）、環境ごとに作り直しが要る。
@@ -99,7 +99,7 @@ env: { NEXT_PUBLIC_CYTELLECT_WEB_MODE: exported ? mode : "web", NEXT_PUBLIC_CYTE
 **仕様**
 
 ```toml
-# services/app-worker/wrangler.toml.example（検証環境の名前。本番の名前は W20-1 の front が作る。住所は書かない）
+# services/app-worker/wrangler.toml.example（テスト環境の名前。本番の名前は W20-1 の front が作る。住所は書かない）
 name = "cytellect-app-staging"
 main = "src/index.ts"
 compatibility_date = "2026-09-25"
@@ -156,7 +156,7 @@ enabled = false
 - 台の窓口では `Authorization: Bearer v1.…` が API に届き、`/v1/workspaces` では届かない。
 - 中継サービスの失敗と、API が書類を断った時に、ログアウトしない。中継サービスの答えごとに、Cookie を書く、消す、触らないのどれか。ログアウトの後に、前の書類を使わない。`/v1/ready` は 10 秒に 1 回だけ API に届く。振り分けの表の全部の行。
 - 中継サービスの本物の `WebSessions` につなぎ、コードの送信からログアウトまでを通す。
-- TN-12：検証環境で、API の住所をトークンなしで呼ぶ（W20-1 の `cloud_check.py closed`）。
+- TN-12：テスト環境で、API の住所をトークンなしで呼ぶ（W20-1 の `cloud_check.py closed`）。
 - コマンド：`pnpm --filter @cytellect/app-worker check`、`pnpm --filter @cytellect/app-worker test`
 
 **完了の条件** トークンのない依頼は Cloud Run が断る。別の人の応答が返らない。`/v1/internal/maintenance/tick` は入口から届かない。
@@ -164,7 +164,7 @@ enabled = false
 **戻し方** RB-5。
 
 **注意**
-- 無料プランは、1 回の依頼の計算が 10 ミリ秒、1 日 10 万回まで。回数はアカウント全体のもので、PC 版の中継サービスと分け合う。1 日の合計が 5 万回を超えたら、その日のうちに手順 4-8 を行う。トークンの署名を含む依頼の計算時間を、検証環境で測る。10 ミリ秒を超えて断られるなら、有料プランへの切り替え（手順 4-8）を早めるようオーナーに示す。
+- 無料プランは、1 回の依頼の計算が 10 ミリ秒、1 日 10 万回まで。回数はアカウント全体のもので、PC 版の中継サービスと分け合う。1 日の合計が 5 万回を超えたら、その日のうちに手順 4-8 を行う。トークンの署名を含む依頼の計算時間を、テスト環境で測る。10 ミリ秒を超えて断られるなら、有料プランへの切り替え（手順 4-8）を早めるようオーナーに示す。
 - `placement` は `/v1` の処理だけに効く。中継サービスの呼び出しと画面のファイルには効かない。効いたかは、応答の `cf-placement` で見る。
 - Google の組織の設定が、サービスアカウントの鍵の作成を禁じていることがある。その時は作業を止め、オーナーに知らせる。
 
@@ -186,7 +186,7 @@ enabled = false
 **仕様** `node scripts/assets.mjs --out <W02 の out> --dist dist --object-origin https://<保管先の住所> --live https://<app の住所>`
 1. 前に作った `dist/` を消し、`out/` を `dist.partial/` に写す。全部が終わってから `dist/` に名前を替えるので、途中で止まると `dist/` はない。`dist/` が画面のフォルダーでない時（`index.html` がない）と、`out/` と同じか、一方が他方の中にある時、`out/` が作業用の `dist.partial/` の中にある時は、何も消さずに `dist_is_another_folder` で止める。引数の誤りは `arguments_invalid`（Node.js の文は、引数の住所を表示するため）。`out/` に、書き出しの最後に作る `version.json` がなければ `export_unfinished`。2 つの住所は、`https://` とホストの名前だけを受ける（違えば `object_origin_invalid`、`live_address_invalid`）。
 2. いま動いている版の `/_next/static/kept.json` を読む。形は `{"files": {"<名前>": {"until": null か "2027-02-15", "sha256": "…"}}}`。`until` が `null` のものは、いまの版が使っている部品。404 なら初めての公開とみなす。ほかの失敗は、1 秒後と 4 秒後にもう一度試し、それでもだめなら `previous_list_unavailable_<状態>` で止める（気づかないうちに前の部品を落とさないため）。状態は、HTTP の番号（転送は追わない）か、つながらない理由（`ENOTFOUND` など。30 秒で終わらなければ `unreachable`）。中身がこの形でなければ `previous_list_invalid`。名前は外から来た値なので、`/_next/static/` の下の、英数字と `.` `_` `~` `-` だけのファイル名を受ける（`..`、絶対の道、`%` の形、`\`、クエリーを断る）。新しい版の部品にほかの字があれば、次の公開が読めない一覧になるので、`part_name_unsupported_<名前>` で止める。
-3. 新しい版にない部品は、`until` が `null` なら今日 + 14 日、日付があればその日まで残す（日付は UTC）。中身を取り寄せ（検証環境ではマージのたびに公開するので、数百個になることがある。1 つの失敗で止めないよう、一覧と同じく 3 回まで試す）、取れなければ `previous_file_unavailable_<状態>_<名前>`、SHA-256 が一覧と違えば `previous_file_changed_<名前>` で止める。
+3. 新しい版にない部品は、`until` が `null` なら今日 + 14 日、日付があればその日まで残す（日付は UTC）。中身を取り寄せ（テスト環境ではマージのたびに公開するので、数百個になることがある。1 つの失敗で止めないよう、一覧と同じく 3 回まで試す）、取れなければ `previous_file_unavailable_<状態>_<名前>`、SHA-256 が一覧と違えば `previous_file_changed_<名前>` で止める。
 4. 新しい `kept.json` と `_headers` を書く。
 5. 25 MiB を超えるファイル（`file_too_large_<名前>`）、2 万個を超えるファイル（`too_many_files_<数>`）があれば止める。1 回の公開で残す部品は、手元で作った版どうしで 4〜6 個だった。
 6. 終わると `{"assets": {"files": 53, "kept": 5, "first": false}}` の形の 1 行を出す。`kept` は残した前の部品の数、`first` は初めての公開とみなしたかどうか。失敗の文は、名前と状態だけにし、住所を出さない（公開の記録は、だれでも読める）。`pnpm` は命令の行を住所ごと表示するので、公開の手順では、上のとおり `node` で呼ぶ。
@@ -434,7 +434,7 @@ END;
 
 **戻し方** `HOSTED_API_TOKEN_SHA256` を空にすると、API からの依頼だけが止まる。
 
-**注意** 検証環境では、AI の上限を 0 のままにする。試すのは、オーナーの許可を得て上限を入れた時だけ。その時は、検証用の中継サービスに、API から届く住所が 1 つ要る（値は別紙）。
+**注意** テスト環境では、AI の上限を 0 のままにする。試すのは、オーナーの許可を得て上限を入れた時だけ。その時は、検証用の中継サービスに、API から届く住所が 1 つ要る（値は別紙）。
 
 ### W06-1 身元の書類と、持ち主を決める 1 つの関数
 
@@ -561,7 +561,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 **変えるもの**
 - `web/lib/web-session.ts`（新規）：このタブが誰のものか。ほかのタブへの知らせ、残した記録の消し方。`web/lib/web-account.ts`（新規）：誰がログインしているか、ログインの入口の住所、失敗の文、行き先。`web/lib/analyses.ts`（新規）：解析のカードに出すもの。それぞれの試験。
 - `web/components/workspace/entry/`（新規）：`LoginScreen`、`HomeScreen`、`AnalysisCard`、`NewAnalysis`、`AccountScreen`、門の `CloudScreen` と、どの画面を開くかを決める `CloudWorkspace`。`web/app/{login,account,workspace}/page.cloud.tsx`、`web/app/page.cloud.tsx`。
-- `web/components/workspace/review/ConnectedWorkspace.tsx`：最初の画面で選んだ画像を受け取る。`cloud` では、右上に「アカウント」、検証環境では「検証環境」を出す。
+- `web/components/workspace/review/ConnectedWorkspace.tsx`：最初の画面で選んだ画像を受け取る。`cloud` では、右上に「アカウント」、テスト環境では「テスト環境」を出す。
 - `web/lib/api.ts`、`services/app-worker/src/index.ts`：依頼に、このタブの人と研究室を付け、入口が比べる。中継サービスの `me` は、人の番号 `user` も返す。
 - `scripts/cloud_stack.py`、`apps/web/playwright.cloud.config.ts`、`apps/web/cloud-tests/entry.spec.ts`（新規）、`test:cloud`、CI の `web`。
 
@@ -847,7 +847,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 
 **注意**
 - 最初の画像は、全部のファイルを取り終えるまで出ない。組ごとに取れば早くなるが、読み取りは、どの読み方でも全部のファイルの頭を見て、隣のファイルも自分で開く。そのためには、頭とハッシュ値を外から渡せるように、`cytellect_analysis.importing` を変える（別の作業）。
-- DB から出る量（手元の PostgreSQL、2026-12-29、合成の 3 色の重ね撮り）：新しい画像は 1 枚に約 8 KB、読み方を変えて全部を読み直すと 1 枚に約 20 KB。10,000 枚の読み直しでは、始めに約 80 MB、終わりに約 77 MB。`ask` の答えは 1 つ 10 MB まで、`end` の依頼は 2.3 MB、API のメモリーは終わりに約 230 MB 増える。入れ替えの取引は 7〜9 秒で、その間、ほかの書き込みは待つ。およそ 2,000 枚までは、だれも気づかない。4,000〜7,000 枚を一度に入れ替えると、ほかの書き込みが 10 秒の待ちの上限に届き、もう一度試すよう答える。検証環境で、1,000 枚の入れ替えの時間を測る。
+- DB から出る量（手元の PostgreSQL、2026-12-29、合成の 3 色の重ね撮り）：新しい画像は 1 枚に約 8 KB、読み方を変えて全部を読み直すと 1 枚に約 20 KB。10,000 枚の読み直しでは、始めに約 80 MB、終わりに約 77 MB。`ask` の答えは 1 つ 10 MB まで、`end` の依頼は 2.3 MB、API のメモリーは終わりに約 230 MB 増える。入れ替えの取引は 7〜9 秒で、その間、ほかの書き込みは待つ。およそ 2,000 枚までは、だれも気づかない。4,000〜7,000 枚を一度に入れ替えると、ほかの書き込みが 10 秒の待ちの上限に届き、もう一度試すよう答える。テスト環境で、1,000 枚の入れ替えの時間を測る。
 - 1 つの取り込みは、組ごとに見えたもの（`seen`、1 組に約 0.8 KB）を 1 回の依頼で送るので、およそ 35,000 組を超えると、本文の上限（30 MiB）で止まる。
 - 台のディスクは、Modal の文書では、指定しなければ 1 台につき 512 GiB まで（[公式の説明](https://modal.com/docs/guide/resources)、2026-12-29 に確かめた）。東京の保管先からの速さは、まだ測っていない。台の側の手間（取りながら SHA-256 を測って書く）は、手元の計算機の中だけの通信で、1 GB に 1〜2 秒だった（2026-12-29、1 GB を 1 つ、125 MB を 8 つ、2 MB を 500）。実際の時間は、ほぼ、保管先からの通信で決まる。
 - 長い取り込みのために、`Cpu` の `timeout` を最長の取り込みに合わせる。ほかの仕事は、台のプログラムが、仕事ごとの上限を 60 秒過ぎたら自分で終わる。止まった仕事が、台を何時間も使わないようにするため。
@@ -1010,7 +1010,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 
 **試験**
 - `corrections.test.ts`：6 つの操作と、核、核小体、核質、細胞の組み合わせで、反映した後の表示用のデータが、同じ版を読み直した時（いまの `refresh`）と同じになる。
-- `apps/web/cloud-tests/edit.spec.ts`（新規。公開画像 1 視野）：1 回の修正で `/v1/` への依頼が 1 回だけ。PF-05：保存を押してから輪郭が見えるまで 100 ミリ秒以内、数字が替わるまで 1 秒以内（検証環境で 20 回測り、95% の値）。断られた時に、描いた線が残る。応答を落とした時に、二重に修正しない。
+- `apps/web/cloud-tests/edit.spec.ts`（新規。公開画像 1 視野）：1 回の修正で `/v1/` への依頼が 1 回だけ。PF-05：保存を押してから輪郭が見えるまで 100 ミリ秒以内、数字が替わるまで 1 秒以内（テスト環境で 20 回測り、95% の値）。断られた時に、描いた線が残る。応答を落とした時に、二重に修正しない。
 - 既存の `ReviewImageCanvas.*.test.ts` と、PC 版の作り方での編集の試験。
 - コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/edit.spec.ts`
 
@@ -1079,7 +1079,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 **試験**
 - `cloud-version.test.ts`：違う版が 2 回では出ない、3 回で `/version.json` を読む、API だけが新しい時は出ない。
 - RL-02（CI）：`version.spec.ts` で、輪郭を 4 点描き、API の代わりが別の版を返し、`/version.json` も替える。知らせが出て、「再読み込み」の後に、同じ 4 点が編集中に戻り、保存できる。W03-2 の、前の版の部品が残っていることも、同じ試験で確かめる。
-- RL-02（検証環境）：W21 の手順で、画面を開いたまま次の版を置く。
+- RL-02（テスト環境）：W21 の手順で、画面を開いたまま次の版を置く。
 
 **完了の条件** 公開の後も、開いたままの画面が動くか、読み直しを促す。描いた輪郭が失われない。
 

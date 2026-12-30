@@ -244,7 +244,7 @@ def names(notes: Notes) -> tuple[str, str, str]:
     if not re.fullmatch(ORIGIN, origin):
         raise Stop(f"画面の住所の形が違います。何も変えていません。{notes.path} を消してやり直してください")
     if origin.removeprefix("https://") in PRODUCTION:
-        raise Stop(f"画面の住所 {origin} は、本番のものです。何も変えていません。{notes.path} を消して、検証環境の住所でやり直してください")
+        raise Stop(f"画面の住所 {origin} は、本番のものです。何も変えていません。{notes.path} を消して、テスト環境の住所でやり直してください")
     print(f"プロジェクト {project}、保管先 {bucket}、画面の住所 {origin}（違う時は {notes.path} を消してやり直してください）")
     os.environ["CLOUDSDK_CORE_PROJECT"] = project
     return project, bucket, origin
@@ -633,7 +633,7 @@ def relay(notes: Notes, folder: Path) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         raise Stop("このフォルダーの wrangler.generated.json を読めません。services/proposal-worker で、設定を作ってから動かしてください") from None
     if found != (RELAY, ENVIRONMENT, origin) or "env" in settings:
-        raise Stop(f"wrangler.generated.json の送り先が、検証環境の中継サービス（{RELAY}）ではありません。何も送っていません")
+        raise Stop(f"wrangler.generated.json の送り先が、テスト環境の中継サービス（{RELAY}）ではありません。何も送っていません")
     store = Store(notes)
     api = settings_of(store, "cytellect-api")
     private = signing_key(store, api)
@@ -661,7 +661,7 @@ def target_account(api: Mapping[str, str], *others: str | None) -> str:
     """The account at Cloudflare that holds the bucket of staging. What else names one has to name the same."""
     target = cloudflare_account(api)
     if not target or {one or target for one in (*others, os.environ.get("CLOUDFLARE_ACCOUNT_ID"))} != {target}:
-        raise Stop("Cloudflare のアカウントが、検証環境の保管先のものと違います。何も送っていません")
+        raise Stop("Cloudflare のアカウントが、テスト環境の保管先のものと違います。何も送っていません")
     return target
 
 
@@ -869,7 +869,7 @@ def ready_for_releases(notes: Notes, origin: str) -> None:
 
 def release(notes: Notes, stop: bool) -> None:
     print("自動の反映を止めます。費用は出ません" if stop else
-          "main のいまの版の、組み立てと反映を始めます。この後は、マージのたびに検証環境へ置かれます。\n"
+          "main のいまの版の、組み立てと反映を始めます。この後は、マージのたびにテスト環境へ置かれます。\n"
           "費用：組み立て（GitHub Actions）には出ません。置く所まで進むと、Cloud Run、Cloudflare の Workers と D1、解析を頼んだ時の Modal。\n"
           "Cloud Run の上限（手順 2）は遅れて効き、止まるまでに使った分も請求されます")
     _, _, origin = names(notes)
@@ -966,7 +966,7 @@ def service(origin: str) -> Service | None:
     if not re.fullmatch(r"https://[a-z0-9.-]+\.run\.app", str(found.address)) or not re.fullmatch(r"[0-9a-f]{40}", str(found.commit)):
         raise Stop("置かれている API の設定を読めません")
     if (settings.get("CYTELLECT_ENVIRONMENT"), settings.get("CYTELLECT_APP_ORIGIN")) != (ENVIRONMENT, origin):
-        raise Stop("置かれている API は、この検証環境のもの（環境の名前と、画面の住所）ではありません。何も変えていません")
+        raise Stop("置かれている API は、このテスト環境のもの（環境の名前と、画面の住所）ではありません。何も変えていません")
     return found
 
 
@@ -978,7 +978,7 @@ def staging(notes: Notes) -> tuple[str, str, Store, dict[str, str]]:
     if not api or not settings_of(store, "cytellect-jobs"):
         raise Stop("API かジョブの値が、Secret Manager にありません。先に keys を動かしてください")
     if api.get("CYTELLECT_OBJECT_BUCKET") != bucket:
-        raise Stop("Secret Manager の保管先の名前が、この検証環境のものと違います。何も変えていません")
+        raise Stop("Secret Manager の保管先の名前が、このテスト環境のものと違います。何も変えていません")
     return project, origin, store, api
 
 
@@ -1228,7 +1228,7 @@ def place_entry(notes: Notes, fresh: bool, replace: str | None) -> None:
     place("front-settings", there.commit, project, origin)
     folder = tree(there.commit) / "services/app-worker"
     if f'name = "{ENTRY}"' not in (folder / "wrangler.toml").read_text().splitlines():
-        raise Stop("入口の設定が、検証環境のものではありません。何も送っていません")
+        raise Stop("入口の設定が、テスト環境のものではありません。何も送っていません")
     token = token or ask_hidden("Cloudflare の反映用の API トークン（手順 12）", ANY)
     print("2/3 中継サービス")
     place_relay(notes, store, api, target, token, there, project, origin, replace)
@@ -1347,10 +1347,10 @@ def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> S
 
 def person(notes: Notes, remove: bool) -> None:
     token = cloudflare_environment()
-    print("検証環境の研究室から、登録した人を外します。その人が開いている画面は、5 分までに使えなくなります。" if remove else
-          "Google のアカウントのメールアドレスを、検証環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。",
+    print("テスト環境の研究室から、登録した人を外します。その人が開いている画面は、5 分までに使えなくなります。" if remove else
+          "Google のアカウントのメールアドレスを、テスト環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。",
           "費用：Cloudflare の D1 の、数行の読み書きだけ。契約の中の回数に数えられます。\n"
-          "D1 がファイルを取り込む数秒の間は、検証環境のログインの記録が答えられず、使っている人の依頼が失敗することがあります", sep="\n")
+          "D1 がファイルを取り込む数秒の間は、テスト環境のログインの記録が答えられず、使っている人の依頼が失敗することがあります", sep="\n")
     project, origin, _, api = staging(notes)
     checkout()
     tools()
@@ -1426,7 +1426,7 @@ def told_apart(emails: list[str]) -> dict[str, str]:
 def take_out(worker: Worker, before: Registered) -> None:
     inside = sorted(((email, one) for email, one in before.people.items() if one["lab_id"]), key=lambda pair: (pair[1]["joined_at"], pair[0]))
     if not inside:
-        print("検証環境の研究室には、だれも入っていません。何も変えていません。")
+        print("テスト環境の研究室には、だれも入っていません。何も変えていません。")
         return
     marks = told_apart([email for email, _ in inside])
     print("研究室に入っている人（登録した順。時刻は日本時間。アドレスは縮めています）：")
@@ -1482,7 +1482,7 @@ def tick(notes: Notes) -> None:
     print("定期処理 cytellect-tick は動いています。" if now.get("state") == "ENABLED" else
           f"定期処理 cytellect-tick はありますが、止まっています。動かすなら、gcloud scheduler jobs resume cytellect-tick --location={REGION} --project={project}")
     tools()
-    print(f"検証環境の用意は、これで最後です。この端末から GitHub を使わないなら、{shutil.which('gh') or 'gh'} auth logout --hostname github.com で出てください。")
+    print(f"テスト環境の用意は、これで最後です。この端末から GitHub を使わないなら、{shutil.which('gh') or 'gh'} auth logout --hostname github.com で出てください。")
 
 
 def main(arguments: list[str] | None = None) -> int:

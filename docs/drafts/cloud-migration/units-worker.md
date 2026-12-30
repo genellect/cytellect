@@ -262,9 +262,9 @@ class Objects:                                            # boto3 は作る時�
 - `test_cloud_cache.py`：20 枚の 4 色を同時に求めて、2 つの上限が一度も破られず、元画像を 1 回ずつだけ取ること。大きいものの順番、待った後の断り、ファイルを持ったまま待つ依頼、消す順、失敗の後に何も残らないこと。
 - `test_cloud_files.py`：同じ試験の組を、手元のフォルダーと `fake_s3` の両方で動かす。取り直し、差し替えの直後の読み直し、取引の中の呼び出し、同時の 8 本の読み取り、別の研究室の `key`。`create_app` が保管先の画像から出す縮小画像が、PC 版と 1 バイトも違わない。12 枚の全部の色を同時に求めても、上限が破られず、すべて出る。
 - `test_stored_arrays.py`：登録済みの公開画像（8 ビット、16 ビット、RGB、OME の 1 面から 3 面、2 ファイル、輪郭付き）で、作り直した配列が登録の時と 1 バイトも違わない。読み取りの番号ごとに、9 種類のファイルの配列のハッシュ値を固定する。`np.save` の見出しが変わらないことを、3 行 5 列の 0 の配列で確かめる。落ちた時にすることは[契約 §5.1](contracts.md#51-名前)。
-- 本物の保管先では、`CYTELLECT_TEST_OBJECTS=real` を付けた時だけ、検証環境の `incoming/` の下で `test_cloud_objects.py` を動かす。手で行い、オーナーの許可が要る。
+- 本物の保管先では、`CYTELLECT_TEST_OBJECTS=real` を付けた時だけ、テスト環境の `incoming/` の下で `test_cloud_objects.py` を動かす。手で行い、オーナーの許可が要る。
 
-**完了の条件** 手元のフォルダーと `fake_s3` で同じ試験に合格し、`local` の起動で `api/cloud/` と `boto3` が読み込まれない。検証環境ができたら（W20）、本物でも合格した記録を PR に残す。
+**完了の条件** 手元のフォルダーと `fake_s3` で同じ試験に合格し、`local` の起動で `api/cloud/` と `boto3` が読み込まれない。テスト環境ができたら（W20）、本物でも合格した記録を PR に残す。
 
 **戻し方** RB-2。まだどこからも使わないので、PR を戻すだけでよい。
 
@@ -365,7 +365,7 @@ class Objects:                                            # boto3 は作る時�
 - `tests/test_cloud_storage_size.py::test_one_image_stays_below_20_mb`（CO-08）：登録済みの公開画像を並べて 2048 × 2048 画素、3 チャンネルの 25 MB にし、登録、圧縮、取り込んだ輪郭からの解析、比較の統計、図まで動かして、`stored_bytes` を枚数で割る。手元の試作では 15.6 MB（元画像 15.2、解析 0.3、統計と図 0.2）。CO-08 は、登録した TIFF の基準。取り込みの画像は、選ばれたファイルのほかに、測る面と `ome.tif` で同じ画素を 2 回持つ（[契約 §5.1](contracts.md#51-名前)）。公開の 5 つのファイル（CZI 3 つ、LIF、OIB）では、圧縮の後の合計が、選ばれたファイルの大きさの 55% から 105% だった。取り込みの基準は、取り込みを `cloud` につなぐ前に決める。
 - 手元の試作：18 枚の元画像 14.8 MB が、K12-2 と同じ票と窓口だけで 9.1 MB になり、替わっていた 1 枚は残り、同じ解析の結果が 1 バイトも違わなかった。
 
-**完了の条件** CO-08 に合格する。検証環境で、登録した 18 枚が、解析の後の 2 回の `tick` までに `cyz` になる。その間に、Cloud Run から外への通信が、元画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
+**完了の条件** CO-08 に合格する。テスト環境で、登録した 18 枚が、解析の後の 2 回の `tick` までに `cyz` になる。その間に、Cloud Run から外への通信が、元画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
 
 **戻し方** RB-2。`cytellect cloud flag originals_compress false --reason <文>` で、新しい仕事を作らない。圧縮の前の元画像も、後の元画像も、そのまま読める。
 
@@ -458,7 +458,7 @@ class Objects:                                            # boto3 は作る時�
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-10 | 大 | K12-2、K10。検証環境で確かめる時は W20-2 | なし |
+| 1 | 1-10 | 大 | K12-2、K10。テスト環境で確かめる時は W20-2 | なし |
 
 **目的** 待っている仕事を、東京の API から Modal の台へ渡し、使わない時は 0 台に戻す。
 
@@ -482,14 +482,14 @@ class Objects:                                            # boto3 は作る時�
 - `@modal.enter` で、`/opt/venv/bin/python -m cytellect_worker.cloud.runner` を利用者 10001 として起こす（`infra/modal_cellpose.py` と同じ形）。渡す環境変数は、`PATH`、`HOME`、`TMPDIR`、`MPLCONFIGDIR` 、`TF_NUM_INTRAOP_THREADS`、`TF_NUM_INTEROP_THREADS`（どちらも 2）と、`CYTELLECT_` の 7 つ（`DATA_DIR`、`FIJI_EXECUTABLE`、`ENGINE_ASSETS`、`CELLPOSE_ASSETS`、`FAST_PATHS`、`CODE_REVISION`、`WORKER_IMAGE`）だけ。`CODE_REVISION` は段 `cloud-worker` を作る時に入れ（結果の `git_commit` になる）、`WORKER_IMAGE` は置く時に `image.env` で入れる（`start` で伝える）。`runner` は、起きた直後に `AnalysisSession(short_engine=True).prepare(None, …)` を裏で呼ぶ（K10）。橋渡しの JVM は子プロセスが持つので、`runner` の中では起こさない（2 つ目の JVM がメモリーを使うため）。`MODAL_` で始まるものを渡さない。`run` は、`boot_seconds`（ファイルを読み込んだ時から、起動が終わるまで。2 件目からは 0）とともに 1 行書いて、1 行待つ。`@modal.exit` は `runner` に SIGTERM を送り、`runner` は、動いている仕事を `worker_interrupted` で `finish` する（猶予は 30 秒）。
 - 台が落ちた時：Modal は `retries=0` でも、同じ入力を何度でも届け直す。使い終わった票は `start` が断るので、計算は増えない。`@modal.enter` と `run` は、`runner` が起きない時も断られた時も例外を出さず、入力を普通に終える（例外にすると、Modal が台を起こし続ける）。始まらなかった仕事は、280 秒で待ち行列に戻る。5 回続いたら、失敗にせず、理由を付けて待たせる（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
 - `api/cloud/spawner.py`：K6-1 の `Protocol` `Spawner` を実装する。`spawn(pool, ticket) -> call_id`、`wake(pool, ticket) -> None`（1 台ずつ。`claim` の票は、`push` と同じに `dispatch` が作る）。台に渡す `base` は、作る時に `CYTELLECT_APP_ORIGIN`（入口の住所）から取る。`ModalSpawner` は `modal.Cls.from_name("cytellect-analysis", …)` の `run.spawn(...)` と `pull.spawn(...)` を使い、`modal` は最初に渡す時に読み込む（約 2 秒かかる）。`LocalSpawner` は同じ計算機で `runner` を動かし、試験と手元の確認に使う。
-- 渡し方：最初は `push`。検証環境で公開画像 54 枚を流し、台ごとに、1 件の `finish` から次の `start` までの時間と、`spawn` の失敗を数える。中央値が 1.0 秒以内で、失敗が 1% 以下なら `push` のままにする。どちらかを超えたら `pull` にする。
+- 渡し方：最初は `push`。テスト環境で公開画像 54 枚を流し、台ごとに、1 件の `finish` から次の `start` までの時間と、`spawn` の失敗を数える。中央値が 1.0 秒以内で、失敗が 1% 以下なら `push` のままにする。どちらかを超えたら `pull` にする。
 - `pull`：`dispatch` が、15 分で切れる `claim` の票で `wake(pool, ticket)` を台の数だけ呼び、それぞれがクラスのメソッド `pull(ticket, base)` を 1 回渡す（失敗した 1 台だけをやり直す）。台は、`claim` と、その仕事の実行をくり返す。`claim` の窓口は、1 つの取引で `job_queue.claim(…, containers={その pool: 数}, limit=1)` と `job_queue.start` を行い、`start` と同じ応答を返す。印（`waiting`）の付いた仕事は `probe` が真の時だけ渡るので、定期処理が起こした台の `claim` には、それを伝える（票の中身に足す）。伝えないと、`pull` では、保管先につながった後も `storage` の仕事が試されない。試すのは最初の `claim` だけで、2 回目からは `"next": true` を付け、同じ仕事をくり返し取らない。同じ `nonce` で始めた仕事がまだ動いていれば、新しい仕事を取らずに、同じ応答を返す（応答だけが失われた時のやり直し）。仕事がなければ 204。台は、204 か、始めてから 600 秒を過ぎた所か、票の期限まで 60 秒を切った所で終わる（`finish` で `"next": true` と伝えた後は、その間に時間が過ぎても `claim` をもう 1 回呼ぶ）。`pull` にする時は、`timeout` を 1,200 秒に替える（最後に取った 540 秒の仕事が終わるように）。続けて取る台は `finish` に `"next": true` を付け、API はその時、起こす台の数から、その台が取る 1 件を引く（同じ仕事のために、もう 1 台を起こさない）。
 
-**手順** `cloud-worker` の段、`spawner.py`、`modal_analysis.py`、検証環境での測定、必要なら `claim` の順。
+**手順** `cloud-worker` の段、`spawner.py`、`modal_analysis.py`、テスト環境での測定、必要なら `claim` の順。
 
 **試験**
 - CI：`tests/test_modal_analysis.py` は、`modal` を読み込み、表の値と、イメージの指定がない時の失敗を確かめる（ネットワークは使わない）。`tests/test_cloud_spawner.py` は、`LocalSpawner` で 18 件を 9 台に、`push` と `pull` の両方で渡し、1 件ずつ 1 回だけ終わること、`runner` が起きない台で入力が普通に終わることを確かめる。`cloud-worker` を作り、`docker run … /opt/venv/bin/python -m cytellect_worker.cloud.runner --self-test` で、Fiji の起動、書き込めるフォルダー、`pip` の有無を見る。イメージに `/opt/cellpose-models` がないことも見る。
-- 検証環境（オーナーの許可が要る）：公開画像 18 枚で、動いた台が 9 を超えない。48 時間使わない時の台は 0（CO-06）。冷えた台を 40 回起こす（PF-07 は M1 と K10）。
+- テスト環境（オーナーの許可が要る）：公開画像 18 枚で、動いた台が 9 を超えない。48 時間使わない時の台は 0（CO-06）。冷えた台を 40 回起こす（PF-07 は M1 と K10）。
 
 **完了の条件** 18 枚が、決めた台数だけで 1 回ずつ終わる。渡し方を、測った値とともに PR に記録する。
 
@@ -531,7 +531,7 @@ class Objects:                                            # boto3 は作る時�
 **試験**
 - `tests/test_cellpose_answers.py`（CI）：残してから読み返すと、ラベルも記録も、サーバーを直接呼んだ時と同じ。画素を 1 つ変えると `cellpose_answer_missing`。環境変数がなければ、いまの試験（`tests/test_cellpose_remote.py`）がそのまま合格する。サーバーにつながらない時は、1 枚ごとの失敗として飲み込まれず、工程が `worker_interrupted` で終わる。
 - `tests/test_cloud_gpu_stage.py`（CI）：細胞と核小体のそれぞれで、2 つの工程で動かした結果のファイルが、1 回で動かした時と 1 バイトも違わない（手元の試作で確かめた）。`test_a_stopped_gpu_stage_is_repeated_once`（JB-02）：1 回目の台を途中で止めると、もう 1 回だけ動き、2 回とも止めると失敗で終わる。`test_waiting_gpu_jobs_fail_when_the_gpu_is_turned_off`。`test_the_gpu_image_starts_from_the_published_digest`：`IMAGE` と同じ。
-- 検証環境：18 枚のうち 1 枚の応答を止める印を付け、残り 17 枚が終わり、止まった 1 枚で使う GPU が 360 秒以内（JB-03）。
+- テスト環境：18 枚のうち 1 枚の応答を止める印を付け、残り 17 枚が終わり、止まった 1 枚で使う GPU が 360 秒以内（JB-03）。
 
 **完了の条件** JB-02 と JB-03 に合格し、公開済みの GPU のサーバーと、PC 版の GPU の経路が変わっていない。
 
@@ -577,7 +577,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 
 **試験**（CI。`fake_s3` と `fake_gcs`。`uv run --extra cloud pytest tests/test_cloud_backup.py`）
 - `tests/test_cloud_backup.py`：`test_an_original_is_copied_once_and_compressed`、`test_an_original_not_yet_compressed_is_copied_the_same_night`、`test_only_changed_analyses_and_finished_results_are_copied`、`test_a_stopped_night_continues_the_next_night`、`test_a_different_object_with_the_same_name_is_reported`、`test_a_purged_analysis_leaves_nothing_after_30_days`（OS-08。時刻を進めた DB で、本体、DB、バックアップを番号で探す。控えは除く）、`test_a_skipped_laboratory_is_not_copied`。
-- 検証環境：夜間のジョブを止め、26 時間以内に知らせが届く（RS-05。K20-2 と一緒に）。
+- テスト環境：夜間のジョブを止め、26 時間以内に知らせが届く（RS-05。K20-2 と一緒に）。
 
 **完了の条件** OS-08 と RS-05 に合格し、1 件を写しから戻して、すべてのハッシュ値が一致する（K19-2 の `restore-files`）。
 
@@ -623,7 +623,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 
 **試験**
 - `tests/test_cloud_restore.py`（CI の `postgres-tests` と `fake_s3`、`fake_gcs`）：`test_a_dump_restores_the_same_rows`、`test_one_analysis_returns_without_touching_others`、`test_originals_compressed_after_the_dump_are_found_again`、`test_an_analysis_deleted_after_the_dump_stays_deleted`、`test_waiting_jobs_do_not_start_after_a_restore`（`--dump` と `--prepared` の両方）、`test_a_raw_copy_restores_a_compressed_original`、`test_verify_finds_a_missing_and_a_changed_object`。書き出し、全行の復元、1 解析の写し戻しは、手元の PostgreSQL 16 と公開画像の解析で試した（書き出し 0.1 秒、全行が一致、1 解析 101 行）。
-- 手（検証環境、四半期ごと）：指定した時刻の状態に戻す（RS-01）。3 日前の書き出しと、同じ時点の画像をそろえる（RS-08）。空のアカウントから作り直す（RS-03）時も、この命令を使う。かかった時間を[様式](runbooks.md)に残す。
+- 手（テスト環境、四半期ごと）：指定した時刻の状態に戻す（RS-01）。3 日前の書き出しと、同じ時点の画像をそろえる（RS-08）。空のアカウントから作り直す（RS-03）時も、この命令を使う。かかった時間を[様式](runbooks.md)に残す。
 
 **完了の条件** RS-01 と RS-08 で、`verify` の食い違いが 0。3 日前に戻した後、その後に消した解析が残っていない。
 
@@ -664,7 +664,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 
 **試験**
 - `tests/test_workspace_archive.py`（CI）：`test_an_archive_alone_replays_every_analysis`。公開画像の解析から作った ZIP を別のフォルダーに開き、`replay_region_bundle(analyses/<版>, originals, …)` が、入れた版のすべてで、保存した値と一致する。`test_the_originals_are_the_registered_bytes`、`test_the_same_request_makes_one_archive`、`test_no_messages_or_owner_are_included`。手元の試作では、20 の版と元画像で 17 MB、20 版の計算し直しは 3.7 秒で、すべて一致した。
-- 検証環境：ダウンロードした ZIP を、PC の Python で `README.md` のとおりに計算し直す。
+- テスト環境：ダウンロードした ZIP を、PC の Python で `README.md` のとおりに計算し直す。
 
 **完了の条件** ダウンロードした ZIP だけで、手元で開き、計算し直せる。
 
@@ -695,11 +695,11 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 - `CYTELLECT_API_JOBS` の既定は 0 で、その時は `api` を使わず、すべて Modal で動く。
 - API のイメージには、図の日本語の書体がない（それまで API は図を描かないため、W20-1 は入れていない）。PC 版の Docker の段 `base` と同じ `fonts-noto-cjk` を足す。足りないと、図の日本語が、Modal の台で描いた図と違う字になる。
 
-**手順** `inline.py` と `run` の窓口、`pool` の決め方（`facts` と `claim`）、`tick`、画面、検証環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
+**手順** `inline.py` と `run` の窓口、`pool` の決め方（`facts` と `claim`）、`tick`、画面、テスト環境でのメモリーの測定、`CYTELLECT_API_JOBS=2` の順。
 
 **試験**
 - `tests/test_cloud_inline.py`（CI）：`test_statistics_figures_and_exports_finish_without_modal`（RS-07 の CI の分。渡す側を、必ず失敗するものに替え、比較、図、書き出しまで終える。元画像を含む書き出しは、時刻を 10 分進めると終わる）、`test_ten_calls_run_a_job_once`、`test_a_third_job_is_told_to_wait`、`test_a_closed_screen_leaves_the_job_to_the_tick`、`test_too_much_memory_moves_the_job_once`、`test_turning_it_off_sends_waiting_jobs_to_the_workers`、`test_a_job_cut_by_the_tick_starts_first_the_next_time`。JB-10 と同じ比べ方で、Modal の台と同じ結果になる。
-- 検証環境：`CYTELLECT_DISPATCH_MODE=off` にして、比較から書き出しまで終える（RS-07）。
+- テスト環境：`CYTELLECT_DISPATCH_MODE=off` にして、比較から書き出しまで終える（RS-07）。
 
 **完了の条件** RS-07 に合格し、メモリーが上限の 80% 以内。
 
@@ -728,16 +728,16 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 | `cytellect-analysis-cpu` | 東京 | 2 vCPU、4 GiB、`/work` は一時ディスク 10 GiB | 9 |
 | `cytellect-analysis-gpu` | シンガポール | L4 1 枚、4 vCPU、16 GiB | 3（最初の割り当ての数） |
 
-- GPU の上限は、L4 では 1 件 300 秒にする。検証環境の公開画像 18 枚で、1 件の最大の時間を 1.5 倍した値が 300 秒を超えたら、その値（上限 540 秒）にする。
+- GPU の上限は、L4 では 1 件 300 秒にする。テスト環境の公開画像 18 枚で、1 件の最大の時間を 1.5 倍した値が 300 秒を超えたら、その値（上限 540 秒）にする。
 - イメージは、`cloud-worker` と、K12-4 と同じ手順で作った GPU 用のもの。GPU 用のものは非公開なので、その環境の Artifact Registry に写して使う（この機能を有効にするのも、この作業で行う）。Cloud Run が鍵なしで読める GitHub のイメージは、公開のものだけのため。
 - 1 つの実行の中に、2 種類の GPU の検出を混ぜない。切り替えた時、GPU の検出が 1 枚も終わっていない実行は、そのまま新しい側で続ける。1 枚でも終わっていて、まだ残りがある実行は `cancelled` にし、画面でもう一度実行してもらう。前の検出の使い回し（`advance_workspace_runs` の `previous_runs`。K9 の後は `api/earlier_results.py`）も、Cellpose の結果では、作った試行の `job_attempts.worker.gpu` が、いま使う側の種類と同じ時だけにする。使った GPU は、いまと同じ受領の記録に残る。
 - 切り替える目安：`tick` の記録で、`waiting` が 1 以上、`running` が 0 の回が 6 回（1 時間）続く。戻す時は、動いている仕事が終わるのを待ってから値を替える。
 
-**手順** `runner --once`、`CloudRunSpawner`、2 つのジョブ、手順書、検証環境での練習の順。
+**手順** `runner --once`、`CloudRunSpawner`、2 つのジョブ、手順書、テスト環境での練習の順。
 
 **試験**
 - CI：`tests/test_cloud_spawner.py` で、呼び出しの形、票のほかに何も渡さないこと、途中で値を替えても 1 件が 2 か所で動かないこと、1 つの実行に 2 種類の GPU の結果が入らないこと。
-- 検証環境（オーナーの許可が要る）：Modal の鍵を外して解析を始め、画面に理由が出て待つ。手順書どおりに切り替え、公開画像 18 枚が終わる（RS-06）。保管先の鍵を外した時も、送信と解析が待ち、理由が出て、鍵を戻すと続きから終わる。結果は、[試験 §1](tests.md#1-数値の差の基準)の B から D の基準の中。
+- テスト環境（オーナーの許可が要る）：Modal の鍵を外して解析を始め、画面に理由が出て待つ。手順書どおりに切り替え、公開画像 18 枚が終わる（RS-06）。保管先の鍵を外した時も、送信と解析が待ち、理由が出て、鍵を戻すと続きから終わる。結果は、[試験 §1](tests.md#1-数値の差の基準)の B から D の基準の中。
 
 **完了の条件** 手順書だけで切り替えと戻しができ、RS-06 に合格する。
 
