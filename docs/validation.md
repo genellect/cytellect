@@ -4,7 +4,7 @@
 |---|---|---|
 | Numerical unit tests | Precisely defined synthetic pixels/masks | Equations, area/intensity arithmetic, invalid states, weighting, correction and replay |
 | Image integration | Published real microscopy, source/axes/stains recorded | TIFF/engine/editor behavior on actual cells; detector comparison where annotation exists |
-| [Varied real images](varied-images.md) (Japanese) | 85 public images of different targets, instruments, files and picture qualities | Whether researchers' images get through at all, and what is lost or wrong on the way, failures included |
+| [Varied real images](varied-images.md) (Japanese) | 87 public images of different targets, instruments, files and picture qualities | Whether researchers' images get through from the choice of the files to the figure, and what is lost or wrong on the way, failures included. Whether the detected outlines fit is not judged yet |
 | [Whole experiments](flow-yardsticks.md) (Japanese) | 20 experiments with the names, folders, groups and repeats researchers have, made from public images | Whether a figure is reached, with how many operations, and which errors a figure shows without saying so |
 | [Baseline of a release](#baseline-of-a-release) | Registered public images and what one release measured on them | A change to the code left outlines, measured values and statistics as they were |
 | Public interface | Redistribution-cleared real images with attribution | Browser display, selection, layout and accurate explanation of supported channels |

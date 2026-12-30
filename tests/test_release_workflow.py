@@ -340,10 +340,24 @@ def test_the_python_check_passes_only_when_every_part_passed(selected, results, 
     """The branch protection reads a skipped job as passed, so the python job must always run and decide."""
     text = job(CI, "python")
     assert condition("python").strip() == "if: always()"
-    assert "    needs: [changes, python-tests, postgres-tests, cloud-image, bundle-tests, python-checks, security-scans]\n" in text
+    assert "    needs: [changes, python-tests, postgres-tests, cloud-image, bundle-tests, varied-images, python-checks, security-scans]\n" in text
     assert re.findall(r"needs\.([\w-]+)\.result", text) == [
-        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests", "cloud-image", "bundle-tests"]
+        "changes", "python-checks", "security-scans", "python-tests", "postgres-tests", "cloud-image", "bundle-tests", "varied-images"]
     script = text.split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
     ended = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
-                           env={**os.environ, "SELECTED": selected, "RESULTS": results, "EVENT": event, "CLOUD": cloud})
+                           env={**os.environ, "SELECTED": selected, "RESULTS": results, "EVENT": event, "CLOUD": cloud,
+                                "WEB": "false", "VARIED": "success" if selected == "true" else "skipped"})
+    assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on a Linux runner")
+@pytest.mark.parametrize(("selected", "web", "varied", "passes"), [
+    ("true", "true", "success", True), ("false", "true", "success", True), ("false", "false", "skipped", True),
+    ("true", "false", "failure", False), ("false", "true", "failure", False), ("false", "true", "skipped", False), ("true", "true", "cancelled", False),
+])
+def test_the_python_check_needs_the_varied_images_where_the_api_or_the_screens_change(selected, web, varied, passes):
+    assert condition("varied-images").strip() == "if: needs.changes.outputs.python == 'true' || needs.changes.outputs.web == 'true'"
+    script = job(CI, "python").split("        run: |\n", 1)[1].split("\n      - ", 1)[0]
+    ended = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, env={
+        **os.environ, "SELECTED": selected, "RESULTS": ALL if selected == "true" else NONE, "EVENT": "push", "CLOUD": "skipped skipped", "WEB": web, "VARIED": varied})
     assert (ended.returncode == 0) is passes, ended.stdout + ended.stderr

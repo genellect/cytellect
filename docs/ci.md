@@ -29,9 +29,10 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
 | `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`）。解析の台のイメージ（`cloud-worker`）も組み立て、台と同じ利用者、CPU、メモリーで Fiji が起動することを確かめる | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
 | `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
+| `varied-images` | 種類の違う公開の実画像 12 点（合わせて 34 MB）を、選ぶところから図と保存まで通し、別の読み手と `numpy` の答えと比べる（`scripts/variety.py run --ci`、[幅広い実画像](varied-images.md#ci-で動かす-12-点)）。Fiji は使わないので、検出は動かさない。画像は配布元から取り、CI の控えに置く。取れず、控えにもない画像は「動かしていない」と数え、失敗にしない。1 点も動かせなければ失敗にする | Python か Web・API に関わる変更 |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 7 つがすべて成功したこと（`main` への push では `cloud-image` と `bundle-tests` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `python` | 上の 8 つがすべて成功したこと（`main` への push では `cloud-image` と `bundle-tests` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出しと、その中にシークレットがないこと（`main` への push では調べない。`cloud-image` と同じ理由）、その画面のブラウザ試験（`apps/web/cloud-tests`。入口、中継サービス、API を `scripts/cloud_stack.py` で手元につなぐ。アカウントは要らない）、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
@@ -49,7 +50,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。2026-12-27 に、記録になかったモジュールと、Windows での所要と大きくずれていた 113 モジュールを、Linux で測り直した（ほかの作業で混んでいたので、前からの記録に合わせて 1.3 で割った）。その前は、記録にない `test_live_comparison.py` が 1 テストあたりの平均で見積もられ、1 つの分割が Windows で 40 分の上限に達した。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
-Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 6 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
+Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 8 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
 
 ## ジョブの選び方
 

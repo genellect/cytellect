@@ -35,6 +35,9 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0].update(seen=None), "when its answer was decided"),
     (lambda images: images[0].update(draw={"seed": "7", "drawn": "2026-12-25"}), "the draw it comes from"),
     (lambda images: images[0].update(draw=None), "the draw it comes from"),
+    (lambda images: images[0].update(exception={"plane": "middle"}), "has no reason"),
+    (lambda images: images[0].update(colours=["DAPI", "GFP"]), "has no reason"),
+    (lambda images: images[0]["files"][0].update(part_of="other.vsi"), "part of one that is not listed"),
     (lambda images: images[0]["kinds"].update(target="ほかの何か"), "unknown kind ほかの何か"),
     (lambda images: [images.remove(image) for image in list(images) if "ピンぼけ" in image["kinds"]["look"]], "ピンぼけ has no image and no reason"),
     (lambda images: [images.remove(image) for image in list(images) if image["source"] not in ("IDR", "Zenodo")], "IDR: "),
@@ -152,6 +155,24 @@ def test_a_host_that_does_not_answer_is_asked_four_times(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         variety.take(listed("a.tif", "http://127.0.0.1:1/a.tif", b"x"), tmp_path / "a.tif")
     assert waited == [2, 8, 20]
+
+
+def test_a_host_that_does_not_answer_holds_up_neither_the_others_nor_its_own_files(host, tmp_path, monkeypatch):
+    address, files, _ = host
+    asked, take = [], variety.take
+
+    def silent(file, target):
+        if "127.0.0.1" in file["url"]:
+            return take(file, target)
+        asked.append(file["name"])
+        raise TimeoutError("silent")
+    monkeypatch.setattr(variety, "take", silent)
+    kinds = {"target": "核", "mode": "共焦点", "file": "TIFF", "look": []}
+    files.update({"/a.tif": b"good"})
+    catalog = {"images": [{"id": "P1", "kinds": kinds, "files": [listed(name, f"https://silent.invalid/{name}", b"x") for name in ("1.tif", "2.tif", "3.tif")]},
+                          {"id": "P2", "kinds": kinds, "files": [listed("a.tif", f"{address}/a.tif", b"good")]}]}
+    assert variety.fetch(catalog, tmp_path / "out") == 3
+    assert asked == ["1.tif"] and (tmp_path / "out/P2/a.tif").read_bytes() == b"good"
 
 
 def test_no_file_is_written_outside_the_output_folder(tmp_path):
