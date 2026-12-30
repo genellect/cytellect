@@ -138,9 +138,10 @@ const nuclearOf = (field: SetupField | undefined) => field?.nuclearChannelId ?? 
 
 const table = (name: string) => stainOf(name.replace(/[\s_-]/g, ""))?.stain;
 /** Two ways to write one stain: DAPI and dapi, or what the service has found to be one (Hoechst 33342 and Hoechst). */
-const sameStain = (channel: SetupChannel, other: SetupChannel | undefined) => {
+const sameStain = (channel: SetupChannel, other: SetupChannel | undefined) => !!nameOf(channel) && !!nameOf(other) && (channel.matched === "name" || sameWord(channel, other));
+const sameWord = (channel: SetupChannel, other: SetupChannel | undefined) => {
   const own = nameOf(channel), name = nameOf(other);
-  return !!own && !!name && (folded(own) === folded(name) || channel.matched === "name" || !!table(own) && table(own) === table(name));
+  return !!own && !!name && (folded(own) === folded(name) || !!table(own) && table(own) === table(name));
 };
 /** The one that more than half of them say; undefined when they do not agree. */
 function mostly<T>(all: readonly T[]): T | undefined {
@@ -255,7 +256,7 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearIt
 /** The colour that a person chose for images before it although their files call `name` the nuclei, as this one does: "" for none of them. Undefined:
  * nobody did, or for one of several images only, while the others stand as they are called. */
 function contradicted(field: SetupField, name: SetupChannel, ready: readonly SetupField[], alike: readonly SetupField[]): string | undefined {
-  const called = (before: SetupField, channel: SetupChannel) => {const other = (before.file ?? before.channels).find(({id}) => id === channel.id);return nameOf(channel) ? sameStain(channel, other) : !nameOf(other);};
+  const called = (before: SetupField, channel: SetupChannel) => {const other = (before.file ?? before.channels).find(({id}) => id === channel.id);return nameOf(channel) ? sameWord(channel, other) : !nameOf(other);};
   const own = (alike.length ? alike : ready).filter(before => called(before, name));
   if (!own.some(before => standsBehind(before) === "person")) return undefined;
   const said = mostly(own.map(before => nuclearOf(before) ?? "")), chosen = field.channels.find(({id}) => id === said);
