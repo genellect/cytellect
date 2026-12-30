@@ -276,8 +276,7 @@ that a file is called), folders or titles called `Channel 1` that may be chamber
   number; and where some files have a dye or `brightfield`, any other text in its place may be a colour (`S6` beside `DAPI`),
   when it is one in the whole selection and not in one pair: it stands beside a known colour in every field that has it, and is
   set apart in the name like the dye. What is the sample in one name is so in all of them: beside `GFP_DAPI`, `GFP_H3K4me1` is
-  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image. Neither do two proteins in the name of a file alone,
-  also where they are pieces of longer names (`mRFP-KDEL_CBLN3-GFP`).
+  no image of GFP. Two stains of the title (`DAPI-GFP_A01_GFP`) name no image.
 - **Row C of a plate is no row of channels.** `C01-DAPI` to `C12-DAPI` are twelve fields, and with `C01-GFP` to `C12-GFP` still
   twelve, of two colours each. Only Fiji puts a channel in front of a name (`C1-exp1`): without a zero, before the name of an
   image, which is not that of one stain.

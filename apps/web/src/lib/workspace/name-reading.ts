@@ -946,10 +946,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
     const dyes = marks.filter(({count, level}) => !count && level === 2), apart = marks.length === 2 && !marks.some(({count}) => count) && dyes.length === 1 && source.name.some(({kind, start}) => kind !== "between" && start > marks[0].tokens.at(-1)!.start && start < marks[1].tokens[0].start);
     const mark = marks.length === 1 ? marks[0] : plainly.length === 1 ? plainly[0] : own ?? (apart ? dyes[0] : undefined);
     const whichever = marks.length === 2 && mark === own && changing.stretches.some(stretch => !stretch.level && looksOf(stretch).has("index"));
-    // Two proteins are two colours, also where one of them is a piece of a longer name (mRFP-KDEL_CBLN3-GFP): neither is surely that of the file.
-    const another = mark && !mark.count && mark.level < 2 && wordKind(mark.text) === "protein" && pieces.some(({says, text}) => says === "protein" && text.toLowerCase() !== mark.text.toLowerCase());
-    if (another) put(file, null, UNNAMED);
-    else if (mark && !mark.count && mark.level < 2 && (isSample(mark.text, source) || besideControl(mark, changing, index))) put(file, null, UNNAMED);
+    if (mark && !mark.count && mark.level < 2 && (isSample(mark.text, source) || besideControl(mark, changing, index))) put(file, null, UNNAMED);
     else if (mark && !whichever) {const whole = mark === own ? {...own, tokens: marks.flatMap(({tokens: words}) => words)} : mark;alone.push({file, mark: whole, left: without(file, whole)});}
     else if (marks.length) put(file, null, UNNAMED);
     else if (new Set(pieces.map(token => token.text.toLowerCase())).size === 1) put(file, null, isSample(pieces[0].text, source) ? UNNAMED : colourOf(pieces[0].text));
