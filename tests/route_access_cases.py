@@ -257,6 +257,7 @@ def _exclusion() -> dict[str, Any]:
 
 
 _OTHER_RECIPE = "compared with the recipe of the analysis in the path"
+_NOT_THAT_READING = "only a reading of the same import that was stopped before it began counts"
 _PATH_COUNTS = "the revision in the path is the one that is used"
 
 FOREIGN: dict[tuple[str, str], dict[str, At]] = {
@@ -269,8 +270,10 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
     ("PUT", "/v1/workspaces/{wid}/channel-assignments"): {"field_ids": At({"field_ids": [HERE]})},
     ("PUT", "/v1/workspaces/{wid}/field-links/{fid}"): {"reference_for_field_id": At({"kind": "reference", "reference_for_field_id": HERE}, "second")},
     ("PUT", "/v1/workspaces/{wid}/calibration"): {"field_ids": At({"field_ids": [HERE]})},
-    ("PUT", "/v1/workspaces/{wid}/reading"): {"field_id": At({"field_id": HERE})},
-    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): {"change": At({"change": [HERE]}, "fourth", of={"iid": "import_read"})},
+    ("PUT", "/v1/workspaces/{wid}/reading"): {
+        "field_id": At({"field_id": HERE}), "stopped": At({"stopped": [HERE]}, "job", unread=_NOT_THAT_READING)},
+    ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): {
+        "change": At({"change": [HERE]}, "fourth", of={"iid": "import_read"}), "stopped": At({"stopped": [HERE]}, "job", unread=_NOT_THAT_READING)},
     ("POST", "/v1/workspaces/{wid}/analyses"): {
         "field_ids": At({"field_ids": [HERE]}, "early_field"),
         "exclusions.field_id": At(_exclusion(), "early_field"),

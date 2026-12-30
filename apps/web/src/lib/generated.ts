@@ -4662,6 +4662,11 @@ export interface components {
              * @description The fields whose files the plan puts together or takes apart
              */
             change?: string[];
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /** ImportFile */
         ImportFile: {
@@ -6792,6 +6797,11 @@ export interface components {
             scope: "form" | "field";
             /** @description Null: back to the usual way (for one field: to that of its form) */
             reading: components["schemas"]["ReadingChoice"] | null;
+            /**
+             * Stopped
+             * @description Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more
+             */
+            stopped?: string[];
         };
         /**
          * ReadingChoice

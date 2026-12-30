@@ -158,7 +158,7 @@ class Laboratories:
 
     def ended(self, response):
         """How the job ends that this answer has queued, if it is one: with which error, or for which of its images there is no result."""
-        if response.status_code != 202:
+        if response.status_code != 202 or response.json()["job_id"] is None:  # An import that nobody has begun to read has none.
             return None
         assert run_job(self.store, self.settings, self.store.claim())
         job = self.store.one(jobs, id=response.json()["job_id"])

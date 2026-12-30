@@ -20,7 +20,7 @@ from cytellect_api.workspace_runs import run_view
 from cytellect_api.workspace_selection import selection_at, write_selection
 from fake_containers import analysis, cloud, do, job, step, workspace
 from sqlalchemy import event, update
-from test_cloud_job_queue import CELLS, NOW, PLACES, cancel, claim, finish, row, start, taken
+from test_cloud_job_queue import CELLS, NOW, PLACES, cancel, claim, finish, reading, row, start, taken
 
 ONE = ledger.worst_usd("cpu", 280 + 180 + 60)  # The most that the analysis of one image can cost: its container starts, works and is waited for.
 MOST = ledger.worst_usd("cpu", 280 + 540 + 60)  # And that of any other job of these tests.
@@ -205,6 +205,16 @@ def test_a_probe_takes_a_job_that_the_budget_can_pay_for(store):
     for jid, handed in ((large, 1.0), (small, 2.0)):
         do(store, lambda conn: conn.execute(update(jobs).where(jobs.c.id == jid).values(waiting="workers", handed=handed)))
     assert taken(claim(store, probe=True, budget=ONE)) == [small] and row(store, large, "waiting") == "workers"
+
+
+def test_a_changed_reading_waits_for_the_budget_beside_another_import_of_the_workspace(store):
+    """One is read at a time, and each says why it waits."""
+    wid = workspace(store, "lab")
+    held, changed = reading(store, wid, 1.0), reading(store, wid, 2.0)
+    assert claim(store, budget=0.0) == [] and {row(store, jid, "waiting") for jid in (held, changed)} == {"budget"}
+    [one] = claim(store)
+    assert one.job == held and claim(store) == [] and row(store, changed, "waiting") is None
+    assert start(store, one) and finish(store, one) and taken(claim(store)) == [changed]
 
 
 def test_a_correction_that_waited_for_the_budget_is_adopted_with_no_screen_open(store):

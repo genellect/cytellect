@@ -17,7 +17,7 @@ export interface StoredField<T> {id: string; import: string; key: string; way: s
 interface Row {set: string; why: Why; path: string; number: number; row: Omit<ImportView["without_picture"][number], "files" | "numbers">}
 /** `instead`: the image that shows the same. */
 interface Picture extends Aside {set: string; id: string; path: string; instead?: string}
-interface Job {id: string; import: string; state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error: string; lease: boolean}
+interface Job {id: string; import: string; state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; error: string; lease: boolean; /** How many changes it is to read, as long as nothing else is. */ changes: number; begun?: true; /** It is not spoken of any more. */ over?: true}
 /** Which of its files are one image, by their numbers: the plan is told by paths, and the first of several by the same is meant. */
 interface Planned {name?: string | null; sure: boolean; files: Array<{number: number; colour?: string | null}>}
 interface Stored {
@@ -67,12 +67,21 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   const whole = (file: StoredFile) => file.content.length === file.bytes, inside = (own: Stored) => own.files.filter(({out}) => !out);
   const counted = (own: Stored) => {own.progress = {...own.progress, files: inside(own).length, bytes: inside(own).reduce((sum, {bytes}) => sum + bytes, 0), read: Math.min(own.progress.read, inside(own).length)};};
 
-  function askForReading(own: Stored) {
+  function askForReading(own: Stored, change = false) {
     own.revised++;
-    if (!jobs.some(job => job.import === own.id && (job.state === "queued" || job.state === "running"))) jobs.push({id: `job-${++jobCount}`, import: own.id, state: "queued", error: "", lease: false});
+    const waiting = jobs.find(job => job.import === own.id && (job.state === "queued" || job.state === "running"));
+    if (waiting) waiting.changes = change && waiting.changes ? waiting.changes + 1 : 0;
+    else jobs.push({id: `job-${++jobCount}`, import: own.id, state: "queued", error: "", lease: false, changes: change ? 1 : 0});
+  }
+  /** Whether the import is as it was read before the changes whose reading was `stopped` before it began. */
+  function neverRead(own: Stored, stopped: readonly string[] = []): boolean {
+    const last = jobs.findLast(job => job.import === own.id);
+    if (!last || !stopped.includes(last.id) || last.state !== "cancelled" || !last.over && (!last.changes || last.begun)) return false;
+    if (!last.over && !--last.changes) last.over = true;
+    return true;
   }
   function view(own: Stored, from = 0): ImportView {
-    const job = jobs.findLast(one => one.import === own.id), live = fields.filter(field => field.import === own.id), replaces = new Map<string, string[]>();
+    const job = jobs.findLast(one => one.import === own.id && !one.over), live = fields.filter(field => field.import === own.id), replaces = new Map<string, string[]>();
     for (const [old, by] of successor) {
       let next = by;
       while (next !== null && successor.has(next)) next = successor.get(next)!;
@@ -128,12 +137,12 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       return {cancelled};
     }
     if (path.endsWith("/reading") && method === "PUT") {
-      const {field_id, scope, reading} = body as {field_id: string; scope: string; reading: unknown}, field = fields.find(one => one.id === field_id);
+      const {field_id, scope, reading, stopped} = body as {field_id: string; scope: string; reading: unknown; stopped?: string[]}, field = fields.find(one => one.id === field_id);
       if (!field) throw new Refused("field_not_found", 404);
       if (scope !== "form") throw new Error("This imitation reads all images of a form in one way.");
       if (reading === null) readings.delete(field.form);else readings.set(field.form, reading);
       const concerned = imports.filter(own => fields.some(one => one.import === own.id && one.form === field.form)).sort((a, b) => a.id < b.id ? -1 : 1);
-      concerned.forEach(askForReading);
+      for (const own of concerned) if (!neverRead(own, stopped)) askForReading(own, true);
       return concerned.map(own => view(own));
     }
     const [, id, rest = "", query = ""] = /\/imports(?:\/([^/?]+))?([^?]*)(?:\?(.*))?$/.exec(path) ?? [];
@@ -194,12 +203,12 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     }
     if (rest === "/start") {own.receiving = false;own.again = true;askForReading(own);return view(own);}
     if (rest === "/arrangement") {
-      const {version, plan, use, change} = body as {version: number; plan?: ImportPlan | null; use?: string[] | null; change?: string[] | null};
+      const {version, plan, use, change, stopped} = body as {stopped?: string[]; version: number; plan?: ImportPlan | null; use?: string[] | null; change?: string[] | null};
       if (version !== own.version) throw new Refused("import_arrangement_changed", 409);
       if (use?.some(name => !own.found.aside.some(picture => picture.id === name))) throw new Refused("import_aside_not_found", 404);
       // Only what is another than before is a change.
       const wanted = {plan: plan ? numbered(own, plan) : own.plan, use: use ? [...new Set(use)].sort() : own.use, change: [...own.change, ...change ?? []]};
-      if (JSON.stringify(wanted) !== JSON.stringify({plan: own.plan, use: own.use, change: own.change})) {Object.assign(own, wanted);own.version++;askForReading(own);}
+      if (JSON.stringify(wanted) !== JSON.stringify({plan: own.plan, use: own.use, change: own.change})) {Object.assign(own, wanted);own.version++;if (!neverRead(own, stopped)) askForReading(own, !plan);}
       return view(own);
     }
     if (method === "DELETE") {
@@ -324,7 +333,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     }
     const job = jobs.find(one => one.state === "queued"), own = job && imports.find(one => one.id === job.import);
     if (!job || !own) return false;
-    job.state = "running";job.lease = true;begin(job, own);
+    job.state = "running";job.lease = true;job.begun = true;begin(job, own);
     return true;
   }
   return {

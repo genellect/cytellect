@@ -130,6 +130,9 @@ async function play(seed: number, tell: (world: World) => void) {
     [1, () => {const path = sets.length ? one(one(sets))[0] : "";if (world.faults.has(path)) world.faults.delete(path);else if (path) world.faults.set(path, one([{code: "internal_error", status: 500}, {code: "disk_full", status: 413}]));world.log.push(`storing ${path} fails: ${world.faults.has(path)}`);}],
     [1, () => {const path = sets.length ? one(one(sets))[0] : "";if (world.unreadable.has(path)) world.unreadable.delete(path);else if (path) world.unreadable.add(path);world.log.push(`opening ${path} fails: ${world.unreadable.has(path)}`);}],
   ];
+  // The Web service holds the readings back that wait: nothing else waits for them.
+  let holding = false;
+  acts.push([1, () => {holding = !holding;world.service.hold(holding ? "budget" : null);world.log.push(`readings are held back: ${holding}`);}]);
   const weight = acts.reduce((all, [own]) => all + own, 0);
   for (let turn = 0; turn < 160; turn++) {
     const kind = next();
@@ -139,6 +142,7 @@ async function play(seed: number, tell: (world: World) => void) {
     else await world.pass();
     stays();
   }
+  world.service.hold(null);
   if (alone) {
     // The connection is back, and the files that could not be sent still cannot be.
     const [window] = windows();

@@ -13259,6 +13259,18 @@
             "type": "array",
             "title": "Change",
             "description": "The fields whose files the plan puts together or takes apart"
+          },
+          "stopped": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Stopped",
+            "description": "Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more"
           }
         },
         "additionalProperties": false,
@@ -18918,6 +18930,18 @@
               }
             ],
             "description": "Null: back to the usual way (for one field: to that of its form)"
+          },
+          "stopped": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "title": "Stopped",
+            "description": "Takes a change back: the jobs that were to read it, stopped before they began. What nobody has read is not read once more"
           }
         },
         "additionalProperties": false,
