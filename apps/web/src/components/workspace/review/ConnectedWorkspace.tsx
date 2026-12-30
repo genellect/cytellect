@@ -59,7 +59,7 @@ import {underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
-import {addedTo,firstShown,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
+import {addedTo,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
 import {axisNote,choiceOf,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
@@ -902,8 +902,9 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     // One that was read in another way is where the one before it was, also when the researcher had taken that one out.
     setAdded(previous=>new Set([...previous,...fresh.filter(id=>(imports.arrived.includes(id)||waited.arrange.includes(id))&&!brought.some(one=>one.field_id===id&&one.replaces?.length))]));queueDetection(fresh);
-    // The image on screen stays, and the first one that came is the first one shown.
-    const shown=firstShown(fields,fresh,taken.current);setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
+    // The image on screen stays, and the first one that came is the first one shown. The list can be ahead of what is told of an
+    // import: one that nobody was told of yet does not have to have been there before.
+    const shown=fields[0]?.id??fresh[0];setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */
   const undetected=()=>fields.filter(value=>!r.hasAnalysis(value.id)&&(detectQueue.includes(value.id)||!!r.progress[value.id]||!!r.candidateResult(value.id,"nuclei"))).map(value=>value.id);

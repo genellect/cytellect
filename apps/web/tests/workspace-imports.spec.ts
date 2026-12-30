@@ -45,6 +45,28 @@ test("every chosen file is sent as it is, the images come one by one, and what g
   expect(state.warmed).toBe(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("the image on the screen stays when others come, also when the list of the images is ahead of what is told of their import",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),{service}=state;
+  const shown=(name:string)=>page.getByRole("group",{name:new RegExp(`^${name} `)}).first();
+  service.until=1;
+  // The first image is told of, and by the time the list is asked for it has the next one too.
+  service.instead=async(route,method,path)=>{
+    if(method!=="GET"||!/\/imports\/[^/]+$/.test(path)||service.until>1)return false;
+    if(!service.fields.length)service.work();
+    if(!service.fields.length)return false;
+    const told=service.imports()[0];service.until=2;service.work();
+    await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(told)});return true;
+  };
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["A01.czi","A02.czi","A03.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);await expect(shown("A01")).toBeVisible();
+  // The page is read again: nobody has chosen an image, and the third one comes.
+  await page.reload();await expect(cards(page)).toHaveCount(2);await expect(shown("A01")).toBeVisible();
+  service.until=Infinity;
+  await expect(cards(page)).toHaveCount(3);await expect(line(page)).toHaveText(/画像を \d 枚追加/);await expect(shown("A01")).toBeVisible();
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("an image whose nuclei nobody knows holds no other back: it is asked about where it is opened, also while the others are looked at",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}});
   let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
