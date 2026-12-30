@@ -31,7 +31,8 @@ Chosen files are sent as they are ([plan](drafts/open-any-image/plan.md)): the b
 its file picker hides no file. Only what is surely none by the ending of its name stays on the computer (documents, presentations,
 spreadsheets, programs; `lib/workspace/not-images.ts`); texts, tables of values, XML and the like can belong to an image and are
 sent. The files of one choice are one import (`lib/workspace/imports.ts`). They go in pieces, four files at once, and after a lost
-connection from where each stopped. A file that cannot be sent, because the browser cannot open it or the service cannot store it,
+connection from where each stopped: on a PC to the API, in the Web service straight to its storage, at addresses that the API gives
+(`lib/workspace/file-ways.ts`). A file that cannot be sent, because the browser cannot open it or the service cannot store it,
 stays behind with its reason, and the others are read. Files of one colour, height or time each go with a plan that says
 which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
 after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and

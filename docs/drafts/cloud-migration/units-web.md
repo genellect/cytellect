@@ -860,21 +860,21 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 
 **いまの動き** `imports.ts` の `sendFile` が、ファイルを `piece_bytes` ずつ `PUT …/files/{number}?offset=` へ送り、答えの `received` から続ける。小さいファイルから、同時に 4 つ。答えがなければ、1、2、4、8 秒待って 5 回まで試し、だめなら理由とともに止まり、つながると続きから始める。
 
-**変えるもの** `web/lib/workspace/file-ways.ts`、`file-ways.test.ts`（新規）、`web/lib/workspace/imports.ts` の `sendFile` と `sendAll`、`import-service.fixture.ts`、`apps/web/cloud-tests/imports.ts`、`imports.spec.ts`（新規）、`docs/web.md`。
+**変えるもの** `web/lib/workspace/file-ways.ts`、`file-ways.test.ts`、`imports-to-storage.test.ts`（新規）、`web/lib/workspace/imports.ts` の `sendFile` と `sendAll`、`import-service.fixture.ts`、`apps/web/cloud-tests/imports.ts`、`imports.spec.ts`（新規）、`docs/web.md`。
 
 **仕様**
 
 1. ファイルの中身の運び方を、1 つの関数にする：`carry(file, at, signal) -> 届いた大きさ`。PC 版は、いまの 1 回の PUT。`cloud` は次の 2 から 4。`sendFile` の繰り返し、開けないファイルの扱い、失敗の分け方、進み具合は、そのまま使う。
-2. `cloud`：住所は、これから送るファイルの分をまとめて尋ねる（16 個ずつ）。部分を 1 つ送るたびに、進み具合を足す。
-3. 保管先への PUT の失敗は、理由を読めないことがある（切れた住所への答えには CORS のヘッダーがない）。失敗したら、住所を尋ね直す。届いていれば送らない。届いていなければ、新しい住所で送る。続けて失敗したら、いまの待ち方（1、2、4、8 秒）で待つ。住所が切れたことは、画面に出さない。412 は「もう届いている」とみなす。
-4. 送り終えたファイルの番号は、ためて `arrived` に渡す（前の `arrived` の答えを待つ間に終わった分をまとめる）。`received` が足りなければ、その分を送り直す。
-5. 保管先につながらないまま止まった時の文は「画像の保管先に接続できません。通信の状態を確認してください。」（`upload_storage_unreachable`。画面だけのコード）。ほかの文は変えない。
+2. `cloud`：保管先へ送るのは、いまと同じく同時に 4 つ。ほかに 12 個までのファイルが、住所を尋ねるか、届いたことを伝えている間も、4 つが途切れないようにする。住所は、前の答えを待つ間に要るようになった分をまとめて尋ねる。部分を 1 つ送るたびに、進み具合を足す。
+3. 保管先への PUT の失敗は、理由を読めないことがある（切れた住所への答えには CORS のヘッダーがない）。失敗したら、住所を尋ね直す。届いていれば送らない。届いていなければ、新しい住所ですぐに送る。続けて失敗したら、いまの待ち方（1、2、4、8 秒）で待つ。それでもだめな時に、その間もほかのファイルが届いていれば、そのファイルだけを止める。受け取ってから 14 分を過ぎた住所は、使わずに尋ね直す（遅い回線で、断られるだけの送信をしない）。時間は受け取った時から数え、`url_expires` を手元の時計とは比べない。住所が切れたことは、画面に出さない。412 は「もう届いている」とみなす。
+4. 送り終えたファイルの番号は、ためて `arrived` に渡す（前の `arrived` の答えを待つ間に終わった分をまとめる）。届いたとみなすのは、`arrived` の `received` が `bytes` と同じ時だけ。足りなければ、少し待って（1、2、4、8 秒と延ばす）、足りない分を尋ねて送り直す。続けて足りないファイルは、それだけを止め、ほかは続ける。
+5. 保管先につながらないまま止まった時の文は「画像の保管先に接続できません。通信の状態を確認してください。」（`upload_storage_unreachable`。画面だけのコード）。いまの行に出し、「続ける」で残りを送る。ほかの文は変えない。
 
 **手順** 1. `carry` に分け、PC 版の依頼が前と同じことを、記録と比べる試験で確かめる。2. `cloud` の運び方。3. `cloud_stack.py` の上で、公開画像を送る。
 
 **試験**
 - `file-ways.test.ts`：PC 版の依頼の順番、住所、ヘッダー、本文の大きさが、変える前の記録と同じ。`cloud`：切れた住所、答えだけが失われた時、412、途中で変わったファイル、中止、1,000 個のファイル（`addresses` と `arrived` の回数）。
-- 取り込みの試験（`imports*.test.ts`）を、2 つの運び方の両方で動かす。
+- 取り込みの試験（`imports.test.ts`、`import-orders.test.ts`）を、2 つの運び方の両方で動かす（`imports-to-storage.test.ts`）。
 - `apps/web/cloud-tests/imports.spec.ts`：保管先の代わり（CORS は[契約 §5.3](contracts.md#53-一時的な住所)と同じ）へ、公開画像 18 枚を送る。API への依頼に、画像の本文が 1 つもない。通信を切って画面を開き直し、同じファイルを選ぶと、届いた分を送らない（OS-02）。
 - コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud`
 
