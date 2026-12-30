@@ -24,7 +24,9 @@ export interface SelectionEntry {id: string; field_id: string | null; revision_i
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
 /** How roles that no person chose were found: by the names in the image's own file, or by its pixels and the other images. */
-export type Decided = "name" | "image";
+/** How roles that no person chose for these images were found: by the names in their own files, by their pixels and the other images (a guess), or
+ * as those of images before them with the same colours, which a person had chosen or the names of their files say. */
+export type Decided = "name" | "image" | "as_person" | "as_name";
 export interface ChannelAssignmentGroup {id:string;field_ids:string[];channel_ids:string[];assignments:ChannelAssignment[];decided?:Decided}
 /** A colour of all images together. `channel_id` stands for it in a request; `ids`: what its channel is called in every image that has it. */
 export type WorkspaceColour = components["schemas"]["WorkspaceColour"];

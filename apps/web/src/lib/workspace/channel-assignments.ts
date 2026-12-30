@@ -10,7 +10,7 @@ export function effectiveChannelAssignments(saved:ChannelAssignments,fieldId:str
 /** How the roles of a field were found, when no person chose them. */
 export const decidedBy=(saved:ChannelAssignments,fieldId:string):Decided|undefined=>saved.groups?.find(value=>value.field_ids.includes(fieldId))?.decided??undefined;
 /** Who stands behind the roles of a field, for everything that reads them (stands_behind of the service): a person who chose them, the names in
- * its own file, or nobody: then they are a guess. Null: it has none. */
+ * its own file, or nobody: then they are a guess. Roles taken from an image before it have behind them what that one has. Null: it has none. */
 export type Stands="person"|"name"|"guess";
 export const standsBehind=({channels,decided,nuclearChannelId}:{channels:ReadonlyArray<{role:string|null}>;decided?:Decided;nuclearChannelId?:string}):Stands|null=>
-  !channels.some(({role})=>role)&&!nuclearChannelId?null:decided==="image"?"guess":decided==="name"?"name":"person";
+  !channels.some(({role})=>role)&&!nuclearChannelId?null:decided==="image"?"guess":decided==="name"||decided==="as_name"?"name":"person";

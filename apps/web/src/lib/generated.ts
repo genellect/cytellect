@@ -2719,7 +2719,7 @@ export interface components {
             /** Assignments */
             assignments: components["schemas"]["ChannelAssignment"][];
             /** Decided */
-            decided?: ("name" | "image") | null;
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /** ChannelAssignments */
         ChannelAssignments: {
@@ -2741,7 +2741,7 @@ export interface components {
             /** Field Ids */
             field_ids?: string[] | null;
             /** Decided */
-            decided?: ("name" | "image") | null;
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /**
          * ChannelBackground

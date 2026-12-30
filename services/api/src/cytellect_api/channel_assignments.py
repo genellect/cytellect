@@ -1,7 +1,7 @@
 """Explicit current channel identities, separate from immutable upload/revision records."""
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal, cast, get_args
 
 from cytellect_analysis.one_colour import Image, nuclear_channel, of_all, offered
 from cytellect_analysis.regions import Id, Label, RegionModel
@@ -29,7 +29,8 @@ class ChannelAssignment(RegionModel):
 
 # How roles that no person chose were found: by the names in the image's own file, or by its pixels and the other images. The
 # latter is no evidence: the workspace decides it anew with every image that comes. Absent: a person chose them (or it is older).
-Decided = Literal["name", "image"]
+# Roles can also be those of an image before it with the same colours, which a person had chosen or the names of its file say.
+Decided = Literal["name", "image", "as_person", "as_name"]
 # Who stands behind the roles of an image, for everything that reads them: a person who chose them, the names in its own file, or nobody:
 # then they are a guess. A stain that comes with a guess is that of other images, and nobody has said it of this one either.
 Stands = Literal["person", "name", "guess"]
@@ -39,13 +40,13 @@ def decided_of(group: Mapping[str, Any]) -> Decided | None:
     """How the roles of a group of images were found. It is kept in its ID, which the versions before 2026-12-30 read as any other: a field
     that they do not know would keep them from opening the workspace."""
     way = group["id"].partition("-")[0]
-    return cast(Decided, way) if way in ("name", "image") else None
+    return cast(Decided, way) if way in get_args(Decided) else None
 
 
 def stands_behind(effective: Mapping[str, Any]) -> Stands:
     """``effective``: what `effective_assignments` gives."""
     way = effective.get("decided")
-    return "guess" if way == "image" else "name" if way == "name" else "person"
+    return "guess" if way == "image" else "name" if way in ("name", "as_name") else "person"
 
 
 class ChannelAssignmentGroup(RegionModel):
@@ -120,13 +121,15 @@ def effective_assignments(snapshot, field_id):
     return {"version": snapshot["version"], "assignments": entries}
 
 
-def unsaid_roles(snapshot, field_ids) -> dict[str, Decided]:
+def unsaid_roles(snapshot, field_ids) -> dict[str, str]:
     """The images whose roles no person chose, each with how they were found. It is kept with a result (role_evidence)."""
-    return {fid: way for fid in field_ids if (way := effective_assignments(snapshot, fid).get("decided"))}
+    behind = {fid: stands_behind(effective_assignments(snapshot, fid)) for fid in field_ids}
+    return {fid: "name" if way == "name" else "image" for fid, way in behind.items() if way != "person"}
 
 
 def said_by_person(snapshot) -> dict[str, Any]:
-    """The assignments that a person stands behind. What a name says stands in the file of the image already."""
+    """The assignments that a person chose for these images. What a name says stands in the file of the image already, and what was taken from
+    other images is said by those."""
     return {**snapshot, "groups": [group if decided_of(group) is None else {**group, "assignments": []} for group in snapshot.get("groups", [])]}
 
 
@@ -155,7 +158,9 @@ def apply_channel_assignments(store, wid, rows, *, include_roles=False, assignme
                 # With the stain of its own file, if that names one.
                 channel["assignment_guessed"] = {"stain": None if channel.get("identity_source") in ("user_entered", "unresolved") else channel.get("stain")}
             channel.pop("identity_confirmed", None)
-            if entry["stain"] is not None:
+            if entry["stain"] is not None and entry["stain"] == channel.get("stain") and channel.get("identity_source") in ("filename", "ome_metadata"):
+                channel["label"] = entry["stain"]  # as its own file says it: nobody entered it
+            elif entry["stain"] is not None:
                 channel.update(stain=entry["stain"], label=entry["stain"], identity_source="user_entered")
             elif channel.get("stain"):  # taken away by the researcher
                 channel.update(stain=None, label=channel["channel_id"], identity_source="unresolved")

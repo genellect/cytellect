@@ -2,6 +2,7 @@ import type {BrowserContext, Page, Route} from "@playwright/test";
 import type {ImportedField, WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 import {createImportService, Refused, type Found as Read, type StoredField} from "../src/lib/workspace/import-service.fixture";
+import type {Decided} from "../src/lib/workspace/api-adapter";
 import {aiReadFixture} from "./ai-read-fixture";
 import {lightReads} from "./light-reads";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
@@ -87,7 +88,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
   const state={service,titles,created:existing,rows,version:0,entries:[] as WorkspaceSelection["entries"],unexpected:[] as string[],pageErrors:[] as string[],warmed:0,detected:[] as string[][],
     /** The code with which the images are answered instead, as by a service with a fault. */
     failing:"",
-    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[];decided?:"name"|"image"}>}};
+    specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[];decided?:Decided}>}};
   page.on("pageerror",error=>state.pageErrors.push(error.message));
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
@@ -117,7 +118,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     // The service tells the colours of the images apart; without its list those of the image on the screen are offered.
     if(path.endsWith("/colours"))return json([]);
     if(path.endsWith("/channel-assignments")){
-      if(method==="PUT"){const body=request.postDataJSON() as {version:number;field_ids:string[];assignments:Array<{channel_id:string}>;decided?:"name"|"image"};
+      if(method==="PUT"){const body=request.postDataJSON() as {version:number;field_ids:string[];assignments:Array<{channel_id:string}>;decided?:Decided};
         if(body.version!==state.roles.version)return json({detail:"channel_assignments_changed"},409);
         // What is saved for some images changes no others; images with the same stains are listed together.
         const groups=state.roles.groups.map(group=>({...group,field_ids:group.field_ids.filter(id=>!body.field_ids.includes(id))})).filter(group=>group.field_ids.length),same=groups.find(group=>group.decided===body.decided&&JSON.stringify(group.assignments)===JSON.stringify(body.assignments));

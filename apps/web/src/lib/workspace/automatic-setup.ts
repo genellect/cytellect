@@ -55,7 +55,7 @@ export interface SetupField {id: string; label: string; channels: SetupChannel[]
 
 /** `channels` and what is saved of them, for the choice of the nuclear colour. */
 export function rolesSaved({channels, decided, fileChannels}: Pick<ReviewField, "channels" | "decided" | "fileChannels">, measured: boolean): Pick<SetupField, "channels" | "decided" | "standing" | "file"> {
-  if (decided !== "image" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {file: fileChannels} : {})};
+  if (!decided || decided === "name" || measured || !fileChannels) return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {file: fileChannels} : {})};
   return {channels: fileChannels, decided, standing: channels.map(({id, stain, role}) => ({channel_id: id, stain, role: role ?? "measure"}))};
 }
 
@@ -75,7 +75,7 @@ export interface NuclearItem {
   proposed: string;
   /** Why it is proposed: the recorded stain's source (「OME の名前」), or "" without a proposal. */
   basis: string;
-  /** Whether the names in the own file of these images say it, or only their pixels and the other images. */
+  /** How it was found: what stands behind it is that of the images that it was taken from, and never more. */
   decided: Decided;
 }
 
@@ -165,7 +165,7 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
     const like = JSON.stringify([field.taken, field.frame, patternOfField(field), field.channels.map(channel => [channel.id, nameOf(channel), channel.matched]).sort()]);
     if (!known.has(like)) known.set(like, nuclearItem(field, (ready.get(configuration(field)) ?? []).filter(before => nameOf(field.channels[0]) || patternOfField(before) === patternOfField(field))));
     const item = known.get(like);if (!item) continue;
-    const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : patternOfField(field), item.channels, item.proposed, item.basis, !item.proposed && !!field.measured]), found = kinds.get(kind);
+    const kind = JSON.stringify([field.taken, field.channels.some(nameOf) ? "" : patternOfField(field), item.channels, item.proposed, item.basis, item.decided, !item.proposed && !!field.measured]), found = kinds.get(kind);
     if (found) found.images.push(field); else kinds.set(kind, {item, images: [field]});
   }
   // Pictures of one colour whose names tell several (WT_c1 and WT_c2, 1_Ki67 and 1_DAPI) are the colours of images that stayed apart: none is the only one.
@@ -257,13 +257,15 @@ function nuclearItem(field: SetupField, ready: readonly SetupField[]): NuclearIt
   if (against === "") return null;
   const own = field.channels.find(channel => channel.id === chosen), taken = own && (nameOf(own) ? same(own) || known.includes(own) : lentTo(own)?.role === "nuclear" || alike.some(before => before.nuclearChannelId === own.id)) ? own : undefined;
   const proposed = against !== undefined ? field.channels.find(channel => channel.id === against) : known.length === 1 ? known[0] : taken && (!known.length || known.includes(taken)) ? taken : undefined;
+  // Images whose files say it and images for which a person did can agree: then no more than the names is behind it.
+  const follows = (id: string): Decided => (alike.length ? alike : ready).filter(before => nuclearOf(before) === id).every(before => standsBehind(before) === "person") ? "as_person" : "as_name";
   const channels = field.channels.map(channel => {
     const other = lentTo(channel), lent = other && !(other.role === "nuclear" && channel !== proposed) ? other.stain ?? null : null, own = channel.stainSource === "unresolved" ? lent : channel.stain ?? lent;
     // Where a person has set the names right, the same names mean the same here.
     const stain = against !== undefined && nameOf(channel) ? theirs(channel.id).stain ?? null : own;
     return {id: channel.id, label: stain || channelLabel(channel), stain, unused: nameOf(channel) ? same(channel) && theirs(channel.id).role === "unused" : other?.role === "unused"};
   });
-  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像", decided: known.length === 1 && against === undefined ? "name" : "image"};
+  return {fieldId: field.id, fieldIds: [], fields: 0, channels, proposed: proposed?.id ?? "", basis: !proposed ? "" : known.includes(proposed) ? basisOf(proposed) : "前の画像", decided: known.length === 1 && against === undefined ? "name" : proposed ? follows(proposed.id) : "image"};
 }
 /** The colour that a person chose for images before it although their files call `name` the nuclei, as this one does: "" for none of them. Undefined:
  * nobody did, or for one of several images only, while the others stand as they are called. */
@@ -373,8 +375,9 @@ export function rearranged(before: ExperimentDesign | null | undefined, next: Ex
 export function automaticSetup(fields: readonly SetupField[], design: ExperimentDesign | null): AutomaticSetup | null {
   // What stands already is not saved again. A guess that nothing speaks for any more is taken back: none of its colours shows nuclei until somebody says so.
   const standing = new Map(fields.flatMap(({id, standing}) => standing ? [[id, standing] as const] : [])), said = (roles: readonly ChannelAssignment[]) => JSON.stringify(roles.map(({channel_id, stain, role}) => [channel_id, stain, role]).sort());
+  const before = new Map(fields.map(({id, decided}) => [id, decided] as const));
   const stains = nuclearItems(fields).flatMap(item => {
-    const assignments = rolesOf(item, item.proposed), fieldIds = item.fieldIds.filter(id => standing.has(id) ? said(standing.get(id)!) !== said(assignments) : item.proposed);
+    const assignments = rolesOf(item, item.proposed), fieldIds = item.fieldIds.filter(id => standing.has(id) ? said(standing.get(id)!) !== said(assignments) || before.get(id) !== item.decided : item.proposed);
     return fieldIds.length ? [{fieldIds, assignments, decided: item.decided}] : [];
   });
   // A workspace analysed earlier without a design keeps its own way (groups typed in 統計): opening it changes nothing.

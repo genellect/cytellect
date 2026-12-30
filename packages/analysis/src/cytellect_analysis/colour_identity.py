@@ -45,6 +45,9 @@ CAMERA = re.compile(r"camera|hamamatsu|orca|andor|zyla|ixon|coolsnap|photometric
 PART = re.compile(r"(?:ch|chs|cha|chan|channel|track|tr|cam|camera|pmt|hyd|sd|det|detector|fl|fluo|fluorescence|seq|series|img|image|mono|widefield|wf"
                   r"|confocal|conf|default|unknown|untitled|none|spinning|disk|raw|projection|sim|sted|ex|em)\d*|op\d+ch|(?:ch\d+)?(?:sk\d+)?(?:fk\d+)?(?:fl\d+)?"
                   r"|t|[23]d|\d+(?:nm|ms|um|x)|[3-8]\d\d")
+# Of these, what says how an image was taken, and not with which detector: exposure, magnification, a size, the light, "3D". It can differ
+# between two images of one colour; the light is compared as it is recorded (_light).
+TAKEN_WITH = re.compile(r"\d+(?:nm|ms|um|x)|[3-8]\d\d|(?:ex|em)\d+|[23]d")
 # Words that count in one file and name in another one: "C3" beside "C1" and "C2" is a number, beside "DAPI" a protein; "Live" is a
 # way to look at a sample, or a stain beside "Dead". They are names where another colour of the file has one.
 EITHER = re.compile(r"[cwtd]\d+|live")
@@ -164,7 +167,8 @@ def _called_alike(one: Colour, other: Colour) -> bool:
     other light, no other number of a detector and no other shade."""
     if not one.called or not other.called or one.among != other.among or _light(one, other) == "different":
         return False
-    first, second = ({word for word in re.findall(r"[^\W_]+", colour.called.casefold()) if SHADE.fullmatch(word) or PART.fullmatch(word) and re.search(r"\d", word)}
+    first, second = ({word for word in re.findall(r"[^\W_]+", colour.called.casefold())
+                      if SHADE.fullmatch(word) or PART.fullmatch(word) and re.search(r"\d", word) and not TAKEN_WITH.fullmatch(word)}
                      for colour in (one, other) if colour.called)
     return (not first or not second or first == second) and _same_word(one, other)
 

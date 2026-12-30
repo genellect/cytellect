@@ -7840,7 +7840,9 @@
                 "type": "string",
                 "enum": [
                   "name",
-                  "image"
+                  "image",
+                  "as_person",
+                  "as_name"
                 ]
               },
               {
@@ -7937,7 +7939,9 @@
                 "type": "string",
                 "enum": [
                   "name",
-                  "image"
+                  "image",
+                  "as_person",
+                  "as_name"
                 ]
               },
               {
