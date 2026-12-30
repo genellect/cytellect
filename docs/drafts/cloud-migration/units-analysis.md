@@ -736,7 +736,7 @@
    | 所 | いま | 直した後 |
    |---|---|---|
    | 工程を待ち行列に入れる時 | 染色の設定の全部が同じ | その画像の染色が同じ |
-   | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed` |
+   | `accept_run` | 採用の記録と染色の全部が同じ | 実行に入っている画像の分が同じ。除外か染色が違えば、いまと同じ 409 `workspace_selection_changed` か `channel_assignments_changed`。同じ系統（細胞、または核・核小体・核質）の輪郭だけが新しくなった画像は、それを残し、ほかの画像を採用する（K6-2 の画面の PR から） |
    | `GET …/runs` の `spec_current` | 染色の設定の全部が同じ | 実行に入っている画像の分が同じ |
    | `same_detection_spec` | `channel_assignment_version` も比べる | 比べない（染色は画像ごとに比べるため） |
 
@@ -955,7 +955,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
 **変えるもの**
 - 消す：`analysis/options.py`、`tests/test_options.py`、`analysis/background_candidate.py` の前の式、`analysis/engine.py` の `_compiled_bridge`（`engine-cache/` に、橋渡しだけを置く控え）。橋渡しを出力のフォルダーにコンパイルし、JAR を全部渡す起こし方は、準備した部品を作れない時と、部品の置き場所を持たない導入の確認（`install_check`）が使うので残す。
 - 残す：`Correction` がない時に元の TIFF のハッシュ値を計算し直す道（解析の仕事が使う）、Store 版の道。
-- 画面の、6 つの依頼で直す道（`web/lib/workspace/api-adapter.ts` の `editMask` と `correct` の前の形）と、`SessionView.corrections`。`POST …/region-edits` の窓口は、公開デモと、前の版の画面のために残す。
+- 画面の、6 つの依頼で直す道（`web/lib/workspace/api-adapter.ts` の `editMask` と `correct` の前の形）と、`SessionView.corrections`。その道だけが使う `?adopt=true` と `GET …/waiting-edits`（K6-2）も消す。`POST …/region-edits` の窓口は、公開デモと、前の版の画面のために残す。
 - `.github/workflows/ci.yml` の 2 つ目の組み合わせ、`infra/` と[契約 §1](contracts.md#1-2-つの実行の形)、[§2](contracts.md#2-設定環境変数)の `CYTELLECT_FAST_PATHS`。
 - 起動の時に、変数が残っていても無視する（オーナーの PC で起動が止まらないように）。
 

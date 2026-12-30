@@ -46,6 +46,8 @@ export interface ReviewImageCanvasProps {
   /** The empty width to the right of the image (CSS px): the controls stand there, off the image, where they fit (#347). */
   margin?: number;
   backgroundPolygon?: Point[];
+  /** A correction that is saved and not measured yet (display only): the outline as it was drawn, and the regions it is of. */
+  correction?: {ids: readonly number[]; polygon: readonly (readonly [number, number])[]};
   backgroundEdit?: {requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};
   /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. */
   layers?: Array<{src: string; color: string}>;
@@ -158,7 +160,7 @@ const CONTROL_COLUMN = 44;
  * keeps them on it, so they never lie over the table under it. */
 const VIEW_COLUMN = 206, TOOL_COLUMN = 236, BOTH_IN_ONE = 440;
 
-export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0}: ReviewImageCanvasProps) {
+export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, correction, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   // 領域を描画, and whether a drawing that ended has still to give the focus back to it.
   const drawButton = useRef<HTMLButtonElement>(null), drew = useRef(false);
@@ -455,7 +457,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
           </> : <image href={src} width={width} height={height} preserveAspectRatio="xMidYMid meet" onLoad={() => {setLoaded({source: src, frame}); setFailedSource(null);}} onError={() => setFailedSource(src)}/>}
           {visible && context?.map(outline => <polygon key={`context-${outline.id}`} points={outline.points.map(point => point.join(",")).join(" ")} className={outline.id === contextSelected || outline.id === cell?.id ? styles.contextSelected : styles.context} data-context={outline.id === contextSelected ? "selected" : outline.id === cell?.id ? "cell" : undefined} vectorEffect="non-scaling-stroke"
             {...(contextNames && !draft ? {pointerEvents: "all", "data-context-pick": outline.id, onClick: (event: MouseEvent<SVGPolygonElement>) => chooseContext(event, outline.id)} : {pointerEvents: "none"})}/>)}
-          {visible && regions.map(region => <path key={region.id} d={region.path} fillRule="evenodd" data-region={region.id} data-classification={classification?.[Number(region.id)]}
+          {visible && regions.map(region => <path key={region.id} d={region.path} fillRule="evenodd" data-region={region.id} data-classification={classification?.[Number(region.id)]} data-pending={correction?.ids.includes(Number(region.id)) || undefined}
             className={(draft?.operation === "merge" ? draft.merged.includes(Number(region.id)) : Number(region.id) === selected) ? styles.selected : styles.outline} vectorEffect="non-scaling-stroke"
             role="button" tabIndex={0} aria-label={`領域 ${region.id}${valueOf(Number(region.id)) !== undefined ? ` · ${values!.label}：${valueOf(Number(region.id))}` : ""}`} aria-pressed={Number(region.id) === selected}
             onPointerEnter={values ? () => setHovered(Number(region.id)) : undefined} onPointerLeave={values ? () => setHovered(current => current === Number(region.id) ? undefined : current) : undefined}
@@ -468,6 +470,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
           {visible && hoveredAnchor && valueOf(hovered) !== undefined && !(owners && ownerOf(hovered) === ownerOf(selected)) && (() => {const text = `${ownerOf(hovered)} · ${valueOf(hovered)}`, at = besideRegion(ownerOf(hovered), hoveredAnchor, text);
             return at && <text x={at.x} y={at.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{text}</text>;})()}
           {backgroundPolygon && !backgroundEdit && <polygon points={backgroundPolygon.map(point=>point.join(",")).join(" ")} fill="rgba(255,204,64,0.12)" stroke="#ffcc40" strokeWidth="1.5" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
+          {visible && !!correction?.polygon.length && <polygon points={correction.polygon.map(point => point.join(",")).join(" ")} className={styles.pending} data-pending vectorEffect="non-scaling-stroke"/>}
           {draft && !stale && draft.operation !== "merge" && <polygon points={draft.polygon.map(point => point.join(",")).join(" ")} className={styles.draft} vectorEffect="non-scaling-stroke"/>}
         </g>
       </svg>

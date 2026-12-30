@@ -21,7 +21,7 @@ from cytellect_analysis.reading_contracts import ChosenPath, ImportPlan, Reading
 from cytellect_analysis.region_contracts import Id
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from starlette.concurrency import run_in_threadpool
 
 from .capacity import RESERVE_BYTES, check_room, disk_is_full, ended_by_full_disk
@@ -39,6 +39,7 @@ from .db import (
 )
 from .registration import holds_other_workflow
 from .request_body import Checked
+from .views import Waiting
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
@@ -92,6 +93,8 @@ class ImportArrangement(BaseModel):
     use: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
         default=None, description="The ids of all pictures that are used although they were set aside")
     change: list[Id] = Field(default_factory=list, description="The fields whose files the plan puts together or takes apart")
+    stopped: list[Id] = Field(default_factory=list, max_length=10_000, description="Takes a change back: the jobs that were to read it, "
+                              "stopped before they began. What nobody has read is not read once more")
 
 
 class ReadingChange(BaseModel):
@@ -100,6 +103,8 @@ class ReadingChange(BaseModel):
     scope: Literal["form", "field"] = Field(
         default="form", description="Every field of its form in this workspace, those that are added later too, or this one alone")
     reading: ReadingChoice | None = Field(description="Null: back to the usual way (for one field: to that of its form)")
+    stopped: list[Id] = Field(default_factory=list, max_length=10_000, description="Takes a change back: the jobs that were to read it, "
+                              "stopped before they began. What nobody has read is not read once more")
 
 
 ImportState = Literal["receiving", "queued", "reading", "done", "failed", "cancelled"]
@@ -169,6 +174,7 @@ class ImportView(BaseModel):
     aside: list[SetAside]
     without_picture: list[WithoutPicture]
     problem: ImportProblem | None = None
+    waiting: Waiting | None = Field(default=None, description="In the Web service: why the reading waits for more than its turn, as of a job")
 
 
 def import_folder(store, wid: str, iid: str, *more: str):
@@ -338,28 +344,54 @@ def without_picture(found, out=frozenset(), web: bool = False) -> list[dict[str,
     return sorted(listed, key=lambda entry: REASONS.index(entry["why"]))
 
 
-def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False) -> None:
+TAKEN_BACK = "import_change_taken_back"  # the `error` of a job that nothing is said of any more
+
+
+def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False, change: bool = False) -> None:
     """Queue the reading of an import. While one runs it is only noted: that one goes on with what was asked meanwhile. ``again``:
-    what failed before is tried once more, too. The researcher asks for that, and no step that is about other images."""
+    what failed before is tried once more, too. The researcher asks for that, and no step that is about other images. ``change``: only
+    another way to read what was read before is asked for. The job counts them, as long as nothing else is."""
     conn.execute(update(imports).where(imports.c.id == iid).values(revised=imports.c.revised + 1))
     waiting = conn.execute(select(jobs.c.id, jobs.c.payload).where(
         jobs.c.revision_id == iid, jobs.c.kind == "import", jobs.c.state.in_(["queued", "running"])).order_by(jobs.c.created, jobs.c.id)).first()
     if waiting is None:
-        add_job(conn, settings, wid, iid, "import", {"again": int(again)})
+        add_job(conn, settings, wid, iid, "import", {"again": int(again), **({"changes": 1} if change else {})})
         return
     if settings.runtime == "cloud":  # it may have more files by now. A run that has begun keeps its time, and goes on in another one
         from .cloud.job_queue import import_seconds
 
         conn.execute(update(jobs).where(jobs.c.id == waiting.id, jobs.c.state == "queued").values(run_seconds=import_seconds(conn, iid)))
-    if again:
-        conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload={**(waiting.payload or {}), "again": (waiting.payload or {}).get("again", 0) + 1}))
+    payload = {**(waiting.payload or {}), **({"again": (waiting.payload or {}).get("again", 0) + 1} if again else {})}
+    before = payload.pop("changes", 0)
+    if change and before:
+        payload["changes"] = before + 1
+    if payload != waiting.payload:
+        conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload=payload))
+
+
+def never_read(conn, iid: str, stopped: Collection[str], news: bool = True) -> bool:
+    """A change is taken back whose reading was stopped before it began: whether the import is again as it was read. The Web service can
+    hold a reading back for days, and one of images that did not change would wait as well. ``news``: whether the request changed anything. One
+    whose answer was lost comes twice, and does not count for another change that the same job was to read."""
+    last = conn.execute(select(jobs).where(jobs.c.revision_id == iid, jobs.c.kind == "import").order_by(jobs.c.created.desc(), jobs.c.id)).mappings().first()
+    if last is None or last["id"] not in stopped or last["state"] != "cancelled":
+        return False
+    changes = last["payload"].get("changes", 0)
+    if last["error"] != TAKEN_BACK:
+        if not changes or last["attempts"] or last["payload"].keys() & {"pauses", "returns", "carried"}:
+            return False
+        if not news and (changes > 1 or "taken" in last["payload"]):
+            return True
+        conn.execute(update(jobs).where(jobs.c.id == last["id"]).values(
+            payload={**last["payload"], "changes": changes - 1, "taken": True}, error=TAKEN_BACK if changes == 1 else None))
+    return True
 
 
 def import_view(conn, record, fields_from: int = 0, web: bool = False) -> dict[str, Any]:
     """An import as the API answers it. ``record`` needs no list of files. ``web``: in the words of the Web service."""
     iid = record["id"]
-    job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
-                       .order_by(jobs.c.created.desc(), jobs.c.id)).first()
+    job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error, jobs.c.waiting).where(
+        jobs.c.revision_id == iid, jobs.c.kind == "import", func.coalesce(jobs.c.error, "") != TAKEN_BACK).order_by(jobs.c.created.desc(), jobs.c.id)).first()
     states: dict[str, ImportState] = {"queued": "queued", "running": "reading", "succeeded": "done", "failed": "failed", "cancelled": "cancelled"}
     live = conn.execute(select(fields.c.id, fields.c.display_name, fields.c.import_form, fields.c.import_path)
                         .where(fields.c.import_id == iid).order_by(*FIELD_ORDER)).all()
@@ -384,6 +416,7 @@ def import_view(conn, record, fields_from: int = 0, web: bool = False) -> dict[s
         "without_picture": without_picture(found, out, web),
         "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error, web)), strict=True))
                     if job is not None and job.state == "failed" else None),
+        "waiting": job.waiting if job is not None and job.state == "queued" else None,
     }
 
 
@@ -681,7 +714,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
             if (plan, wanted) != (record["plan"], choices):
                 wanted = {**wanted, **{name: now["choices"][name] for name in ("out", "fields") if name in now["choices"]}}
                 conn.execute(update(imports).where(imports.c.id == iid).values(plan=plan, choices=wanted, version=now["version"] + 1))
-                ask_for_reading(conn, settings, wid, iid)
+                if not never_read(conn, iid, body.stopped):
+                    ask_for_reading(conn, settings, wid, iid, change=not body.plan)
             return shown(conn, light(conn, wid, iid))
 
     @api.put("/v1/workspaces/{wid}/reading", status_code=202, response_model=list[ImportView])
@@ -704,6 +738,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 raise HTTPException(404, "field_not_found")
             if row.import_id is None:
                 raise HTTPException(409, "field_was_not_imported")
+            saved = readings = None
             if body.scope == "form":
                 saved = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == wid)).scalar_one() or {}
                 readings = {name: value for name, value in saved.items() if name != row.import_form} | ({} if choice is None else {row.import_form: choice})
@@ -718,7 +753,8 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 if body.scope == "field" and choice is not None:
                     own[picture_key(now[0])] = choice
                 conn.execute(update(imports).where(imports.c.id == iid).values(choices={**choices, "fields": own}))
-                ask_for_reading(conn, settings, wid, iid)
+                if not never_read(conn, iid, body.stopped, news=readings != saved or own != choices.get("fields", {})):
+                    ask_for_reading(conn, settings, wid, iid, change=True)
             return [shown(conn, light(conn, wid, iid)) for iid in asked]
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}")
