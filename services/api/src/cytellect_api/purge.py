@@ -14,6 +14,7 @@ from .db import (
     result_discussions,
     revisions,
     tables,
+    waiting_fields,
     workspace_analysis_runs,
     workspace_analysis_specs,
     workspace_channel_assignments,
@@ -23,7 +24,7 @@ from .db import (
 )
 
 # Every table with rows of a workspace, besides `workspaces` itself (purge_workspace).
-WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, imports, revisions, jobs, proposal_drafts, assistant_messages,
+WORKSPACE_ROWS = (attempts, tables, fields, replaced_fields, waiting_fields, imports, revisions, jobs, proposal_drafts, assistant_messages,
                   result_discussions, workspace_selections, workspace_channel_assignments, workspace_analysis_specs,
                   workspace_analysis_runs, workspace_field_links)
 

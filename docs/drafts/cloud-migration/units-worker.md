@@ -355,7 +355,7 @@ class Objects:                                            # boto3 は作る時�
 6. 置き場所：`declare` は、この種類だけ `field_key(研究室, 解析, 画像, 試行, 名前)` を使う。`channel-<id>.npy` は `array<番号>.npy`。
 7. `finish`：`job_queue.finish` と同じ取引で `swap_originals(conn, job, outputs) -> list[str]` を呼ぶ。`fields.storage` のうち、`key` が `payload.keys` のままのものだけを、新しい値に替える。読み取りの番号 `reader` は、前の値を残す。替わっていたものは、そのままにする。`channel-<id>.npy` は、その画像の元画像がすべて替えられた時だけ足す。戻り値は、外れた `key`。
    - 確定した後、同じ解析に動いている仕事がなければ、外れた `key` を保管先から消す。あれば残す（始まったばかりの解析が、15 分の住所でまだ読んでいることがある）。残したものと、消すのに失敗したものは、K16-2 の `incoming/` の掃除が消す。
-8. 保存量：`stored_bytes(store) -> (画像の数, バイト)`。`fields.storage`、`replaced_fields.storage`、`imports.storage` と、成功した仕事の `job_attempts.outputs` が指すオブジェクトの `stored_bytes` を、同じ `key` は 1 回だけ数えて足す。期限のある `EXPORT_KINDS` は除く。夜間の処理が、毎晩 `event = "nightly_step"`、`code = "stored_bytes"` で残す。
+8. 保存量：`stored_bytes(store) -> (画像の数, バイト)`。`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` と、成功した仕事の `job_attempts.outputs` が指すオブジェクトの `stored_bytes` を、同じ `key` は 1 回だけ数えて足す。期限のある `EXPORT_KINDS` は除く。夜間の処理が、毎晩 `event = "nightly_step"`、`code = "stored_bytes"` で残す。
 9. 取り込み（R2）で選ばれたファイル（`imports.storage` の `none`）も、この種類の仕事で、`incoming/` から `import_key` の名前へ移す。測る面、輪郭を探す面、`ome.tif` は、取り込みの仕事が、ほかの結果と同じように `pack` して `field_key` の名前に置くので、ここでは扱わない。
 
 **手順** 束と台の処理、`declare` と `finish`、`tick`、順番と数えない所、`stored_bytes` の順。
@@ -564,7 +564,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 - 写す解析：消されておらず（`deleted` が偽）、外す研究室でなく、`backed_up` が空か `updated`（K16-1）より前のもの。1 つの解析ごとに、次の順に行う。
   1. `read()` で `updated` と、`fields`、`numerical_tables`、`jobs`、`job_attempts` の行を読む。
   2. バックアップの一覧を引き、まだない画像、表、試行だけを写す。試行は、成功した仕事の `result_dir` が指すもので、`EXPORT_KINDS`（K5-2）を除く。書き出しは作り直せるため。
-  3. 元画像（取り込みでは、選ばれたファイル、面、`ome.tif`。`replaced_fields.storage` と `imports.storage` が指すものも）は、`codec` が `cyz` になったものを、`fields/` に 1 回だけ写す。その夜までに圧縮が終わっていないもの（`none`）は、そのままの形で `raw/` に写し、圧縮の後に `fields/` へ 1 回写す。登録した日のうちに、別の会社に 1 つは写しがあるようにするため。
+  3. 元画像（取り込みでは、選ばれたファイル、面、`ome.tif`。`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` が指すものも）は、`codec` が `cyz` になったものを、`fields/` に 1 回だけ写す。その夜までに圧縮が終わっていないもの（`none`）は、そのままの形で `raw/` に写し、圧縮の後に `fields/` へ 1 回写す。登録した日のうちに、別の会社に 1 つは写しがあるようにするため。
   4. 写すものが残っていなければ、`backed_up` に 1 で読んだ `updated` を書く。`none` の画像が残る間は書かず、次の晩にもう一度見る（`raw/` に同じ画像があれば、写し直さない）。
 - 同時に 4 件、合わせて 256 MiB まで。40 分で新しい写しを始めるのを止め、残りは次の晩に回す。残った数を記録する。R2 から Cloud Run への通信と、東京の中の Cloud Run から Cloud Storage への通信なので、外への通信の料金はかからない。
 - 書き込みは、標準の `urllib` で `PUT https://storage.googleapis.com/<バケット>/<名前>` を呼ぶ（依存を足さない）。ヘッダーは `x-goog-if-generation-match: 0`（同じ名前への 2 回目を断る）、`x-goog-storage-class`、`Content-MD5`。412 の時は、大きさと MD5 が同じなら写し終えたものとし、違えばその解析を失敗にして次へ進む。鍵は、Cloud Run の中からだけ使えるメタデータサーバー（`metadata.google.internal`）で、専用のサービスアカウントの短い時間のトークンを取る。鍵のファイルを作らない。
@@ -602,7 +602,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 - `restore-database --prepared`：提供元の機能で別の場所に戻した DB（`CYTELLECT_RESTORE_DATABASE_URL`）に使う。書き出しは入れず、下の 1 と 2 だけを行う。この時は、表があっても始める。`restore-workspace` と、つなぎ先の切り替えの前に、必ず動かす。
 - `restore-database --dump <名前>`：空の別の DB（`CYTELLECT_RESTORE_DATABASE_URL`）に `pg_restore --single-transaction --exit-on-error` で戻す。表が 1 つでもあれば始めない。続けて、戻した DB で次を行う。
   1. 実行中と待ちの仕事を `worker_interrupted` で失敗にし、解析の実行を `cancelled` にする（古い依頼が勝手に動き出さないように）。`service_flags` を空にする。
-  2. `settle_originals`：`fields.storage`、`replaced_fields.storage`、`imports.storage` の `incoming/` の `key` が保管先になければ、`labs/<研究室>/<解析>/fields/<画像>/` の下で同じ名前の `.cyz` を探し、戻した SHA-256 が記録と同じなら、それに替える。書き出しの後に圧縮（K5-3）が終わると、`incoming/` の元画像は消えているため。
+  2. `settle_originals`：`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` の `incoming/` の `key` が保管先になければ、`labs/<研究室>/<解析>/fields/<画像>/` の下で同じ名前の `.cyz` を探し、戻した SHA-256 が記録と同じなら、それに替える。書き出しの後に圧縮（K5-3）が終わると、`incoming/` の元画像は消えているため。
 - 戻した後に、必ず `cytellect cloud replay-deletions --since <書き出しを始めた時刻> --apply`（K16-1）を、戻した DB に向けて動かす。その後に消した解析が、戻ったままにならないようにするため。
 - `restore-workspace --workspace <番号>`：戻した別の DB から、`workspace_id` がその番号の行を、すべての表について（`workspaces` は `id` で）、いまの DB へ 1 つの取引で写す。いまの DB に同じ番号の行があれば止まり、`--replace` を付けた時だけ、いまの行を消してから写す。表の一覧は `api/db.py` の表の定義から作り、`workspace_id` のない表（`sessions`、`invitations` など）と、`usage_ledger`、`purges` は写さない。最後に、その解析だけ `settle_originals` を行う。
 - `restore-files --workspace <番号>`：DB の `storage` と `outputs` が指す `key` のうち、保管先にないものを、バックアップの `.tar` から戻す。元画像は `fields/`、なければ `raw/` を見る。`.tar` の中は、名前ではなく `sha256` で探す。圧縮の前に写した画像（`codec` が `none`）は、`pack` してから DB の `key` に書き、`stored_bytes` が違えば行も直す。

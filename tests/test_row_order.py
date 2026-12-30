@@ -59,7 +59,7 @@ from test_proposals import FakeResponse, configured
 ROOT = Path(__file__).resolve().parents[1]
 # The columns that only the Web service fills (cloud/files.py, cloud/job_queue.py).
 WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker, *(jobs.c[name] for name in (
-    "lab_id", "pool", "stage", "images", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
+    "lab_id", "pool", "stage", "images", "run_seconds", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -155,7 +155,7 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
 
 # The migrations as they came into `main`, and from there to the computers of researchers. Only the end of this list changes. A
 # database whose number is behind another one is never asked for that one again: its tables would be missing for good.
-RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019", "0020"]
+RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019", "0020", "0021"]
 
 
 def test_a_new_migration_comes_after_all_that_were_released():
@@ -253,7 +253,13 @@ ANY_ORDER = {
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
     "imports.py delete_import": ["whether there is one", "whether there is one"],
-    "imports.py _without_pixels": ["a set", "a set"],
+    "import_book.py _without_pixels": ["a set", "a set"],
+    "reading.py storage_of": ["one image, in each of two tables"],
+    "reading.py _record": ["whether there is one"],
+    "reading.py _page": ["each kind has its order"],
+    "reading.py ended": ["one job"],
+    "reading.py _checked": ["whether there is one"],
+    "reading.py _leaving": ["a set"],
     "imports.py without_rows": ["a set"],
     "leftovers.py forget_stopped_runs": ["folders, each cleaned by itself", "a set"],
     "outcomes.py _missing": ["each is written by itself"],

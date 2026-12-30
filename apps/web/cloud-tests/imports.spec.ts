@@ -1,17 +1,25 @@
 /** The chosen files on their way to the storage, in the browser (docs/drafts/cloud-migration/units-web.md, W14-2). */
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import axe from "axe-core";
 import { expect, test, type Page } from "@playwright/test";
-import { importsByFields, type Storage } from "./imports";
+import { storageOf, type Storage } from "./imports";
 
-/** Three public fields of BBBC013 in two stains, three times each. A byte behind the end of a TIFF makes it another file with the same image. */
-const FILES = [1, 2, 3].flatMap(set => ["A01", "A06", "A12"].flatMap(well => ["dapi", "gfp"].map(stain => ({
-  name: `set${set}_${well}-${stain}.tif`, mimeType: "image/tiff", buffer: Buffer.concat([readFileSync(`../../fixtures/public/bbbc013/${well}-${stain}.tif`), Buffer.from([set])]) }))));
+/** Three public fields of BBBC013 in two stains, three times each. A byte behind the end of a TIFF makes it another file with the same image.
+ * They lie on the disk, as those of a researcher: chosen again they have the same time of their last change. */
+const FOLDER = mkdtempSync(join(tmpdir(), "cytellect-images-"));
+const FILES = [1, 2, 3].flatMap(set => ["A01", "A06", "A12"].flatMap(well => ["dapi", "gfp"].map(stain => {
+  const path = join(FOLDER, `set${set}_${well}-${stain}.tif`);
+  writeFileSync(path, Buffer.concat([readFileSync(`../../fixtures/public/bbbc013/${well}-${stain}.tif`), Buffer.from([set])]));
+  return path;
+})));
+test.afterAll(() => rmSync(FOLDER, { recursive: true, force: true }));
 let storage: Storage;
 /** What the API was sent of images: nothing but their names and sizes. */
 let largest: number, asked: string[];
 test.beforeEach(async ({ context, page }) => {
-  storage = await importsByFields(context); largest = 0; asked = [];
+  storage = storageOf(context); largest = 0; asked = [];
   page.on("request", request => {
     const { pathname } = new URL(request.url());
     if (!pathname.startsWith("/v1/") || request.method() === "GET") return;
@@ -25,7 +33,7 @@ test.beforeEach(async ({ context, page }) => {
 });
 const images = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");
 const add = (page: Page, files = FILES) => page.locator("input[type=file]:not([webkitdirectory]):not([accept*=csv])").first().setInputFiles(files);
-const names = FILES.map(({ name }) => name);
+const names = FILES.map(path => basename(path));
 
 test("18 files go straight to the storage, each once, and none of their bytes to the API", async ({ page }) => {
   const refused: string[] = [];
@@ -39,14 +47,14 @@ test("18 files go straight to the storage, each once, and none of their bytes to
 
 test("after a lost connection and a new page, the same files go on: what has come is not sent again", async ({ page }) => {
   let on = 0;
-  storage.meanwhile = async route => { if (++on <= 7) return false; await route.abort("connectionreset"); return true; };
+  await storage.meanwhile(route => ++on <= 7 ? route.continue() : route.abort("connectionreset"));
   await add(page);
   await expect.poll(() => on).toBeGreaterThan(10);
   // Nothing is said of a connection that may come back at once: the line counts on.
   await expect(page.getByText(/ファイルを取り込み中：\d+ \/ 18/).first()).toBeVisible();
   const before = [...storage.puts]; expect(before).toHaveLength(7);
   await page.reload();
-  storage.meanwhile = async () => false;
+  await storage.free();
   await expect(page.getByText("同じファイルをもう一度選ぶと、続きから始まる。")).toBeVisible();
   await add(page);
   await expect(images(page)).toHaveCount(9, { timeout: 60_000 });
@@ -54,7 +62,7 @@ test("after a lost connection and a new page, the same files go on: what has com
 });
 
 test("when the storage stays out of reach, the screen says so, and one press goes on", async ({ page }) => {
-  storage.meanwhile = async route => { await route.abort("connectionreset"); return true; };
+  await storage.meanwhile(route => route.abort("connectionreset"));
   await page.clock.install();
   await add(page, FILES.slice(0, 6));
   const told = page.getByText("画像の保管先に接続できません。通信の状態を確認してください。").first();
@@ -66,7 +74,7 @@ test("when the storage stays out of reach, the screen says so, and one press goe
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  storage.meanwhile = async () => false;
+  await storage.free();
   const on = page.getByRole("button", { name: "続ける" }).first();
   await on.focus(); await page.keyboard.press("Enter");
   await expect(async () => { await page.clock.runFor(1000); await expect(images(page)).toHaveCount(3, { timeout: 500 }); }).toPass({ timeout: 60_000 });

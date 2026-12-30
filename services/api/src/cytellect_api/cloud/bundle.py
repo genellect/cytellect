@@ -383,8 +383,8 @@ KINDS = {"analysis": _analysis, "statistics": _statistics, "table-statistics": _
 
 def job_bundle(store: Store, job: Mapping[str, Any]) -> Bundle:
     """What the job reads. It asks for saved results, so it is not called inside a write transaction. ValueError for a job of another
-    kind: an import reads the files that were chosen, and has a way of its own (W13)."""
-    if job["kind"] not in KINDS:
+    kind. That of an import is empty: its container asks which files were chosen, and what is there (reading.py)."""
+    if job["kind"] not in KINDS and job["kind"] != "import":
         raise ValueError("job_kind_not_allowlisted")
     found = _Collected(store, job)
     own = store.one(workspaces, id=job["workspace_id"])
@@ -392,6 +392,9 @@ def job_bundle(store: Store, job: Mapping[str, Any]) -> Bundle:
         # Whose it is, and what they call it, is nobody's business there. The number of the laboratory is still in the places of the
         # results, which are the names of their files (objects.py).
         found.add(workspaces, {**own, "owner": "", "title": "", "created_by": None, "analysis_plan": None})
+    if job["kind"] == "import":
+        found.add(jobs, {**job, "payload": {}})
+        return found.bundle()
     found.add(jobs, job)
     KINDS[job["kind"]](found, job)
     return found.bundle()

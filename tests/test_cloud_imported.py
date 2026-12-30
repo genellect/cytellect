@@ -23,6 +23,7 @@ from cytellect_api.db import (
     revisions,
     tables,
     uid,
+    waiting_fields,
 )
 from cytellect_api.files import StorageError
 from cytellect_api.storage import read_json
@@ -141,7 +142,7 @@ def test_a_fault_of_the_storage_says_nothing_about_an_imported_image(service, mo
 
 def test_an_import_goes_with_its_workspace(service):
     """Its files and those of its images, also what still lies where the browser sent it."""
-    assert {*STORED} == {fields, replaced_fields, imports, tables}
+    assert {*STORED} == {fields, replaced_fields, waiting_fields, imports, tables}
     store, objects = service.store, service.storage.objects
     [row] = store.rows(imports)
     sent = incoming_key(service.lab, row["id"], 0)
@@ -151,7 +152,9 @@ def test_an_import_goes_with_its_workspace(service):
         [image] = conn.execute(select(fields)).mappings()
         old = {**image, "id": uid(), "storage": {name: {**entry, "key": incoming_key(service.lab, uid(), "ome.tif")} for name, entry in image["storage"].items()}}
         conn.execute(replaced_fields.insert().values(**old))
-    for entry in old["storage"].values():
+        waits = {**old, "id": uid(), "storage": {name: {**entry, "key": incoming_key(service.lab, uid(), "ome.tif")} for name, entry in image["storage"].items()}}
+        conn.execute(waiting_fields.insert().values(**waits, request="r", picture="k", found={}))
+    for entry in (*old["storage"].values(), *waits["storage"].values()):
         store.files._objects.put(entry["key"], b"sent")
     for kept in objects.values():
         kept.written -= 15 * 86400  # The bucket keeps for 14 days what lies under labs/.

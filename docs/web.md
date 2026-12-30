@@ -714,10 +714,11 @@ To work on these screens with everything behind them:
 
 ```sh
 pnpm --filter @cytellect/web build:cloud
-uv run python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
+uv run --extra cloud python scripts/cloud_stack.py      # http://localhost:8970; a page on 8972 stands in for Google
 pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
 ```
 
-`cloud_stack.py` joins the screens, the entry, the relay and the API, with two invented laboratories. It needs no account and no
+`cloud_stack.py` joins the screens, the entry, the relay, the API, an object store and what reads the chosen images, with two invented
+laboratories. Nothing in it runs an analysis. It needs no account and no
 network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
 cookie without HTTPS.

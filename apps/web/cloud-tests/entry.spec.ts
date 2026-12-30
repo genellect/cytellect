@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import axe from "axe-core";
-import { importsByFields } from "./imports";
 
 /** Two people of one laboratory, one of another, and one who has a Google account and no laboratory. */
 const YAMADA = "yamada@example.ac.jp", SATO = "sato@example.ac.jp", SUZUKI = "suzuki@example.ac.jp", TANAKA = "tanaka@example.ac.jp";
@@ -41,7 +40,6 @@ async function signOut(page: Page) {
   await page.getByRole("button", { name: "ログアウト" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 }
-test.beforeEach(({ context }) => importsByFields(context));
 const START = "画像をここに入れる";
 /** The image of the analysis that has come from the two files. */
 const added = (page: Page) => page.getByRole("complementary", { name: "視野一覧" }).getByRole("img");

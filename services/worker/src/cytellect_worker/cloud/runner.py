@@ -8,6 +8,7 @@ calculate for it, and is started again before the next line (infra/modal_analysi
 that runs, which the service then gives to another container.
 """
 
+import contextlib
 import http.client
 import json
 import os
@@ -19,17 +20,20 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import psutil
 from cytellect_api.cloud.outputs import LARGEST_BODY, packed_files
+from cytellect_api.cloud.reading import VERSION as READING
 from cytellect_api.db import Store, uid
 from cytellect_api.files import StorageError
 
 from ..supervision import AnalysisSession
+from .reading import read_import
 from .run import Ended, run_bundle, settings_of
 
 SENT_AT_ONCE = 16
@@ -38,6 +42,8 @@ ANSWER_SECONDS = 60.0
 PULL_SECONDS = 600.0  # after which a container that fetches its jobs takes no other one
 CLAIM_SPARE = 60.0  # before its ticket ends: whoever says that it goes on has to be able to
 WARM_SECONDS = 60.0
+IMPORT_SPARE = 60.0  # before the time of an import is over: for the word that it goes on in another container
+OVER_SECONDS = 60.0  # after the time of a job, when this process ends itself: something does not stop
 EMPTY_SECONDS = 2.0  # for a process of a runner that died to end as well, which may still be writing
 AGENT = "Cytellect-worker/1"  # Cloudflare refuses the name that Python gives itself.
 Said = Literal["ok", "refused", "failed"]
@@ -64,19 +70,19 @@ def _on_gpu(work: Mapping[str, Any]) -> bool:
 
 
 class Service:
-    """The four routes, for one job."""
+    """The routes of a container, for one job."""
 
     def __init__(self, base: str, ticket: str, waits: tuple[float, ...] = WAITS):
         self.base, self.ticket, self.waits = base.rstrip("/"), ticket, waits
 
-    def ask(self, route: str, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Refused as above. StorageError where the service gives no answer after all."""
+    def ask(self, route: str, body: Mapping[str, Any], seconds: float | None = None, waits: Sequence[float] | None = None) -> dict[str, Any]:
+        """Refused as above. StorageError where the service gives no answer after all, each time within so many `seconds`."""
         data = json.dumps(body).encode()
-        for wait in (*self.waits, None):
+        for wait in (*(self.waits if waits is None else waits), None):
             request = urllib.request.Request(f"{self.base}/v1/internal/worker/{route}", data, method="POST", headers={
                 "content-type": "application/json", "authorization": f"Bearer {self.ticket}", "user-agent": AGENT})
             try:
-                with urllib.request.urlopen(request, timeout=ANSWER_SECONDS) as answer:
+                with urllib.request.urlopen(request, timeout=seconds or ANSWER_SECONDS) as answer:
                     return json.loads(answer.read() or b"{}")  # 204: nothing to do
             except urllib.error.HTTPError as error:
                 error.close()
@@ -114,12 +120,22 @@ def send(upload: Mapping[str, Any], path: Path, waits: tuple[float, ...] = WAITS
     raise StorageError("no_answer")
 
 
+def give_up() -> None:
+    """The time of the job is long over, and it does not stop. Its container is paid for as long as this process runs: it ends, with all
+    that it has started. The service has taken the job back by now."""
+    for process in psutil.Process().children(recursive=True):
+        with contextlib.suppress(psutil.Error):
+            process.kill()
+    os._exit(1)
+
+
 class Runner:
     """The jobs of one container, one after another. An engine that runs, and the files, stay for the next job of the same analysis."""
 
     def __init__(self, folder: Path, *, waits: tuple[float, ...] = WAITS, memory_mb: int = 4096, warm: bool = True):
         self.folder, self.waits, self.memory_mb = folder, waits, memory_mb
-        self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None}
+        self.worker = {"image": os.environ.get("CYTELLECT_WORKER_IMAGE"), "version": os.environ.get("CYTELLECT_CODE_REVISION"), "cpu": None, "gpu": None,
+                       "reading": READING}
         self._session = AnalysisSession(short_engine=True) if warm else None
         self._workspace: str | None = None
         self._emptied = False  # Whether what is in the folder is of this runner.
@@ -271,16 +287,27 @@ class Runner:
         limit = threading.Timer(work["run_seconds"], end)
         limit.daemon = True
         limit.start()
+        hanging = threading.Timer(work["run_seconds"] + OVER_SECONDS, give_up)
+        hanging.daemon = True
+        hanging.start()
         ended: Ended | None = None
+        carried: dict[str, Any] | None = None
+        trouble: dict[str, Any] | None = None
         job, on_gpu = _job_of(work), _on_gpu(work)
         try:
             self._warmed(job["kind"] == "analysis")
             self._begin(work["rows"]["workspaces"][0]["id"])
-            ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
-            error = "job_cancelled" if cancel.is_set() else ended.error
-            if error is None:
-                error = self._send(service, job, ended, cancel)
+            if job["kind"] == "import":  # It has sent its images one by one.
+                read = read_import(service, work, job["lease"], self.folder / "import", cancel, begun + work["run_seconds"] - IMPORT_SPARE,
+                                   begun - boot_seconds, self.waits, self.memory_mb)
+                error, carried, trouble = read.error, read.carried, read.trouble
+            else:
+                ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
+                error = "job_cancelled" if cancel.is_set() else ended.error
+                if error is None:
+                    error = self._send(service, job, ended, cancel)
         except Refused:
+            hanging.cancel()
             return "refused"
         except Exception:  # Its text can hold a path. The service is told that something here went wrong.
             error = "worker_supervision_failed"
@@ -290,14 +317,16 @@ class Runner:
             beating.join()
             self._cancel = None
         if superseded.is_set():
+            hanging.cancel()
             return "failed" if on_gpu else "refused"
         if late.is_set() and error == "job_cancelled":
-            error = "job_time_limit"
+            error = "import_paused" if carried is not None else "job_time_limit"
         elif error is not None and self.stopping.is_set():
             error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on()}
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on(),
+                **({"carried": carried} if carried is not None and error in ("import_paused", "storage_unavailable") else {}), **({"trouble": trouble} if trouble else {})}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
         try:
@@ -306,6 +335,8 @@ class Runner:
             return "failed" if on_gpu and error else "refused"
         except StorageError:
             return "failed"
+        finally:
+            hanging.cancel()
         return "ok" if error is None else "failed"
 
     def _send(self, service: Service, job: Mapping[str, Any], ended: Ended, cancel: threading.Event) -> str | None:

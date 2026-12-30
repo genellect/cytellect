@@ -19,10 +19,12 @@ from cytellect_api.db import (
     attempts,
     direct_jobs_waiting,
     events,
+    imports,
     jobs,
     revisions,
     run_step,
     service_flags,
+    uid,
     workspaces,
 )
 from fake_containers import MANUAL, analysis, do, job, step, workspace
@@ -690,3 +692,56 @@ def test_the_work_of_one_laboratory_refuses_nothing_to_another(store):
     # Where a workspace has no laboratory, all jobs count, as they did.
     with store.read() as conn:
         assert direct_jobs_waiting(conn, nobodys) == direct_jobs_waiting(conn, on_a_pc) == direct_jobs_waiting(conn) == DIRECT_JOBS_WAITING + 20
+
+
+# Imports
+
+def reading(store, wid, created=1.0, size=1):
+    """An import of one file, and the job that reads it."""
+    iid = uid()
+    do(store, lambda conn: conn.execute(imports.insert().values(
+        id=iid, workspace_id=wid, client_import_id=iid, fingerprint="f", created=created, files=[{"path": "a.tif", "place": "a.tif", "bytes": size}], choices={},
+        receiving=False, revised=1, listed=0, version=0, progress={"files": 1, "bytes": size, "read": 0}, found={}, seen={})))
+    return job(store, wid, created, kind="import", rid=iid)
+
+
+def test_one_claim_hands_over_one_import_of_a_workspace(store):
+    one, two = workspace(store, "lab"), workspace(store, "lab")
+    waiting = [reading(store, one, 1.0), reading(store, one, 2.0), reading(store, two, 3.0)]
+    handed = claim(store)
+    assert taken(handed) == [waiting[0], waiting[2]] and claim(store) == []
+    start(store, handed[0])
+    assert finish(store, handed[0]) and taken(claim(store)) == [waiting[1]]
+
+
+def test_a_long_import_keeps_its_container_as_long_as_it_may_take(store):
+    jid = reading(store, workspace(store, "lab"), size=20 * 10**9)
+    [one] = claim(store)
+    assert one.run_seconds == 3502
+    start(store, one)
+    for later in range(200, 3401, 200):
+        assert do(store, job_queue.heartbeat, one.job, one.attempt, NOW + later), later
+        assert row(store, jid, "lease_until") > NOW + later + 60
+    assert do(store, job_queue.heartbeat, one.job, one.attempt, NOW + 3500) and row(store, jid, "lease_until") == NOW + 3502 + job_queue.SPARE_SECONDS
+
+
+def test_an_import_that_does_not_reach_the_storage_ends_after_some_tries_and_keeps_what_it_knows(store):
+    jid, tried = reading(store, workspace(store, "lab")), []
+    while row(store, jid, "state") == "queued":
+        [one] = claim(store, probe=bool(tried))
+        start(store, one)
+        with store.transaction() as conn:
+            job_queue.finish(store, conn, one.job, one.attempt, one.stage, result_dir=None, error="storage_unavailable", outcome=None, seconds=1.0, now=NOW, carried={"lost": {"a": "time"}})
+        tried.append(row(store, jid, "attempts"))
+    assert row(store, jid, "state", "error") == ("failed", "storage_unavailable") and len(tried) == job_queue.RETURNS + 1
+    assert row(store, jid, "payload")["carried"] == {"lost": {"a": "time"}}
+
+
+def test_a_container_that_reads_no_imports_is_no_sign_for_those_that_wait(store):
+    """For some minutes of a release: its start says that containers start, and not that one could read them."""
+    wid = workspace(store, "lab")
+    jid, other = reading(store, wid), job(store, wid, 2.0)
+    first, second = claim(store)
+    assert do(store, job_queue.put_off, first.job, first.attempt, NOW) and row(store, jid, "state", "waiting", "attempts") == ("queued", "workers", 0)
+    do(store, job_queue.start, second.job, second.attempt, second.stage, "an old version", NOW, False)
+    assert row(store, jid, "waiting") == "workers" and claim(store) == [] and row(store, other, "state") == "running"

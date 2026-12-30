@@ -50,10 +50,12 @@ from fake_containers import (
     workspace,
 )
 from sqlalchemy import update
-from test_cloud_app import service, signed_in
+from test_cloud_app import service as as_it_is
+from test_cloud_app import signed_in
 from test_cloud_job_queue import CELLS, cancel
 from test_concurrent_actions import IMAGES, together, upload
 from test_region_cohorts import HEADERS, make_field, setup_cohort
+from web_service import registering
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -432,6 +434,12 @@ def test_a_probe_reaches_the_queue(store, settings):
 
 
 # Runs, through the API
+
+def service(folder, **settings):
+    """With images that come one by one: what is tried here is what becomes of their jobs."""
+    with registering():
+        return as_it_is(folder, **settings)
+
 
 @pytest.fixture
 def running(tmp_path):

@@ -251,7 +251,7 @@ def answered(app, browser, *, headers=None, cookies=None):
 # Asked by the machines that watch the service. The third names its caller by another token (test_cloud_maintenance.py), and the
 # analysis containers show a ticket (test_cloud_worker_routes.py).
 SERVICE = {("GET", "/v1/health"): 200, ("GET", "/v1/ready"): 200, ("POST", "/v1/internal/maintenance/tick"): 403,
-           **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "finish")}}
+           **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "reading", "finish")}}
 INVITED = {("GET", "/v1/health"): 200, ("POST", "/v1/invitations/redeem"): 422}  # An invitation says who asks.
 OPEN_ROUTES = {
     "server": INVITED,
@@ -381,7 +381,7 @@ def test_a_request_for_the_work_of_another_laboratory_is_told_and_answered_as_be
     # By its number, by that of something in it, and with an upload.
     asked = [("GET", f"/v1/workspaces/{wid}", {}), ("DELETE", f"/v1/workspaces/{wid}", {}), ("GET", "/v1/fields/f/preview", {}), ("GET", "/v1/revisions/r", {}),
              ("POST", "/v1/jobs/j/cancel", {}), ("POST", "/v1/tables/t/statistics", {"json": {"baseline": "a", "comparisons": [["b", "a"]]}}),
-             ("POST", f"/v1/workspaces/{wid}/tables", UPLOAD), ("POST", f"/v1/workspaces/{wid}/region-fields", UPLOAD)]
+             ("POST", f"/v1/workspaces/{wid}/tables", UPLOAD)]
     for method, path, body in asked:
         assert answers(stranger.request(method, path, **body)) == NOT_FOUND, path
     assert told == [wid] * len(asked) and app.state.store.one(jobs, id="j")["state"] == "queued"

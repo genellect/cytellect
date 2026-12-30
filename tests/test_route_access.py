@@ -91,8 +91,7 @@ def ask(client, method, path, case, numbers, *, of=None, given=None, about=None,
     if given is not None:
         where = "json" if case.json is not None else "params"
         request[where] = {**request[where], **given}
-    files = {name: (called, content if isinstance(content, bytes) else (ROOT / content).read_bytes()) for name, (called, content) in case.files.items()}
-    return client.request(method, re.sub(r"{(\w+)}", number, path), files=files or None, data=case.data or None, content=case.content, **request)
+    return client.request(method, re.sub(r"{(\w+)}", number, path), files=case.files or None, data=case.data or None, content=case.content, **request)
 
 
 # The work of two laboratories
@@ -183,12 +182,12 @@ class Laboratories:
             assert job["state"] == "succeeded", (url, job["error"])
             return queued
 
-        wid = post("workspaces", 201, json={"title": "w"})["id"]
+        wid, by = post("workspaces", 201, json={"title": "w"})["id"], self.on_a_pc()
         images, outlines = [], {}
         for index, item in enumerate(benchmark.verify()["images"][:4]):
             path = benchmark.FIXTURE / item["image"]["path"]
             outlines[tifffile.imread(path).tobytes()] = benchmark.decode_ground_truth(benchmark.FIXTURE / item["mask"]["path"]).astype(np.uint32)
-            images.append(post(f"workspaces/{wid}/region-fields", 201, files={"ch0": ("image.tif", path.read_bytes(), "image/tiff")}, data={"specification": json.dumps({
+            images.append(post(f"workspaces/{wid}/region-fields", 201, by=by, files={"ch0": ("image.tif", path.read_bytes(), "image/tiff")}, data={"specification": json.dumps({
                 "channels": [{"channel_id": "dna", "label": "DNA", "stain": "Hoechst", "identity_confirmed": True}],
                 "metadata": {"condition": "AABB"[index], "experimental_unit": f"culture-{index}", "sample": f"sample-{index}", "acquisition_date": "batch-1"}})})["id"])
         for part, body in (("channel-assignments", {**CHANNELS, "version": 0}), ("analysis-spec", {"version": 0, "spec": SPECIFICATION})):
@@ -216,15 +215,18 @@ class Laboratories:
             conn.execute(result_discussions.insert().values(id=uid(), workspace_id=wid, job_id=comparison, cache_key="1", request_id="1", state="complete", created=now, lease_until=0.0,
                                                                 discussion=discussion))
         return {"workspace": wid, **dict(zip(("field", "second", "third", "fourth"), images, strict=True)), "fields": images, "revision": measured, "single": single, "nucleoli": nucleoli, "chosen": chosen, "job": comparison,
-                "first_comparison": first, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, wid, images[3])}
+                "first_comparison": first, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, by, wid, images[3])}
 
-    def early(self, post, wid, imported):
-        """What nothing makes in the Web service (REMOVED_ROUTES of cloud/app.py): by the API of a PC on the same data."""
+    def on_a_pc(self):
+        """For what nothing makes in the Web service (REMOVED_ROUTES of cloud/app.py): the same person at the API of a PC, on the same data."""
         here = "http://127.0.0.1:8765"
         pc = create_app(Settings(self.settings.data_dir, app_origin=here, secure_cookies=False, workspace_retention_mode="manual"))
         with self.store.transaction() as conn:
             conn.execute(sessions.insert().values(digest=digest("a-session"), owner=f"lab:{LAB}", expires=time.time() + 3600, revoked=False))
-        by = TestClient(pc, base_url=here, headers={**HEADERS, "origin": here}, cookies={pc.state.settings.cookie_name: "a-session"})
+        return TestClient(pc, base_url=here, headers={**HEADERS, "origin": here}, cookies={pc.state.settings.cookie_name: "a-session"})
+
+    def early(self, post, by, wid, imported):
+        """Imports, and an analysis of the first releases."""
         files, read = (post(f"workspaces/{wid}/imports", by=by, json={"client_import_id": uid(), "files": [{"path": "image.tif", "bytes": 1}]})["id"] for _ in range(2))
         early, public = post("workspaces", 201, json={"title": "early"})["id"], ROOT / "fixtures/public/bbbc013"
         fid = post(f"workspaces/{early}/fields", 201, by=by, data={"metadata": json.dumps({"condition": "A", "experimental_unit": "1", "sample": "1", "acquisition_date": "1"})},
@@ -239,7 +241,7 @@ class Laboratories:
                 conn.execute(revisions.update().where(revisions.c.id == own[name]).values(state="succeeded", reviewed=True, result_dir=f"results/{own[name]}"))
         for name in ("early_other", "early_revision"):
             write_json(self.store.safe_path("results", own[name]) / "measurements.json", {"cells": [], "field_failures": [], "exclusions": []})
-        pc.state.store.engine.dispose()
+        by.app.state.store.engine.dispose()
         return {**own, "import": files, "import_read": read}
 
     def copied(self):

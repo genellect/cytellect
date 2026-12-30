@@ -67,13 +67,14 @@ gpu_image = modal.Image.from_registry(GPU_IMAGE, setup_dockerfile_commands=["USE
     "MPLCONFIGDIR": "/work/matplotlib", "HOME": "/home/app", "CYTELLECT_FAST_PATHS": "measurement,corrections"})
 app = modal.App("cytellect-analysis")
 
+# Longer than the longest job of each (job_queue.run_seconds, LONGEST_IMPORT); a container that fetches its jobs may begin the last one
+# after 600 seconds. A job that hangs is ended long before, at its own limit, by the runner (runner.py, OVER_SECONDS).
+PULLED = 600 if os.environ.get("CYTELLECT_DISPATCH_MODE") == "pull" else 0
 BOTH = {
     "min_containers": 0,
     "buffer_containers": 0,
     "retries": 0,  # The database counts the tries.
     "scaledown_window": 10,
-    # Longer than the longest job (job_queue.run_seconds); one that fetches its jobs may begin the last after 600 seconds.
-    "timeout": 1200 if os.environ.get("CYTELLECT_DISPATCH_MODE") == "pull" else 600,
     "startup_timeout": 180,
     "restrict_modal_access": True,
 }
@@ -176,6 +177,7 @@ class GpuContainer(Container):
     cpu=(1.0, 1.0),
     memory=(4096, 5120),  # 4,096 MB for what calculates (supervision.py), and the runner beside it
     max_containers=int(os.environ.get("CYTELLECT_CPU_CONTAINERS") or 1),
+    timeout=4 * 3600 + 600 + PULLED,  # imports
     **BOTH,
 )
 class Cpu(Container):
@@ -206,6 +208,7 @@ class Cpu(Container):
     memory=(8192, 10240),
     # Where the environment has none, nothing asks for one (CYTELLECT_GPU_CONTAINERS=0).
     max_containers=max(1, int(os.environ.get("CYTELLECT_GPU_CONTAINERS") or 1)),
+    timeout=600 + PULLED,
     **BOTH,
 )
 class Gpu(GpuContainer):

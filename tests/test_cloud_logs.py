@@ -178,7 +178,7 @@ def test_a_failure_before_the_route_can_be_followed_too(service, capsys, monkeyp
         raise error
 
     monkeypatch.setattr(service.state.store, "one", fails)
-    answer = TestClient(service, base_url="https://app.example").post(f"/v1/workspaces/{NUMBER}/region-fields", headers={
+    answer = TestClient(service, base_url="https://app.example").post(f"/v1/workspaces/{NUMBER}/tables", headers={
         "origin": service.state.settings.app_origin, "x-cytellect-request": "1", "x-cytellect-identity": statement()})
     line = last(capsys)
     assert answer.status_code == line["status"] == 503 and line["error"] == type(error).__name__ and line["where"].startswith("cytellect_api/")

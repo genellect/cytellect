@@ -37,7 +37,6 @@ NUMBERS = {
 IN_PATHS = {"wid": "workspace", "fid": "field", "rid": "revision", "jid": "job", "tid": "table", "run_id": "run", "mid": "message", "iid": "import"}
 EARLY = {"wid": "early_workspace", "fid": "early_field", "rid": "early_revision"}
 
-IMAGE = "fixtures/public/bbbc039/image/IXMtest_A09_s1_w1CE70AD49-290D-4312-82E6-CDC717F32637.tif"  # A file is sent by its place here.
 TABLE = b"condition,experimental_unit,sample,field_id,acquisition_date,value,unit,assay\n" + b"".join(  # Synthetic (合成) numbers.
     b"%s,%s,%s,%s,d,%d,ng,RNA\n" % (group, *[group + b"%d" % value] * 3, value) for group in (b"A", b"B") for value in (1, 2, 3))
 POLYGON = [[0, 0], [9, 0], [9, 9], [0, 9]]
@@ -79,7 +78,7 @@ class Case:
     """What is sent, and which numbers its path takes where they are not the usual ones."""
     json: Any = None
     params: dict[str, Any] = field(default_factory=dict)
-    files: dict[str, tuple[str, str | bytes]] = field(default_factory=dict)  # name: (its name, its content or its place in this repository)
+    files: dict[str, tuple[str, bytes]] = field(default_factory=dict)  # name: (its name, its content)
     data: dict[str, str] = field(default_factory=dict)
     content: bytes | None = None
     of: dict[str, str] = field(default_factory=dict)
@@ -109,9 +108,6 @@ CASES: dict[tuple[str, str], Case] = {
     ("GET", "/v1/workspaces/{wid}/fields"): Case(of=EARLY),
     ("GET", "/v1/fields/{fid}/preview"): Case(of=EARLY),
     ("GET", "/v1/workspaces/{wid}/region-fields"): Case(),
-    ("POST", "/v1/workspaces/{wid}/region-fields"): Case(
-        data={"specification": '{"channels": [{"channel_id": "dna", "label": "DNA", "stain": "Hoechst", "identity_confirmed": true}]}'}, files={"ch0": ("image.tif", IMAGE)}),
-    ("POST", "/v1/workspaces/{wid}/region-fields/ome"): Case(files={"ome": ("image.ome.tif", IMAGE)}),
     ("GET", "/v1/region-fields/{fid}/preview"): Case(params={"channel_id": "dna"}),
     ("PUT", "/v1/workspaces/{wid}/region-fields/{fid}/calibration"): Case(SIZE),
     ("PUT", "/v1/workspaces/{wid}/calibration"): Case({**SIZE, "field_ids": ["{field}"]}),
@@ -218,13 +214,12 @@ OPEN: dict[tuple[str, str], Open] = {
     ("POST", "/v1/ai/check"): Open("asks that service which version it has"),
     ("POST", "/v1/plans/preview"): Open("calculates from what is sent alone", case=Case({"format": "cytellect-analysis-plan", "version": "2.0.0", "answers": {
         "measurement": "mean", "region": "custom", "definition": "imported", "signal": "other", "input": "grayscale-2d", "comparison": "descriptive"}})),
-    ("POST", "/v1/intake/inspect"): Open("reads the file that is sent, and keeps nothing", case=Case(files={"file": ("image.tif", IMAGE)}, data={"kind": "native"})),
 }
 
 # Asked by the service's own machines, which show a ticket or an ID token: (method, path): the status of the answer without one, 401 or 403.
 INTERNAL: dict[tuple[str, str], int] = {
     ("POST", "/v1/internal/maintenance/tick"): 403,
-    **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "finish")},
+    **{("POST", f"/v1/internal/worker/{name}"): 401 for name in ("start", "claim", "heartbeat", "outputs", "reading", "finish")},
 }
 
 
@@ -344,7 +339,7 @@ NO_NUMBERS: dict[str, str] = {
     **dict.fromkeys((*(f"experiment.{name}.id" for name in ("groups", "second.levels", "units")),
                      *(f"spec.experiment.{name}.id" for name in ("groups", "second.levels", "units", "factors", "factors.levels", "runs", "strata")),
                      "spec.experiment.fields.run_id", "entries.intake.target.run_id", "workspace_selection.entries.intake.target.run_id"), _IN_THE_REQUEST),
-    **dict.fromkeys(("request_id", "client_upload_id", "client_import_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
+    **dict.fromkeys(("request_id", "client_import_id", "entries.id", "workspace_selection.entries.id"), "chosen by who asks, and looked for in their analysis alone"),
     **dict.fromkeys(("control_field_ids", "gfp_negative_control_fields", "accept_invalidated_fields", "image_fields"), "among the images of the analysis"),
     "/v1/workspaces/{wid}/runs nuclear_channels": "a colour for images that `field_ids` has to name as well",
 }
