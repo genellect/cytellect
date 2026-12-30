@@ -43,6 +43,7 @@ from test_open_images import (  # noqa: F401 (the fixtures work by their names)
     without_the_general_reader,
 )
 from test_open_tiff import page, tiff
+from traced_memory import start_tracing
 
 IMAGEJ = "ImageJ=1.54p\nimages={0}\nchannels={1}\nslices={2}\nhyperstack=true\nspacing=0.5\nunit=um\n"
 
@@ -577,7 +578,7 @@ def test_a_damaged_length_in_an_olympus_file_takes_no_memory(tmp_path):
     content = bytearray((tmp_path / "a.oib").read_bytes())
     struct.pack_into("<I", content, content.index("OibInfo.txt".encode("utf-16-le")) + 120, 2_000_000_000)
     (tmp_path / "a.oib").write_bytes(content)
-    tracemalloc.start()
+    start_tracing()
     try:
         with open_images(tmp_path / "a.oib") as file:
             assert np.array_equal(every_plane(file, file.pictures[0])[:, :, 0], planes)
@@ -1282,7 +1283,7 @@ def test_a_large_plane_lies_in_memory_once(tmp_path, monkeypatch, form, order):
                 out.write(plane, contiguous=False, metadata=None, photometric="rgb" if len(shape) > 3 else "minisblack", compression="zlib" if form == "packed" else None)
     monkeypatch.setattr(reading.ImageFile, "LARGE", 5_000_000)  # bytes; each of these planes has more
     size = planes[0].nbytes
-    tracemalloc.start()
+    start_tracing()
     try:
         with open_images(tmp_path / "a.tif") as file:
             picture = file.pictures[0]
@@ -1368,7 +1369,7 @@ def hostile(folder, form):
 @pytest.mark.parametrize("form", ["ImageJ", "OME", "OME, an axis within another one", "MetaMorph", "pages within a page", "Micro-Manager", "NDTiff", "LSM", "CZI", "LIF", "OIB"])
 def test_a_number_makes_nobody_count_without_end(tmp_path, form):
     path, begun = hostile(tmp_path, form), time.monotonic()
-    tracemalloc.start()
+    start_tracing()
     try:
         if form == "OIB":  # without its table nobody knows which sectors a plane has
             assert refused(path) in ("reader_missing", "damaged")

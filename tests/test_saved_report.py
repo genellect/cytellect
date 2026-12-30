@@ -20,6 +20,7 @@ from cytellect_api.storage import read_json, write_json
 from cytellect_worker.report_files import checked_outlines, write_report, write_table
 from test_gfp_gated_statistics import gate, nuclear_fixture, request
 from test_pixel_values import measured
+from traced_memory import start_tracing
 
 
 def report_of(fields):
@@ -216,7 +217,7 @@ def test_the_steps_after_an_analysis_hold_the_rows_of_one_field(tmp_path):
         file = tmp_path / f"{count}.json"
         write_json(file, report)
         del report
-        tracemalloc.start()
+        start_tracing()
         checked_outlines(file, config)
         read = read_report(file)
         assert sum(1 for _ in _long_rows(read, config)) == count * 900

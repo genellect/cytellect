@@ -19,6 +19,7 @@ from cytellect_api.regions import drawing_colours, drawing_original
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_api_worker import HEADERS, authenticated
+from traced_memory import start_tracing
 
 PLANE = Path(__file__).resolve().parents[1] / "fixtures/public/nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif"
 
@@ -35,7 +36,7 @@ def test_drawing_an_original_takes_no_more_memory_than_is_counted_for_it(tmp_pat
                      extrasamples=[2] * (colours - 3), **options)
 
     def taken(calculate):
-        tracemalloc.start()
+        start_tracing()
         try:
             return calculate(), tracemalloc.get_traced_memory()[1]
         finally:
