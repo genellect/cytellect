@@ -94,6 +94,8 @@ export interface ConnectedResultsProps {
   /** Hash of the saved stratified design, from the API; a stratum's cohort is bound to it. */
   experimentSha256?:string|null;
   onEditExperiment?:()=>void;
+  /** What the names tell and the groups do not use, in one line; empty when nothing is left. */
+  unused?:string;
   /** Saves how the runs' cells were prepared, chosen beside the p value (E-05, genellect/cytellect#337). */
   onRunPreparation?:(value:RunPreparation)=>Promise<unknown>;
   /** Opens 画像, where the fields a result waits for are measured and adopted (genellect/cytellect#257 decision 11). */
@@ -184,7 +186,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -880,6 +882,7 @@ function WorkspaceResults({nucleolarBasis="",adapter,workspace,selection,items:a
       <button type="button" className={styles.csvEntry} onClick={()=>setCsv(true)}>CSV の数値表を解析</button>
     </div>
     <div className={styles.output} ref={outputRef}>
+      {unused&&<p className={styles.acquisitionNote}>{unused}{onEditExperiment&&<> <button type="button" className={styles.unusedChange} onClick={onEditExperiment}>群と実験回を変える</button></>}</p>}
       {/* Always there, so that what it says is read out when it appears; the clock beside it is not. */}
       {!demo&&<div className={styles.earlier} data-shown={before||undefined}><p role="status">{before?mode==="figure"?"変更する前の図です":"変更する前の結果です":""}</p>{before&&busy&&<span>{busy} · <Elapsed/></span>}</div>}
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}

@@ -37,6 +37,7 @@ from test_intake_inspect import (
     verify,
 )
 from test_region_api import tiff_bytes
+from traced_memory import start_tracing
 
 PACKED = Path(__file__).resolve().parents[1] / "fixtures/public/nuclear-scale/ds6b-30min-cis100-294-nuclear-640.tif"
 
@@ -163,7 +164,7 @@ def test_making_arrays_takes_no_more_memory_than_is_counted_for_it(registered, t
         info = {**info, "channels": [{"channel_id": name} for name in colours], "channel_arrays": colours}
     for original in kept_files(info):
         targets = {name: tmp_path / f"{name}.all" for name in arrays_of(info, original)}
-        tracemalloc.start()
+        start_tracing()
         try:
             rebuild_arrays(info, original, folder / original, targets, READER)
             taken = tracemalloc.get_traced_memory()[1]
@@ -188,7 +189,7 @@ def test_a_file_that_is_packed_badly_takes_no_more_memory_than_is_counted_either
     info = {"kind": "region-2d", "input_mode": "display-rgb", "shape": [640, 640], "channels": [{"channel_id": "c1"}], "inputs": {"ch0": {}, "labels": {}},
             "channel_arrays": {"c1": array}, "labels_array": array}
     [name] = arrays_of(info, original)
-    tracemalloc.start()
+    start_tracing()
     try:
         rebuild_arrays(info, original, tmp_path / original, {name: tmp_path / "again"}, READER)
         taken = tracemalloc.get_traced_memory()[1]
@@ -221,7 +222,7 @@ def test_a_tile_that_is_larger_than_the_image_is_counted(tmp_path, what, tile):
     info = {"kind": "region-2d", "input_mode": mode, "shape": [100, 100], "channels": [{"channel_id": name} for name in colours],
             "inputs": {"ome": {}} if what == "ome" else {"ch0": {}, "labels": {}}, "channel_arrays": dict.fromkeys(colours, array), "labels_array": array}
     targets = {name: tmp_path / f"{name}.again" for name in arrays_of(info, original)}
-    tracemalloc.start()
+    start_tracing()
     try:
         rebuild_arrays(info, original, tmp_path / original, targets, READER)
         taken = tracemalloc.get_traced_memory()[1]
