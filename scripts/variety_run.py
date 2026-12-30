@@ -50,6 +50,7 @@ FAILURES = {
     "lines": ("使った Z か時刻の番号が、画面の文では違う", "R4"),
     "apart": ("1 つの視野の色が、別々の視野になる", "F8"),
     "colours": ("色が、知らせずに落ちる", "R2"),
+    "invented": ("ファイルにない色が出る", "R2"),
     "z": ("Z が、知らせずに落ちる", "R2"),
     "t": ("時刻が、知らせずに落ちる", "R2"),
     "choice": ("Z か時刻を選び直せない", "R4"),
@@ -346,6 +347,17 @@ def folded(name: str) -> str:
     return re.sub(r"[\W_]+", "", name.casefold())
 
 
+def readable(said: str | None) -> bool:
+    """Whether it is a sentence for a researcher, and no code (E1234) or sign."""
+    return len(re.findall(r"[ぁ-んァ-ヶ一-龠]", said or "")) >= 4
+
+
+def within(word: str, text: str) -> bool:
+    """Whether a name is told by a text: as it is, as one of its words, or as a part that is long enough to be no accident ("D" is in DAPI)."""
+    own, words = folded(word), [folded(one) for one in re.split(r"[\W_]+", text)]
+    return len(own) > 1 and (own in words or len(own) >= (3 if own.isalpha() else 2) and own in folded(text))
+
+
 def own_part(name: str, others: list[str]) -> str:
     """What tells the name of a file from those of its set, with the whole words that it stands in: w1248254b0 of a_w1248254b0.tif."""
     stems = [re.sub(r"\.[^.]+$", "", one) for one in (name, *others)]
@@ -484,8 +496,8 @@ class Way:
         for one in (*view["aside"], *view["without_picture"]):
             named |= {one["path"]} if "path" in one else set(one["files"])
             self.record["said"].append(one["reason"])
-            if not one["reason"] or "next" in one and not one["next"]:
-                self.fails("unreasoned", f"{one['why']}：{one['reason'] or '理由なし'}")
+            if not all(map(readable, [one["reason"], *([one["next"]] if "next" in one else [])])):
+                self.fails("unreasoned", f"{one['why']}：{one['reason'] or '理由なし'}、次にすること：{one.get('next') or 'なし'}")
         if view["problem"] or view["state"] != "done":
             self.fails("stopped", json.dumps(view["problem"], ensure_ascii=False) if view["problem"] else view["state"])
         used, parts = {source["path"] for field in fields for source in field["image_info"]["reading"]["sources"]}, {file.get("path", file["name"]) for file in self.image["files"] if "part_of" in file}
@@ -573,7 +585,7 @@ class Way:
             alike = [one for one in colours if len(own) == len(boxes) and all(
                 row["area_px"] == area and same(row["integrated"], total, one["near"]) and same(row["mean"], total / area, one["near"]) and same(row["median"], middle, one["near"])
                 for row, (area, total, middle) in zip(own, one["marks"], strict=True))]
-            alike.sort(key=lambda one: one in matched.values())  # two empty colours have the same values
+            alike.sort(key=lambda one: any(one is other for other in matched.values()))  # two empty colours have the same values
             if not alike:
                 self.fails("values", f"{channel['label']}：平均 {[row['mean'] for row in own]}、元の画素では {[[round(total / area, 3) for area, total, _ in one['marks']] for one in colours][:4]}")
                 continue
@@ -589,10 +601,12 @@ class Way:
     def named(self, channels: list[dict], matched: dict[str, dict], colours: list[dict]) -> None:
         """No colour of the files is missing, and each is called what the list, the record of its file, red, green and blue, or the name
         of its file call it. Where nobody names it, it has its number, or a word of the file name that no other colour has."""
-        kept, missing = [one["marks"] for one in matched.values()], list[str]()
+        kept, missing, count = [one["marks"] for one in matched.values()], list[str](), 0
         for name in dict.fromkeys(one["path"] for one in colours):
             own = [one for one in colours if one["path"] == name]
-            kind = one_colour([one["plane"] for one in own]) if own[0]["samples"] else None
+            kind = one_colour([one["plane"] for one in own]) if len(own) == 3 else None
+            kind = kind if own[0]["samples"] or kind == "equal" else None  # three planes without a name are one hue by accident only
+            count += 1 if kind in ("equal", "one_hue") else len(own)
             leading = max(own, key=lambda one: float(one["plane"].sum(dtype=np.float64)))
             for one in own:
                 one["leads"], one["kind"] = one is leading or kind == "equal", kind
@@ -601,11 +615,15 @@ class Way:
                     missing.append(f"{name} の {one['c'] + 1} 色目{'（' + '、'.join(one['names']) + '）' if one['names'] else ''}")
         if len(missing) > len(channels) - len(matched):  # else they are there, with other values
             self.fails("colours", "、".join(missing))
+        elif len(channels) != count:
+            self.fails("colours" if len(channels) < count else "invented", f"ファイルに {count} 色、製品に {len(channels)} 色")
         files, words, before = [name for name, _ in self.files], Counter(plain(channel["label"]) for channel in channels), dict[str, int]()
         for channel in channels:
             if (one := matched.get(channel["channel_id"])) is None:
                 continue
-            said = [plain(channel["label"]), *([channel["stain"]] if channel["stain"] else [])]
+            said = [plain(channel["label"]), *([channel["stain"]] if channel["stain"] else [])]  # each of them has to be right
+            if any(one is other for cid, other in matched.items() if cid != channel["channel_id"]):
+                self.fails("invented", f"「{channel['label']}」と、もう 1 つの色が、ファイルの同じ {one['c'] + 1} 色目")
             if one["c"] < before.get(one["path"], -1):
                 self.fails("names", f"「{said[0]}」は、ファイルの {one['c'] + 1} 色目。順番が違う")
             before[one["path"]] = one["c"]
@@ -613,18 +631,17 @@ class Way:
             part = own_part(one["path"], [name for name in files if name != one["path"]]) if len(files) > 1 else ""
             recorded = [name for name in one["names"] if spoken(name)]
             shades = one["samples"] and one["kind"] != "equal"
-            if listed:
-                expected, right = listed, any(folded(listed) in folded(word) or folded(word) in folded(listed) for word in said)
-            elif recorded and not one["samples"]:
-                expected, right = "、".join(recorded), any(spoken(name) in folded(word) or spoken(word) and spoken(word) in folded(name) for name in recorded for word in said)
+            if listed or recorded and not one["samples"]:
+                known = [listed] if listed else recorded
+                expected, right = "、".join(known), all(any(within(word, name) or within(name, word) for name in known) for word in said)
             elif shades or part:
-                expected = "、".join(filter(None, (one["names"][0] if shades else "", part if one["leads"] or not shades else "")))
-                right = shades and one["names"][0].casefold() in folded(said[0]) or bool(part) and (one["leads"] or not shades) and folded(said[0]) in part
+                shade, part = one["names"][0] if shades else "", part if one["leads"] or not shades else ""
+                expected, right = "、".join(filter(None, (shade, part))), all(shade and within(shade, word) or within(word, part) for word in said)
             else:
-                expected, name = f"{one['c'] + 1} 色目", folded(said[0])
-                right = name == f"c{one['c'] + 1}" or name in map(folded, one["names"]) or name in folded(one["path"]) and words[said[0]] == 1
+                expected, alone = f"{one['c'] + 1} 色目", words[said[0]] == 1
+                right = all(folded(word) in (f"c{one['c'] + 1}", *map(folded, one["names"])) or alone and within(word, one["path"]) for word in said)
             if not right:
-                self.fails("names", f"{one['path']} の {one['c'] + 1} 色目（{expected}）が、製品では「{channel['label']}」")
+                self.fails("names", f"{one['path']} の {one['c'] + 1} 色目（{expected}）が、製品では「{channel['label']}」{'（染色 ' + channel['stain'] + '）' if channel['stain'] and channel['stain'] != said[0] else ''}")
 
     def saved(self, space, target: str, revision: str, field: dict, channel: str, matched: dict[str, dict]) -> np.ndarray | None:
         """The figure and the ZIP, and the values of the outlines in it, all of them measured by numpy."""
@@ -761,7 +778,7 @@ def note(results: Path, record: dict) -> None:
 
 
 def run(args, images: list[dict]) -> int:
-    """Takes the images through the product, one after the other. The number of those with a failure."""
+    """Takes the images through the product, one after the other. The number of those with a failure; all of them where none was there."""
     args.output = args.output.expanduser().resolve()
     if args.output.is_relative_to(ROOT):
         raise SystemExit("The output folder must be outside the checkout")
@@ -791,8 +808,11 @@ def run(args, images: list[dict]) -> int:
             if args.here:
                 api.tidy()
     sheets(args.output)
-    ran = [record for record in map(json.loads, results.read_text(encoding="utf-8").splitlines()) if record["answer"] != "absent"]
-    print(f"{'' if ran else '::warning::NOTHING WAS CHECKED: ' if os.environ.get('GITHUB_ACTIONS') else 'NOTHING WAS CHECKED: '}{len({record['id'] for record in ran})} of {len(images)} images ran, {failed} with a failure", flush=True)
+    ran = {record["id"] for record in map(json.loads, results.read_text(encoding="utf-8").splitlines()) if record["answer"] != "absent"} & {image["id"] for image in images}
+    if not ran:  # nothing is known of the product then
+        print(f"{'::error::' if os.environ.get('GITHUB_ACTIONS') else ''}NOTHING WAS CHECKED: none of the {len(images)} images is there", flush=True)
+        return len(images)
+    print(f"{len(ran)} of {len(images)} images ran, {failed} with a failure", flush=True)
     return failed
 
 

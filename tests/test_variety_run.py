@@ -45,7 +45,7 @@ def through(tmp_path, monkeypatch):
             shutil.copy(one, folder)
         failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out"), [image])
         record = json.loads((tmp_path / "out/results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-        assert failed == bool(record["failures"])
+        assert bool(failed) == bool(record["failures"] or record["answer"] == "absent")  # where nothing ran the run fails, too
         return record, variety_run.report({**variety.load("catalog.json"), "images": [image]}, tmp_path / "out")
     return go
 
@@ -182,6 +182,29 @@ def test_a_line_that_names_another_plane_than_the_one_that_was_used_fails(throug
     assert "lines" in kinds(through(films["film.tif"], channels=1, t=3)[0])
 
 
+@pytest.mark.parametrize("change", [
+    lambda channels: [{**one, "stain": "DAPI"} for one in channels],  # under labels that are right
+    lambda channels: [{**one, "label": one["label"][:1], "stain": None} for one in channels],
+])
+def test_a_wrong_stain_or_a_name_that_says_nothing_fails(through, monkeypatch, change):
+    whole = variety_run.Way.named
+    monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, change(channels), *more))
+    assert kinds(through(LSM)[0]) == {"names"}
+
+
+TWICE = """
+colours_of = importing.colours_of
+def other(*given, **named):
+    taken, kind, said = colours_of(*given, **named)
+    return [*taken, dataclasses.replace(taken[-1], number=len(taken))], kind, said
+importing.colours_of = other"""
+
+
+def test_a_colour_that_the_file_does_not_have_fails(through, monkeypatch):
+    altered(monkeypatch, TWICE)
+    assert "invented" in kinds(through(LSM)[0])
+
+
 def test_an_image_that_loses_nothing_passes(through, stack):
     record, said = through(LSM)
     assert (record["failures"], record["answer"], record["fields"]) == ([], "outline", 1), record
@@ -230,6 +253,8 @@ def test_a_refusal_without_a_reason_or_a_next_step_fails(through, tmp_path, monk
     broken = tmp_path / "broken.tif"
     broken.write_bytes(LSM.read_bytes()[:3000])
     assert kinds(through(broken)[0]) == {"refused"}
+    monkeypatch.setattr(api_imports, "no_picture_words", lambda *given, **named: ("E1234", "?"))
+    assert kinds(through(broken)[0]) == {"refused", "unreasoned"}
     monkeypatch.setattr(api_imports, "no_picture_words", lambda *given, **named: ("", None))
     record, said = through(broken)
     assert kinds(record) == {"refused", "unreasoned"} and "理由なし" in said
