@@ -27,6 +27,7 @@ from test_api_worker import HEADERS, authenticated
 from test_region_compartment_worker import compartment_config
 from test_region_nuclear_worker import install_detector, nuclear_fields
 from test_region_worker import execute
+from traced_memory import start_tracing
 
 pytestmark = pytest.mark.usefixtures("answers_close_files")
 
@@ -453,7 +454,7 @@ def test_the_table_takes_no_more_memory_than_is_counted_for_it(tmp_path, nuclei,
     for path, name in zip(paths, (nuclei, nucleoli), strict=False):
         np.save(path, saved[name])
     rows = _saved_rows(saved[nuclei])
-    tracemalloc.start()
+    start_tracing()
     try:
         labels = [np.load(path) for path in paths]
         for array in labels:
