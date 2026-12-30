@@ -60,7 +60,7 @@ import {underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
-import {addedTo,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
+import {addedTo,byNames,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
 import {axisNote,choiceOf,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
@@ -905,8 +905,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const waited=demo?{all:[],arrange:[]}:unattended(imports.items,r.looked,experiment);
   const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
-    // One that was read in another way is where the one before it was, also when the researcher had taken that one out.
-    setAdded(previous=>new Set([...previous,...fresh.filter(id=>(imports.arrived.includes(id)||waited.arrange.includes(id))&&!brought.some(one=>one.field_id===id&&one.replaces?.length))]));queueDetection(fresh);
+    setAdded(previous=>new Set([...previous,...byNames(fresh.filter(id=>imports.arrived.includes(id)||waited.arrange.includes(id)),brought,previous)]));queueDetection(fresh);
     // The image on screen stays, and the first one that came is the first one shown.
     const shown=fields.find(value=>!fresh.includes(value.id))?.id??fresh[0];setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);

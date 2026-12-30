@@ -257,7 +257,10 @@ function madeAnew(design: ExperimentDesign, fields: readonly SetupField[]): Expe
   const count = new Map<string, number>(), several: FieldPlace[] = [];
   for (const {id} of placed) {const own = design.fields![id], more = (count.get(cell(own)) ?? 0) + 1;count.set(cell(own), more);if (more === 2) several.push(own);}
   if ((["group_id", "run_id"] as const).some(key => new Set(placed.map(({id}) => all.fields![id][key])).size < 2 && new Set(several.map(place => place[key])).size > 1)) return null;
-  const next = {...all, runs: (all.runs ?? []).filter(({id}) => used("run_id", id)), fields: Object.fromEntries(places)};
+  // Images that all wait change nothing for those that stand, and one run stays called what it is: with N=2 beside it, N=1 is not the folder above both.
+  if (places.length === placed.length) return null;
+  const left = (all.runs ?? []).filter(({id}) => used("run_id", id)), named = left.length === 1 && design.runs?.length === 1 ? [{...design.runs[0], id: left[0].id}] : left;
+  const next = {...all, runs: named, fields: Object.fromEntries(places)};
   const kept = <Item extends {id: string; label: string}>(items: readonly Item[], before: ReadonlyArray<{id: string; label: string}>) => {
     const taken = new Set(before.map(({id}) => id));
     return new Map(items.map(({id, label}) => {const to = before.find(item => item.label === label)?.id ?? newId(label, taken);taken.add(to);return [id, to] as const;}));

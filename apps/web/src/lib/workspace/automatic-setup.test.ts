@@ -374,6 +374,14 @@ describe("images that are added in steps", () => {
     expect(rearranged(before, more)).toBe(false);expect(rearranged(null, more)).toBe(false);
     expect(rearranged(before, {...more, fields: {...more.fields, "d/WT_1.tif": more.fields!["d/KO_1.tif"]}})).toBe(true);
   });
+  it("a run keeps its name while the images of the next one wait, also with a folder above both", () => {
+    const at = (run: string, group: string, ...images: number[]) => images.map(image => `slices/${run}/${group}/XY0${image}.tif`), runs = (design: ExperimentDesign | null) => design!.runs!.map(({label}) => label), first = [...at("N=1", "WT", 1, 2), ...at("N=1", "KO", 1, 2)];
+    for (const second of [at("N=2", "WT", 1), [...at("N=2", "WT", 1), ...at("N=1", "WT", 3)]]) {
+      expect(runs(steps([first, second], true))).toEqual(["N=1"]);
+      const all = steps([first, second, at("N=2", "KO", 1)], true)!;
+      expect(runs(all)).toEqual(["N=1", "N=2"]);expect(Object.keys(all.fields!)).toHaveLength(second.length + 5);
+    }
+  });
   it("a well or a position is the place of an image and says no other run: it goes to the one that is there", () => {
     expect(Object.keys(steps([["Rep1/WT/A01.czi", "Rep1/WT/A02.czi"], ["Rep1/WT/B03.czi"]], true)!.fields!)).toHaveLength(3);
     const manual = assignEach(addRun(emptyDesign("single"), {label: "2026-12-28"}), [["A01.czi", {run_id: "2026-12-28", group_id: "group-1", sample: null}]]);

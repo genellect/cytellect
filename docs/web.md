@@ -336,6 +336,8 @@ Images added in steps come where they come all at once, or wait; they never go i
 design is what the names made of the images before, it is made anew of all of them (`madeAnew` in `automatic-setup.ts`: `N=1/WT` and `N=1/KO`, then
 `N=2/WT`, then `N=2/KO` give two runs, and `WT`, then `KO` two groups), and groups and runs that keep their name keep their id. A design that the
 researcher changed is only added to. When images that stood come elsewhere, one line says so (「群と実験回を作り直しました」).
+Where all new images wait nothing is made anew, and one run keeps its name. On a PC and in the Web service this is the same: the screen reads the names
+that each image has in its record (`image_info.reading.sources`), and waits until an import is over.
 
 One condition holds for every design that the names make, all at once, made anew or added to (`admitted` in `assignment-suggestions.ts`): in one
 group and one run all images agree in what the names of all images, also of those that wait, are read to differ in (the group, the further
