@@ -68,11 +68,31 @@ UNKNOWN = "tanaka@example.ac.jp"  # Has a Google account, and no place in a labo
 CLIENT = {"client_id": "local.apps.googleusercontent.com", "client_secret": secrets.token_hex(16)}
 
 
+class Container:
+    """A container that does analyses: a process of its own, as Modal starts it (infra/modal_analysis.py). Two in one process would share
+    what belongs to one: what prepares the database of a container (Alembic) keeps its state for the whole process."""
+
+    def __init__(self, folder: Path):
+        self.process = subprocess.Popen([sys.executable, "-m", "cytellect_worker.cloud.runner"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        env={**os.environ, "CYTELLECT_DATA_DIR": str(folder)})
+
+    def do(self, ticket: str, base: str) -> str:
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write(json.dumps({"ticket": ticket, "base": base}) + "\n")
+        self.process.stdin.flush()
+        return self.process.stdout.readline().strip()
+
+    def close(self) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.close()  # It ends by itself.
+        self.process.wait()
+
+
 class ReadsImages(LocalSpawner):
     """Starts what reads images, and nothing else unless `analyses` containers are asked for."""
 
     def __init__(self, store: Store, key: str, address: str, folder: Path, analyses: int = 0):
-        super().__init__(address, lambda own: Runner(own, warm=False), folder, containers=max(1, analyses), idle=60.0)
+        super().__init__(address, Container if analyses else lambda own: Runner(own, warm=False), folder, containers=max(1, analyses), idle=60.0)
         self.store, self.key, self.analyses = store, key, analyses
 
     def spawn(self, pool: str, ticket: str) -> str:

@@ -12,6 +12,7 @@ import {NeverAtRest} from "./flow-shape.mjs";
 
 /** The words the screen shows while something is still going on. */
 const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始|取り込み|読み取り)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
+const WAITS = /^画像：.* \d+ 視野/;  // The line that names the earlier work a figure waits for (statistics-readiness.ts).
 const FIGURE = "保存された解析結果のグラフ";
 /** The measures a researcher asks for, as this screen offers them. A measure that is not here is not offered.
  * `metric`: the entry of 指標. `stain`: the stain is chosen beside it. `classify`: nuclei are first divided by a limit. */
@@ -31,7 +32,7 @@ const LINES = [
   ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|デジタルゲイン|ビニング|検出器|光の強さ|ピンホール|顕微鏡の種類|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
   ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
   ["pixels", /画素の大きさが違う/],
-  ["saturation", /飽和/],
+  ["saturation", /飽和|上限に達した/],
   ["exported", /書き出した画像/],
   ["n", /^実験回が (\d+) 回のため、p 値なし/],
   // Neither what was left out is in the figure, nor outlines that wait to be used, nor what is not measured yet. No image is two of these.
@@ -223,7 +224,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
       for (let turn = 0; turn < 4; turn++) {
         await settle();if (await current()) return null;
         const again = button("現在の実験情報で再分類");if (await seen(again) && await seen(main.getByText("分類記録の確認が必要です", {exact: false}))) {await act("press", "再分類", () => again.click());await settle();}
-        const go = main.getByRole("button", {name: "計算", exact: true}).last();if (!await seen(go) || await go.isDisabled()) return (await main.getByRole("status").allInnerTexts()).filter(Boolean).slice(-2).join(" ") || "計算を押せない";
+        const go = main.getByRole("button", {name: "計算", exact: true}).last();if (!await seen(go) || await go.isDisabled()) return (await main.getByRole("button", {name: WAITS}).allInnerTexts()).join(" ") || (await main.getByRole("status").allInnerTexts()).filter(Boolean).slice(-2).join(" ") || "計算を押せない";
         await act("press", "計算", () => go.click());await page.waitForTimeout(1500);await settle();
         const says = (await main.innerText());
         if (/比較する群の組を指定してください/.test(says)) for (const pair of await main.locator("fieldset").filter({hasText: "比較する群"}).locator("label").all()) {if ((await pair.innerText()).split(" / ").includes(control)) await act("press", "比べる組", () => pair.getByRole("checkbox").check());}

@@ -45,7 +45,7 @@ test("the sentences of the product are known by what they speak of", () => {
   }
   const notes = [settings("same"), settings("absent", [], 0), settings("partial", [], 2), settings("partial", [], 0)].map(own => about(resultAcquisition({test_withheld: [], settings: own}, where).note));
   assert.deepEqual(notes, ["value", "caution", "caution", "caution"]);
-  const known = {n: ["実験回が 1 回のため、p 値なし"], missing: ["検出した輪郭：3 視野（未適用）", "2 視野の測定が未完了です。", "15 視野 · 除外 3"], saturation: ["飽和した画素があります。"],
+  const known = {n: ["実験回が 1 回のため、p 値なし"], missing: ["検出した輪郭：3 視野（未適用）", "2 視野の測定が未完了です。", "15 視野 · 除外 3"], saturation: ["飽和した画素があります。", "明るさが上限に達した核：WT 3 個（1% 未満）、KO 0 個"],
     value: ["18 視野", "実験回 3", "対応あり", "平均：WT 1.2、KO 2.3", "実験回ごとの変化：＋1.1", "核の面積", "平均輝度"], unknown: ["今日はいい天気です。"]};
   for (const [kind, texts] of Object.entries(known)) for (const text of texts) assert.deepEqual([text, about(text)], [text, kind]);
   assert.deepEqual(["実験回が 1 回のため、p 値なし", "検出した輪郭：3 視野（未適用）", "2 視野の測定が未完了です。", "15 視野 · 除外 3"].map(text => linesOf([text], {out: [], open: []})[0].count), [1, 3, 2, 3]);

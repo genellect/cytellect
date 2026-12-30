@@ -82,8 +82,9 @@ def given(origin: str, file: Path | None) -> Session | None:
 
 @dataclass
 class Meter:
-    """What one image has asked of the service. The seconds of a job are those between the look that found it running and the one that found
-    its end; one that no look found running counts from the look before. The ledger of the service is right, and this is near it."""
+    """What one image has asked of the service. A change of a job that lies between two looks counts as half-way between them: taken at the
+    later one, every job would be half a second too long. A job that is found running at the first look began just before it, when it was
+    asked for; one that no look found running counts from the look before. The ledger of the service is right, and this is near it."""
     part: str = "import"
     requests: int = 0
     sent: int = 0  # bytes, those of the files among them
@@ -93,12 +94,14 @@ class Meter:
 
     def saw(self, jobs: list[dict[str, Any]]) -> None:
         now = time.monotonic()
+        between = (self.looked + now) / 2
         for job in jobs:
+            new = job["id"] not in self.jobs
             own = self.jobs.setdefault(job["id"], {"kind": self.part if job["kind"] == "analysis" else job["kind"], "asked": self.looked})
             if job["state"] == "running":
-                own.setdefault("running", now)
+                own.setdefault("running", now if new else between)
             elif job["state"] != "queued":
-                own.setdefault("ended", now)
+                own.setdefault("ended", now if new else between)
         self.looked = now
 
     def said(self) -> dict[str, Any]:

@@ -129,13 +129,17 @@ def test_what_an_image_asks_is_counted_by_the_kind_of_the_job(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(web_service.time, "monotonic", lambda: now[0])
     meter = web_service.new_meter()
-    for at, state in ((1, "queued"), (2, "running"), (7, "succeeded"), (9, "succeeded")):
+    for at, state in ((1, "queued"), (2, "running"), (6, "running"), (8, "succeeded"), (9, "succeeded")):
         now[0] = at
         meter.saw([{"id": "a", "kind": "import", "state": state}])
     meter.part = "nuclei"
     now[0] = 12
     meter.saw([{"id": "b", "kind": "analysis", "state": "succeeded"}])  # no look found it running
-    assert meter.said()["jobs"] == {"import": {"count": 1, "seconds": 5.0}, "nuclei": {"count": 1, "seconds": 3.0}}
+    now[0] = 13
+    meter.saw([{"id": "c", "kind": "statistics", "state": "running"}])  # asked for just before
+    now[0] = 14
+    meter.saw([{"id": "c", "kind": "statistics", "state": "succeeded"}])
+    assert meter.said()["jobs"] == {"import": {"count": 1, "seconds": 5.5}, "nuclei": {"count": 1, "seconds": 3.0}, "statistics": {"count": 1, "seconds": 0.5}}
 
 
 # --- a run of many images ------------------------------------------------------------------------------------------------
