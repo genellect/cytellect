@@ -863,11 +863,14 @@ analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes t
 one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
 
 A card (`entry/AnalysisCard.tsx`, `lib/analyses.ts`) shows the newest figure, or an empty axis with the names of the groups and, while
-something runs, how far it is. It asks for its contents when it comes near the window, and again when they did not come. The order is
+something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come. The order is
 that of `updated` in `GET /v1/workspaces`, which the API works out from the newest image, job, result, run and AI answer, and from the
-end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure begun
-after this person last looked at the analysis in this browser (`cytellect.seen`, by the clock of the service, forgotten at the
-sign-out); without a record there is none. The bar has the same height as that of the analysis screen, which takes its name and its
+end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure
+that is newer than the one this person has seen: `lib/seen-figures.ts` remembers the newest finished figure that the analysis had while
+it was open and in sight (`cytellect.seen`, in this browser, per person, forgotten at the sign-out); without a record there is no dot. The
+search and the place in the list are kept in the entry of the browser's history. An analysis that began with images dropped here has an
+entry of its own: 「戻る」 shows the list, and the analysis goes on hidden in the same page, because its images are nowhere else until the
+service has them. While a page holds such images, its links to the list and to analyses open in it too. The bar has the same height as that of the analysis screen, which takes its name and its
 account link from `entry/Parts.tsx`, so that nothing in it moves when an analysis opens (2026-12-30、オーナーの判断).
 
 To work on these screens with everything behind them:
