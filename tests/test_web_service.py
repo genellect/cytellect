@@ -239,11 +239,13 @@ def many(tmp_path, monkeypatch):
     monkeypatch.setattr(variety_run, "intact", lambda path, file: True)
     monkeypatch.setattr(variety_run, "FEWEST_FREE", 0)
     monkeypatch.setattr(variety_run, "sheets", lambda output: None)
-    state = SimpleNamespace(version="1" * 40, began=[], unchecked=[], together=0, most=0)
+    monkeypatch.setattr(variety_run, "READY_SECONDS", 0)
+    state = SimpleNamespace(version="1" * 40, place="here", deleted=[], ready=lambda: None, began=[], unchecked=[], together=0, most=0)
 
     @contextmanager
     def product(args):
-        yield SimpleNamespace(failed=[], ending=threading.Event(), version_now=lambda: f"{state.version} here", tidy=lambda: None)
+        yield SimpleNamespace(failed=[], ending=threading.Event(), version_now=lambda: state.ready() or f"{state.version} {state.place}", tidy=lambda: None, origin=ORIGIN,
+                              client=SimpleNamespace(delete=lambda path, headers: state.deleted.append(path) or httpx.Response(204)))
 
     monkeypatch.setattr(variety_run, "product", product)
     names = [f"T{number}" for number in range(6)]
@@ -257,6 +259,12 @@ def many(tmp_path, monkeypatch):
         class Way:
             def __init__(self, api, image, files, output):
                 self.id = image["id"]
+
+            def fails(self, kind, said):
+                self.failures = [{"kind": kind, "said": said}]
+
+            def said(self, started):
+                return {"id": self.id, "answer": "refused", "nuclei": [], "failures": self.failures, "unchecked": [], "seconds": 1}
 
             def go(self):
                 with turn:
@@ -298,6 +306,67 @@ def test_a_run_that_was_stopped_goes_on_with_the_images_that_have_no_record(many
     many.state.began.clear()
     many(lambda name: [], again=True)
     assert len(many.state.began) == 6
+
+
+def silent(name):
+    if name == "T2":
+        raise web_service.Silent("the service does not answer (503)")
+
+
+def test_an_image_that_never_gets_an_answer_does_not_keep_the_others_from_their_turn(many):
+    with pytest.raises(SystemExit, match="Stopped"):
+        many(silent)
+    assert list(variety_run.newest(many.results)) == ["T0", "T1"]  # the first time it may be the service
+    assert many(silent) == 1
+    records = variety_run.newest(many.results)
+    assert len(records) == 6 and "原因は分からない" in records["T2"]["failures"][0]["said"] and "asked_of_service" not in records["T2"]
+    with pytest.raises(SystemExit, match="Stopped"):  # begun anew, it counts anew
+        many(silent, again=True)
+
+
+def test_while_the_service_is_away_no_image_is_blamed(many):
+    with pytest.raises(SystemExit, match="Stopped"):
+        many(silent)
+
+    def away():
+        if "T2" in many.state.began:
+            raise web_service.Silent("the service does not answer (503)")
+
+    many.state.began.clear()
+    many.state.ready = away
+    with pytest.raises(SystemExit, match="Stopped"):
+        many(silent)
+    assert "T2" not in variety_run.newest(many.results)
+
+
+def test_a_run_that_holds_the_service_back_blames_no_image_either(many):
+    def held(name):
+        raise web_service.Away("the service holds its jobs back (budget)")
+
+    for _ in range(2):
+        with pytest.raises(SystemExit, match="budget"):
+            many(held)
+    assert not many.results.is_file()
+
+
+def test_open_analyses_are_deleted_at_their_own_address_also_after_a_new_version(many):
+    def left(name):
+        opened = many.results.parent / "open"
+        opened.mkdir(exist_ok=True)
+        (opened / "w1").touch()
+        raise web_service.Away("stopped")
+
+    with pytest.raises(SystemExit, match="Stopped"):  # no image has a record: only the open analysis is there
+        many(left)
+    many.state.place = "elsewhere"
+    with pytest.raises(SystemExit, match="another address"):
+        many(lambda name: [])
+    assert many.state.deleted == [] and (many.results.parent / "open/w1").is_file()
+    many.state.place, many.state.version = "here", "2" * 40
+    many.results.write_text(json.dumps({"id": "T0", "answer": "outline"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="another state of the product"):
+        many(lambda name: [])
+    assert many.state.deleted == ["/v1/workspaces/w1"] and not (many.results.parent / "open/w1").exists()
 
 
 def test_a_folder_never_holds_the_results_of_two_products(many):
@@ -376,6 +445,12 @@ def test_an_answer_that_nobody_expects_is_not_left_out_of_the_cost(tmp_path):
     catalog = variety.load("catalog.json")
     (tmp_path / "results.jsonl").write_text(record(catalog["images"][0], "refused", 9.0, 9.0))
     assert "| import |" in variety_run.estimate(catalog, tmp_path)
+
+
+def test_an_estimate_from_the_results_of_the_earlier_tool_says_that_they_are_too_old(tmp_path):
+    catalog = variety.load("catalog.json")
+    (tmp_path / "results.jsonl").write_text(record(catalog["images"][0], "outline", 2.0, 2.0).replace(', "longest": 2.0', ""))
+    assert "前の版の道具" in variety_run.estimate(catalog, tmp_path)
 
 
 def test_an_estimate_from_nothing_says_so(tmp_path):

@@ -13,6 +13,8 @@ import {HeldBack, NeverAtRest} from "./flow-shape.mjs";
 /** The words the screen shows while something is still going on. */
 const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始|取り込み|読み取り)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
 const WAITS = /^画像：.* \d+ 視野/;  // The line that names the earlier work a figure waits for (statistics-readiness.ts).
+/** The first screen of the Web service: the button in the bar beside the analyses, or the first of the two while there is none. */
+export const HOME = /^(新しい解析|フォルダーを選ぶ)$/;
 const FIGURE = "保存された解析結果のグラフ";
 /** The measures a researcher asks for, as this screen offers them. A measure that is not here is not offered.
  * `metric`: the entry of 指標. `stain`: the stain is chosen beside it. `classify`: nuclei are first divided by a limit. */
@@ -78,6 +80,13 @@ export function figureOf(result, tables, {all, out}, lines) {
     beside: linesOf(lines, {out, open: all.filter(id => !tables[id] && !out.includes(id))})};
 }
 
+/** Asks for each to be deleted, and gives those of which nobody says that they are gone. */
+export async function deleted(ids, ask) {
+  const stayed = [];
+  for (const id of ids) {const status = await ask(id).then(answer => answer.status(), () => null);if (![200, 204, 404].includes(status)) stayed.push(id);}
+  return stayed;
+}
+
 export async function openScreen(page, {origin, invitation, act, until = Infinity}) {
   const button = (name, exact = true) => page.getByRole("button", {name, exact}), region = name => page.getByRole("region", {name});
   const main = page.getByRole("main"), seen = async locator => await locator.count() > 0 && await locator.first().isVisible();
@@ -104,7 +113,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
 
   await page.goto(`${origin}/workspace`);
   const code = page.getByLabel(/招待コード/).first(), start = button(/解析を開始/, false), fresh = button("新しいワークスペース");
-  const empty = page.getByRole("heading", {name: "画像をここに入れる"});  // The Web service opens here, without the list of images and its button.
+  const empty = page.getByRole("button", {name: HOME}).first();  // The Web service opens here, without the list of images and its button.
   await code.or(start).or(fresh).or(empty).first().waitFor({timeout: 60_000});
   if (await seen(code)) {await code.fill(invitation ?? "");await page.keyboard.press("Enter");} else if (await seen(start)) await start.click();
   await fresh.or(empty).first().waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
@@ -254,8 +263,8 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   };
 
   let placed = [];
-  /** Deletes the workspaces of this experiment: a measurement leaves nothing in the product. */
-  screen.leave = async () => {for (const id of made) if (!theirs.has(id)) await page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1"}});};
+  /** Deletes the workspaces of this experiment: a measurement leaves nothing in the product. Those that stayed all the same. */
+  screen.leave = () => deleted([...made].filter(id => !theirs.has(id)), id => page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1"}}));
   /** 「群間比較」 with its table open. The screen refuses to compare a stain with saturated pixels; then the measure it proposes. */
   async function comparing() {
     if (await seen(main.getByText(/飽和した画素.*群間比較はできません/))) {await act("select", "指標 面積", () => page.getByRole("combobox", {name: "指標"}).selectOption({label: "面積"}));await settle();}

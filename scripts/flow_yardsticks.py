@@ -333,14 +333,24 @@ def main(arguments: list[str] | None = None) -> int:
     args.version, service = version(), None
     if session:
         service = web_service.web_api(session)
-        says = args.version = service.version()
+
+        def now() -> str | None:
+            """The version of the service; None while it does not answer."""
+            try:
+                return service.version()
+            except web_service.Away:
+                return None
+
+        says = args.version = now()
+        if says is None:
+            raise SystemExit("The service does not answer")
         if not web_service.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
             args.version = f"{says} ({datetime.datetime.now().isoformat(timespec='seconds')})"
     for experiment in chosen:
         record = play(listed, experiment, args, cache, session)
-        if service is not None and service.version() != says:
+        if service is not None and (then := now()) != says:
             (cache / "records" / args.view / f"{experiment['id']}.json").unlink(missing_ok=True)
-            raise SystemExit(f"The service has another version now: {experiment['id']} is not recorded. Run it again")
+            raise SystemExit(f"The service {'does not answer' if then is None else 'has another version now'}: {experiment['id']} is not recorded. Run it again")
         print(json.dumps(judged([experiment], {experiment["id"]: record})[0], ensure_ascii=False), flush=True)
     print(table(results(listed, cache, args.view, args.version), listed))
     return 0

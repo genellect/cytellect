@@ -214,7 +214,13 @@ def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
     import web_service
 
     versions, played = [], []
-    monkeypatch.setattr(web_service, "web_api", lambda session: SimpleNamespace(version=lambda: versions.pop(0)))
+
+    def said():
+        if (version := versions.pop(0)) is None:
+            raise web_service.Silent("the service does not answer (503)")
+        return version
+
+    monkeypatch.setattr(web_service, "web_api", lambda session: SimpleNamespace(version=said))
     monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
 
     def play(listed, experiment, args, cache, session):
@@ -230,6 +236,10 @@ def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
     assert yard.main(run) == 0 and played == ["1" * 40]
     versions[:] = ["1" * 40, "2" * 40]
     with pytest.raises(SystemExit, match="another version now"):
+        yard.main(run)
+    assert not (tmp_path / "records/workspace/F09.json").exists()
+    versions[:] = ["1" * 40, None]
+    with pytest.raises(SystemExit, match="does not answer: F09 is not recorded"):
         yard.main(run)
     assert not (tmp_path / "records/workspace/F09.json").exists()
     versions[:] = ["development", "development"]

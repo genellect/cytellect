@@ -40,6 +40,10 @@ class Away(Exception):
     run ends there. It can be started again and goes on with the next one."""
 
 
+class Silent(Away):
+    """The service or the storage gave no answer to what was asked of it. Mostly that is its own trouble; an image can also be the cause."""
+
+
 def without_addresses(text: str) -> str:
     """For a record: an address of the storage names the account and is signed."""
     return re.sub(r"\bhttps?:/*[^\s\"'<>）」]+", "（住所）", text)
@@ -192,26 +196,26 @@ class WebApi(build.Api):
                 why = type(problem).__name__
             if wait is not None:
                 time.sleep(wait)
-        raise Away(f"the service does not answer ({why})")
+        raise Silent(f"the service does not answer ({why})")
 
     def _check(self, response, expected=(200, 201, 202)):
         if response.status_code == 401:
             raise Away("the session has ended")
         if response.status_code in AGAIN:
-            raise Away(f"the service does not answer ({response.status_code})")
+            raise Silent(f"the service does not answer ({response.status_code})")
         return super()._check(response, expected)
 
     def post(self, path: str, body: Any = None, **kwargs):
         try:
             return super().post(path, body, **kwargs)
         except httpx.TransportError as problem:
-            raise Away(f"the service does not answer ({type(problem).__name__})") from None
+            raise Silent(f"the service does not answer ({type(problem).__name__})") from None
 
     def put(self, path: str, body: Any):
         try:
             return super().put(path, body)
         except httpx.TransportError as problem:
-            raise Away(f"the service does not answer ({type(problem).__name__})") from None
+            raise Silent(f"the service does not answer ({type(problem).__name__})") from None
 
     def zip_of(self, job: str, name: str) -> bytes:
         """A ZIP comes from the storage, at an address of its own."""
@@ -229,7 +233,7 @@ class WebApi(build.Api):
             if wait is not None:
                 time.sleep(wait)
         else:
-            raise Away(f"the storage does not answer ({why})")
+            raise Silent(f"the storage does not answer ({why})")
         if not answer.is_success:
             raise build.ApiError(f"the storage gives no {name}: {answer.status_code}")
         return answer.content
@@ -257,7 +261,7 @@ class WebApi(build.Api):
             if broke:
                 failed += 1
                 if failed == TRIES:
-                    raise Away("the storage does not take a file")
+                    raise Silent("the storage does not take a file")
                 time.sleep(WAITS[failed - 1])
 
     def _put(self, path: Path, part: dict[str, Any]) -> bool:

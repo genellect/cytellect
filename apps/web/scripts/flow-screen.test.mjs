@@ -1,9 +1,10 @@
 /** The side of today's screen (flow-screen.mjs), without a browser: what it makes of the answers of the API and of the sentences that the
  * product writes. The list of the chosen files is tested where the product draws it (src/components/workspace/imports/import-yardsticks.test.ts). */
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import test from "node:test";
 import {resultAcquisition, settingsLine, withheldText} from "../src/lib/workspace/acquisition.ts";
-import {figureOf, linesOf} from "./flow-screen.mjs";
+import {HOME, deleted, figureOf, linesOf} from "./flow-screen.mjs";
 
 const TABLES = Object.fromEntries(["a", "b", "c", "d"].map((id, index) => [id, {region_set: {region_set_id: "nuclei", defining_channel_id: "ch0"}, rows: Array.from({length: index + 1}, (_, n) => [{region_id: `r${n}`}, {region_id: `r${n}`}]).flat()}]));
 const row = (id, status = "selected") => ({field_id: id, status}), unit = (condition, name, ids, more = {}) => ({condition, experimental_unit: name, field_ids: ids, status: "selected", ...more});
@@ -49,4 +50,15 @@ test("the sentences of the product are known by what they speak of", () => {
     value: ["18 視野", "実験回 3", "対応あり", "平均：WT 1.2、KO 2.3", "実験回ごとの変化：＋1.1", "核の面積", "平均輝度"], unknown: ["今日はいい天気です。"]};
   for (const [kind, texts] of Object.entries(known)) for (const text of texts) assert.deepEqual([text, about(text)], [text, kind]);
   assert.deepEqual(["実験回が 1 回のため、p 値なし", "検出した輪郭：3 視野（未適用）", "2 視野の測定が未完了です。", "15 視野 · 除外 3"].map(text => linesOf([text], {out: [], open: []})[0].count), [1, 3, 2, 3]);
+});
+
+test("what could not be deleted is named, and does not keep the rest from being deleted", async () => {
+  const asked = [], answers = {a: 503, b: 204, c: 404, d: null, e: 200};
+  const ask = async id => {asked.push(id);if (!answers[id]) throw new Error("socket hang up");return {status: () => answers[id]};};
+  assert.deepEqual([await deleted(Object.keys(answers), ask), asked], [["a", "d"], ["a", "b", "c", "d", "e"]]);
+});
+
+test("the first screen of the Web service still has the buttons by which it is known", () => {
+  const source = readFileSync(new URL("../src/components/workspace/entry/NewAnalysis.tsx", import.meta.url), "utf8");
+  assert.deepEqual([...source.matchAll(/>([^<>{}]+)<\/button>/g)].map(([, name]) => name).filter(name => HOME.test(name)), ["フォルダーを選ぶ", "新しい解析"]);
 });

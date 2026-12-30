@@ -230,6 +230,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until, gone});
   await picture("end")?.catch(() => {});
   save(record);
-  if (!task.keep) await screen?.leave().catch(() => {});
+  const stayed = task.keep ? [] : await screen?.leave() ?? [];
+  if (stayed.length) console.error(`${task.experiment.id}: ${stayed.length} analyses could not be deleted and are still in the service: ${stayed.join(", ")}`);
   await browser.close();
 }

@@ -72,6 +72,7 @@ FAILURES = {
     "nuclei_in_nothing": ("核のない視野で、核を検出する", "F7"),
     "figure": ("図か保存ができない", "J6"),
 }
+READY_SECONDS = 11  # after which the entry asks the API again whether it is ready (services/app-worker/src/index.ts, READY_MS)
 FEWEST_FREE = 1024**3  # bytes on the disk: below it no further image is begun
 JOB_SECONDS = 1800
 SHEET = 12  # images on a sheet of outlines
@@ -481,7 +482,10 @@ class Way:
         finally:
             if wid is not None:
                 left_behind(self.api, opened, wid)
-        return {**self.record, "asked_of_service": meter.said(), "failures": self.failures, "unchecked": [*dict.fromkeys(self.unchecked)], "seconds": round(time.monotonic() - started)}
+        return {**self.said(started), "asked_of_service": meter.said()}
+
+    def said(self, started: float) -> dict:
+        return {**self.record, "failures": self.failures, "unchecked": [*dict.fromkeys(self.unchecked)], "seconds": round(time.monotonic() - started)}
 
     def through(self, wid: str) -> None:
         from cytellect_showcase import build
@@ -857,7 +861,8 @@ def newest(results: Path) -> dict[str, dict]:
 
 def run(args, images: list[dict]) -> int:
     """Takes the images through the product, `args.at_once` at the same time. One that fails does not stop the others. A run that was stopped
-    goes on with those that have no record yet, on the same state of the product. The number of images with a failure; all of them where
+    goes on with those that have no record yet, on the same state of the product. Where the same image gets no answer a second time, and the
+    service is there, that is recorded, and the others follow. The number of images with a failure; all of them where
     none was there."""
     args.output = args.output.expanduser().resolve()
     if args.output.is_relative_to(ROOT):
@@ -865,6 +870,8 @@ def run(args, images: list[dict]) -> int:
     (args.output / "outlines").mkdir(parents=True, exist_ok=True)
     results, state, turn = args.output / "results.jsonl", args.output / "product.txt", threading.Lock()
     done = {} if args.again else {ident for ident, record in newest(results).items() if record["answer"] != "absent"}
+    silent = args.output / "silent.txt"  # the images at which a run ended because nobody answered
+    before = {*silent.read_text(encoding="utf-8").split()} if silent.is_file() else set[str]()
     warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
 
     def one(api, image: dict) -> None:
@@ -883,7 +890,19 @@ def run(args, images: list[dict]) -> int:
                 raise web_service.Away("the disk is nearly full")
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
-            record = Way(api, image, files, args.output).go()
+            way, started = Way(api, image, files, args.output), time.monotonic()
+            try:
+                record = way.go()
+            except web_service.Silent as problem:
+                if image["id"] not in before:
+                    with turn:
+                        if not api.ending.is_set():  # else another image has ended the run
+                            api.ending.set()
+                            silent.write_text("\n".join([*before, image["id"]]), encoding="utf-8")
+                    raise
+                time.sleep(READY_SECONDS)  # and if the service is away, version_now() ends the run
+                way.fails("stopped", f"2 回続けて、ここで答えがなかった。原因は分からない（{problem}）")
+                record = way.said(started)
             if api.failed:
                 raise api.failed[0]
             if api.version_now() != version:
@@ -893,16 +912,22 @@ def run(args, images: list[dict]) -> int:
             raise
         with turn:
             note(results, record)
+            if image["id"] in before:
+                before.remove(image["id"])
+                silent.write_text("\n".join(before), encoding="utf-8")
             print(image["id"], record["answer"], record["nuclei"] and record["nuclei"][0]["count"], [failure["kind"] for failure in record["failures"]] or "ok", f"{record['seconds']} s", flush=True)
             if args.here:
                 api.tidy()
 
     with alone(args.output), product(args) as api:
-        version = api.version_now()
-        if results.is_file() and not (web_service.known(version.split()[0]) and state.is_file() and state.read_text(encoding="utf-8") == version):
+        version, opened = api.version_now(), args.output / "open"
+        kept = state.read_text(encoding="utf-8") if state.is_file() else ""
+        if any(opened.glob("*")) and kept.partition(" ")[2] != version.partition(" ")[2]:
+            raise SystemExit("The output folder names analyses that are still open at another address: run there once more, or give another folder")
+        left_behind(api, opened)  # also those of an earlier version
+        if results.is_file() and not (web_service.known(version.split()[0]) and kept == version):
             raise SystemExit("The output folder holds the results of another state of the product, or of one that cannot be told: give another folder")
         state.write_text(version, encoding="utf-8")
-        left_behind(api, args.output / "open")
         with ThreadPoolExecutor(args.at_once) as together:
             under_way = [together.submit(one, api, image) for image in images if image["id"] not in done]
             try:
@@ -914,7 +939,7 @@ def run(args, images: list[dict]) -> int:
                 if sys.exc_info()[0] is not None:
                     api.ending.set()
                     together.shutdown(cancel_futures=True)
-                if left := len([*(args.output / "open").glob("*")]):
+                if left := len([*opened.glob("*")]):
                     print(f"{left} analyses could not be deleted. The next run into this folder deletes them", flush=True)
     sheets(args.output)
     ran = [record for ident, record in newest(results).items() if record["answer"] != "absent" and ident in {image["id"] for image in images}]
@@ -971,6 +996,8 @@ def estimate(catalog: dict, output: Path) -> str:
             measured.setdefault(image["expect"]["answer"], []).append(own)
     if not any(own["jobs"] for owns in measured.values() for own in owns):
         return "見積もれない：動かした画像がない"
+    if any("longest" not in jobs for owns in measured.values() for own in owns for jobs in own["jobs"].values()):
+        return "見積もれない：結果が、前の版の道具のもの。別のフォルダーに動かし直す"
     longest: dict[str, float] = {}
     for own in (own for owns in measured.values() for own in owns):
         for kind, jobs in own["jobs"].items():
