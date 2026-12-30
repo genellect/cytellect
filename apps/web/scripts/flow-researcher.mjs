@@ -19,6 +19,14 @@ const SCREENS = {workspace: () => import("./flow-screen.mjs")};
 export class Stop extends Error {constructor(why, says) {super(says);this.why = why;}}
 const stem = path => path.replaceAll("\\", "/").split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
 
+/** What signs the browser in to the Web service. A `__Host-` cookie goes to no other host, and Secure to none without https but this computer. */
+export function sessionCookie(value, origin) {
+  const {protocol, hostname} = new URL(origin);
+  if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(hostname)) throw new Error("A session goes over https, or to this computer");
+  // The browser takes such a cookie from an address with https alone, and gives it to this computer without, too.
+  return {name: "__Host-cytellect-session", value, url: origin.replace(/^http:/, "https:"), httpOnly: true, secure: true, sameSite: "Strict"};
+}
+
 /** One experiment on one screen. `open` gives the side of the screen, `note` is called after every event, `picture` when a figure
  * is shown; `late` says whether the time for the experiment is over, `gone` what has become of the page when something breaks: null while
  * it answers. Gives the record: {events, reached | stopped and says | broken}. */
@@ -198,7 +206,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     writeFileSync(`${recordFile}.part`, JSON.stringify({...record, ...more, seconds: Math.round((Date.now() - began) / 1000)}, null, 1));renameSync(`${recordFile}.part`, recordFile);
   };
   const {chromium} = await import("@playwright/test"), {openScreen} = await SCREENS[task.view](), {CYTELLECT_CHROMIUM_EXECUTABLE: executablePath} = process.env;
-  const browser = await chromium.launch(executablePath ? {executablePath} : {}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(existsSync(task.state) ? {storageState: task.state} : {})}), page = await context.newPage();
+  // The session of the Web service comes in the environment, goes to its own address alone, and is not kept with the state of the browser.
+  const {CYTELLECT_WEB_SESSION: session} = process.env;delete process.env.CYTELLECT_WEB_SESSION;
+  const browser = await chromium.launch(executablePath ? {executablePath} : {}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(!session && existsSync(task.state) ? {storageState: task.state} : {})});
+  if (session) await context.addCookies([sessionCookie(session, task.origin)]);
+  const page = await context.newPage();
   page.setDefaultTimeout(60_000);
   let crashed = false;
   page.on("crash", () => {crashed = true;});
@@ -207,7 +219,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const picture = name => task.picture ? page.screenshot({path: `${task.picture}-${name}.png`}) : null;
   const until = began + task.minutes * 60_000, {record, screen} = await research(task, async act => {
     const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, act, until});
-    await context.storageState({path: task.state});return side;
+    if (!session) await context.storageState({path: task.state});
+    return side;
   }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until, gone});
   await picture("end")?.catch(() => {});
   save(record);

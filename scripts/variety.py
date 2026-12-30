@@ -5,7 +5,9 @@
     python3 scripts/variety.py draw --count 30 --seed 7
     uv run python scripts/variety.py run --here --images <where fetch put them> --output <outside the checkout> [--id …] [--ci]
     uv run python scripts/variety.py run --api http://127.0.0.1:8001 --invite <code> --images … --output …
+    uv run python scripts/variety.py run --api https://app.example --session-file <outside the checkout> --at-once 4 --images … --output …
     uv run python scripts/variety.py report --output <that of run>
+    uv run python scripts/variety.py estimate --output <that of a run with a few images>
 
 `fixtures/public/variety/catalog.json` names what each image shows, where it comes from and the answer that is expected of
 the product; `sources.json` names public files to draw from. No image is kept in the repository (docs/varied-images.md).
@@ -270,9 +272,12 @@ def main(arguments=None) -> int:
     running.add_argument("--origin")
     running.add_argument("--invite")
     running.add_argument("--local", action="store_true", help="--api is an installed Windows edition")
+    running.add_argument("--session-file", type=Path, help="holds the session of somebody who is signed in to the Web service at --api; or the variable CYTELLECT_WEB_SESSION does")
+    running.add_argument("--at-once", type=int, default=1, help="images at the same time")
+    running.add_argument("--again", action="store_true", help="also the images that have a record in the output folder")
     running.add_argument("--images", type=Path, required=True)
-    reporting = commands.add_parser("report")
-    for command in (running, reporting):
+    reporting, estimating = commands.add_parser("report"), commands.add_parser("estimate")
+    for command in (running, reporting, estimating):
         command.add_argument("--output", type=Path, required=True)
     for command in (fetching, running):
         command.add_argument("--ci", action="store_true", help="the images that the CI takes")
@@ -280,13 +285,15 @@ def main(arguments=None) -> int:
     running.add_argument("--kind", action="append", default=[])
     args = parser.parse_args(arguments)
     catalog = load("catalog.json")
-    if args.command in ("run", "report"):
+    if args.command in ("run", "report", "estimate"):
         sys.path.insert(0, str(ROOT / "scripts"))
         import variety_run  # it needs the environment of the product
 
-        if args.command == "report":
-            print(variety_run.report(catalog, args.output))
+        if args.command != "run":
+            print(getattr(variety_run, args.command)(catalog, args.output))
             return 0
+        if args.at_once < 1:
+            parser.error("--at-once begins at 1")
         return bool(variety_run.run(args, chosen(catalog, args.id, args.kind, args.ci)))
     if args.command == "check":
         found = problems(catalog)

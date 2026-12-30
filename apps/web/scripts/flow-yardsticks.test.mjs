@@ -8,7 +8,7 @@ import test from "node:test";
 import {fileURLToPath} from "node:url";
 import {judged} from "./flow-judge.mjs";
 import {coloursIn, colourNames, groupNames, meant, unitNames, words} from "./flow-names.mjs";
-import {research} from "./flow-researcher.mjs";
+import {research, sessionCookie} from "./flow-researcher.mjs";
 import {NeverAtRest, ON_NUCLEI, checked, figure as shape, together} from "./flow-shape.mjs";
 
 const {experiments} = JSON.parse(readFileSync(new URL("../../../fixtures/public/flow/experiments.json", import.meta.url), "utf8")), BY = Object.fromEntries(experiments.map(one => [one.id, one]));
@@ -635,4 +635,11 @@ test("an answer that is not as it was agreed ends the measurement", async () => 
   // It is a fault of the tool, not of the product.
   const wrong = await worked("F09", () => ({look: async () => ({now: "ready", left: []})}));
   assert.deepEqual([wrong.found.figure, wrong.record.broken], ["unmeasured", 'Error: look().now: "ready"']);
+});
+
+test("the session of the Web service goes to its own address, over https or to this computer", () => {
+  const {name, url, secure, httpOnly, sameSite} = sessionCookie("value", "https://app.example");
+  assert.deepEqual({name, url, secure, httpOnly, sameSite}, {name: "__Host-cytellect-session", url: "https://app.example", secure: true, httpOnly: true, sameSite: "Strict"});
+  assert.equal(sessionCookie("value", "http://localhost:8970").url, "https://localhost:8970");
+  assert.throws(() => sessionCookie("value", "http://app.example"), error => !error.message.includes("value"));
 });

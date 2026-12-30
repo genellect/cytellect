@@ -390,10 +390,16 @@ python3 scripts/variety.py fetch --output <リポジトリの外> --kind 飽和
 python3 scripts/variety.py draw --count 30 --seed 7
 uv run --with nd2 --with h5py python scripts/variety.py run --here --images <fetch の出力先> --output <リポジトリの外> --id Z01
 uv run python scripts/variety.py report --output <run の出力先>
+uv run python scripts/variety.py run --api https://<Web サービスの住所> --session-file <リポジトリの外のファイル> --at-once 4 --images <fetch の出力先> --output <リポジトリの外>
+uv run python scripts/variety.py estimate --output <数点だけの run の出力先>
 ```
 
 - `fetch` は配布元から取り、大きさと SHA-256 が記録と合うものだけを残す。`--id` と `--kind` で絞れる。全部で約 1.3 GB。
-- `run --here` は、この checkout の API と作業プロセスで動かす。`--api <住所> --invite <招待コード>` なら、動いている Cytellect に入れる。Node 24 が要る。検出と、会社の形式を別の読み手で読むことには、`CYTELLECT_FIJI_EXECUTABLE` の Fiji が要る。ないものは「確かめていないこと」に出る。1 点ごとに結果を `results.jsonl` に足し、途中で止まっても残りを続ける。87 点で 22 分から 35 分（4 コア。ほかの作業の混み方による）。`--id` で半分ずつに分け、別の `--output` で 2 つ同時に動かすと 13 分。
+- `run --here` は、この checkout の API と作業プロセスで動かす。`--api <住所> --invite <招待コード>` なら、動いている Cytellect に入れる。Node 24 が要る。検出と、会社の形式を別の読み手で読むことには、`CYTELLECT_FIJI_EXECUTABLE` の Fiji が要る。ないものは「確かめていないこと」に出る。1 点ごとに結果を `results.jsonl` に足す。不合格の点があっても、残りを続ける。止まった時は、同じコマンドで、結果のない点から続ける（`--again` なら全部をやり直す）。製品の版が変わったら、別の `--output` を使う。87 点で 22 分から 35 分（4 コア。ほかの作業の混み方による）。`--id` で半分ずつに分け、別の `--output` で 2 つ同時に動かすと 13 分。
+- Web サービスには、ログインした人のセッションで入れる。値は、環境変数 `CYTELLECT_WEB_SESSION` か、リポジトリの外のファイル（`--session-file`）で渡す。コマンドには書けない。道具は、値を `--api` の住所だけに、https か、このコンピューターにだけ送り、画面にも結果にも書かない。ファイルは、画面と同じく保管先に直接送り、保管先にはセッションを送らない。サービスが答えない時、セッションが切れた時、予算や一時停止で仕事が待たされる時は、画像の不合格にせずに止まる。
+- `--at-once` は、同時に入れる点の数。
+- `estimate` は、動かした数点の仕事の回数、秒、バイトから、一覧の全部の分を見積もる。答えの種類（核を検出する、輪郭を描く、一部だけを使う、脇に置く）ごとに、似ているとみなすので、種類ごとに 1 点以上を動かしておく。秒は、道具が仕事を見に行った時に分かったもので、台が起きる時間と、次の仕事を待つ時間は入らない。払った額は、サービスの台帳が正しい。
+- 手元で試すには、`scripts/cloud_stack.py --analyses 1 --session-file <リポジトリの外のファイル>` を起動し、`--api http://localhost:8970` に入れる（[Web サービスの入口の画面](web.md#entry-screens-of-the-web-service)）。
 - `report` は、種類ごとの表、不合格と直す作業、確かめていないことを書く。`outlines.csv` に人が書いた判定も数える。
 - `draw` は、まだ見ていない画像をくじで選ぶ。研究を先に選び、その中から 1 ファイルを選ぶ。種と選んだ一覧を、動かす前に記録する。選んだ画像は、期待する答えと、くじの種と日（`draw`）を付けて一覧に足し（`seen` は `false`）、動かした後に `true` にする。一覧にある研究は、次のくじに当たらない。1 色 1 枚のファイルが当たったら、同じ視野のほかの色も取る。
 - くじの元（[sources.json](../fixtures/public/variety/sources.json)）は、ライセンスを配布元で確かめた 199 の研究。入れていないのは、顕微鏡の画像でないもの（X 線、ウェスタンブロットなど）、作った画像、見た画像の写し、検出モデルの学習に使われた集まり、300 MB を超えるファイル。大きいファイルのことは、このくじでは分からない。

@@ -100,9 +100,10 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
 
   await page.goto(`${origin}/workspace`);
   const code = page.getByLabel(/招待コード/).first(), start = button(/解析を開始/, false), fresh = button("新しいワークスペース");
-  await code.or(start).or(fresh).first().waitFor({timeout: 60_000});
+  const empty = page.getByRole("heading", {name: "画像をここに入れる"});  // The Web service opens here, without the list of images and its button.
+  await code.or(start).or(fresh).or(empty).first().waitFor({timeout: 60_000});
   if (await seen(code)) {await code.fill(invitation ?? "");await page.keyboard.press("Enter");} else if (await seen(start)) await start.click();
-  await fresh.waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
+  await fresh.or(empty).first().waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
   const theirs = new Set((await read("/v1/workspaces")).map(item => item.id));  // Never deleted by leave().
   if (workspace()) {await fresh.click();await page.waitForURL(url => !url.searchParams.get("id"));}  // It opens the last one again.
 
@@ -119,7 +120,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const screen = {
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
-      await act("choose", folder ? "フォルダー" : "画像", () => page.getByTestId(folder ? "folder-input" : "file-input").setInputFiles(folder ?? paths));
+      await act("choose", folder ? "フォルダー" : "画像", () => page.locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
       await arrived();
     },
 
@@ -146,11 +147,12 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     /** The images as the product divides them. */
     async fields() {
       const all = await read(`/v1/workspaces/${workspace()}/region-fields`) ?? [], experiment = await design();
-      return all.map(({id, display_name, image_info: {inputs, channels, channel_arrays: kept, input_mode}}) => {
-        const put = experiment?.fields?.[id], typedIn = placed.find(item => item.id === id), files = Object.values(inputs).map(input => input.sha256);
-        // An exported picture is read as one brightness, whatever colours it holds; several files hold one colour each.
-        return {id, name: display_name ?? "", files, position: null, colours: channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: files.length > 1 ? files[index] : files[0],
-          at: input_mode === "display-rgb" ? null : files.length > 1 ? 0 : index, values: kept?.[channel.channel_id]?.sha256 ?? null})),
+      return all.map(({id, display_name, image_info: {inputs, channels, channel_arrays: kept, input_mode, reading: came}}) => {
+        const put = experiment?.fields?.[id], typedIn = placed.find(item => item.id === id), files = (came?.sources ?? Object.values(inputs)).map(input => input.sha256);  // Those that were chosen, not what the import made of them.
+        const position = came && came.of > 1 ? {name: came.position, number: came.number, of: came.of} : null, each = files.length > 1 && files.length === channels.length;
+        // An exported picture is read as one brightness, whatever colours it holds; as many files as colours hold one each.
+        return {id, name: display_name ?? "", files, position, colours: channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: each ? files[index] : files[0],
+          at: input_mode === "display-rgb" ? null : each ? 0 : came?.colours?.find(colour => colour.channel_id === channel.channel_id)?.number ?? index, values: kept?.[channel.channel_id]?.sha256 ?? null})),
           group: experiment?.groups.find(item => item.id === put?.group_id)?.label ?? typedIn?.group ?? null, run: experiment?.runs?.find(item => item.id === put?.run_id)?.label ?? typedIn?.unit ?? null};
       });
     },

@@ -28,16 +28,21 @@ import uuid
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import numpy as np
 import tifffile
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import web_service  # noqa: E402 (beside this file)
+
 AXES = {"target": "対象と染色", "mode": "撮り方", "file": "ファイル", "look": "写り"}
 ANSWERS = {"automatic": "自動で検出", "outline": "囲んで測定", "part": "一部を使用", "aside": "脇に置いた", "refused": "断った", "absent": "動かしていない"}
 # What can go wrong, in words, and the work that repairs it (docs/drafts/cloud-migration/units-images.md, open-any-image/plan.md).
@@ -235,21 +240,32 @@ def product(args) -> Iterator[Any]:
     def wait(api, wid=None) -> int:
         """Until no job of an analysis is left."""
         end = time.monotonic() + JOB_SECONDS
-        while any(item["state"] in ("queued", "running") for kind in ("runs", "jobs") for item in api.get(f"/v1/workspaces/{wid}/{kind}")):
+        while True:
+            runs, jobs = (api.get(f"/v1/workspaces/{wid}/{kind}") for kind in ("runs", "jobs"))
+            web_service.meter().saw(jobs)
+            if not any(item["state"] in ("queued", "running") for item in (*runs, *jobs)):
+                return 0
+            web_service.held_back(jobs)
             if api.failed:
                 raise api.failed[0]
+            if api.ending.is_set():
+                raise web_service.Away("the run was stopped")
             if time.monotonic() > end:
                 raise Broken("stopped", f"{JOB_SECONDS} 秒で終わらない")
-            time.sleep(0.3)
-        return 0
+            time.sleep(0.3 if args.here else 1)
 
     build.drain, build.log = wait, lambda *said: None
     with tempfile.TemporaryDirectory(prefix="variety-", dir=args.output, ignore_cleanup_errors=True) as work:
         if not args.here:
-            import baseline  # beside this file
+            if (session := web_service.given(args.api, args.session_file)) is not None:
+                api = web_service.web_api(session)
+                version = api.version()
+            else:
+                import baseline  # beside this file
 
-            api, _ = baseline.open_server(args, Path(work))
-            api.failed, api.engine = [], True
+                api, version = baseline.open_server(args, Path(work))
+                web_service.counted(api.client)
+            api.failed, api.engine, api.ending, api.version_of = [], True, threading.Event(), f"{version} at {hashlib.sha256(args.api.encode()).hexdigest()[:12]}"
             yield api
             return
         from cytellect_worker.main import cleanup, start_slots
@@ -258,7 +274,10 @@ def product(args) -> Iterator[Any]:
         api = build.open_api(Path(work) / "data", "http://127.0.0.1", fiji)
         store, stopped = api.app.state.store, threading.Event()
         threads, api.failed = start_slots(store, api.settings, stopped)
-        api.engine, api.tidy = bool(fiji), lambda: cleanup(store)
+        web_service.counted(api.client)
+        import flow_yardsticks  # beside this file: which state of the checkout this is
+
+        api.engine, api.tidy, api.ending, api.version_of = bool(fiji), lambda: cleanup(store), threading.Event(), flow_yardsticks.version()
         try:
             yield api
         finally:
@@ -274,6 +293,9 @@ def brought(api, wid: str, files: list[tuple[str, Path]]) -> dict:
                            "plan": screen(paths=[name for name, _ in files])})
     from cytellect_showcase.build import HEADERS
 
+    if isinstance(api, web_service.WebApi):
+        api.send_files(f"{base}/{view['id']}", [path for _, path in files])
+        files = []
     for number, (_, path) in enumerate(files):
         with path.open("rb") as file:
             at = 0
@@ -309,9 +331,13 @@ def saved_labels(api, space, revision: str, fid: str) -> np.ndarray:
 
     job = api.post(f"/v1/revisions/{revision}/export")["job_id"]
     build.wait_job(api, space.wid, job)
-    answer = api.client.get(f"/v1/jobs/{job}/files/analysis.zip")
-    answer.raise_for_status()
-    with zipfile.ZipFile(io.BytesIO(answer.content)) as archive:
+    if isinstance(api, web_service.WebApi):
+        content = api.zip_of(job, "analysis.zip")
+    else:
+        answer = api.client.get(f"/v1/jobs/{job}/files/analysis.zip")
+        answer.raise_for_status()
+        content = answer.content
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
         return np.load(io.BytesIO(archive.read(f"masks/{fid}/labels.npy")), allow_pickle=False)
 
 
@@ -405,6 +431,17 @@ def share_at_limit(pixels: np.ndarray, plane: np.ndarray) -> float | None:
     return float((pixels == top).mean())
 
 
+def left_behind(api, opened: Path, own: str | None = None) -> None:
+    """Deletes analyses of this run, with what the service keeps of them: those of a run that ended in the middle, too."""
+    for wid in [own] if own else [path.name for path in opened.glob("*")]:
+        try:
+            answer = api.client.delete(f"/v1/workspaces/{wid}", headers={"x-cytellect-request": "1", "origin": api.origin})
+        except httpx.TransportError:
+            continue  # the next run does it
+        if answer.status_code in (200, 204, 404):
+            (opened / wid).unlink(missing_ok=True)
+
+
 class Way:
     """One image on its way through the product."""
 
@@ -419,18 +456,23 @@ class Way:
             self.failures.append({"kind": kind, "said": said})
 
     def go(self) -> dict:
-        started, wid = time.monotonic(), None
+        started, wid, meter = time.monotonic(), None, web_service.new_meter()
+        opened = self.output / "open"
         try:
             wid = self.api.post("/v1/workspaces", {"title": self.image["id"]})["id"]
+            opened.mkdir(exist_ok=True)
+            (opened / wid).touch()
             self.through(wid)
+        except web_service.Away:
+            raise
         except Broken as end:
             self.fails(end.kind, str(end))
         except Exception as error:  # noqa: BLE001 (the other images follow)
             self.fails("stopped", f"{type(error).__name__}: {str(error)[:300]}")
         finally:
             if wid is not None:
-                self.api.client.delete(f"/v1/workspaces/{wid}", headers={"x-cytellect-request": "1", "origin": self.api.origin})
-        return {**self.record, "failures": self.failures, "unchecked": [*dict.fromkeys(self.unchecked)], "seconds": round(time.monotonic() - started)}
+                left_behind(self.api, opened, wid)
+        return {**self.record, "asked_of_service": meter.said(), "failures": self.failures, "unchecked": [*dict.fromkeys(self.unchecked)], "seconds": round(time.monotonic() - started)}
 
     def through(self, wid: str) -> None:
         from cytellect_showcase import build
@@ -438,6 +480,7 @@ class Way:
         view = brought(self.api, wid, self.files)
         fields = self.api.get(f"/v1/workspaces/{wid}/region-fields")
         self.record["fields"] = len(fields)
+        web_service.meter().part = "outline"
         self.accounted(view, fields)
         if not fields:
             if view["aside"] and not view["without_picture"]:
@@ -694,11 +737,13 @@ class Way:
             return
         space.assignments_version = self.api.put(f"/v1/workspaces/{space.wid}/channel-assignments", {"version": space.assignments_version, "assignments": [
             {"channel_id": channel["channel_id"], "stain": channel["stain"], "role": "nuclear" if channel["channel_id"] == nuclear else "measure"} for channel in channels]})["version"]
+        web_service.meter().part = "nuclei"
         try:
             space.run("nuclei")
         except build.ApiError as error:
             self.fails("detection", str(error)[:300])
             return
+        web_service.meter().part = "outline"
         revision = space.adopted("nuclei")[fid]
         count = len({row["region_id"] for row in self.api.get(f"/v1/revisions/{revision}/region-measurements")["field_tables"][fid]["rows"]})
         empty = "何も写っていない視野" in self.image["kinds"]["look"]
@@ -777,49 +822,94 @@ def note(results: Path, record: dict) -> None:
         file.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+@contextmanager
+def alone(output: Path) -> Iterator[None]:
+    """One run at a time in a folder: the second one would delete the analyses of the first as left behind."""
+    with (output / "running").open("w") as file:
+        if sys.platform != "win32":
+            import fcntl
+
+            try:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit("Another run is under way in the output folder") from None
+        yield
+
+
+def newest(results: Path) -> dict[str, dict]:
+    """The records by their images: of one that ran twice the last."""
+    return {record["id"]: record for record in map(json.loads, results.read_text(encoding="utf-8").splitlines())} if results.is_file() else {}
+
+
 def run(args, images: list[dict]) -> int:
-    """Takes the images through the product, one after the other. The number of those with a failure; all of them where none was there."""
+    """Takes the images through the product, `args.at_once` at the same time. One that fails does not stop the others. A run that was stopped
+    goes on with those that have no record yet, on the same state of the product. The number of images with a failure; all of them where
+    none was there."""
     args.output = args.output.expanduser().resolve()
     if args.output.is_relative_to(ROOT):
         raise SystemExit("The output folder must be outside the checkout")
     (args.output / "outlines").mkdir(parents=True, exist_ok=True)
-    results = args.output / "results.jsonl"
-    sys.path.insert(0, str(ROOT / "scripts"))
-    failed = 0
-    with product(args) as api:
-        for image in images:
-            files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
-            if missing := [file["name"] for file, (_, path) in zip(image["files"], files, strict=True) if not intact(path, file)]:
-                # Its publisher may not answer now. That is said, and says nothing of the product.
-                record = {"id": image["id"], "answer": "absent", "nuclei": [], "asked": "none", "failures": [], "unchecked": [f"画像がない：{'、'.join(missing)}"]}
+    results, state, turn = args.output / "results.jsonl", args.output / "product.txt", threading.Lock()
+    done = {} if args.again else {ident for ident, record in newest(results).items() if record["answer"] != "absent"}
+    warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
+
+    def one(api, image: dict) -> None:
+        if api.ending.is_set():
+            return
+        files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
+        if missing := [file["name"] for file, (_, path) in zip(image["files"], files, strict=True) if not intact(path, file)]:
+            # Its publisher may not answer now. That is said, and says nothing of the product.
+            record = {"id": image["id"], "answer": "absent", "nuclei": [], "asked": "none", "failures": [], "unchecked": [f"画像がない：{'、'.join(missing)}"]}
+            with turn:
                 note(results, record)
-                print(f"{'::warning::' if os.environ.get('GITHUB_ACTIONS') else ''}{image['id']} was not run: {missing[0]} is not there", flush=True)
-                continue
-            if shutil.disk_usage(args.output).free < FEWEST_FREE + 3 * sum(path.stat().st_size for _, path in files):
-                raise SystemExit(f"{image['id']}: the disk is nearly full; the images before it are recorded")
+                print(f"{warning}{image['id']} was not run: {missing[0]} is not there", flush=True)
+            return
+        try:
+            if shutil.disk_usage(args.output).free < FEWEST_FREE + 3 * args.at_once * sum(path.stat().st_size for _, path in files):
+                raise web_service.Away("the disk is nearly full")
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
             record = Way(api, image, files, args.output).go()
-            note(results, record)
-            failed += bool(record["failures"])
-            print(image["id"], record["answer"], record["nuclei"] and record["nuclei"][0]["count"], [failure["kind"] for failure in record["failures"]] or "ok", f"{record['seconds']} s", flush=True)
             if api.failed:
                 raise api.failed[0]
+        except BaseException:
+            api.ending.set()  # the others under way end, too, and none is begun
+            raise
+        with turn:
+            note(results, record)
+            print(image["id"], record["answer"], record["nuclei"] and record["nuclei"][0]["count"], [failure["kind"] for failure in record["failures"]] or "ok", f"{record['seconds']} s", flush=True)
             if args.here:
                 api.tidy()
+
+    with alone(args.output), product(args) as api:
+        if results.is_file() and (state.read_text(encoding="utf-8") if state.is_file() else None) != api.version_of:
+            raise SystemExit("The output folder holds the results of another state of the product: give another folder")
+        state.write_text(api.version_of, encoding="utf-8")
+        left_behind(api, args.output / "open")
+        with ThreadPoolExecutor(args.at_once) as together:
+            under_way = [together.submit(one, api, image) for image in images if image["id"] not in done]
+            try:
+                for own in under_way:
+                    own.result()
+            except web_service.Away as away:
+                raise SystemExit(f"Stopped: {away}. The same command goes on with the images that have no record yet") from None
+            finally:
+                if sys.exc_info()[0] is not None:
+                    api.ending.set()
+                    together.shutdown(cancel_futures=True)
     sheets(args.output)
-    ran = {record["id"] for record in map(json.loads, results.read_text(encoding="utf-8").splitlines()) if record["answer"] != "absent"} & {image["id"] for image in images}
+    ran = [record for ident, record in newest(results).items() if record["answer"] != "absent" and ident in {image["id"] for image in images}]
     if not ran:  # nothing is known of the product then
-        print(f"{'::error::' if os.environ.get('GITHUB_ACTIONS') else ''}NOTHING WAS CHECKED: none of the {len(images)} images is there", flush=True)
+        print(f"{error}NOTHING WAS CHECKED: none of the {len(images)} images is there", flush=True)
         return len(images)
+    failed = sum(bool(record["failures"]) for record in ran)
     print(f"{len(ran)} of {len(images)} images ran, {failed} with a failure", flush=True)
     return failed
 
 
 def report(catalog: dict, output: Path) -> str:
     """The tables of docs/varied-images.md: for each kind the answers and the images with a failure, and every failure."""
-    lines = (output / "results.jsonl").read_text(encoding="utf-8").splitlines()
-    results = {record["id"]: record for record in map(json.loads, lines)}  # of an image that ran twice the last
+    results = newest(output / "results.jsonl")
     images = [image for image in catalog["images"] if image["id"] in results]
     ran = [image for image in images if results[image["id"]]["answer"] != "absent"]
     said = [f"{len(ran)} 点を動かした（選んだのは {len(images)} 点、一覧は {len(catalog['images'])} 点）\n", *([] if ran else ["**何も確かめていない。** 画像が 1 枚もなかった。\n"])]
@@ -849,6 +939,48 @@ def report(catalog: dict, output: Path) -> str:
     return "\n".join(said)
 
 
+def estimate(catalog: dict, output: Path) -> str:
+    """What the whole list would ask of the service, from the images that have run: those of one answer are taken as alike. The higher number
+    takes the longest job of each kind for every one. In dollars at the price that the service calculates with (cloud/ledger.py)."""
+    from cytellect_api.cloud.ledger import UNIT_USD_PER_SECOND
+
+    measured: dict[str, list[dict]] = {}
+    for record in newest(output / "results.jsonl").values():
+        if "asked_of_service" in record:
+            measured.setdefault(record["answer"], []).append(record["asked_of_service"])
+    longest = {kind: max(own["jobs"][kind]["seconds"] / own["jobs"][kind]["count"] for owns in measured.values() for own in owns if kind in own["jobs"])
+               for kind in {kind for owns in measured.values() for own in owns for kind in own["jobs"]}}
+    kinds, unknown, total = dict[str, list[float]](), 0, Counter[str]()
+    for answer, count in Counter(image["expect"]["answer"] for image in catalog["images"]).items():
+        owns = measured.get(answer, [])
+        if not owns:
+            unknown += count
+            continue
+        for what in ("requests", "sent", "received"):
+            total[what] += round(count * sum(own[what] for own in owns) / len(owns))
+        for kind in longest:
+            jobs, seconds = (count * sum(own["jobs"].get(kind, {what: 0})[what] for own in owns) / len(owns) for what in ("count", "seconds"))
+            own = kinds.setdefault(kind, [0, 0, 0])
+            kinds[kind] = [own[0] + jobs, own[1] + seconds, own[2] + jobs * longest[kind]]
+    total["sent"] = sum(file["bytes"] for image in catalog["images"] for file in image["files"])  # that is known
+    said = [f"{sum(map(len, measured.values()))} 点から見積もった、一覧の {len(catalog['images']) - unknown} 点", "", "| 仕事 | 回数 | 秒（平均から） | 秒（いちばん長いものから） |", "|---|---|---|---|",
+            *(f"| {kind} | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |" for kind, (jobs, low, high) in sorted(kinds.items()))]
+    jobs, low, high = (sum(values) for values in zip(*kinds.values(), strict=True))
+    price = UNIT_USD_PER_SECOND["cpu"]
+    said += [f"| 合計 | {jobs:,.0f} | {low:,.0f} | {high:,.0f} |", "", f"台の費用：{low * price:.2f}〜{high * price:.2f} ドル（1 秒 {price:.8f} ドル）。台が起きる時間と、次を待つ時間は、入っていない",
+             f"依頼 {total['requests']:,} 回、送る {total['sent'] / 1e6:,.0f} MB、受け取る {total['received'] / 1e6:,.0f} MB"]
+    if any("nuclei" in own["jobs"] for owns in measured.values() for own in owns):
+        import flow_yardsticks  # beside this file
+
+        experiments = flow_yardsticks.load()["experiments"]
+        fields = sum(len(flow_yardsticks.fields(experiment)) for experiment in experiments)
+        seconds = [own["jobs"]["nuclei"]["seconds"] / own["jobs"]["nuclei"]["count"] for owns in measured.values() for own in owns if "nuclei" in own["jobs"]]
+        said.append(f"{len(experiments)} 通りの実験（scripts/flow_yardsticks.py）は、別に、核の検出 {fields} 回で {fields * sum(seconds) / len(seconds):,.0f} 秒。取り込み、比較、図は数えていない")
+    if unknown:
+        said.append(f"見積もれない {unknown} 点：同じ答えの画像を、まだ動かしていない（{'、'.join(ANSWERS[answer] for answer in ('automatic', 'outline', 'part', 'aside') if answer not in measured)}）")
+    return "\n".join(said)
+
+
 def arguments(**given) -> SimpleNamespace:
     """What `run` needs of the command line, for the tests."""
-    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, **given})
+    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "at_once": 1, "again": False, **given})

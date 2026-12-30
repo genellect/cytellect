@@ -189,11 +189,13 @@ F18 は、色ごとに分かれて 120 視野になり、1 つの解析の上限
 uv run python scripts/flow_yardsticks.py check
 uv run python scripts/flow_yardsticks.py run --cache <リポジトリの外> --origin http://localhost:3000 --invitation <招待コード>
 uv run python scripts/flow_yardsticks.py run --cache <リポジトリの外> --id F09 --keep
+uv run python scripts/flow_yardsticks.py run --cache <リポジトリの外> --origin https://<Web サービスの住所> --session-file <リポジトリの外のファイル>
 uv run python scripts/flow_yardsticks.py judge --cache <リポジトリの外>
 uv run python scripts/flow_yardsticks.py table <キャッシュ>/results-workspace.json
 node --test "apps/web/scripts/flow-*.test.mjs"
 ```
 
+- Web サービスには、招待コードではなく、ログインした人のセッションで入る。渡し方と守り方は、[幅広い実画像](varied-images.md#画像を取る動かすくじで選ぶ)と同じ。ブラウザーの状態にも残さない。結果には、サービスが言うコミットが付く。
 - 1 通りずつ測れる。操作の記録と、図が出るたびの画面は、`records/<画面>` に残る。同じ版（コミットと、書きかえたファイル）の記録だけを、1 つの結果にまとめる。
 - `judge` は、残っている記録を、いまの一覧と判定で判定し直す。製品は要らない。
 - 1 通りの長さは `--minutes` で変えられる（始めは 15 分）。
