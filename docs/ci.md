@@ -5,7 +5,7 @@ CI は、PR の待ちを短くすることを優先して組む。PR では Linu
 | 段階 | 実行するジョブ | 役割 |
 |---|---|---|
 | PR | 変更したファイルに関係する Linux のジョブ（統合試験を除く） | マージの条件。PR の head で成功してからマージする |
-| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
+| `main` | すべてのジョブ（Windows と統合試験を含む。PC 版にない `cloud-image` と `bundle-tests` を除く） | 配布の根拠。失敗したら次の PR より先に直す |
 
 `main` の実行は、後のマージで取り消さない。実行ごとに別の concurrency group にするため、次のマージの実行が待っている実行を置き換えることもなく、複数の実行が並行して走る。こうして `main` のどのコミットにも完全な結果が残り、マージが続いても、CI が通った前のコミットを配布できる（[配布の条件](#配布の条件)）。PR と、`main` 以外のブランチでの手動実行は、同じ PR・ブランチの新しい実行が古い実行を取り消す。
 
@@ -27,16 +27,17 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
 | `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
 | `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
-| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`） | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`）。解析の台のイメージ（`cloud-worker`）も組み立て、台と同じ利用者、CPU、メモリーで Fiji が起動することを確かめる | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
+| `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
 | `python-checks` | lint と型、公開ツリーと文書、待機期間の例外の照合、依存の監査 | 常に（lint・型・依存の監査は Python に関わる変更のとき） |
 | `security-scans` | シークレット走査、悪性パッケージの照合 | 常に |
-| `python` | 上の 6 つがすべて成功したこと（`main` への push では `cloud-image` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
+| `python` | 上の 7 つがすべて成功したこと（`main` への push では `cloud-image` と `bundle-tests` を除く）と、テスト一式が 1 回の完全な実行になることの確認。必須チェックと配布の条件はこの名前を使う | 常に |
 | `web` | Web のビルドと試験、API 契約、公開サイトのブラウザ試験、ローカル版の Web 出力と配布物の境界、Web サービス用の画面の書き出しと、その中にシークレットがないこと（`main` への push では調べない。`cloud-image` と同じ理由）、その画面のブラウザ試験（`apps/web/cloud-tests`。入口、中継サービス、API を `scripts/cloud_stack.py` で手元につなぐ。アカウントは要らない）、画像の確認がブラウザーと登録で同じこと | Web・API に関わる変更 |
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
 | `fiji-browser` | 実際の Fiji と ImageJ との照合。Fiji の試験は、配布版と同じ道と、まだ配布していない道（`fast-path-tests` と同じ切り替え。エンジンは `scripts/prepare_engine.py` で準備した部品から起こす）の 2 回。本番のコンテナ（同じ 2 つの起こし方）、ローカル版の配信 | `main` だけ |
-| `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したテストの Playwright のトレースと、その時の API・worker のログを、成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
+| `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したか、制限時間で打ち切られた時は、失敗したテストの Playwright のトレースと、API・worker のログを、成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
 | `windows-installer` | インストーラーの新規導入（ネットワークなし）、再実行、中断からの再開、アンインストール、0.1.0-local.20 からの更新、アプリ内の更新と失敗時の復帰（`packaging/windows/smoke.ps1`）。セットアップが途中で失敗したときは、止まった段階と固定のコード、時間を出す（インストール先の `logs/setup-latest.json` から。パスや本文は出さない） | `main` と手動実行だけ |
@@ -44,6 +45,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `windows-msix` | 現行の Windows ZIP から作った MSIX を開発用の署名で入れ、公開実画像の解析・保存・削除・再導入を確認する。[MSIX の受入](windows-msix.md#受入) | 関連ファイルを変えた `main` への push と、手動実行だけ |
 | `CodeQL`（`codeql.yml`） | GitHub Actions、JavaScript・TypeScript、Python の静的解析。結果は Security タブの Code scanning に出る。週 1 回の定期実行もある | 常に |
 | `Dependency scan`（`dependency-scan.yml`） | `main` のロックファイルの依存パッケージを、OSV の悪性パッケージの記録と照合する（`scripts/scan_dependencies.py`）。入れたあとに悪性と報告された版を見つけるため、週 1 回実行する。PR と `main` への push では、同じ照合を `security-scans` ジョブが行う。同じ実行で、外す日を過ぎた待機期間の例外があれば失敗する。Web サービスだけが使う部品（任意の依存 `cloud`）の脆弱性の監査も、ここで行う。`python-checks` の監査に入れると、PC 版の配布まで止まるため | PR では実行しない（定期実行と手動実行だけ） |
+| `Cloud staging`（`cloud-staging.yml`） | `main` に入った変更を、Web サービスの検証環境に置く（[下記](#web-サービスの検証環境への反映)）。変数 `CLOUD_STAGING_ENABLED` が `true` になるまで、何もしない | 実行しない（`main` の `Verify` の後と、手動実行だけ） |
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。2026-12-27 に、記録になかったモジュールと、Windows での所要と大きくずれていた 113 モジュールを、Linux で測り直した（ほかの作業で混んでいたので、前からの記録に合わせて 1.3 で割った）。その前は、記録にない `test_live_comparison.py` が 1 テストあたりの平均で見積もられ、1 つの分割が Windows で 40 分の上限に達した。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
@@ -60,6 +62,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - 公開ファイルの登録簿（`fixtures/public/allowlist.json`）の変更は、変わった項目のパスが選ぶジョブを選ぶ。文書の画像の登録は何も選ばず、書体の登録は `lp` だけを選ぶ。それ以外の公開ファイル（公開デモの場面、サンプル、試験の画像など）は Python の試験も読むため、`python` も選ぶ。
 - シークレット走査と悪性パッケージの照合のツールの固定、確認済みの値（`scripts/security-tools.lock.json`）は、走査・照合とその試験がどの変更でも実行されるため、ほかのジョブを選ばない。
 - Windows の区分（`windows`）は、`main` と手動実行で動くジョブを選ぶ。PR では選んでも Windows のジョブを実行しない。`windows-msix`（`windows-msix.yml`）は、関連ファイルを変えた `main` への push で必ず実行する。
+- Web サービスを置く手順（`scripts/cloud_*`）と、その設定（`infra/cloud/`）は `python` だけを選ぶ。ほかの版には入らないため。`services/app-worker/` の変更では、`windows-msix` も実行しない。
 - 読み込みの関係は、PR の head のファイル（CI の checkout は `main` との合成なので、その中身ではない）から作る。ES の `import`・`export ... from` だけを読むため、`apps/web/src` を `require()`、テンプレートの `import()`、CSS の `@import`、`.js` の指定、設定ファイルから読み込むと、`tests/test_ci_changes.py` が失敗する。
 - workflow、lockfile、パッケージの定義、規則にないパスでは、すべての区分を選ぶ（PR では、`main` だけのジョブを除く）。トップレベルのディレクトリを追加するときは、規則と試験も更新する。
 
@@ -72,6 +75,7 @@ PR では、`scripts/ci_changes.py` が、`main` との差分のファイルか�
 - **ローカル版の Web 出力**（`web`）：生成するファイルが配布物の許可リストに収まるか。例：`sitemap.xml` を加えたとき。パッケージ化のスクリプトを変えたときも実行する。
 - **Web サービス用の画面の書き出し**（`web`）：書き出したファイルが、決めた一覧に収まるか。例：画面や `apps/web/public` のフォルダーを足したとき（[一覧の直し方](web.md#web-service-build)）。
 - **本番の Web コンテナのビルド範囲**（`web`）：Web と契約のコードが相対パスで読み込むファイルを、`infra/Dockerfile.web` がすべてコピーしているか（`scripts/check_web_container_context.py`）。`next build` は試験ファイルも型検査するため、例えば試験が共有する `fixtures/` の JSON を読むときに要る。`infra/Dockerfile.web` を変えたときも実行する。
+- **研究室ごとの区切り**（`python-tests`）：Web サービスの API のすべての窓口が、別の研究室の人とログインのない人を断るか（`tests/test_route_access.py`）。窓口、または本文や問い合わせに番号を足したときは、[`tests/route_access_cases.py`](../tests/route_access_cases.py) の表に、冒頭の説明に沿って行を足す。行がないと失敗する。
 
 公開デモがブラウザで動かす Cytellect のホイールは、PR では作り直しを求めない（Python を変える PR がすべてホイールで競合するため）。`main` への push で解析のソースとのずれを警告として示し、ずれていれば作り直す（[公開デモ](showcase.md)）。デプロイの中で作る形に移す予定。
 
@@ -98,6 +102,17 @@ Windows 版は、配布する `main` のコミットで次の 9 つのジョブ�
 `draft` は、手動配布ではオーナーの承認を待つ `release`、自動配布では `windows-exe-publish` で動く。アプリ内更新の manifest に secret `UPDATE_SIGNING_KEY` で署名し、アプリに組み込んだ公開鍵で検証してから下書きを作る。自動配布では、添付物の照合を通過した下書きを公開する（[リリースの署名](release-signing.md)）。
 
 リリースの本文は研究者向けの文で、`scripts/release_notes.py` が [`packaging/windows/release-notes.ja.md`](../packaging/windows/release-notes.ja.md) から作る。その版で何ができるようになったかは、`packaging/windows/release-highlights/<版>.ja.md` に利用者の言葉で書き、配布の前に `main` に入れる。このファイルがない場合、本文には前の版からのコミットの一覧へのリンクが入るので、公開する前に下書きで書き直す。自動配布では版番号が実行時に決まり、下書きを同じ実行で公開するため、本文はこのリンクのまま公開される。変更点を研究者の言葉で伝える場合は、公開後にオーナーがリリースの本文を書き直す。試験の記録は本文に入れず、実行の Summary に出す。
+
+## Web サービスの検証環境への反映
+
+`Verify` が `main` で終わると、`cloud-staging.yml` が、そのコミットを検証環境に置く。準備中で、オーナーが環境を作り、変数 `CLOUD_STAGING_ENABLED` を `true` にするまでは動かない。仕様は[クラウド移行の W20-2](drafts/cloud-migration/units-operations.md#w20-2-検証環境への自動の反映)、環境の用意と戻し方は[手順書](drafts/cloud-migration/runbooks.md)にある。
+
+1. `decide`：そのコミットの `python`、`web`、`fiji-browser`、`browser-e2e` が成功しているかを確かめ、いま置いてある版と比べる。文書だけの変更と、古いコミットは置かない。
+2. `build`：API のイメージ、画面のファイルなどを、コミットごとに 1 回だけ作り、成果物に 90 日残す。
+3. `place`（`cloud-place.yml`）：[`scripts/cloud_place.sh`](../scripts/cloud_place.sh) の部分を、DB、API、解析の台、中継サービス、入口と画面、確認の順に動かす。API と入口は、だれにも届かない状態で確かめてから切り替える。
+4. `back`：`place` が途中で落ちたら、前の版に戻す。DB は戻さない。戻せなかった部分があれば、残りを続けたうえで失敗で終わり、できなかった部分を Summary に書く（[直し方](drafts/cloud-migration/runbooks.md#6-切り戻す)）。
+
+実行の Summary に、答え、置いた版、前の版が出る。落ちた時は、その段の最後の行 `cloud_place_failed: <部分>: <していたこと>` を見る。各社の道具の出力は、アカウントや人の名前を含むので、記録に出さない。くわしくは、各社の画面で見る。鍵の値は、`main` だけに限った GitHub の環境 `cloud-staging` に置き、使う段だけに渡す。PR とフォークの実行は、この環境に入れず、同じ名前の成果物を残しても使われない。使うのは、`main` 自身の履歴にあるコミットで動いた `cloud-staging.yml` の成果物だけ。Windows 版の配布には影響しない。
 
 ## Smart App Control の監査
 

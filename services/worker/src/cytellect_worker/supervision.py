@@ -303,7 +303,8 @@ class _DiskFull(Exception):
 UNEXPLAINED = {"worker_process_start_failed", "worker_supervision_failed", "worker_process_failed"}
 
 
-def execute(store, settings, job, session=None):
+def execute(store, settings, job, session=None, extra=None):
+    """`extra` goes into the descriptor of the job as it is (cloud/run.py)."""
     # Every attempt owns a distinct directory; a stale attempt cannot delete a successor.
     attempt = store.files.work("runs", job["lease"])
     descriptor = attempt / "request.json"
@@ -325,7 +326,7 @@ def execute(store, settings, job, session=None):
         attempt.mkdir(parents=True, exist_ok=False)
         configuration = asdict(settings)
         configuration["data_dir"] = str(settings.data_dir)
-        write_json(descriptor, {"settings": configuration, "job": job, **engine_option(session)})
+        write_json(descriptor, {"settings": configuration, "job": job, **engine_option(session), **(extra or {})})
         if session is None:
             process = subprocess.Popen(
                 [sys.executable, *interpreter_flags(), "-m", "cytellect_worker.child", str(descriptor),

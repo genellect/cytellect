@@ -5,12 +5,15 @@ under the name that cytellect_api/cloud/objects.py gives it, and recorded in the
 and so is what it does not keep of a result (cloud/outputs.py). `Service` is its API over such a workspace.
 """
 
+import contextlib
 import http.client
 import shutil
 from urllib.parse import urlsplit
 
+import pytest
 import statements
 from cytellect_api.app import create_app
+from cytellect_api.cloud import app as cloud_app
 from cytellect_api.cloud.compression import pack, unpacked
 from cytellect_api.cloud.files import CloudFiles
 from cytellect_api.cloud.objects import Objects, field_key, import_key, run_key, table_key
@@ -37,6 +40,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import update
 
 ORIGIN = "https://app.example"
+
+
+@contextlib.contextmanager
+def registering():
+    """The API that is made meanwhile takes single images as that of a PC does (cloud/app.py, REGISTRATION): for tests of what becomes of images,
+    with outlines that no import brings."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cloud_app, "REMOVED_ROUTES", tuple(route for route in cloud_app.REMOVED_ROUTES if route not in cloud_app.REGISTRATION))
+        yield
 
 
 def moved(pc, folder, storage, *, lab=None, cache_bytes=256 * 1024**2):
@@ -93,11 +105,12 @@ class Service:
     jobs run in this process, with the handlers of the worker. Afterwards nothing that they or the API left on this computer is there any more: every
     file that is read again comes from the storage."""
 
-    def __init__(self, pc, folder, storage):
+    def __init__(self, pc, folder, storage, **settings):
         moved(pc.store, folder, storage, lab=statements.LAB).engine.dispose()
         self.settings = Settings(folder, app_origin=ORIGIN, runtime="cloud", environment="staging", code_revision="0" * 40,
-                                 identity_keys=statements.KEYS, **storage.settings)
-        self.app, self.storage, self.id, self.lab = create_app(self.settings), storage, pc.id, statements.LAB
+                                 identity_keys=statements.KEYS, **storage.settings, **settings)
+        with registering():
+            self.app, self.storage, self.id, self.lab = create_app(self.settings), storage, pc.id, statements.LAB
         self.store = self.app.state.store
         with self.store.transaction() as conn:
             conn.execute(update(workspaces).values(owner=f"lab:{self.lab}"))

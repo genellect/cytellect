@@ -494,11 +494,11 @@
 
 **目的** 輪郭を 1 つ直した時に、変わらない領域の値を、保存した表から写す。書くファイルは、画像全体を測り直した時と 1 バイトも違わない。
 
-**いまの動き** 修正は、`worker/regions.py:225` の `run_region_analysis` が、画像全体を測り直す。公開の 2304 × 2304 画素の視野では、仕事 1 件が、原値で約 0.6 秒、自動の背景で約 3.4 秒かかる（757d2f60 の 1 つ前で測った）。
+**いまの動き** 修正は、`worker/regions.py` の `run_region_analysis` が、画像全体を測り直す。画面が使うのは、この作業の後もこの道。
 
 **変えるもの**
-- 新規 `analysis/region_corrections.py`。変更 `analysis/region_measurement_v2.py`、`analysis/regions.py`、`analysis/masks.py`。
-- 変更 `worker/regions.py`（`run_region_analysis` の引数）、`worker/provenance.py`（`software_identity` の答えをプロセスの中で使い回す）。
+- 新規 `analysis/region_corrections.py`。変更 `analysis/region_measurement_v2.py`、`analysis/regions.py`、`analysis/measurement.py`、`analysis/saturation.py`、`analysis/masks.py`。
+- 変更 `worker/regions.py`（`run_region_analysis` の引数）、`worker/provenance.py`（コードのハッシュ値をプロセスの中で使い回す）。
 - 新規 `tests/test_region_corrections.py`。
 
 **仕様**
@@ -507,41 +507,67 @@
    | 直した領域 | 背景 | 変わるもの |
    |---|---|---|
    | 核 | 原値、確認した背景 | その核の行だけ。ほかの行は、番号と `mask_sha256` だけが変わる |
-   | 核 | 自動 | その核の行と、すべての染色の背景の記録。背景の中央値が変わった染色では、**すべての核の補正した値**（試した 3 染色のうち 2 つ） |
+   | 核 | 自動 | その核の行と、すべての染色の背景の記録。背景の中央値が変わった染色では、すべての核の補正した値 |
    | 核小体 | すべて | その核小体の行、その核の核質の行、その核の要約の行。背景は核の輪郭から決めるので、変わらない |
 
 2. 関数。
 
    ```python
-   class Unchanged(NamedTuple): table; regions: frozenset[int]                 # 前の版の表と、画素が変わらなかった番号
-   def changed_regions(before, after) -> frozenset[int]                        # 画素が違う所にある番号（前と後の両方）
-   def unchanged_regions(table, before, after) -> Unchanged
+   class Unchanged: table; touched: frozenset[int]; boxes: dict[int, Window]   # 前の版の表、画素が違う領域の番号、そのうち今の輪郭にあるものの囲み
+   def touched_regions(before, after) -> frozenset[int]                        # 画素が違う所にある番号（前と後の両方）
+   def unchanged_regions(table, specification, channels, before, after) -> Unchanged | None
    def measure_regions_versioned(…, unchanged: Unchanged | None = None)        # measure_regions_area、measure_regions も同じ
+   def corrected_values(average, middle, whole, count, background, dtype)      # 補正した値を、原値と背景から（measurement.py）
    ```
 
-   - 写してよいのは、測定の版、染色の並び、画素のハッシュ値が同じ表だけ。1 つでも違えば `unchanged` を使わない。
+   - どの測定の版でも、道は 1 つ。触っていない領域の原値を表から写し、触った領域だけを囲みの中で測り、番号順に合わせる。補正した値は、写した行では、原値と背景から計算する。測った行も同じ値になる（確認した背景の 8 ビットと 16 ビットだけは画素ごとに引くが、丸めが起きない）。背景の中央値が変わったかどうかで分けない。
+   - 補正した値の式：`integrated − n × b`、8 ビットと 16 ビットの平均は `(integrated − n × b) ÷ n`、ほかの型の平均は `mean − b`、中央値は `median − b`（`n` は、数のある画素の数）。8 ビットと 16 ビットでは `b` が 0.5 の倍数なので、画素ごとに引いてから計算した値と最後の桁まで同じになる。ほかの型では、画像全体の測定がもともとこの式で計算している。
+   - 表を使うのは、測定の版と方針、画素の大きさ、染色の並びと設定、画素のハッシュ値、前の輪郭のハッシュ値がすべて同じ時だけ。1 つでも違えば `None` で、全部を測る。
    - 行を写す時は、`analysis_revision_id` と `mask_revision_id` を新しい番号に替える。
-   - 自動の背景：除く範囲のハッシュ値（`exclusion_mask_sha256`）が前と同じなら、背景の記録を写す。違えば背景を計算し直す。中央値が前と同じ染色では、補正した値も写す。違う染色では、写した原値から、全部の行の補正した値を計算し直す：`integrated_corrected = integrated − area_px × b`、`mean_corrected = integrated_corrected ÷ area_px`、`median_corrected = median − b`。`mean − b` は、保存した値と最後の桁が違うことがある（公開画像の核 2,216 行のうち 729 行）。背景を決められない染色では、理由のコードも前と同じ時だけ写す。
+   - 自動の背景：除く範囲のハッシュ値（`exclusion_mask_sha256`）が前と同じなら、背景の記録を写す（核小体と核質）。違えば、画像全体から計算し直す（核）。
+   - 飽和の判断と、数のない画素の数も、同じ画素の表から写す。
 3. `run_region_analysis(store, settings, job, output, *, revision=None, correction=None)`。
 
    ```python
-   @dataclass
-   class Correction:                       # 修正がもう知っていること。書くファイルは変わらず、時間だけが変わる
-       loaded: dict                        # 1 回の依頼の中で 2 度読む核の輪郭
-       replaced: dict | None               # 新しい核質が置き換える、前の核質の版
+   @dataclass(frozen=True)
+   class Correction:                       # 輪郭の修正の後の計算であること。書くファイルは変わらず、時間だけが変わる
+       replaced: dict | None = None        # 新しい核質が置き換える、前の核質の版
    ```
 
    - `revision` は、まだ DB にない版の行。`None` なら、いまと同じに DB から引く。
-   - `correction` がある時は、元の TIFF を、あるかと大きさだけで確かめる。配列と `labels.npy` のハッシュ値は、同じパス、大きさ、更新時刻の間は、プロセスで 1 回だけ計算する（1,024 件まで覚える）。
+   - `correction` があり、`corrections` の切り替えが入っている時だけ、`reuse_revision` の版（核質では `replaced`）の表を使う。
+   - 作業プロセスの側では、さらに、画像の記録が同じで、表を作ったソフトウェアの記録（`provenance.json` の `software`：コード、コミット、Python、OS）がいまと同じ時だけ使う。測定の版を上げない直しで値の最後の桁が変わっても、前と後の値が 1 つの表に混ざらない。新しい版を置いた後の、画像ごとの最初の 1 回は、全部を測る。
+   - 前の核質のファイルが読めない、または壊れている時も、全部を測る。
+   - `corrections` の切り替えが入っている間は、入力のファイルのハッシュ値を、パス、大きさ、時刻、inode が同じ間は、プロセスで 1 回だけ計算する（1,024 件まで覚える）。元の TIFF も同じ。大きさだけの確認にしないのは、壊れた TIFF を、いまの道と同じ理由で断るため。
    - 書く順、名前、中身は変えない。
-4. `masks.contours(labels, only=None)`：番号を渡すと、その領域の輪郭だけを、囲みの中で作る。
+4. `masks.region_boxes(labels, only=None)` と `masks.contours(labels, every=1, only=None)`：番号を渡すと、その領域の囲みと輪郭だけを作る。
+5. 部分だけにしていないもの：核の、自動の背景。`compartment-summary.json`（核ごとの読み込みは小さく、時間の多くは 3 つの輪郭が合うことの確認で、これは省かない）。前の案にあった `loaded`（1 回の依頼の中で 2 度読む核の輪郭）は、ハッシュ値を使い回せば読み込みがほとんどかからないので、作らない。
 
 **試験** `tests/test_region_corrections.py`
-- `test_a_correction_writes_the_files_of_a_full_measurement`：登録済みの公開画像で、`replace`、`add`、`delete`、`split`、`merge`、2 回目の `replace`、`exclude` を、核、核小体、核質、原値、自動、確認した背景の組み合わせで行い、`measurements.json`、`provenance.json`、`labels.npy`、`compartment-summary.json`、背景のファイルが、両方の計算で 1 バイトも違わない。
-- `test_a_saved_table_of_another_policy_is_not_used`。
-- 試作では 131 通りが一致した。1 つは、両方の計算が同じコード（`overlap_requires_explicit_merge`）で断った。757d2f60 の上でも 68 通りを確かめ直した。
+- `test_a_correction_writes_the_files_of_a_full_measurement`：登録済みの公開画像で、`replace`（2 回続けて）、画像の端の領域、`add`、`split`、`merge`、`delete`、`exclude`、前の版に戻ってからの修正を、核、細胞、核小体、核質と、面積だけ、原値、自動、確認した背景で行い、書いたファイルがすべて 1 バイトも違わない。8、16、32 ビットと小数（数のない画素を含む）、複数の帯に分けて読む画像を含む。
+- `test_only_the_touched_regions_are_measured`、`test_a_table_of_something_else_is_not_used`、`test_a_table_of_another_policy_is_not_used`、`test_the_nucleoplasm_of_another_image_or_with_lost_files_is_not_used`、`test_a_correction_that_is_refused_is_refused_in_the_same_way`、`test_a_sum_of_planes_keeps_the_saturated_pixels_of_its_planes`。
 
-**完了の条件** 上の試験に合格する。前の道（`CYTELLECT_FAST_PATHS` に `corrections` がない）では `correction` が `None` で、いまと同じ。
+2026-12-28 に手元で確かめた。登録済みの公開画像 17 視野（520 × 696 から 2304 × 2304 画素、核 5 から 639 個、染色 2 から 4 つ、16 ビットと小数）と、4600 × 4300 画素の切り抜き（2 つの帯、領域 3,995 個）で、約 1,190 回の計算を両方の道で行い、すべて一致した。核の輪郭は保存済みのもの、大きい切り抜きの輪郭はしきい値で決めたもの。
+
+時間は、ほかの作業も動いている共用の計算機で、3 回の中央値（秒）。前の道は `measurement` を入れた値。新しい道は `measurement,corrections` で、入力のハッシュ値を覚えた後と、（ ）に最初の 1 回。
+
+| 直した領域 | 背景 | 1280 × 1080、2 染色、核 452 個、核小体 1,120 個 | 2304 × 2304、3 染色、核 22 個、核小体 181 個 |
+|---|---|---|---|
+| 核 | 原値 | 0.33 → 0.15（0.17） | 0.55 → 0.25（0.33） |
+| 核 | 自動 | 0.38 → 0.22（0.26） | 1.09 → 0.84（0.85） |
+| 核 | 確認した背景 | 0.28 → 0.19（0.16） | 0.54 → 0.28（0.39） |
+| 核小体 | 原値 | 0.53 → 0.28（0.32） | 0.70 → 0.37（0.60） |
+| 核小体 | 自動 | 0.76 → 0.45（0.53） | 1.43 → 0.53（0.50） |
+| 核小体 | 確認した背景 | 0.48 → 0.32（0.31） | 0.63 → 0.39（0.54） |
+| 核質 | 原値 | 0.64 → 0.79（0.60） | 0.83 → 0.56（0.65） |
+| 核質 | 自動 | 0.96 → 0.69（0.82） | 1.33 → 0.52（0.75） |
+| 核質 | 確認した背景 | 0.71 → 0.59（0.58） | 0.69 → 0.47（0.64） |
+
+- `measurement` も切った、いまの既定の道は、自動の背景の時だけ、これより遅い（2304 × 2304 画素で 3.7 から 4.2 秒）。
+- 核が多い画像の核質は、速くなったと言えない。別の回では 0.60 → 0.54 だった。測る核は 1 つでも、3 つの輪郭が合うことの確認、要約、書き込みに、ほとんどの時間がかかる。
+- 核の自動の背景は、画像全体の背景を計算し直すので、2304 × 2304 画素では 2 割ほどしか短くならない。
+
+**完了の条件** 上の試験に合格する。前の道（`CYTELLECT_FAST_PATHS` に `corrections` がない）では `correction` を使わず、いまと同じ。
 
 **戻し方** RB-1。
 
@@ -610,7 +636,7 @@
 4. 順番。取引の中で、ファイルに触らない（[契約 §3.2](contracts.md#32-取引の規則)）。
    1. `ensure_outcomes(store, [<解析>])`（K2-1）を呼び、前の公開で作った結果の `outcome` を埋める（取引の中の確認は、この列だけを読むため）。続けて `store.read()` で 3 の確認をする。
    2. 取引 1：もう一度確認し、作る版の数だけ `job_attempts` の行を足す。途中で止まっても、夜間の掃除か `cleanup` がフォルダーを見つけられる。
-   3. 取引の外：`store.files.work("runs", <試行>, "output")` に `run_region_analysis(…, revision=…, correction=…)` で計算する。核小体を直した時は、続けて核質を計算する。2 つ目の計算は、まだ DB にない 1 つ目の版を読むので、その行とフォルダーだけを差し込んだ `Store` の代わり（`_WithPending`）を渡す。
+   3. 取引の外：`store.files.work("runs", <試行>, "output")` に `run_region_analysis(…, revision=…, correction=…)` で計算する。核小体を直した時は、続けて核質を計算する。核質には `Correction(replaced=<前の核質の版>)` を渡す。2 つ目の計算は、まだ DB にない 1 つ目の版を読むので、その行とフォルダーだけを差し込んだ `Store` の代わり（`_WithPending`）を渡す。
    4. 取引の外：`store.files.publish_run(job, output)`。クラウドでは、ここで保管先に書く。版が 2 つなら、並行して書く。
    5. 取引 2：3 の確認をもう一度行い、次をまとめて書く。`jobs`（`kind = "analysis"`、`state = "succeeded"`、`payload = {"correction": true}`）、`revisions`（`parent_id` = 直す前の版、`outcome` = `outcomes.analysis_outcome(report)`、K2-1）、`events`、`workspace_selections`（版 + 1。`update_target_adoption` を通す）、`workspaces.active_revision`。`jobs.lab_id` がある時（K6-1 の後）は、解析の値を入れる。`active_revision` と採用の記録の `revision_id` は、直した領域の版にする。
       新しい版の `config` は、直す前の版の `config` から `region_edit`、`region_metadata_edit`、`channel_annotation_edit`、`calibration_edit` を除き（いまの `regions.py:517` と同じ）、`reuse_revision` = `{rid}` を入れる。輪郭を変える時は `region_edit`、`exclude` の時は `exclusions` への追加だけを足す。作り直す核質は、前の核質の `config` の `recipe.nucleolar_revision_id` だけを替え、`reuse_revision` を付けない。
@@ -749,7 +775,7 @@
 arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done(): Promise<void>}
 ```
 
-1. `sendFields` の `field`（1 視野の `complete` が終わった知らせ）から、核の染色が決まっている視野だけを `add` する。染色は、W14-3 で送る前に選んだ答えか、名前から決まるもの。決まらない視野は入れず、いまと同じに、追加の後で尋ねる。
+1. 取り込みの答えに新しい画像が出た時（`imports.ts` の `onFields`）に、核の染色が決まっている視野だけを `add` する。染色は、W14-3 で送る前に選んだ答えか、名前から決まるもの。決まらない視野は入れず、いまと同じに、追加の後で尋ねる。
 2. `add` した視野は、次の順で処理する。同時に動かす実行は 1 つだけ。
    1. `save`：待っている視野をチャンネルの組み合わせごとに分け、1 組に 1 回、染色の設定を保存する（核の染色は `nuclear`、ほかは、いまの `applySetup` と同じく `measure`。`unused` はそのまま）。続けて `proposeDefinition()` を呼び、核小体の既定の決め方（要件 A02）を、最初の実行の前に決める。候補ができた後では、既定が暗い所のまま残るため。最後に解析の条件を保存する（`target: "nuclei"`。いまの `persistSpecification` と同じ中身）。
    2. `run`：待っている視野の全部で `POST …/runs`（`target: "nuclei"`、`purpose: "preview"`）。番号（`request_id`）は実行ごとに新しくする。

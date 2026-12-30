@@ -59,7 +59,7 @@ from test_proposals import FakeResponse, configured
 ROOT = Path(__file__).resolve().parents[1]
 # The columns that only the Web service fills (cloud/files.py, cloud/job_queue.py).
 WEB_SERVICE = (fields.c.storage, tables.c.storage, attempts.c.outputs, attempts.c.worker, *(jobs.c[name] for name in (
-    "lab_id", "pool", "stage", "images", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
+    "lab_id", "pool", "stage", "images", "run_seconds", "run_created", "run_field", "run_step", "dispatches", "handed", "started", "call_id", "version", "waiting")))
 SEED = ROOT / "apps/web/public/showcase/seed.zip"
 
 
@@ -155,7 +155,7 @@ def test_the_migrations_make_the_tables_that_the_code_defines(tmp_path):
 
 # The migrations as they came into `main`, and from there to the computers of researchers. Only the end of this list changes. A
 # database whose number is behind another one is never asked for that one again: its tables would be missing for good.
-RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019", "0020"]
+RELEASED = ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0018", "0019", "0020", "0021"]
 
 
 def test_a_new_migration_comes_after_all_that_were_released():
@@ -184,8 +184,9 @@ def test_a_data_folder_of_each_released_version_gets_the_tables_of_the_imports(t
 
 
 def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tmp_path):
-    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job. A copy with
-    one column more would make another analysis of the same images, and a saved answer of the AI would be asked for and charged again."""
+    """Where the files are (`storage`, `outputs`), which container worked (`worker`), and what the queue knows of a job, but
+    for the reason why it waits, which the screens show. A copy with one column more would make another analysis of the same images,
+    and a saved answer of the AI would be asked for and charged again."""
     client, app, settings = authenticated(tmp_path)
     client.headers.update(HEADERS)
     store, wid = app.state.store, workspace(client)
@@ -205,17 +206,21 @@ def test_what_the_web_service_writes_beside_a_row_is_in_no_answer_and_no_copy(tm
         for column in WEB_SERVICE:
             assert conn.execute(select(func.count()).where(column.is_(None))).scalar_one() == conn.execute(select(func.count(column.table.c.id))).scalar_one() > 0
 
+    waiting = []
+
     def answers():
-        return [client.get(f"/v1/workspaces/{wid}/{route}").json() for route in ("region-fields", "fields", "tables", "jobs", "selection")]
+        found = [client.get(f"/v1/workspaces/{wid}/{route}").json() for route in ("region-fields", "fields", "tables", "jobs", "selection")]
+        waiting.append({job.pop("waiting") for job in found[3]})
+        return found
 
     before, stamp = answers(), _source_stamp(store, wid)
     assert [set(row) for row in before[2]] == [{"id", "workspace_id", "metadata", "row_count", "created"}]
     with store.transaction() as conn:
         for column in WEB_SERVICE:
-            value = {String: "cpu", Integer: 1, Float: 1.0}.get(type(column.type), {
+            value = {String: "budget", Integer: 1, Float: 1.0}.get(type(column.type), {
                 "ch0.tif": {"key": "labs/…", "codec": "none", "sha256": "0" * 64, "bytes": 1, "stored_bytes": 1}})
             conn.execute(update(column.table).values({column: value}))
-    assert answers() == before and _source_stamp(store, wid) == stamp
+    assert answers() == before and _source_stamp(store, wid) == stamp and waiting == [{None}, {"budget"}]
     assert json.dumps(analysed()) == json.dumps(first)
 
 
@@ -248,7 +253,13 @@ ANY_ORDER = {
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
     "imports.py delete_import": ["whether there is one", "whether there is one"],
-    "imports.py _without_pixels": ["a set", "a set"],
+    "import_book.py _without_pixels": ["a set", "a set"],
+    "reading.py storage_of": ["one image, in each of two tables"],
+    "reading.py _record": ["whether there is one"],
+    "reading.py _page": ["each kind has its order"],
+    "reading.py ended": ["one job"],
+    "reading.py _checked": ["whether there is one"],
+    "reading.py _leaving": ["a set"],
     "imports.py without_rows": ["a set"],
     "leftovers.py forget_stopped_runs": ["folders, each cleaned by itself", "a set"],
     "outcomes.py _missing": ["each is written by itself"],
@@ -256,16 +267,23 @@ ANY_ORDER = {
     "replacement.py _results": ["a set"],
     "replacement.py _saved": ["the one row that a workspace has in each of these tables"],
     "replacement.py carry_over": ["a set"],
-    "regions.py holds_other_workflow": ["all images of a workspace are of one kind"],
+    "registration.py holds_other_workflow": ["all images of a workspace are of one kind"],
     "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],
     "workspace_selection.py save_selection": ["a set"],
     "workspace_selection.py selection_at": ["whether an image has one alone, or the active one"],
+    "arrivals.py chosen": ["looked up by their numbers"],
+    "arrivals.py entries_of": ["looked up by their numbers"],
     "build.py example_discussion": ["whether it is the one that is stored"],
-    "main.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
-    "main.py _returned_after_purge": ["a set", "a set"],
+    "run.py _begin": ["deletes all that is there"],
+    "job_queue.py start": ["one row, by its key"],
+    "ledger.py settle": ["one row, by its key"],
+    "ledger.py spent_usd": ["one sum"],
+    "purge.py rows_after_purge": ["a set"],
+    "purge.py purge_workspace": ["whether there is one", "folders, each deleted by itself", "a set", "a set"],
+    "main.py _returned_after_purge": ["a set"],
     "main.py cleanup": ["each is purged by itself", "whether there is one"],
 }
 
@@ -343,6 +361,8 @@ def test_store_one_is_asked_by_a_key():
     for path in sorted((ROOT / "services").rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "one" and node.args):
+                if path.name in ("bundle.py", "bundle_store.py") and ast.unparse(node.args[0]) == "table":
+                    continue  # Whichever table a job asks for, by the number that it asks for (cloud/bundle.py, row).
                 table, names = ast.unparse(node.args[0]).split(".")[-1], {keyword.arg for keyword in node.keywords}
                 assert any(key <= names for key in key_of(getattr(db, table))), f"{path.name}:{node.lineno}"
                 asked += 1
@@ -354,8 +374,8 @@ def test_no_statement_looks_inside_a_document_with_a_researchers_text():
     looks = [path.name for path in sorted((ROOT / "services").rglob("*.py")) for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
              if isinstance(node, ast.Attribute) and node.attr in (
                  "as_string", "as_integer", "as_float", "as_numeric", "as_boolean", "as_json", "op", "json_extract", "json_extract_path_text")]
-    # An outcome holds IDs, codes and numbers alone.
-    assert looks == ["outcomes.py"]
+    # An outcome holds IDs, codes and numbers alone, and what is noted of the files that arrived holds numbers and hash values.
+    assert looks == ["arrivals.py", "outcomes.py"]
 
 
 def test_the_check_finds_a_read_without_an_order(tmp_path):

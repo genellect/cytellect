@@ -13827,6 +13827,24 @@
               }
             ],
             "title": "Source Job Id"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "budget",
+                  "paused",
+                  "lab_images",
+                  "workers",
+                  "storage"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
           }
         },
         "type": "object",
@@ -26090,6 +26108,7 @@
               "archive",
               "reader_missing",
               "not_received",
+              "too_much_at_once",
               "disk_full"
             ],
             "title": "Why"
@@ -27628,6 +27647,116 @@
           "expires"
         ],
         "title": "FileLink",
+        "type": "object"
+      },
+      "AddressesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "numbers": {
+            "description": "Files of an import, by their places in its list",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "numbers"
+        ],
+        "title": "AddressesRequest",
+        "type": "object"
+      },
+      "PartAddress": {
+        "properties": {
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Where to PUT these bytes of the file",
+            "title": "Url",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What has to be sent with them, and nothing else",
+            "title": "Headers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "offset",
+          "bytes",
+          "url",
+          "headers"
+        ],
+        "title": "PartAddress",
+        "type": "object"
+      },
+      "FileAddresses": {
+        "description": "Where the browser sends what the object storage of the Web service lacks of a file (cloud/arrivals.py).",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "received": {
+            "description": "Bytes that lie in the storage",
+            "title": "Received",
+            "type": "integer"
+          },
+          "url_expires": {
+            "description": "When the addresses end, in seconds since 1970",
+            "title": "Url Expires",
+            "type": "integer"
+          },
+          "parts": {
+            "description": "What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there",
+            "items": {
+              "$ref": "#/components/schemas/PartAddress"
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "number",
+          "received",
+          "url_expires",
+          "parts"
+        ],
+        "title": "FileAddresses",
+        "type": "object"
+      },
+      "ArrivedRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "numbers": {
+            "description": "Files of an import, by their places in its list",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "numbers"
+        ],
+        "title": "ArrivedRequest",
         "type": "object"
       }
     }
