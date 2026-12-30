@@ -48,7 +48,7 @@ def saved(images, *, version="1.3.0", places=None, dtype=np.uint16):
         snapshot[fid] = {"metadata": {"condition": group, "experimental_unit": run, "pair": run, **(places or {})},
                          "image_info": {"shape": list(labels.shape), "calibration": None, "channels": [STAIN.model_dump(mode="json")],
                                         "acquisition": {"version": "acquisition-record/1.0.0", "channels": {"edu": image.get("settings", {})}},
-                                        "reading": image.get("reading")}}
+                                        "reading": image.get("reading"), **image.get("record", {})}}
     report = {"analysis_kind": "region-2d", "protocol_version": "3.0.0", "measurement": policy, "revision_id": "analysis_1", "recipe": RECIPE,
               "field_tables": tables, "field_failures": [], "excluded_failed_fields": [], "exclusions": []}
     return report, {"field_ids": list(snapshot), "field_snapshot": snapshot, "recipe": RECIPE, "measurement": policy, "backgrounds": {}, "exclusions": [],
@@ -190,6 +190,52 @@ def test_a_stack_is_compared_by_its_light_and_not_by_its_steps(tmp_path):
     assert result["brightness"]["comparable"] and noted(result) == []
     legend, _ = told(result, tmp_path)
     assert "the sum of its planes times their distance" in legend
+
+
+WIDE, SMALL = {"value_ranges": {"edu": {"smallest": 100, "background": 100, "largest": 900}}}, {"recorded_bits": {"edu": 8}}
+
+
+@pytest.mark.parametrize(("first", "second", "differ"), [
+    # (type of the sums, planes, what the image records of its planes)
+    ((np.float32, 10, {}), (np.float64, 10, {}), False),  # fractions with 32 and with 64 bits, imported before their range was recorded
+    ((np.float32, 10, WIDE), (np.float64, 10, WIDE), False),
+    ((np.float64, 10, {}), (np.float64, 10, WIDE), False),  # one kind of images, imported before and after
+    ((np.uint32, 300, {}), (np.uint32, 10, {}), False),  # 16 bits: 300 planes of 8 bits have sums of this type, too
+    ((np.uint32, 300, {}), (np.uint16, 10, {}), False),  # and 8 bits
+    ((np.uint32, 10, SMALL), (np.uint16, 10, SMALL), False),  # a colour of 8 bits that its file holds with 16
+    ((np.uint32, 300, SMALL), (np.uint32, 10, {}), True),  # 8 and 16 bits
+    ((np.uint16, 10, {}), (np.uint32, 10, {}), True),
+    ((np.uint32, 10, {}), (np.float32, 10, {}), True),  # whole numbers and fractions
+    ((np.uint32, 10, {}), (np.float64, 10, {}), True),  # whatever the second was, it was none of 16 bits
+])
+def test_the_type_of_a_sum_makes_no_difference_that_its_planes_need_not_have(first, second, differ):
+    """The planes of all images span the same depth, so that nothing but their type can differ."""
+    def image(group, run):
+        kind, planes, record = first if group == "DMSO" else second
+        return {"dtype": kind, "record": record, "reading": {"format": "CZI", "reader": "pylibCZIrw", "colours": [{"channel_id": "edu"}],
+                "heights": {"count": planes, "mode": "projection", "first": 0, "last": planes - 1, "step_um": 27 / (planes - 1)}}}
+    result = compared(days(image))
+    assert ("storage" in [item["item"] for item in result["brightness"]["settings_left"]]) is differ
+    assert result["brightness"]["comparable"] is not differ and result["p_value"]["shown"] is not differ
+    # The limit of an experiment means the same in its images, or it does not.
+    control = min(group for group, _ in plates())
+    share = compared(plates(lambda group, plate: image("DMSO" if group == control else "Drug", plate)), "positive_fraction")
+    assert ("threshold_types_differ" in [code for code, *_ in noted(share)]) is differ
+
+
+def test_an_image_that_could_be_like_either_of_two_others_differs_from_none():
+    from cytellect_analysis.experiment_comparison_brightness import stored_as
+
+    images = {("a", "1"): {"dtype": np.float32}, ("b", "1"): {"dtype": np.uint32}, ("c", "1"): {"dtype": np.float64}, ("d", "1"): {"dtype": np.float64}}
+    reading = {"heights": {"count": 5, "mode": "projection", "first": 0, "last": 4, "step_um": 1.0}}
+    for (group, _), image in images.items():
+        image.update(values=[1, 2, 3], reading=reading if group in "cd" else None)
+    report, config = saved(images)
+    fields = [{"field_id": fid, "image_info": own["image_info"], "channel_provenance": report["field_tables"][fid]["channel_provenance"]}
+              for fid, own in config["field_snapshot"].items()]
+    assert stored_as(fields, "edu") == {"f000": "fractions", "f001": "uint32"}  # fractions, or whole numbers of 32 bits
+    assert stored_as([fields[0], *fields[2:]], "edu") == dict.fromkeys(("f000", "f002", "f003"), "fractions")
+    assert len({*stored_as(fields[2:], "edu").values()}) == 1
 
 
 def test_cells_without_a_gap_do_not_make_a_difference_of_the_background(tmp_path):
