@@ -209,6 +209,23 @@ def test_the_wavelengths_go_before_the_names_of_the_files():
     assert known.identify([Colour(None, None, 488, called="RFP"), Colour(None, None, 405, called="RFP")]) == [("c2", "wavelength"), ("c1", "wavelength")]
 
 
+def test_the_same_stain_joins_nothing_that_the_files_themselves_tell_apart():
+    """Another detector, another light, and another number of colours."""
+    known = KnownColours()
+    assert said(known, ("Ch1", "GFP Ch1"), ("Ch2", "GFP Ch2")) == [("ch1", "new"), ("ch2", "new")]
+    assert said(known, ("Ch2", "GFP Ch2"), ("Ch3", "GFP Ch3")) == [("ch2", "number"), ("ch3", "new")]
+    known = KnownColours()
+    first, second = ([Colour(None, None, light, called="GFP") for light in lights] for lights in ((405, 488), (561, 640)))
+    assert known.identify(first) == [("c1", "new"), ("c2", "new")] and known.identify(second) == [("c1-2", "new"), ("c2-2", "new")]
+    assert known.identify(first[::-1]) == [("c2", "position"), ("c1", "position")]
+    known = KnownColours()
+    assert said(known, *((None, "GFP"),) * 2) == [("c1", "new"), ("c2", "new")] and said(known, *((None, "GFP"),) * 3) == [("c1-2", "new"), ("c2-2", "new"), ("c3", "new")]
+    # The same of an analysis that was read earlier.
+    known = KnownColours()
+    known.add_field(field_before(("GFP Ch1", "GFP Ch2"), ("gfp", "gfp-2")))
+    assert said(known, ("Ch2", "GFP Ch2"), ("Ch3", "GFP Ch3")) == [("gfp-2", "number"), ("ch3", "new")]
+
+
 def field_before(names, ids, source="filename", files=1):
     """A field as it was saved before 2026-12-30."""
     return {"channels": [{"channel_id": one, "label": name, "stain": None, "identity_source": source} for one, name in zip(ids, names, strict=True)],

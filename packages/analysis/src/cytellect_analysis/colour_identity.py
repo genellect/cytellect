@@ -105,6 +105,7 @@ class Colour:
     # The stain in the name of its file, of which nobody knows whether it is that of this colour, with the name that the file itself gives
     # it: "GFP", "DAPI Red". Before 2026-12-30 such colours were called so.
     called: str | None = None
+    among: int = 0  # how many colours its file has (together)
 
     def _named(self, text: str | None) -> tuple[frozenset[str], str]:
         words = words_of(text)
@@ -151,7 +152,21 @@ class Colour:
 def together(colours: Sequence[Colour]) -> list[Colour]:
     """The colours of one file, which are looked at together: where one has a name, "C3" and "Live" beside it are names, too."""
     names = any(colour.stain for colour in colours)
-    return [replace(colour, among_names=names) for colour in colours]
+    return [replace(colour, among_names=names, among=len(colours)) for colour in colours]
+
+
+def _same_word(one: Colour, other: Colour) -> bool:
+    return bool(one.called and other.called) and related(Colour(one.called), Colour(other.called)) in ("name", "shade")
+
+
+def _called_alike(one: Colour, other: Colour) -> bool:
+    """Whether the names of their files say the same stain, and nothing that the files themselves say speaks against it: as many colours, no
+    other light, no other number of a detector and no other shade."""
+    if not one.called or not other.called or one.among != other.among or _light(one, other) == "different":
+        return False
+    first, second = ({word for word in re.findall(r"[^\W_]+", colour.called.casefold()) if SHADE.fullmatch(word) or PART.fullmatch(word) and re.search(r"\d", word)}
+                     for colour in (one, other) if colour.called)
+    return (not first or not second or first == second) and _same_word(one, other)
 
 
 def _light(one: Colour, other: Colour) -> Relation | None:
@@ -176,7 +191,7 @@ def related(one: Colour, other: Colour) -> Relation:
     """Whether two colours are the same, and by what that is known."""
     if one.bright != other.bright:
         return "different"
-    if one.called and other.called and related(Colour(one.called), Colour(other.called)) in ("name", "shade"):
+    if _called_alike(one, other):
         return "word"
     if one.transmitted and other.transmitted:
         return "name"
@@ -317,7 +332,8 @@ class KnownColours:
             # Whether it is new for that name alone: without it, it would have gone with a colour that is there.
             bare = KnownColours({name: [replace(one, called=None) for one in said] for name, said in self.said.items()}, list(self.orders))
             alike = bare.identify([replace(colour, called=None) for colour in colours])
-            result = [(name, "apart" if how == "new" != other else how) for (name, how), (_, other) in zip(result, alike, strict=True)]
+            result = [(name, "apart" if how == "new" != other and not any(_same_word(colour, one) for one in self.said[like]) else how)
+                      for (name, how), (like, other), colour in zip(result, alike, colours, strict=True)]
         self.add((name, colour) for (name, _), colour in zip(result, colours, strict=True))
         return result
 

@@ -4,11 +4,14 @@ import csv
 import hashlib
 import io
 import json
+import os
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
+import PIL.Image
 import pytest
 import tifffile
 from bundles import work_of
@@ -25,6 +28,7 @@ from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadat
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api import live_comparison
+from cytellect_api.channel_assignments import apply_channel_assignments
 from cytellect_api.cloud.outputs import kept_files
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.storage import read_json
@@ -233,37 +237,60 @@ importing.main()
 """
 
 
-def test_an_image_that_is_added_to_an_analysis_read_earlier_is_compared_with_those_that_are_there(bench, monkeypatch):  # noqa: F811
+# An analysis that was read before 2026-12-30, an image that is added to it, and what the screen then saves by itself (automatic-setup.test.ts
+# holds the screen to the same file). After an intended change of what the service says: CYTELLECT_WRITE_ANSWERS=1.
+ROLES = Path(__file__).resolve().parents[1] / "apps/web/src/lib/workspace/added-image-roles.json"
+ADDED = json.loads(ROLES.read_text(encoding="utf-8"))
+
+
+def seen(row):
+    """What the screen looks at for the roles of the colours."""
+    info, reading = row["image_info"], row["image_info"]["reading"]
+    return {"display_name": row["display_name"], "image_info": {"shape": info["shape"], "calibration": info["calibration"], "channels": info["channels"], "reading": {
+        "form": reading["form"], "exported": reading["exported"], "colours": reading["colours"], "sources": [{"path": one["path"]} for one in reading["sources"]]}}}
+
+
+@pytest.mark.parametrize("case", ADDED, ids=[one["name"] for one in ADDED])
+def test_an_image_that_is_added_to_an_analysis_read_earlier_is_compared_with_those_that_are_there(bench, monkeypatch, case):  # noqa: F811
     """Until 2026-12-30 the stain in the name of a file was the name of each of its colours: GFP and GFP (2)."""
-    client, store, wid = bench.client, bench.store, bench.wid
+    client, store, wid, name = bench.client, bench.store, bench.wid, case["name"]
     settings, whole = client.app.state.settings, worker_imports.Reader.PROGRAM
 
     def chosen(*places):
         files = []
         for place in places:
-            planes, file = np.full((2, 12, 12), 10, np.uint16), io.BytesIO()
-            planes[1, 4:6, 4:6] = (200, 230, 185, 260, 280, 235)[place]
-            tifffile.imwrite(file, planes, imagej=True, metadata={"axes": "CYX"})
-            files.append((f"{place}_GFP.tif", file.getvalue()))
-        plan = {"fields": [{"files": [{"path": name, "colour": "GFP", "stain": "GFP"}]} for name, _ in files]}
+            file, planes = io.BytesIO(), np.full((2, 12, 12), 10, np.uint8)
+            planes[1, 4:6, 4:6] = (200, 230, 185, 240, 250, 235)[place]
+            if case["ending"] == "tif":
+                tifffile.imwrite(file, planes, imagej=True, metadata={"axes": "CYX"})
+            else:  # as much red as blue: nobody knows which of them is the stain
+                red = np.zeros((12, 12), np.uint8)
+                red[:, :6] = 120 + place
+                PIL.Image.fromarray(np.dstack([red, planes[1], red[:, ::-1]])).save(file, "PNG")
+            files.append((f"{place}_{name}.{case['ending']}", file.getvalue()))
+        plan = {"fields": [{"files": [{"path": path, "colour": name, "stain": name}]} for path, _ in files]}
         assert bench.read(bench.choose(files, plan=plan)["id"])["state"] == "done"
-        return [bench.fields()[f"{place}_GFP"] for place in places]
+        return [bench.fields()[f"{place}_{name}"] for place in places]
+
+    def assigned(assignments, **more):
+        answer = client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"assignments": assignments, **more})
+        assert answer.status_code == 200, answer.text
 
     monkeypatch.setattr(worker_imports.Reader, "PROGRAM", ("-c", BEFORE))
     before = chosen(0, 1, 3, 4)
-    assert [(one["channel_id"], one["label"]) for one in before[0]["image_info"]["channels"]] == [("gfp", "GFP"), ("gfp-2", "GFP (2)")]
-    assert "of_file" not in before[0]["image_info"]["channels"][0]
-    roles = [{"channel_id": "gfp", "stain": None, "role": "nuclear"}, {"channel_id": "gfp-2", "stain": "GFP", "role": "measure"}]
-    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": roles}).status_code == 200
+    assigned(case["roles"], version=0)
     monkeypatch.setattr(worker_imports.Reader, "PROGRAM", whole)
     added = chosen(2, 5)
-    assert [(one["channel_id"], one["label"]) for one in added[0]["image_info"]["channels"]] == [("gfp", "c1"), ("gfp-2", "c2")]
-    assert all("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた" in row["reading_lines"] for row in added)
+    if os.environ.get("CYTELLECT_WRITE_ANSWERS"):
+        case |= {"before": seen(before[0]), "added": seen(added[0])}
+        ROLES.write_text(json.dumps(ADDED, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    assert (seen(before[0]), seen(added[0])) == (case["before"], case["added"])
     assert [bench.fields()[row["display_name"]]["image_info"] for row in before] == [row["image_info"] for row in before]
-    assert [{key: one[key] for key in roles[0]} for one in client.get(f"/v1/workspaces/{wid}/channel-assignments").json()["assignments"]] == roles
-
-    # The screen finds the role of the added images by these IDs (nuclearItems) and saves it.
-    assert client.put(f"/v1/workspaces/{wid}/channel-assignments", headers=HEADERS, json={"version": 1, "assignments": roles}).status_code == 200
+    # What the screen saves is that of the images before, and the added ones stay called as their files call them.
+    assigned(case["saved"], version=1, field_ids=[row["id"] for row in added])
+    for row in apply_channel_assignments(store, wid, [store.one(fields, id=row["id"]) for row in added]):
+        assert [(one["channel_id"], one["label"], one["stain"], one["identity_source"]) for one in row["image_info"]["channels"]] == [
+            (one["channel_id"], one["label"], None, one["identity_source"]) for one in case["added"]["image_info"]["channels"]]
 
     fids = [row["id"] for row in (*before, *added)]
     design = layout(fids, "AABBAB", "121233")
@@ -280,8 +307,8 @@ def test_an_image_that_is_added_to_an_analysis_read_earlier_is_compared_with_tho
                     "recipe": {"region_set_id": "objects", "label": "Drawn regions", "source": "manual"}})
     for fid in fids:
         result = queued(f"revisions/{result}/region-edits", {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[4, 4], [6, 4], [6, 6], [4, 6]]})
-    answer = live((client, client.app, settings, wid, result, fids), measure(selection={**SELECTION, "channel_id": "gfp-2"}, p_from=3), design=design)["comparisons"][0]
-    assert answer["p_value"]["shown"] and sorted(answer["points"]["value"]) == sorted((200, 230, 185, 260, 280, 235))
+    answer = live((client, client.app, settings, wid, result, fids), measure(selection={**SELECTION, "channel_id": case["measured"]}, p_from=3), design=design)["comparisons"][0]
+    assert answer["p_value"]["shown"] and sorted(answer["points"]["value"]) == [185, 200, 230, 235, 240, 250] and not answer["other_stains"]
 
 
 def recorded(app, name, rid, fids, metadata, exposures):

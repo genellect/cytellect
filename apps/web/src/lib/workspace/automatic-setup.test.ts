@@ -4,6 +4,8 @@ import {addRun, assignEach, emptyDesign, type ExperimentDesign} from "./experime
 import {automaticSetup, groupedDesign, groupingItem, nuclearItems, rearranged, nuclearStain, placedBy, rolesOf, takenAs, undecidedNuclei, type SetupChannel, type SetupField} from "./automatic-setup";
 import {controlGroup} from "./channel-words";
 import RELEASED from "./released-designs.json";
+import ADDED from "./added-image-roles.json";
+import {reviewField} from "./review-preview";
 
 // The Issue's input (#317): Hoechst, NPM1 and 5-EU named from the OME metadata, no role recorded, two groups and three
 // runs in folders (Rep1/未処理/…).
@@ -27,13 +29,19 @@ describe("the nuclear stain a name settles (#337, plan GD-03)", () => {
     expect(nuclearStain({id: "c", label: "DAPI", stain: "DAPI", role: null, stainSource: "unresolved"})).toBe(false);
     expect(nuclearStain({id: "c1", label: "c1", stain: null, role: null})).toBe(false);
   });
-  it("an image added to an analysis read earlier takes the role of the colours that were called after the file (GFP, GFP (2))", () => {
-    const image = (id: string, role: boolean, labels: string[], matched?: SetupChannel["matched"]): SetupField => ({id, label: id, paths: [`${id}.tif`], ...takenAs({width: 9, height: 9, pixelSizeUm: null, paths: [`${id}.tif`]}),
-      channels: labels.map((label, at) => ({id: at ? "gfp-2" : "gfp", label, stain: null, role: role ? at ? "nuclear" : "measure" : null, stainSource: matched ? "unresolved" : "filename", matched}))});
-    const [item, ...others] = nuclearItems([image("A_GFP", true, ["GFP", "GFP (2)"]), image("B_GFP", false, ["c1", "c2"], "position")]);
-    expect([item.fieldIds, item.proposed, others]).toEqual([["B_GFP"], "gfp-2", []]);
-    // Of a file with another name the role is not taken: the service gives its colours other IDs.
-    expect(nuclearItems([image("A_GFP", true, ["GFP", "GFP (2)"]), {...image("B_RFP", false, ["c1", "c2"], "apart"), channels: ["c1", "c2"].map(id => ({id, label: id, stain: null, role: null, stainSource: "unresolved", matched: "apart"}))}])[0].proposed).toBe("");
+  /** An image as the workspace hands it over: `before` with the roles that are saved of it. */
+  const image = (id: string, field: unknown, roles: unknown[]): SetupField => {
+    const read = reviewField({id, metadata: {}, ...field as object} as never, 0, {version: 1, assignments: roles as never, global_field_ids: ["before"], groups: []});
+    return {id, label: read.label, channels: read.channels, ...(read.fileChannels ? {file: read.fileChannels} : {}), paths: [...read.paths ?? []], ...takenAs(read), added: true};
+  };
+  it.each(ADDED)("an image added to an analysis read earlier takes the roles, and not the names that came from the name of a file: $name", ({before, added, roles, saved}) => {
+    expect(automaticSetup([image("before", before, roles), image("added", added, roles)], null)?.stains).toEqual([{fieldIds: ["added"], assignments: saved}]);
+  });
+  it("a stain that a person entered, or that the file records, goes with the role", () => {
+    const [{before, added, roles}] = ADDED, entered = roles.map((role, at) => ({...role, stain: at ? "Lamin" : null}));
+    expect(automaticSetup([image("before", before, entered), image("added", added, entered)], null)?.stains[0].assignments).toEqual(entered);
+    const recorded = {...before, image_info: {...before.image_info, channels: before.image_info.channels.map((channel, at) => ({...channel, stain: at ? "NPM1" : null, label: at ? "NPM1" : "c1", identity_source: at ? "ome_metadata" : "unresolved"}))}};
+    expect(automaticSetup([image("before", recorded, roles.map((role, at) => ({...role, stain: at ? "NPM1" : null}))), image("added", added, roles)], null)?.stains[0].assignments.map(({stain}) => stain)).toEqual([null, "NPM1"]);
   });
   it("proposes nothing when no name or two names say nuclear stain: the researcher chooses", () => {
     const unnamed = fields().map(field => ({...field, channels: field.channels.map(channel => ({...channel, stain: null, stainSource: "unresolved"}))}));

@@ -258,7 +258,10 @@ green and blue shows nearly all. A file of several colours keeps what it calls t
 stains of which only one is known here, and in another order than the file has them. The stain still tells which files hold
 the same colours (`called` in `colour_identity.py`): unnamed colours go together by their order only where the files name the
 same one, also with those of an analysis read before 2026-12-30, which were called after the file. Where another stain keeps
-them apart, the way in which the image was read says so.
+them apart, the way in which the image was read says so. A file called DAPI and one called Hoechst stay apart in this way, too: nobody
+knows which of their colours is the stain. Another light, another number of a detector or of colours keeps them apart as well.
+An added image takes the roles of such colours from the images before it. A stain goes with the role only when a person entered it or the
+record of a file says it, never when it came from the name of a file.
 
 Names written alike are laid over each other (`name-parts.ts`). The part that changes while the rest stays the same is the
 colour when it reads as one (`name-reading.ts`): a dye, a filter, a fluorescent protein or a kind of light, a number after a
