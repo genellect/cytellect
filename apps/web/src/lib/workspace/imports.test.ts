@@ -48,7 +48,7 @@ describe("images on their way", () => {
     const world = createWorld(), window = world.window(), sent: string[] = [], plan = {fields: [{name: "WT", files: [{path: "WT_c1.tif", colour: "c1"}, {path: "WT_c2.tif", colour: "c2"}], sure: false}]};
     const imports = createImports({workspace: async () => "w", onFields: () => {}, plan: () => plan,
       send: async <T,>(path: string, options: RequestInit = {}) => {if (options.method === "POST" && path.endsWith("/imports")) sent.push(String(options.body));return world.service.answer(options.method ?? "GET", path.replace("/v1/workspaces/w", ""), typeof options.body === "string" ? JSON.parse(options.body) : options.body) as T;},
-      wait: async () => {world.service.work();}, claims: {take: async () => true, leave: () => {}, others: async () => new Set()}});
+      wait: async () => {world.service.work();}, claims: {take: async () => true, leave: () => {}, others: async () => new Set(), before: () => false}});
     void imports.open("w");await imports.add(["WT_c1.tif", "WT_c2.tif"].map(name => new File([`image ${name}`], name)));
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
@@ -536,6 +536,25 @@ describe("another window", () => {
     // It is not given up while it is sent, however long the next piece takes.
     service.answer("PUT", "/imports/i1/files/0?offset=4", bytes.slice(4));service.answer("POST", "/imports/i1/start");await world.rest();
     expect(window.state().items[0].stage).toBe("done");expect(paths(window)).toEqual(["a.tif"]);
+  });
+  itAtTheApi("is not what this page sent before it was loaded again, though it arrives only now: the files can be chosen at once", async () => {
+    const world = createWorld(), first = await opened(world), stages = new Set<string>();
+    void first.imports.add(first.choose(["a.tif", "image 123456"]));await until(world, () => first.asked("PUT").length === 1);
+    const window = world.reload(first.window);window.imports.subscribe(() => {for (const {stage} of window.state().items) stages.add(stage);});
+    void window.imports.open("w");await until(world, () => window.state().items[0]?.stage === "unclear" && world.timers().length > 0);
+    const since = world.time();world.service.answer("PUT", "/imports/i1/files/0?offset=4", new TextEncoder().encode("e 12"));
+    await until(world, () => window.state().items[0].stage === "waiting");
+    expect(stages).toEqual(new Set(["unclear", "waiting"]));expect(world.time() - since).toBeLessThanOrEqual(6000);
+    void window.imports.add([world.file("a.tif", "image 123456")]);await world.rest();
+    expect(paths(window)).toEqual(["a.tif"]);expect(world.service.imports()).toHaveLength(1);
+  });
+  itAtTheApi("is known by what arrives also where this page had sent the import before it was loaded again", async () => {
+    const world = createWorld(), first = await opened(world), content = new TextEncoder().encode("image 1234567890");
+    void first.imports.add(first.choose(["a.tif", "image 1234567890"]));await until(world, () => first.asked("PUT").length === 1);
+    const window = world.reload(first.window), looks = () => world.log.filter(line => line.startsWith(`${window.number}: answer GET /imports/i1/files`)).length;
+    void window.imports.open("w");
+    for (const at of [4, 8]) {await until(world, () => looks() === at / 4);world.service.answer("PUT", `/imports/i1/files/0?offset=${at}`, content.slice(at, at + 4));}
+    await until(world, () => window.state().items[0].stage === "elsewhere");
   });
   it("may have gone on with an import that this one gives up: then nothing is deleted", async () => {
     const world = createWorld(), first = await opened(world);

@@ -22,6 +22,13 @@ describe("the windows of one browser", () => {
     expect(await one.others()).toEqual(new Set(["i2"]));expect(await other.others()).toEqual(new Set(["i1"]));
     one.leave("i1");await settled();expect(await other.others()).toEqual(new Set());expect(await other.take("i1")).toBe(true);
   });
+  it("know after their page was loaded again what they had not brought to its end", async () => {
+    let kept: string | null = null;const memory = {read: () => kept, write: (text: string) => {kept = text;}}, first = browserClaims(browser(), memory);
+    await first.take("i1");await first.take("i2");first.leave("i2");expect(first.before("i1")).toBe(false);
+    const next = browserClaims(browser(), memory);
+    expect([next.before("i1"), next.before("i2"), next.before("i3")]).toEqual([true, false, false]);
+    next.leave("i1");expect(next.before("i1")).toBe(false);expect(browserClaims(browser(), memory).before("i1")).toBe(false);
+  });
   it("go on without a word where the browser has no locks, or cannot tell", async () => {
     const none = browserClaims(null);expect(await none.take("i1")).toBe(true);none.leave("i1");expect(await none.others()).toEqual(new Set());
     const broken = browserClaims({request: async () => {throw new Error("InvalidStateError");}, query: async () => {throw new Error("InvalidStateError");}} as unknown as LockManager);

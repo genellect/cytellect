@@ -48,7 +48,8 @@ there says so (「別の解析へ取り込み中：3 / 12」).
 
 Each import has one state, which `imports.ts` alone changes, and what the service says of it wins over what the page believed.
 Another window shows what this one sends (「ほかの画面で取り込み中：3 / 12」) and offers nothing that would end it: windows of one
-browser tell each other by a Web Lock, and another computer is known by what arrives. When two windows change the plan or the
+browser tell each other by a Web Lock, and another computer is known by what arrives. What a page sent before it was loaded again can arrive after that, and is not taken for
+that of another one (`import-claims.ts`). When two windows change the plan or the
 pictures that are used, the second is told by the `version` of the import, looks again, and adds its own change to the other one. A page that is opened again follows
 what the service still reads, asks for files that did not arrive whole, and looks for the nuclei of images that came while no page
 was open.
