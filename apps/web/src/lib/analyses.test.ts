@@ -39,6 +39,9 @@ it("shows images from one end to the other before there is a figure, in the two 
   const at = (field: string, channel: string) => `/v1/region-fields/${field}/preview?channel_id=C%20${channel}&gain=1&size=small`;
   // The nuclear stain is blue; the other one keeps the colour of its place.
   expect(pictures).toEqual(["f0", "f4", "f8"].map(field => [{url: at(field, "1"), color: "#ff4fb3"}, {url: at(field, "2"), color: "#3f86ff"}]));
+  // The same before the stains are settled, by the name.
+  answers({images: fields(3), stains: {assignments: []}});
+  expect((await readFacts("w")).pictures[0].map(layer => layer.color)).toEqual(["#ff4fb3", "#3f86ff"]);
   // One or two images are shown large. A single stain is grey, as in the analysis.
   answers({images: fields(1, channels.slice(0, 1)), stains: {assignments: []}});
   expect((await readFacts("w")).pictures).toEqual([[{url: expect.stringContaining("size=reduced"), color: "#fff"}]]);

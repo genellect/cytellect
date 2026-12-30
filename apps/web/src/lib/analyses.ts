@@ -3,6 +3,7 @@ import {compositeLayers, overlayChannels} from "@/components/workspace/review/co
 import {fetchBlob, request} from "./api";
 import type {ChannelAssignments, ImportedField, WorkspaceRun} from "./workspace/api-adapter";
 import {intakePath} from "./workspace/dropped-files";
+import {stainOf} from "./workspace/grouping";
 import {reviewField} from "./workspace/review-preview";
 import {progressLine} from "./workspace/run-progress";
 
@@ -47,7 +48,10 @@ export async function readFacts(id: string): Promise<AnalysisFacts> {
   const chosen = figure ? fields.slice(0, 1) : [...new Set([0, Math.floor((fields.length - 1) / 2), fields.length - 1])].flatMap(index => fields[index] ?? []);
   const pictures = await Promise.all(chosen.map(async input => {
     // The stains and their colours are those with which the image opens.
-    const field = reviewField(input, 0, stains), named = {...field, previews: Object.fromEntries(field.channels.map(channel => [channel.id, channel.id]))};
+    const field = reviewField(input, 0, stains), nuclearChannelId = field.channels.find(channel => channel.role === "nuclear")?.id ?? field.read?.how.nuclei
+      // Left before its stains were settled: by the name, as they will be.
+      ?? field.channels.find(channel => channel.stain && stainOf(channel.stain)?.role === "nuclear")?.id;
+    const named = {...field, nuclearChannelId, previews: Object.fromEntries(field.channels.map(channel => [channel.id, channel.id]))};
     const layers = compositeLayers(named, overlayChannels(named, null)).slice(0, 2);
     // One or two images are shown large.
     const size = figure || chosen.length > 2 ? "small" : "reduced&low=0.2&high=99.8";
