@@ -6,6 +6,7 @@ were measured in public images (fixtures/public/positive-nuclei)."""
 import json
 import math
 import re
+from typing import get_args
 
 import numpy as np
 import pytest
@@ -15,7 +16,9 @@ from cytellect_analysis.common_statistics_contracts import (
 )
 from cytellect_analysis.common_statistics_figures import render_common_statistics
 from cytellect_analysis.descriptive_contracts import DescriptiveRequest
+from cytellect_analysis.import_planes import type_of_sum
 from cytellect_analysis.older_results import BRIGHTNESS, TIMES, as_before
+from cytellect_analysis.pixel_values import SampleType
 from cytellect_analysis.positive_nuclei import decide_positive
 from cytellect_analysis.region_measurement_v2 import RegionMeasurementSpecV3, measure_regions_versioned
 from cytellect_analysis.region_policy import RawIntensityPolicy
@@ -236,6 +239,21 @@ def test_the_type_of_a_sum_makes_no_difference_that_its_planes_need_not_have(fir
     control = min(group for group, _ in plates())
     share = compared(plates(lambda group, plate: image("DMSO" if group == control else "Drug", plate)), "positive_fraction")
     assert ("threshold_types_differ" in [code for code, *_ in noted(share)]) is differ
+
+
+@pytest.mark.parametrize("planes", [2, 10, 300])
+@pytest.mark.parametrize("kind", get_args(SampleType))
+def test_a_sum_is_read_as_it_was_in_results_from_before(kind, planes):
+    """As the version read it that knew nothing of the planes: the first type with sums of this one, whatever is recorded now."""
+    from cytellect_analysis.experiment_comparison_brightness import stored_as
+
+    total = type_of_sum(np.dtype(kind), planes).name
+    first = {"uint16": "uint8", "uint32": "uint16" if planes < 258 else "uint8", "int16": "int8", "int32": "int16" if planes < 257 else "int8", "float64": "int32"}
+    field = {"field_id": "f", "channel_provenance": [{"channel": {"channel_id": "edu"}, "dtype": total}], "image_info": {
+        **typed(kind), "recorded_bits": {"edu": 8} if kind in ("uint8", "uint16") else {}, "reading": {"heights": {"mode": "projection", "first": 0, "last": planes - 1}}}}
+    with as_before(BRIGHTNESS):
+        assert stored_as([field], "edu") == {"f": first.get(total, "fractions")}
+    assert stored_as([field], "edu") == {"f": "fractions" if kind.startswith("float") else "uint8" if kind == "uint16" else kind}
 
 
 def test_an_image_that_could_be_like_either_of_two_others_differs_from_none():

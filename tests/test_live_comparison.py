@@ -2,6 +2,7 @@
 import copy
 import csv
 import hashlib
+import json
 import threading
 import time
 from collections import Counter
@@ -9,6 +10,8 @@ from collections import Counter
 import numpy as np
 import pytest
 from bundles import work_of
+from cytellect_analysis.common_statistics_contracts import RegionComparisonRequestV3
+from cytellect_analysis.experiment_comparison_result import compare_source
 from cytellect_analysis.experiment_comparison_text import (
     acquisition_sentences,
     brightness_sentences,
@@ -17,6 +20,7 @@ from cytellect_analysis.experiment_comparison_text import (
 )
 from cytellect_analysis.experiment_comparison_text import test_annotations as annotations
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
+from cytellect_analysis.region_contracts import RegionImageInfo
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_analysis.saturation import methods_lines as saturation_lines
 from cytellect_api import live_comparison
@@ -162,6 +166,47 @@ def test_images_of_any_type_have_the_same_answer_at_once_and_saved(tmp_path_fact
     # Nothing stays open after an error either: with a result that is not there, and with a measure that has no value.
     live(own, design=design, results=images("nothing", fids), status=404)
     assert isinstance(live(own, measure(selection={**SELECTION, "metric": "area_um2", "channel_id": None}), design=design, results=images(result, fids))["comparisons"][0], str)
+
+
+def test_a_comparison_saved_before_the_type_of_the_planes_was_recorded_is_exported_as_it_was(tmp_path_factory):
+    """Stacks of fractions with 32 and with 64 bits were said to differ, and the saved figure has no p value: an export finds the same."""
+    from cytellect_analysis.common_statistics import comparison_source
+    from cytellect_analysis.older_results import BRIGHTNESS, as_before
+
+    client, app, settings = authenticated(tmp_path_factory.mktemp("planes"))
+    wid, rid, fids = reviewed_units(client, app, settings, values=(200, 230, 185, 260, 280, 235))
+    own, store = (client, app, settings, wid, rid, fids), app.state.store
+    with store.transaction() as conn:
+        for fid in fids:
+            info = store.one(fields, id=fid)["image_info"]
+            reading = {"import_id": "i", "sources": [{"path": "a.tif", "sha256": "0" * 64, "bytes": 1}], "format": "TIFF", "reader": "tifffile", "form": "picture",
+                       "colours": [{"channel_id": "marker", "number": 0, "name": "m", "dye": None, "excitation_nm": None, "emission_nm": None, "transmitted": False, "matched": "name"}],
+                       "heights": {"count": 5, "mode": "projection", "first": 0, "last": 4, "step_um": 1.0}}
+            info = RegionImageInfo.model_validate({**info, "reading": reading}).model_dump(mode="json")
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info))
+    result = of_other_numbers(own, lambda place, plane: (plane / 1000).astype(np.float32 if place < 3 else np.float64))
+    design = layout(fids, "AAABBB", "123123")
+    answer = live(own, measure(p_from=3), design=design, results=images(result, fids))["comparisons"][0]
+    assert answer["p_value"]["shown"]
+    config = copy.deepcopy(store.one(revisions, id=result)["config"])
+    for fid, place in field_metadata(ExperimentLayout.model_validate(design), fids).items():
+        config["field_snapshot"][fid]["metadata"] = place.model_dump(mode="json")
+    with store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == result).values(config=config))
+    assert client.post(f"/v1/revisions/{result}/review", headers=HEADERS, json={}).status_code == 200
+    job = client.post(f"/v1/revisions/{result}/common-statistics", headers=HEADERS, json=answer["spec"]).json()["job_id"]
+    process_one(store, settings)
+    path = store.files.get(store.one(jobs, id=job)["result_dir"], "result.json")
+    saved, row = read_json(path), store.one(revisions, id=result)
+    report, request = read_json(store.files.get(row["result_dir"], "measurements.json")), RegionComparisonRequestV3.model_validate(saved["spec"])
+    with as_before(BRIGHTNESS):
+        before = compare_source(comparison_source(report, {**row["config"], "review_record": row["review_record"]}, request), request)
+    assert before["p_value"]["reason"] == "storage_differs" and saved["p_value"]["shown"]
+    path.write_text(json.dumps({**saved, **{key: value for key, value in before.items() if key in saved}}), encoding="utf-8")
+    export = client.post(f"/v1/revisions/{result}/export?include_raw=false", headers=HEADERS).json()["job_id"]
+    process_one(store, settings)
+    done = store.one(jobs, id=export)
+    assert done["state"] == "succeeded", done["error"]
 
 
 def recorded(app, name, rid, fids, metadata, exposures):

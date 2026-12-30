@@ -1,4 +1,5 @@
 """Compartment revisions pin immutable canonical nuclei, never infer a whole cell."""
+import copy
 import json
 
 import numpy as np
@@ -8,7 +9,8 @@ from cytellect_analysis.region_contracts import (
     RegionCompartmentRecipe,
     region_report_from_json,
 )
-from cytellect_api.db import revisions
+from cytellect_analysis.region_metadata import image_content
+from cytellect_api.db import fields, revisions
 from cytellect_api.storage import read_json
 from cytellect_worker import regions
 from sqlalchemy import update
@@ -42,6 +44,23 @@ def test_compartment_uses_canonical_parent_masks_and_preserves_parent(tmp_path, 
     again = execute(store, settings, {**child, "reuse_revision": "child"}, "again")
     assert again["field_failures"] == [] and len(received) == 1
     np.testing.assert_array_equal(np.load(store.safe_path("results", "nuclear", "f1", "labels.npy")), detected_labels())
+
+
+def test_an_image_that_is_read_again_keeps_the_use_of_its_nuclei(tmp_path, monkeypatch):
+    """The type of its planes is recorded now, and says nothing new of its pixels. Other pixels are another image."""
+    store, settings, config = nuclear_fields(tmp_path)
+    install_detector(monkeypatch)
+    execute(store, settings, config, "nuclear")
+    monkeypatch.setattr(regions, "detect_compartments", lambda *, nuclei, **_: (
+        {"nucleoli": np.where(nuclei == 7, nuclei, 0), "nucleoplasm": np.where(nuclei == 7, 0, nuclei)}, {"parent_ids": {"7": 7}, "nucleolar_states": {"7": "candidate", "19": "no_candidate"}, "missing_parent_count": 1}))
+    child = copy.deepcopy(compartment_config(config))
+    info = child["field_snapshot"]["f1"]["image_info"]
+    info["plane_types"] = {channel["channel_id"]: "uint16" for channel in info["channels"]}
+    with store.transaction() as connection:
+        connection.execute(update(fields).where(fields.c.id == "f1").values(image_info=info))
+    report = execute(store, settings, child, "child")
+    assert report["field_failures"] == [] and list(report["field_tables"]) == ["f1"]
+    assert image_content(info) == image_content(config["field_snapshot"]["f1"]["image_info"]) != image_content({**info, "shape": [1, 1]})
 
 
 def test_cross_workspace_parent_is_rejected_before_compartment_engine(tmp_path, monkeypatch):

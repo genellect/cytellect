@@ -22,6 +22,7 @@ from .brightness import (
 )
 from .experiment_comparison_images import NAMED_EXPOSURE
 from .import_planes import type_of_sum
+from .older_results import planes_recorded
 from .one_colour import provenance_of
 from .pixel_values import SampleType
 
@@ -55,13 +56,15 @@ def _types(kind: str, info: Mapping[str, Any], channel_id: str, planes: int) -> 
     both end in float64."""
     if planes == 1:
         return [image_type(kind, info, channel_id)]
+    held = [name for name in get_args(SampleType) if type_of_sum(np.dtype(name), planes) == kind] or [kind]
+    if not planes_recorded():
+        return [number_type(held[0])]
     if own := plane_type(info, channel_id):
         return [own]
     if (info.get("value_ranges") or {}).get(channel_id):
         return ["fractions"]
     if bits := (info.get("recorded_bits") or {}).get(channel_id):
         return [{7: "int8", 15: "int16"}.get(bits, "uint8" if bits <= 8 else "uint16")]
-    held = [name for name in get_args(SampleType) if type_of_sum(np.dtype(name), planes) == kind] or [kind]
     return list(dict.fromkeys(map(number_type, held)))
 
 
