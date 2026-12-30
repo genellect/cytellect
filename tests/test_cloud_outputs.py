@@ -41,8 +41,9 @@ from cytellect_api.files import LocalFiles, StoredFileDamaged
 from cytellect_api.stored_arrays import READER
 from fake_s3 import FakeS3
 from fastapi import HTTPException
+from first_release import number_outlines
 from sqlalchemy import update
-from test_saved_files import first_release
+from test_saved_files import OUTLINES, first_release
 
 FIELD, DAY = "30000000-0000-4000-8000-00000000000a", 86400
 KEPT = {
@@ -200,6 +201,7 @@ def test_what_is_kept_of_the_first_releases_is_enough_for_an_export(tmp_path, mo
         return publish(files, job, output)
 
     monkeypatch.setattr(LocalFiles, "publish_run", publish_run)
+    number_outlines(monkeypatch, *OUTLINES)
     space, rid, _ = first_release(tmp_path / "data")
     _, export = space.run(f"revisions/{rid}/export?include_raw=true")
     place = space.store.root / export["result_dir"]

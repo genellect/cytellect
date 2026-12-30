@@ -19,7 +19,7 @@ described by TypeScript response interfaces; scientific input schemas are genera
 
 An administrator issues an invitation through the Python CLI. The UI exchanges it for
 an HttpOnly session without persisting its token. Create an experiment, explicitly map
-channels and metadata when uploading TIFFs, or generate synthetic fixtures. Confirm a
+channels and metadata when uploading TIFFs. Confirm a
 background polygon in each field, select a recipe and start a job. The viewer supports
 click-defined polygons and exact coordinate entry; numerical inputs remain accessible
 without relying on canvas interaction. Nucleus/nucleolus/manual ROI edits create new
@@ -213,8 +213,7 @@ again (its finished steps are reused, not recomputed) and the fields that succee
 stain does not start and says so (「核の検出には、核染色の指定が必要です。」, with 設定); in a run of several
 fields, a field without one fails as 「核染色の指定なし」.
 
-Statistics display cells/fields/independent units separately. The paired option is
-initially selected because synthetic controls and treatments share pair IDs. Confirm
+Statistics display cells/fields/independent units separately. Confirm
 the experimental units explicitly. Matplotlib figures and source CSVs are downloaded
 through authenticated API requests. Export ZIPs exclude originals unless opted in.
 The panel offers only analyses the API accepts: an association needs two different region
@@ -470,7 +469,8 @@ Save outputs before the workspace expires, where it does: 24 hours after the las
 
 ## Browser verification
 
-Use synthetic fixtures or the explicitly licensed public sample assets; never user research data. Set `CYTELLECT_TEST_INVITE_FILE` to a file outside
+Use the registered public images; never user research data. No registered image that may be kept here has the NCL stain:
+where a test needs that channel, it is a plane of numbers (`apps/web/tests/well-corners.ts`). Set `CYTELLECT_TEST_INVITE_FILE` to a file outside
 the checkout containing a fresh development-only invite, and
 `CYTELLECT_TEST_DATA_DIR` to the same local test API data directory so the test can
 issue later fresh invites through the operator CLI if configured.
@@ -666,7 +666,7 @@ of subsequent changes or a hosted private analysis server.
 
 The updated full private workflow also passed (4.1 minutes): six-field actual Fiji,
 manual ROI/revision navigation, review, paired statistics, Nature 89 mm figure
-source/caption retrieval and reproducibility ZIP. This remains synthetic numerical
+source/caption retrieval and reproducibility ZIP. It used generated images, which were removed on 2026-12-28; it was numerical
 integration evidence, separate from the BBBC013 real-image field trial.
 
 

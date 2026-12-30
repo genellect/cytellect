@@ -16,7 +16,7 @@
 
 | 場所 | 触るもの | 外へ出す方法 |
 |---|---|---|
-| `api/app.py:491` `synthetic` | 6 枚の画像を作って書く | 先に 6 つのフォルダーへ書き、その後で取引を開く。確認の順（`workflow_kind_mismatch`、`field_limit`、`workspace_limit`）と答えは変えない。失敗したらフォルダーを消す（いまの `except`） |
+| `api/app.py:491` `synthetic`（N4 で消した） | 6 枚の画像を作って書く | 先に 6 つのフォルダーへ書き、その後で取引を開く。確認の順（`workflow_kind_mismatch`、`field_limit`、`workspace_limit`）と答えは変えない。失敗したらフォルダーを消す（いまの `except`） |
 | `api/app.py:981` `import_table` | 表の 2 つのファイルを書く | 同じ |
 | `api/workspace_runs.py:177` `advance_workspace_runs` | `measurements.json` を読む（222 行と、その先の `region_enqueue.py:78`、`131`、`168`、`mask_dependencies.py:29`） | 仕様 2 と 3 |
 | `worker/main.py:788` `cleanup` | 消した解析のフォルダーを消す | 仕様 4 |
@@ -426,9 +426,9 @@
    - 名前は `config.py` の表 `CLOUD_REQUIRED`（名前と、値がその環境に合うかを答える関数）に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（ブラウザーが `Origin` に書く形。`https://` で始まり、小文字で、`:443` を付けない）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
    - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
    - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
-   - `CYTELLECT_DEMO` と `CYTELLECT_DESKTOP_OWNER` が真なら断る。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
+   - `CYTELLECT_DESKTOP_OWNER` が真なら断る（`CYTELLECT_DEMO` は N4 で消した）。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
-   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/synthetic`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W13 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
+   - 使わない窓口を外す：`POST /v1/invitations/redeem`、`DELETE /v1/session`、`POST /v1/workspaces/{wid}/fields`、`POST /v1/workspaces/{wid}/imports`（選んだファイルを置き場所に置けるようになる W13 まで）。`api.router.routes` から `(method, path)` の一覧 `REMOVED_ROUTES` で除く。一覧の窓口が見つからなければ、起動を止める（名前を変えた窓口が、開いたまま残らないように）。`/v1/app/update` と `/v1/desktop/session` は、いまの条件でもう登録されない。画像を本文で送る 3 つ（`/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome` の POST）は、W13 が入った時に一覧へ足す。
    - `GET /v1/ready` を足す（ログインなし、`include_in_schema=False`）。
    - 一番外側の ASGI の層で、`X-Request-Id`（受け取った値が UUID の形ならそれ、違えば新しい番号）と `X-Cytellect-Version`（`code_revision`）を応答に付ける。番号は `ContextVar`（`REQUEST_ID`）に置き、記録（W22）が読む。`BaseHTTPMiddleware` は使わない。後から足した層が外側になるので、ほかの層（W06-1、K6-1）は、`install` の中で、この層より前に足す。
    - `security` の、送り元と `X-Cytellect-Request` の確認を、`cloud` の時の `/v1/internal/` で始まる道だけ飛ばす（`local` の答えは変えない）。Cookie を使わず、票か ID トークンで確かめる窓口なので、偽の依頼を送らせる攻撃は成り立たない。

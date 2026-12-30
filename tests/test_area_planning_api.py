@@ -11,6 +11,7 @@ from cytellect_analysis.images import sha256
 from cytellect_analysis.region_exports import replay_region_bundle
 from cytellect_api.db import revisions
 from cytellect_api.planning import inherit_plan_resolution
+from first_release import analyse
 from test_api_worker import HEADERS, authenticated
 from test_planning_api import execute, legacy_fixture, plan
 from test_region_api import make_field, region_request
@@ -189,13 +190,13 @@ def test_inheritance_resets_ack_on_policy_change_without_rewriting_choice(change
 
 
 @pytest.mark.parametrize("operation", ["batch", "reconfigure", "resegment"])
-def test_native_parent_explicit_nullable_choice_cannot_downgrade_protocol(tmp_path, operation):
+def test_native_parent_explicit_nullable_choice_cannot_downgrade_protocol(tmp_path, monkeypatch, operation):
     client, app, settings = authenticated(tmp_path)
-    workspace, body = legacy_fixture(client)
+    workspace, body = legacy_fixture(client, monkeypatch)
     wid = workspace["id"]
     body["plan_resolution"].update(version="1.1.0", measurement=None)
     start = f"/v1/workspaces/{wid}/analyses"
-    rid, _ = execute(client, app, settings, client.post(start, headers=HEADERS, json=body))
+    rid, _ = execute(client, app, settings, client.post(start, headers=HEADERS, json=body), analyse)
     saved = copy.deepcopy(config_for(app, rid))
     assert saved["analysis_plan"]["resolved"]["measurement"] is None
     assert "measurement_protocol" not in saved["analysis_plan"]["resolved"]
@@ -218,7 +219,7 @@ def test_native_parent_explicit_nullable_choice_cannot_downgrade_protocol(tmp_pa
     assert rejected.status_code == 422 and rejected.json()["detail"] == "planning_resolution_required"
     assert client.get(f"/v1/workspaces/{wid}").json()["active_revision"] == rid
     request["plan_resolution"] = saved["plan_resolution"]
-    child, _ = execute(client, app, settings, client.post(route, headers=HEADERS, json=request))
+    child, _ = execute(client, app, settings, client.post(route, headers=HEADERS, json=request), analyse)
     assert config_for(app, child)["analysis_plan"] == saved["analysis_plan"]
     assert config_for(app, child)["plan_resolution"]["measurement"] is None
     assert client.get(f"/v1/revisions/{child}/measurements").json()["cells"] == measured["cells"]

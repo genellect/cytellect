@@ -90,12 +90,12 @@ def register_acquisition_routes(api, store, owner, workspace, is_region):
     @api.get("/v1/workspaces/{wid}/acquisition")
     def acquisition(wid: str, who: Owner):
         """What the workspace's files record, compared by the shared implementation the statistics use: the settings of
-        every channel together and of each channel, the pixel sizes, and each field's acquisition date."""
+        every channel together, as comparisons 2.x weigh them, and of each channel, the pixel sizes, and each field's acquisition date."""
         workspace(wid, who)
         read_missing_records(store, wid)
         rows = {row["id"]: dict(row) for row in store.rows(fields, workspace_id=wid) if is_region(row)}
         infos = {fid: row["image_info"] for fid, row in rows.items()}
         channels = sorted({channel["channel_id"] for info in infos.values() for channel in info["channels"]})
-        return {"settings": compare_settings(infos, channels),
-                "channels": {cid: compare_settings(infos, [cid]) for cid in channels},
+        return {"settings": compare_settings(infos, channels, before=True),
+                "channels": {cid: compare_settings(infos, [cid], before=True) for cid in channels},
                 "pixel_sizes": pixel_sizes(infos), "dates": acquisition_dates(rows)}

@@ -31,7 +31,7 @@ from test_region_worker import _record
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 SMALL = "ds6b-30min-cis100-294-nuclear-640"
 POLICIES = {"area": {"version": "1.0.0", "mode": "area_only"}, "raw": {"version": "1.1.0", "mode": "raw_intensity"},
-            "automatic": {"version": "1.2.0", "mode": "automatic_background"}, "confirmed": None}
+            "raw with levels": {"version": "1.3.0", "mode": "raw_intensity"}, "automatic": {"version": "1.2.0", "mode": "automatic_background"}, "confirmed": None}
 WAYS = ",", "measurement,corrections"
 
 
@@ -228,8 +228,9 @@ def of_type(planes, dtype):
 
 @pytest.mark.parametrize(("name", "dtype", "band", "measurement"), [
     *(("many", None, None, measurement) for measurement in POLICIES), *(("few", None, None, measurement) for measurement in POLICIES),
-    *(("few", np.float32, None, measurement) for measurement in ("raw", "automatic", "confirmed")),
-    ("few", np.int32, 480 * 160, "automatic"), ("many", None, 320 * 96, "automatic"), ("many", None, 320 * 96, "confirmed")])
+    *(("few", np.float32, None, measurement) for measurement in ("raw", "raw with levels", "automatic", "confirmed")),
+    ("few", np.int32, 480 * 160, "automatic"), ("few", np.int32, 480 * 160, "raw with levels"), ("many", None, 320 * 96, "automatic"),
+    ("many", None, 320 * 96, "raw with levels"), ("many", None, 320 * 96, "confirmed")])
 def test_a_correction_writes_the_files_of_a_full_measurement(name, dtype, band, measurement, root, monkeypatch):
     planes, nuclei = public_field(name)
     if band:  # as a field of more than 4,096 x 4,096 pixels
@@ -315,7 +316,7 @@ def test_a_table_of_something_else_is_not_used(spoil, corrected_nucleus, monkeyp
     assert not space.corrected("changed", config)
 
 
-@pytest.mark.parametrize("before", ["area", "raw", "confirmed"])
+@pytest.mark.parametrize("before", ["area", "raw", "raw with levels", "confirmed"])
 def test_a_table_of_another_policy_is_not_used(before, corrected_nucleus):
     """As when the background was changed: the outlines stay, and the values are others."""
     space, config = corrected_nucleus
@@ -356,7 +357,21 @@ def test_a_correction_that_is_refused_is_refused_in_the_same_way(operation, reas
         space.corrected("refused", edited(config, "confirmed", operation, ids, polygon))
 
 
-@pytest.mark.parametrize("measurement", ["raw", "automatic"])
+def test_the_level_of_the_background_is_that_of_the_corrected_outlines(corrected_nucleus):
+    """The rows are taken from the saved table, the background of the field is not: it lies where no nucleus is now."""
+    space, _ = corrected_nucleus
+    config = space.settings_of("nuclei", "raw with levels")
+    space.first("levels", config)
+    nuclei = space.labels("nuclei")
+    largest = max(region_boxes(nuclei), key=lambda label: np.count_nonzero(nuclei == label))
+    assert space.corrected("fewer", edited(config, "levels", "delete", (largest,)))
+    before, after = (read_json(space.store.safe_path("results", rid, "measurements.json"))["field_tables"]["f1"] for rid in ("levels", "fewer"))
+    for one, other in zip(before["channel_provenance"], after["channel_provenance"], strict=True):
+        assert one["background"]["level"] is not None and other["background"]["blocks_used"] > one["background"]["blocks_used"]
+        assert other["background"]["exclusion_mask_sha256"] != one["background"]["exclusion_mask_sha256"]
+
+
+@pytest.mark.parametrize("measurement", ["raw", "raw with levels", "automatic"])
 def test_a_sum_of_planes_keeps_the_saturated_pixels_of_its_planes(measurement, root, monkeypatch):
     """Two public planes as a stack: its sum is measured, and its largest values say what is saturated."""
     planes, nuclei = public_field("many")

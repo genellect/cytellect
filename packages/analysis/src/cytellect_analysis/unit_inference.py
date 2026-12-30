@@ -61,13 +61,12 @@ def compare_unit_arrays(va, vb, *, paired):
             "n_a": len(va), "n_b": len(vb), "n_unit": "independent experimental units"}
 
 
-def holm(p_values) -> np.ndarray:
-    """P values adjusted by Holm's step-down procedure, in the order given: the numbers of statsmodels' ``multipletests``,
-    which also collects the garbage of the whole process at every call and so took longer than a comparison itself."""
+def holm(p_values):
+    """Holm's adjustment, bit for bit that of statsmodels, whose ``multipletests`` collects the garbage of the whole process at
+    every call: a third of a second in which the screen waits for its answer."""
     values = np.asarray(p_values, dtype=np.float64)
-    order = np.argsort(values)
-    adjusted = np.empty_like(values)
-    adjusted[order] = np.minimum(np.maximum.accumulate(values[order] * np.arange(values.size, 0, -1)), 1.0)
+    order, adjusted = np.argsort(values), np.empty_like(values)
+    adjusted[order] = np.minimum(np.maximum.accumulate(values[order] * np.arange(values.size, 0, -1)), 1)
     return adjusted
 
 

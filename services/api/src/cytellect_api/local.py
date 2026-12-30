@@ -222,7 +222,7 @@ def create_local_app(settings: Settings, web_dir: Path, port: int, *, store_vers
         # authenticated false instead of a 401, so a first visit or a relaunch (which revokes
         # the cookie) logs no browser error. A GET never mints a session.
         authenticated = session_owner(store, settings, request) is not None
-        return {"authenticated": authenticated, "mode": "local", **settings.retention_policy, "demo": settings.demo}
+        return {"authenticated": authenticated, "mode": "local", **settings.retention_policy}
 
     @app.post("/v1/local/session", response_model=SessionView)
     def bootstrap(request: Request, response: Response):
@@ -238,7 +238,7 @@ def create_local_app(settings: Settings, web_dir: Path, port: int, *, store_vers
                                                      expires=time.time() + 7 * 86400, revoked=False))
             response.set_cookie(settings.cookie_name, token, httponly=True, secure=False,
                                 samesite="strict", max_age=7 * 86400, path="/")
-        return {"authenticated": True, "mode": "local", **settings.retention_policy, "demo": settings.demo}
+        return {"authenticated": True, "mode": "local", **settings.retention_policy}
 
     register_account_routes(app, account, local_session)
 
@@ -383,7 +383,6 @@ class WorkerSupervisor:
         env.update(CYTELLECT_DATA_DIR=str(self.settings.data_dir), CYTELLECT_DATABASE_URL=self.settings.database_url,
                    CYTELLECT_RUNTIME=self.settings.runtime, CYTELLECT_ENVIRONMENT="",
                    CYTELLECT_APP_ORIGIN=self.settings.app_origin, CYTELLECT_SECURE_COOKIES="false",
-                   CYTELLECT_DEMO=str(self.settings.demo).lower(),
                    CYTELLECT_FIJI_EXECUTABLE=self.settings.fiji_executable,
                    CYTELLECT_WORKER_MEMORY_MB=str(self.settings.worker_memory_mb),
                    # A researcher's own PC runs several fields at once within its memory and cores (#317 A1).

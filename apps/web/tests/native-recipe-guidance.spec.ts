@@ -1,9 +1,9 @@
 import {test,expect,type Page,type APIResponse} from "@playwright/test";
-import {execFileSync} from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {createRegionWorkspace,workspaceTestRuntime} from "./workspace-session";
 import {expectGfpPreview} from "./image-preview";
+import {drawBackground,wellCorners} from "./well-corners";
 
 const {api,python,dataDir}=workspaceTestRuntime();
 const root=path.resolve(__dirname,"../../..");
@@ -15,14 +15,6 @@ async function post(page:Page,url:string,options:Parameters<Page["request"]["pos
 async function mutation(page:Page,suffix:string,action:()=>Promise<void>){const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(suffix)&&r.request().method()==="POST");await action();return json(await response);}
 async function job(page:Page,id:string){await expect.poll(async()=>{const result=await json(await page.request.get(`${api}/v1/jobs/${id}`));if(["failed","cancelled"].includes(result.state))throw Error(result.error||result.state);return result.state;},{timeout:600000,intervals:[1000,2000]}).toBe("succeeded");}
 async function reopen(page:Page,title:string){await page.reload();await page.getByRole("button",{name:new RegExp(`^${title} (有効期限|手動で削除するまで保持)`)}).click();}
-async function background(page:Page){
- await page.getByRole("button",{name:"背景ROI",exact:true}).click();
- const details=page.locator("details").filter({has:page.locator("summary",{hasText:"座標から多角形を指定"})});
- if(!await details.evaluate(el=>(el as HTMLDetailsElement).open))await details.locator("summary").click();
- await page.getByLabel("頂点（x,y を空白または改行で区切る）").fill("1,1 4,1 4,4 1,4");
- await page.getByRole("button",{name:"座標を反映",exact:true}).click();
- await page.getByRole("button",{name:"背景を確定 · 4 点",exact:true}).click();
-}
 async function field(page:Page,condition:string){await page.getByRole("button").filter({has:page.getByText(condition,{exact:true})}).click();}
 async function shot(page:Page,name:string){if(evidence){fs.mkdirSync(evidence,{recursive:true});await page.screenshot({path:path.join(evidence,name),fullPage:true});}}
 async function upload(page:Page,wid:string,condition:string,files:Record<string,string>){
@@ -41,7 +33,7 @@ test("reopened public GFP inputs require an explicit compatible recipe and prese
  await expect(page.getByRole("status",{name:"選択視野のレシピ適合",exact:true})).toContainText("NCLが未取得");
  await expect(page.getByRole("status",{name:"選択視野のレシピ適合",exact:true})).toContainText("GFP · 核内輝度");
  let submissions=0;page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/analyses"))submissions++;});
- await background(page);await expect(trial).toBeDisabled();await expect(batch).toBeDisabled();expect(submissions).toBe(0);
+ await drawBackground(page);await expect(trial).toBeDisabled();await expect(batch).toBeDisabled();expect(submissions).toBe(0);
  await shot(page,"native-recipe-missing-ncl-desktop.png");await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await shot(page,"native-recipe-missing-ncl-mobile.png");await page.setViewportSize({width:1440,height:1000});
  await recipe.selectOption("gfp-nuclear-2d");await expect(trial).toBeEnabled();
  const queued=await mutation(page,"/analyses",()=>trial.click());await job(page,queued.job_id);
@@ -54,21 +46,20 @@ test("reopened public GFP inputs require an explicit compatible recipe and prese
  expect(await json(await page.request.get(`${api}/v1/revisions/${queued.revision_id}/measurements`))).toEqual(measured);
  expect((await json(await page.request.get(`${api}/v1/workspaces/${workspace.id}`))).active_revision).toBe(queued.revision_id);
  await reopen(page,title);await expect(recipe).toHaveValue("gfp-nuclear-2d");await expect(page.getByRole("status",{name:"選択視野のレシピ適合",exact:true})).toHaveCount(0);expect(errors).toEqual([]);
- if(evidence)fs.writeFileSync(path.join(evidence,"native-recipe-public-scope.json"),JSON.stringify({dataset:"BBBC013 A01",stains:["DRAQ","FKHR-EGFP"],scope:"Actual public two-channel input, explicit recipe selection, immutable result identity. The fixed background polygon is a numerical/UI test region, not a verified cell-free biological background. No biological comparison or segmentation accuracy claim."},null,2));
+ if(evidence)fs.writeFileSync(path.join(evidence,"native-recipe-public-scope.json"),JSON.stringify({dataset:"BBBC013 A01",stains:["DRAQ","FKHR-EGFP"],scope:"Actual public two-channel input, explicit recipe selection, immutable result identity. The fixed background polygon holds no detected nucleus; it is not a verified cell-free biological background. No biological comparison or segmentation accuracy claim."},null,2));
 });
 
 test("trial batch and saved-revision channel scopes respect optional GFP conditions without silently excluding fields",async({page})=>{
  if(!dataDir)throw Error("Isolated test data is required");
  const errors:string[]=[];page.on("pageerror",()=>errors.push("pageerror"));
- const title="既知画素のチャンネル条件検証";const workspace=await createRegionWorkspace(page,title);const folder=fs.mkdtempSync(path.join(dataDir,"recipe-input-"));
- execFileSync(python,["-c","import sys,tifffile;from pathlib import Path;from cytellect_analysis.synthetic import synthetic_field;p=Path(sys.argv[1]);c,_,_=synthetic_field();[tifffile.imwrite(p/f'{key}.tif',value,photometric='minisblack') for key,value in c.items()]",folder],{env:process.env});
- const ncl=await upload(page,workspace.id,"NCL二チャンネル",{dapi:path.join(folder,"dapi.tif"),ncl:path.join(folder,"ncl.tif")});
- const three=await upload(page,workspace.id,"三チャンネル",{dapi:path.join(folder,"dapi.tif"),ncl:path.join(folder,"ncl.tif"),gfp:path.join(folder,"gfp.tif")});
- const gfp=await upload(page,workspace.id,"GFP二チャンネル",{dapi:path.join(folder,"dapi.tif"),gfp:path.join(folder,"gfp.tif")});
+ const title="チャンネル条件の確認";const workspace=await createRegionWorkspace(page,title);const file=wellCorners(python,fs.mkdtempSync(path.join(dataDir,"recipe-input-")));
+ const ncl=await upload(page,workspace.id,"NCL二チャンネル",{dapi:file("A01left","dapi"),ncl:file("A01left","ncl")});
+ const three=await upload(page,workspace.id,"三チャンネル",{dapi:file("A06left","dapi"),ncl:file("A06left","ncl"),gfp:file("A06left","gfp")});
+ const gfp=await upload(page,workspace.id,"GFP二チャンネル",{dapi:file("A12left","dapi"),gfp:file("A12left","gfp")});
  const registeredIds=(await json(await page.request.get(`${api}/v1/workspaces/${workspace.id}/fields`))).map((f:{id:string})=>f.id) as string[];
  const nclNumber=registeredIds.indexOf(ncl.id)+1,threeNumber=registeredIds.indexOf(three.id)+1;
  await reopen(page,title);const recipe=page.getByLabel("レシピ",{exact:true});const trial=page.getByRole("button",{name:"この視野で試す",exact:true});const batch=page.getByRole("button",{name:"条件を固定して全視野を解析",exact:true});
- for(const condition of ["NCL二チャンネル","三チャンネル","GFP二チャンネル"]){await field(page,condition);await background(page);}
+ for(const condition of ["NCL二チャンネル","三チャンネル","GFP二チャンネル"]){await field(page,condition);await drawBackground(page);}
  await expect(trial).toBeDisabled();await expect(batch).toBeDisabled();
  await recipe.selectOption("gfp-nuclear-2d");await expect(trial).toBeEnabled();await expect(batch).toBeDisabled();
  const batchIssue=page.getByLabel("全視野のレシピ適合",{exact:true});await batchIssue.locator("summary").click();await expect(batchIssue).toContainText(`視野 ${nclNumber}：GFPが未取得`);

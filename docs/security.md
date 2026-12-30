@@ -133,8 +133,8 @@ by workspace-retention cleanup.
 Container CI checks the real worker image as UID10001, root-filesystem read-only,
 with a writable private `/data` volume, `network none`, no Linux capabilities,
 and bounded memory/process count. It verifies loopback-only interfaces and a
-denied outbound socket, then runs the actual pinned Fiji detector on known
-synthetic pixels. This is infrastructure evidence, not scientific performance
+denied outbound socket, then runs the actual pinned Fiji detector on a
+registered public image and a plane of numbers. This is infrastructure evidence, not scientific performance
 on user images or acceptance of an Internet-facing production host.
 
 ## Public-page analytics

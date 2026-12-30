@@ -1,6 +1,9 @@
-"""Security and immutable-version integration using synthetic data only."""
+"""Security and immutable versions, from sending images to the saved archive.
+
+Real images (BBBC013) but where nucleoli are needed: those are 合成の数値 (first_release.py). Nothing here is about detection."""
 
 import io
+import json
 import shutil
 import subprocess
 import sys
@@ -28,21 +31,30 @@ from cytellect_api.db import (
 from cytellect_worker import main as worker
 from cytellect_worker.main import cleanup, process_one, purge_workspace
 from fastapi.testclient import TestClient
+from first_release import (
+    CORNER,
+    GFP,
+    PUBLIC,
+    analyse,
+    number_fields,
+    number_outlines,
+    public_wells,
+    recorded_outlines,
+)
 from sqlalchemy import JSON, Boolean, Float, Integer, String, update
+from test_api_optional_channels import metadata
 from test_api_worker import HEADERS, authenticated
 from test_csv import content
 from test_region_api import make_field
 from test_supervision import ended
 
 
-def demo(client, app, settings):
-    w = client.post("/v1/workspaces", json={"title": "synthetic"}, headers=HEADERS).json()
-    made = client.post(f"/v1/workspaces/{w['id']}/synthetic", headers=HEADERS).json()
-    ids = made["field_ids"]
-    config = {"backgrounds": {fid: {"confirmed": True, "polygon": made["background_polygon"]} for fid in ids}}
-    job = client.post(f"/v1/workspaces/{w['id']}/analyses", json=config, headers=HEADERS).json()
-    assert process_one(app.state.store, settings)
-    return w["id"], ids, job["revision_id"], config
+def asked(client, register=public_wells, **recipe):
+    """Fields in a new workspace, and their analysis in the queue."""
+    wid = client.post("/v1/workspaces", json={"title": "versions"}, headers=HEADERS).json()["id"]
+    ids = register(client, wid)
+    config = {"backgrounds": dict.fromkeys(ids, CORNER), **recipe}
+    return wid, ids, client.post(f"/v1/workspaces/{wid}/analyses", json=config, headers=HEADERS).json(), config
 
 
 def test_invite_single_use_revocation_and_validation_do_not_echo_token(tmp_path):
@@ -58,9 +70,13 @@ def test_invite_single_use_revocation_and_validation_do_not_echo_token(tmp_path)
     assert "secret-short" not in bad.text
 
 
-def test_versions_review_statistics_export_and_private_downloads(tmp_path):
+def test_versions_review_statistics_export_and_private_downloads(tmp_path, monkeypatch):
+    """合成の数値: a corrected nucleus, and its nucleoli looked at again."""
+    number_outlines(monkeypatch)
     client, app, settings = authenticated(tmp_path)
-    wid, fids, rid, config = demo(client, app, settings)
+    wid, fids, job, _ = asked(client, number_fields)
+    rid = job["revision_id"]
+    assert analyse(app.state.store, settings)
     before = client.get(f"/v1/revisions/{rid}/measurements").json()
     edit = {"field_id": fids[0], "layer": "nuclei", "operation": "delete", "ids": [1]}
     changed = client.post(f"/v1/revisions/{rid}/edits", json=edit, headers=HEADERS)
@@ -78,7 +94,7 @@ def test_versions_review_statistics_export_and_private_downloads(tmp_path):
     )
     assert redetected.status_code == 202
     latest = redetected.json()["revision_id"]
-    assert process_one(app.state.store, settings)
+    assert analyse(app.state.store, settings)
     assert client.get(f"/v1/revisions/{latest}/measurements").json()["invalidated_nucleoli"] == []
     assert client.post(f"/v1/revisions/{latest}/review", json={}, headers=HEADERS).status_code == 200
     stats = client.post(
@@ -128,38 +144,53 @@ def test_versions_review_statistics_export_and_private_downloads(tmp_path):
     assert not app.state.store.rows(revisions, workspace_id=wid)
 
 
-def test_failed_field_cannot_be_silently_omitted_and_exclusion_is_versioned(tmp_path):
+def test_an_analysis_of_the_made_up_images_of_an_earlier_version_still_opens(tmp_path, monkeypatch):
+    """Until 2026-12-28 the product made images that imitated cells and marked them `synthetic`. 合成の数値 stand for them."""
+    number_outlines(monkeypatch)
     client, app, settings = authenticated(tmp_path)
-    wid, fids, rid, config = demo(client, app, settings)
-    source = app.state.store.safe_path("workspaces", wid, "fields", fids[0], "ncl.npy")
-    source.write_bytes(b"deliberately broken synthetic test")
+    wid, fids, job, _ = asked(client, lambda *place: number_fields(*place, 2))
+    with app.state.store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.workspace_id == wid).values(synthetic=True))
+    assert analyse(app.state.store, settings)
+    # The screen says 合成 beside them, so that nobody takes them for cells.
+    assert [field["synthetic"] for field in client.get(f"/v1/workspaces/{wid}/fields").json()] == [True, True]
+    rid = job["revision_id"]
+    assert len(client.get(f"/v1/revisions/{rid}/measurements").json()["cells"]) == 4
+    for read in (f"fields/{fids[0]}/preview", f"revisions/{rid}/fields/{fids[0]}/masks"):
+        assert client.get(f"/v1/{read}").status_code == 200
+    export = client.post(f"/v1/revisions/{rid}/export", headers=HEADERS).json()["job_id"]
+    assert process_one(app.state.store, settings)
+    assert client.get(f"/v1/jobs/{export}").json()["state"] == "succeeded"
+
+
+def test_failed_field_cannot_be_silently_omitted_and_exclusion_is_versioned(tmp_path, monkeypatch):
+    recorded_outlines(monkeypatch)
+    client, app, settings = authenticated(tmp_path)
+    wid, fids, job, config = asked(client, recipe=GFP)
+    rid = job["revision_id"]
+    assert analyse(app.state.store, settings)
+    source = app.state.store.safe_path("workspaces", wid, "fields", fids[0], "gfp.npy")
+    source.write_bytes(b"deliberately broken")
     queued = client.post(f"/v1/revisions/{rid}/reconfigure", json=config, headers=HEADERS).json()
     assert process_one(app.state.store, settings)
     damaged = queued["revision_id"]
     report = client.get(f"/v1/revisions/{damaged}/measurements").json()
     assert report["field_failures"][0]["reason"] == "field_analysis_failed"
     assert client.post(f"/v1/revisions/{damaged}/review", headers=HEADERS).status_code == 409
-    config["exclusions"] = [{"field_id": fids[0], "reason": "synthetic corruption"}]
+    config["exclusions"] = [{"field_id": fids[0], "reason": "broken file"}]
     child = client.post(f"/v1/revisions/{damaged}/reconfigure", json=config, headers=HEADERS).json()[
         "revision_id"
     ]
     assert process_one(app.state.store, settings)
     report = client.get(f"/v1/revisions/{child}/measurements").json()
     assert report["field_failures"] == []
-    assert report["excluded_failed_fields"] == [{"field_id": fids[0], "reason": "synthetic corruption"}]
+    assert report["excluded_failed_fields"] == [{"field_id": fids[0], "reason": "broken file"}]
     assert client.post(f"/v1/revisions/{child}/review", headers=HEADERS).status_code == 200
 
 
 def test_deadline_retry_lease_fencing_and_cleanup_protect_running_attempt(tmp_path):
     client, app, settings = authenticated(tmp_path)
-    w = client.post("/v1/workspaces", json={"title": "synthetic"}, headers=HEADERS).json()
-    made = client.post(f"/v1/workspaces/{w['id']}/synthetic", headers=HEADERS).json()
-    config = {
-        "backgrounds": {
-            fid: {"confirmed": True, "polygon": made["background_polygon"]} for fid in made["field_ids"]
-        }
-    }
-    queued = client.post(f"/v1/workspaces/{w['id']}/analyses", json=config, headers=HEADERS).json()
+    wid, _, queued, _ = asked(client, recipe=GFP)
     assert process_one(app.state.store, replace(settings, job_timeout_seconds=0))
     original = app.state.store.one(jobs, id=queued["job_id"])
     assert original["state"] == "failed"
@@ -171,8 +202,8 @@ def test_deadline_retry_lease_fencing_and_cleanup_protect_running_attempt(tmp_pa
     assert successor
     assert not app.state.store.finish(dict(original), "invalid-stale-result")
     with app.state.store.transaction() as conn:
-        conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(deleted=True))
-    folder = app.state.store.safe_path("workspaces", w["id"])
+        conn.execute(update(workspaces).where(workspaces.c.id == wid).values(deleted=True))
+    folder = app.state.store.safe_path("workspaces", wid)
     cleanup(app.state.store)
     assert folder.exists()
     with app.state.store.transaction() as conn:
@@ -184,12 +215,7 @@ def test_deadline_retry_lease_fencing_and_cleanup_protect_running_attempt(tmp_pa
 def test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans(tmp_path, monkeypatch):
     client, app, settings = authenticated(tmp_path)
     store = app.state.store
-    wid = client.post("/v1/workspaces", json={"title": "synthetic expiry"}, headers=HEADERS).json()["id"]
-    made = client.post(f"/v1/workspaces/{wid}/synthetic", headers=HEADERS).json()
-    config = {"backgrounds": {
-        fid: {"confirmed": True, "polygon": made["background_polygon"]} for fid in made["field_ids"]
-    }}
-    queued = client.post(f"/v1/workspaces/{wid}/analyses", json=config, headers=HEADERS).json()
+    wid, fids, queued, _ = asked(client, recipe=GFP)
     folder = store.safe_path("workspaces", wid)
     marker = tmp_path / "descendant.pid"
     original_popen, original_heartbeat = subprocess.Popen, store.heartbeat
@@ -216,7 +242,7 @@ def test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans(tmp_pa
         with store.transaction() as conn:
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time()-1))
         for route in (
-            f"/v1/workspaces/{wid}", f"/v1/fields/{made['field_ids'][0]}/preview",
+            f"/v1/workspaces/{wid}", f"/v1/fields/{fids[0]}/preview",
             f"/v1/revisions/{queued['revision_id']}", f"/v1/jobs/{queued['job_id']}",
         ):
             assert client.get(route).status_code == 404
@@ -254,34 +280,38 @@ def test_workspace_expiry_stops_active_tree_fences_result_and_then_cleans(tmp_pa
                 terminate_tree(process.pid)
 
 
-@pytest.mark.parametrize("kind", ["synthetic", "tables"])
-def test_refused_samples_and_tables_leave_nothing_and_are_checked_in_the_same_order(tmp_path, monkeypatch, kind):
-    """合成の画像と数値：the files are written before the write transaction opens. Which refusal comes first, its answer and
+@pytest.mark.parametrize("kind", ["fields", "tables"])
+def test_refused_images_and_tables_leave_nothing_and_are_checked_in_the_same_order(tmp_path, monkeypatch, kind):
+    """A real image, and 合成の数値 for the table. The files are written before the write transaction opens. Which refusal comes first, its answer and
     what is left behind are the same as when they were written inside it."""
     client, app, settings = authenticated(tmp_path)
     store = app.state.store
     wid = client.post("/v1/workspaces", json={"title": "limits"}, headers=HEADERS).json()["id"]
-    table = fields if kind == "synthetic" else tables
+    table = fields if kind == "fields" else tables
+    image = (PUBLIC / "bbbc039/image/IXMtest_A22_s8_w1E2AFE190-831D-4D9C-961E-3AA2ECB3599D.tif").read_bytes()
+    upload = {"files": {"file": ("units.csv", content(), "text/csv")}} if kind == "tables" else {
+        "data": {"metadata": json.dumps(metadata())}, "files": {role: ("dna.tif", image, "image/tiff") for role in ("dapi", "gfp")}}
 
     def send(workspace=wid, **limits):
         browser = TestClient(create_app(replace(settings, **limits)))
         browser.cookies.update(client.cookies)
-        upload = {} if kind == "synthetic" else {"files": {"file": ("units.csv", content(), "text/csv")}}
         response = browser.post(f"/v1/workspaces/{workspace}/{kind}", headers=HEADERS, **upload)
         return response.status_code, response.json().get("detail")
 
     def saved():
-        folder = store.safe_path("workspaces", wid, "fields" if kind == "synthetic" else "tables")
+        folder = store.safe_path("workspaces", wid, kind)
         ids = {row["id"] for row in store.rows(table, workspace_id=wid)}
         assert {path.name for path in folder.iterdir()} == ids
         return ids, store.one(workspaces, id=wid)["bytes"]
 
     assert send() == (201, None)
     ids, used = saved()
-    if kind == "synthetic":
+    if kind == "fields":
         named = client.post("/v1/workspaces", json={"title": "named channels"}, headers=HEADERS).json()["id"]
         assert make_field(client, named).status_code == 201
-        assert send(named, max_upload_bytes=1) == (409, "workflow_kind_mismatch")
+        # Its room is one byte too small for the image, and yet the other refusal comes first.
+        left = store.one(workspaces, id=named)["bytes"] + used - 1
+        assert send(named, max_upload_bytes=left) == (409, "workflow_kind_mismatch")
     assert send(max_upload_bytes=2 * used - 1) == (413, "workspace_limit")
     assert saved() == (ids, used)
     assert send(max_upload_bytes=2 * used) == (201, None)
@@ -324,7 +354,7 @@ def ended_workspace(store, *, title="合成の行とファイル", expires=1.0, 
     paths = [store.safe_path("workspaces", wid), *(store.safe_path(*value) for value in folders.items())]
     for path in paths:
         (path / "inner").mkdir(parents=True)
-        (path / "inner" / "file").write_text("synthetic", encoding="utf-8")
+        (path / "inner" / "file").write_text("file", encoding="utf-8")
     return wid, paths
 
 

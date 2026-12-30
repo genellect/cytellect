@@ -665,7 +665,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 |---|---|---|
 | 染色ごとの TIFF（`upload_region_field`）、OME-TIFF（`upload_ome`） | `register_field` | 受け取るものと読み方のほかは、同じ手順 |
 | 旧形式の 3 染色（`api/app.py` の `upload_field`） | 受信（`receive`）と失敗の答え（`refusing`）だけを共有する | 行の中身と確認の順番が違い、同じ依頼を見分ける番号がない。Web サービスでは登録しない窓口 |
-| 作り物の画像（`api/app.py` の `synthetic`） | 別のまま | 6 枚を 1 つの取引で足す。N4 で外す |
+| 作り物の画像（`api/app.py` の `synthetic`） | なし | N4 で、窓口ごと消した |
 | 取り込み（`worker/imports.py`。どの形式のファイルも読む） | 別のまま | 解析の台が、読み終えたファイルと行を持っている。容量は受け取る時に数え終わっていて、台が仕事をまだ持っているかを同じ取引で確かめ、前の画像との入れ替えもまとめて行う。共有するのは `next_position` だけ |
 
 **変えるもの** `api/registration.py`（新規）、`api/regions.py`（2 つの窓口。受け取って渡すだけ）、`api/region_ome.py`（読み取りと画素の大きさの窓口が残る）、`api/app.py`（旧形式の画像と CSV の窓口）、`api/upload_guard.py`、`tests/test_registration.py`（新規）、差し替える先の名前が変わる試験。

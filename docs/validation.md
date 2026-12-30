@@ -184,6 +184,59 @@ means, and every replay matched. This shows that such images go all the way. It 
 and I15 have no nuclear stain, and that of X2 is not recorded. The import read the names of the five files of B06 with
 a plan, as the screen sends it.
 
+**An experiment from its files to the figure.** 60 CZI files were chosen, sent and read by the import, all nuclei were detected
+with real Fiji (nuclear recipe 1.9.0), measured with raw intensity 1.3.0 and compared by 3.0.0, by the route of the screen and by
+the statistics job; both gave the same numbers. The exported ZIP, calculated again from its images, gave the same measurements and
+the same results, with every nucleus judged anew. 2026-12-25. The files hold pieces of 512 × 512 px of S-BIAD1013 (MCF7 cells, EdU
+and Hoechst): three plates stand for three experiments, and four of its treatments for four groups. In the second experiment the
+EdU values were doubled and cut at 65,535, and the file says twice the exposure. 9,017 nuclei.
+
+| Group (treatment in the study) | EdU-positive, % | The authors, % | Mean EdU, thousands | The authors, thousands |
+|---|---|---|---|---|
+| DMSO (PBS) | 83, 86, 85 | 73, 73, 72 | 14.8, 13.3, 13.6 | 14.5, 13.9, 14.6 |
+| 0.1uM (TGF-β2) | 80, 84, 82 | 65, 68, 66 | 15.1, 14.2, 14.6 | 14.0, 14.1, 13.5 |
+| 1uM (TGF-β1) | 75, 74, 75 | 58, 59, 59 | 12.7, 11.3, 12.7 | 12.1, 12.0, 11.8 |
+| 10uM (CDK4/6 inhibitor) | 2.3, 2.2, 4.3 | 3.6, 2.7, 3.4 | 0.30, 0.25, 0.53 | 0.45, 0.30, 0.38 |
+
+The authors' numbers are those of the whole wells (`Primary_analysis.xlsx` of the study), here of the two wells that a group was
+cut from.
+
+- **Exposure.** Taken as recorded, the second experiment lies at twice the others (28.5, 26.6 and 22.7 thousand); divided back, as
+  the comparison does, at 14.2, 13.3 and 11.3. The changes within the experiments are ratios, so the P values are the same either way.
+  These files were put together for this test and do not say what the microscope was. Since 2026-12-29 the exposure is divided by only where a file
+  says that it was no scanner, as the 27 colours with an exposure in the published CZI files that were read do: for these files the second experiment now stays at twice
+  the others, with a line that names it. Each experiment has its own limit, so no nucleus is called otherwise (limits 1,142, 2,108, 1,085).
+- **The test** (calculated again 2026-12-27; all 9,017 nuclei, their values and which are positive are identical to the first run).
+  The first version of 3.0.0 tested every group with one spread from all four and gave 0.006 for the 12% less at 1uM. The present
+  one compares two groups by their own changes:
+
+| Mean EdU against DMSO, n = 3 experiments that hold all groups | Change (95% CI) | P (Holm), first version | P (Holm), now |
+|---|---|---|---|
+| 0.1uM | +5.4% (−2.3 to +14) | 0.079 | 0.098 |
+| 1uM | −12% (−22 to −0.9) | 0.006 | 0.087 |
+| 10uM | −98% (−99 to −93) | < 0.001 | 0.012 |
+| Test | | analysis of variance with blocks, plain values, one spread, 6 degrees of freedom | paired t tests on the logarithms, a spread each, 2 degrees of freedom |
+
+  Both tests fit a design in which every experiment holds all groups. The first one is right only if all groups spread alike, which
+  three experiments cannot show; as ratios the changes at 10uM spread 8 to 13 times as much as the others. In 40,000 simulated studies with
+  the spreads of this experiment, a difference of 1uM that is not there is found in 2.3% (first version) and 2.8% (now); where 1uM
+  spreads three times as much, in 7.0% and 2.8%. The price is power: a true −12% is found with three experiments in 82%
+  and 45% of the studies, with four in 97% and 81%, with five in more than 99% and 96%.
+- **Positive nuclei.** The three limits are 1,142, 1,054 and 1,085, also with the rule as it was changed on 2026-12-27 (no nucleus of the 9,017 is called otherwise). Twice or half as much moves no share by more than 3 points.
+  In the first three groups the shares are 10 to 17 points above those of the authors, whose table compares a nucleus with a
+  ring around it. Of 113 nuclei drawn at random from these groups, Claude, an AI and no expert, saw 77.0% positive, without their
+  value, group or experiment; the limits call 78.8% of the same nuclei positive. The two that differ are dark nuclei in the light
+  of bright neighbours.
+- **Background.** It is 0 to 4 in the EdU images of this study, so it changes nothing here. In 18 images of Zenodo 6643470 (5-EU
+  with and without actinomycin D, three experiments, 159 nuclei) it is 715 to 1,327, about 40% of what is measured in a nucleus:
+  the change is -4.6% as recorded and -8.7% above the background (ratios of geometric means). Neither is a difference (P = 0.67 and 0.57).
+- **Settings.** 27 ND2 files of Zenodo 7950222 (Nikon A1, three groups, three experiments; only their records were read): in two
+  of the three experiments the groups were taken with other detector voltages (40 to 58), laser powers (2 or 3%) and pinholes (20
+  to 59 µm). The decision about the brightness lists all three as settings that differ, and divides by no exposure. As the general
+  reader gives them, these files all have a gain of 0 and an exposure of 1 to 3 s.
+- **Time.** While only the limit moves, an answer took 0.15 to 0.2 s, once 0.32 s; the first one, with 60 results to read, 2.9 to
+  4.4 s, about 1 s of it on the processor. The computer was busy with other work.
+
 Small nuclei in enlarged copies: [size of the nuclei to detect](public-nuclear-size-validation.md#130小さな核と1-回の検出に入らない視野)
 (Japanese). Not checked with the model itself: Cellpose in tiles. The runner's own normalization was checked to use the levels
 of the whole field in every tile, and the joining of tiles with a stand-in for the model.

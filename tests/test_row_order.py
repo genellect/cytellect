@@ -93,7 +93,6 @@ def test_images_stay_in_the_order_they_were_registered(tmp_path):
 
 
 def test_every_way_to_register_images_numbers_them_and_an_analysis_keeps_the_same_columns(tmp_path):
-    """The product's own sample images (`synthetic`, 合成) are the only ones that one request registers six at a time."""
     client, app, _ = authenticated(tmp_path)
     client.headers.update(HEADERS)
     store = app.state.store
@@ -114,12 +113,10 @@ def test_every_way_to_register_images_numbers_them_and_an_analysis_keeps_the_sam
     assert numbered(regions, made)
 
     nuclei, files = workspace(client), {role: (f"{role}.tif", image, "image/tiff") for role, image in zip(("dapi", "gfp"), IMAGES)}
-    made = send(nuclei, "synthetic")["field_ids"]
-    made.append(send(nuclei, "fields", data={"metadata": json.dumps(metadata())}, files=files)["id"])
-    made += send(nuclei, "synthetic")["field_ids"]
+    made = [send(nuclei, "fields", data={"metadata": json.dumps(metadata())}, files=files)["id"] for _ in range(4)]
     assert numbered(nuclei, made)
     square = {"polygon": [[0, 0], [15, 0], [15, 15], [0, 15]], "confirmed": True}
-    analysis = send(nuclei, "analyses", json={"field_ids": made[:2], "backgrounds": {fid: square for fid in made[:2]}})
+    analysis = send(nuclei, "analyses", json={"field_ids": made[:2], "recipe": {"id": "gfp-nuclear-2d"}, "backgrounds": {fid: square for fid in made[:2]}})
     kept = store.one(revisions, id=analysis["revision_id"])["config"]["field_snapshot"]
     assert list(kept) == made[:2] and all(set(copy) == FIELD_SNAPSHOT for copy in kept.values())
 
@@ -268,7 +265,7 @@ ANY_ORDER = {
     "replacement.py _saved": ["the one row that a workspace has in each of these tables"],
     "replacement.py carry_over": ["a set"],
     "registration.py holds_other_workflow": ["all images of a workspace are of one kind"],
-    "workspace_runs.py nuclear_scale_of": ["sets, and the latest time of each"],
+    "region_enqueue.py _way_of": ["sets, and the latest time of each"],
     "workspace_runs.py run_view": ["each belongs to its own step"],
     "workspace_runs.py advance_workspace_runs": ["sets"],
     "workspace_runs.py start_run": ["a set"],

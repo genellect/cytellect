@@ -66,7 +66,7 @@ function Application(){
   </section>
  </main>;
  return <div className={styles.app}>
-  <header className={styles.header}><button className={styles.brandButton} onClick={()=>setWorkspaceId("")} aria-label="作業一覧"><Brand/></button><div className={styles.headerMeta}><span className={styles.statusPill}>{session.data.demo?"合成データ専用":LOCAL_MODE?"ローカルワークスペース":"非公開セッション"}</span><button className={styles.linkButton} onClick={()=>setHelp(!help)}>保存とプライバシー</button><button className={styles.linkButton} onClick={()=>void act(async()=>{await request("/v1/session",{method:"DELETE"});client.clear();setWorkspaceId("");})}>接続を終了</button></div></header>
+  <header className={styles.header}><button className={styles.brandButton} onClick={()=>setWorkspaceId("")} aria-label="作業一覧"><Brand/></button><div className={styles.headerMeta}><span className={styles.statusPill}>{LOCAL_MODE?"ローカルワークスペース":"非公開セッション"}</span><button className={styles.linkButton} onClick={()=>setHelp(!help)}>保存とプライバシー</button><button className={styles.linkButton} onClick={()=>void act(async()=>{await request("/v1/session",{method:"DELETE"});client.clear();setWorkspaceId("");})}>接続を終了</button></div></header>
   {help&&<div className={styles.notice}><RetentionNotice policy={session.data}/>{LOCAL_MODE?"保存先はローカル環境です。":"画像は非公開の解析サーバーに保存します。"}ZIPは原画像を既定で含みません。研究画像・結果・招待コードは公開しないでください。</div>}
   {error&&<div className={styles.error} role="alert">{error}<button onClick={()=>setError("")} aria-label="メッセージを閉じる">×</button></div>}
   {workspaceId ? <WorkspaceRouter key={workspaceId} id={workspaceId} session={session.data} initialWorkflow={initialWorkflow} onBack={()=>{setWorkspaceId("");void client.invalidateQueries({queryKey:["workspaces"]});}} onError={setError}/> :

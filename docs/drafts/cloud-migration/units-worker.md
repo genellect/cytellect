@@ -138,7 +138,7 @@ class Files(Protocol):
 **目的** 登録、結果の公開、削除も窓口に通し、窓口を通らない読み書きが増えないことを、試験で守る。
 
 **いまの動き**（変える前の `44d62b5c8`）
-- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す。染色ごとの画像（`api/regions.py` の `upload_region_field`）、OME（`api/region_ome.py` の `upload_ome`）、旧形式の画像、作り物の画像、数値の表（`api/app.py` の `upload_field`、`synthetic`、`import_table`）の 5 つ。どれも、K2-1 の後は、書き終えてから取引を開く。K2-2 の後は、COMMIT の答えが届かない時（`CommitUnanswered`）だけ、書いたファイルを残す。
+- 画像と表の登録は、公開先のフォルダーに直接書き、失敗したら消す。染色ごとの画像（`api/regions.py` の `upload_region_field`）、OME（`api/region_ome.py` の `upload_ome`）、旧形式の画像、数値の表（`api/app.py` の `upload_field`、`import_table`）の 4 つ。どれも、K2-1 の後は、書き終えてから取引を開く。K2-2 の後は、COMMIT の答えが届かない時（`CommitUnanswered`）だけ、書いたファイルを残す。
 - 結果の場所は `store.relative_path(output)` で記録する（`worker/supervision.py` の `execute` と、公開デモの `_executor.py` の `run_job`、`build.py` の `execute_job`）。
 - 削除は、`cleanup`（`worker/main.py`）が呼ぶ `purge_workspace`（K2-1）が、2 つの取引の間で行う。
 - 画像の確認の写し（`api/intake.py` の 2 か所）と、`cleanup` が見る `runs` と `workspaces` は、`safe_path` で引く。
@@ -169,7 +169,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
     依頼が打ち切られるなど、後の失敗がこの例外に代わった時も残す（`__context__` をたどる）。
   - 抜ける時にフォルダーがもうなければ（送っている間に、解析が消された時）、何が失敗していても、答えは 404 `workspace_not_found`。
 - 登録の順番は、(1) `draft` に書く、(2) 中身を確かめる、(3) `publish()`、(4) 取引で行を足す、(5) `keep()`。同じ画像の送り直しで既存の行を返す時は、`publish()` も `keep()` も呼ばない。取引の中の 2 回目の確認で見つかった時だけは、`publish()` の後なので、`keep()` を呼ばずに抜ける。行に入れる `storage` は、`publish()` の返した値（`local` では空）。列は K5-1 が足すので、それまでは使わない。
-- 1 つの取引で 2 つ以上の行を足す時は、`contextlib.ExitStack` で `draft` を並べて開く（作り物の画像の 6 枚）。取引が後になる時は、`pop_all()` で開いたまま持っておける。その時は、`with held:` の中で取引を行う。`held.close()` では、取引の失敗が `draft` に伝わらず、`CommitUnanswered` でも消えてしまう。
+- 1 つの取引で 2 つ以上の行を足す時は、`contextlib.ExitStack` で `draft` を並べて開く。取引が後になる時は、`pop_all()` で開いたまま持っておける。その時は、`with held:` の中で取引を行う。`held.close()` では、取引の失敗が `draft` に伝わらず、`CommitUnanswered` でも消えてしまう。
 - `publish_run` は、`local` では `store.relative_path(output)` を返すだけ。
 - `delete_workspace` は、`workspaces/<解析>`、`runs/<試行>`、旧形式の場所（`artifacts` か `results` の下にある `result_dir` だけ）を消し、消したフォルダーの数を返す。ないものは飛ばす。`purge_workspace` は、1 つ目の取引で読んだ番号を渡し、2 つの取引の間でこれを呼ぶ。`cloud` の側は K5-2、呼ぶ所は K16-1。
   - 番号が、空か、1 つのフォルダーの名前でない時は `ValueError("invalid_storage_path")`（`draft` も同じ）。空の番号で、全部の解析を消さないため。
@@ -179,7 +179,7 @@ def delete_workspace(self, wid: str, runs: Sequence[str], legacy: Sequence[str] 
   - 子プロセスに設定を渡す文（`configuration["data_dir"] = str(settings.data_dir)`）と、子プロセスがそれを受け取る文だけは、どこにあってもよい。設定の辞書からほかの所で `data_dir` を取り出すと、挙げる。
   - ほかで見つけたら、ファイルと行を示して失敗する。`cloud` の窓口（`api/cloud/files.py`、K5-1）は、作る時に一覧へ足す。
 
-**手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式、合成の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
+**手順** `api/files.py` に 3 つの関数を足す。表、チャンネル別、OME、旧形式の登録の順に移す。`publish_run`、`purge_workspace` を移す。最後に `tests/test_file_access.py` を足す。
 
 **試験**
 - `tests/test_files.py`
@@ -399,7 +399,7 @@ class Objects:                                            # boto3 は作る時�
 | 書き出し | 対象の版、終わった統計の仕事すべて、依存する核と核小体の版 | `measurements.json`、`provenance.json`、`labels.npy`、統計の `result.json`、`result-summary.json`（F6。前の版の結果にはないので `absent`）と `statistics_files()` の名前（K4-2）、依存する版の `measurements.json` と `labels.npy`。元画像を含める時は元画像 |
 
 - 取り込みの画像では、表の「元画像」は、保管した面（測る `channel-<id>.npy` と、輪郭を探す `outline-<id>.npy`）のこと。書き出しに元画像を含める時は `ome.tif`。面は作り直さず、記録のハッシュ値だけを確かめる（[契約 §5.1](contracts.md#51-名前)）。
-- 旧形式の版では、`<役割>.npy`、`masks.npz`、`synthetic-truth.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
+- 旧形式の版では、`<役割>.npy`、`masks.npz` を入れる。`cloud` では旧形式の登録の窓口を外す（K7）ので、使うのは PC から写した時（W19）だけになる。
 - 図の描き直しは、元の結果と同じになったファイルを、同じディスクの 1 つのファイルにまとめる（`worker/kept_files.py` の `share_unchanged`、F6）。台では元の結果が手元にないので、呼ばない。
 - ほかの解析の版を指す番号は、行を入れずに `absent` に入れる。ない行とないファイルも `absent` に入れ、台は、PC 版で見つからなかった時と同じように扱う。
 - `BundleStore(Store)`：`run_bundle` が行を入れた手元の SQLite を、子プロセスの側で開く `Store`。行を入れ直さない（子プロセスの見張りが、親の延ばした期限を、同じ DB で読むため）。開くのは `_run_job` の `try` の中（開く時の失敗も、状態のファイルに書くため）。`files` は、宣言した名前だけを返す `BundleFiles`。宣言にも `absent` にもない行やファイルを引いたら、`missing` に書き足して `ValueError("bundle_incomplete")`。`rows()` は、`jobs` を（`revision_id`、`kind`、`state`）と（`workspace_id`、`kind`、`state`）で引く 2 つだけを許す。ファイルは、開く時に 8 本ずつ取り、`.cyz` を戻し、大きさと SHA-256 を確かめ、配列は `rebuild_arrays`（K5-1）で、記録した読み取りの番号で作る。取れなければ 3 回までやり直し、`storage_unavailable` で終える。1 つでも取れなければ、残りは取らない。ファイルが記録と違うか、保管先にない（403、408、429 を除く 4xx）時は、やり直さずに `bundle_file_damaged`、同じ配列を作れなければ `image_reader_changed`。同じ解析の次の仕事では、手元に残ったファイルを、ハッシュ値を確かめてから使い回す。

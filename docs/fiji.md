@@ -2,7 +2,7 @@
 
 Cytellect executes the actual Fiji StarDist 2D implementation and its embedded
 **Versatile (fluorescent nuclei)** model. There is no silent watershed, Python
-StarDist, synthetic-truth, or connected-component replacement for nuclear detection.
+StarDist, given outline, or connected-component replacement for nuclear detection.
 A missing/mismatched engine fails the field explicitly.
 
 For original CZI files, use the separate [offline Bio-Formats conversion procedure](converting-czi.md). The Web reader does not silently convert unsupported axes or display RGB into native quantitative input.
@@ -215,7 +215,7 @@ registered CLI and HTTP recipes cannot supply that function or arbitrary code.
 The plugin/model lock is unchanged; each run records the actual bridge SHA-256.
 
 On 2026-10-02, a Windows x64 runtime with Java 21.0.7 and the pinned plugins ran
-real headless CPU inference on the public synthetic generator: **9 nuclei and
+real headless CPU inference on generated images (removed on 2026-12-28): **9 nuclei and
 18 nucleolar candidates**, unchanged source arrays and valid parent containment.
 The adapter invocation took approximately 24 seconds on that local machine; this
 is a single smoke measurement, not a performance guarantee.
@@ -233,7 +233,7 @@ No original user Fiji installation was modified.
 The GFP-only recipe runs the same DNA detector and explicitly disables nucleoli.
 It never transports or measures a fabricated NCL channel.
 
-A synthetic count is not experimental F1 or scientific validation. Private
+A count on generated images is not experimental F1 or scientific validation. Private
 representative-image comparison and researcher PoC remain separate acceptance
 gates. Linux CPU execution is independently evidenced at commit
 `f172afbf4396a8a4fb6be839435af375fc9f03bf`: the
