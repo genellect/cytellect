@@ -60,16 +60,3 @@ def test_the_likely_one_is_named_where_the_pixels_are_in_doubt_and_never_an_empt
 def test_the_likely_one_of_a_plate_is_the_stain_of_the_nuclei(well):
     planes = {name: tifffile.imread(ROOT / f"fixtures/public/bbbc013/{well}-{name}.tif") for name in ("gfp", "dapi")}
     assert "dapi" in nuclei_among(planes)
-
-
-def test_in_a_colour_picture_the_likely_one_is_blue_unless_it_shows_next_to_nothing():
-    dna, actin = cells("dna")[:90, :90], cells("actin")[:90, :90]
-    # The cells of the two colours lie apart in no way that tells the nuclei: only how nuclei are drawn does.
-    planes = {"red": actin, "green": dna, "blue": dna.T}
-    assert nuclei_among(planes)[0] is None and nuclei_among(planes, drawn=True) == (None, "blue")
-    # What the pixels are sure of stays, and so does the likely one where blue is empty or holds the trace that a JPEG leaves.
-    sure = {"red": cells("dna"), "green": cells("actin"), "blue": cells("actin").T}
-    assert nuclei_among(sure, drawn=True) == nuclei_among(sure) == ("red", None)
-    for blue in (np.zeros_like(dna), dna // 8):
-        faint = {"red": actin, "green": dna, "blue": blue}
-        assert nuclei_among(faint, drawn=True) == nuclei_among(faint) and nuclei_among(faint, drawn=True)[1] != "blue"

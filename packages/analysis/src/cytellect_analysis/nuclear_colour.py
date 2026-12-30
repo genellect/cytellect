@@ -9,9 +9,7 @@ together. What it says decides where the detector looks first, and no value: the
 and can name another colour. How often it was right: docs/validation.md.
 
 In doubt the colour that comes first in the same order is still named, as the likely one: something has to be looked at first. It is
-kept apart, and counts only where nothing else says which colour it is. In a colour picture, whose red, green and blue were chosen for
-the eye, it is blue: that is how nuclei are drawn. Blue that shows next to nothing beside the others is no answer, though: a JPEG leaves
-a trace of every colour in it.
+kept apart, and counts only where nothing else says which colour it is.
 """
 from __future__ import annotations
 
@@ -27,7 +25,6 @@ CONVEX, AHEAD = 0.9, 0.1  # how much of its convex hull a part fills (weighted b
 UNEVEN = 0.7  # the most that the brightness varies within a part
 EVEN, EVENER = 0.5, 1.4  # the same of one among several colours with convex parts, and how much more it has to vary in the next
 COVERED = (0.005, 0.5)  # share of the image
-SHOWN = 0.25  # the least contrast of blue in a colour picture, as a share of the strongest colour's
 
 
 def _parts(plane: np.ndarray) -> tuple[int, float, float, float] | None:
@@ -62,16 +59,9 @@ def _parts(plane: np.ndarray) -> tuple[int, float, float, float] | None:
     return len(found), float(share @ np.array([part.solidity for part in found])), float(share @ uneven), float(areas.sum() / small.size)
 
 
-def _contrast(plane: np.ndarray) -> float:
-    step = max(1, round(max(plane.shape) / SIDE))
-    low, high = np.percentile(plane[::step, ::step], (1, 99.8))
-    return float(high) - float(low)
-
-
-def nuclei_among(planes: Mapping[str, np.ndarray], *, drawn: bool = False) -> tuple[str | None, str | None]:
+def nuclei_among(planes: Mapping[str, np.ndarray]) -> tuple[str | None, str | None]:
     """The colour of an image that shows its nuclei, or None where the pixels do not tell; and, only there, the one that is most like
-    it, or None where no colour shows anything. ``planes``: at least two of its colours, without transmitted light.
-    ``drawn``: they are the red, green and blue of a colour picture."""
+    it, or None where no colour shows anything. ``planes``: at least two of its colours, without transmitted light."""
     told = {name: parts for name, plane in planes.items() if (parts := _parts(plane)) is not None} if len(planes) > 1 else {}
     if not told:
         return None, None
@@ -81,6 +71,4 @@ def nuclei_among(planes: Mapping[str, np.ndarray], *, drawn: bool = False) -> tu
     evenest = len(near) == 1 or uneven <= EVEN and told[near[1]][2] >= EVENER * uneven
     if evenest and count >= FEWEST and convex >= CONVEX and uneven <= UNEVEN and COVERED[0] <= covered <= COVERED[1]:
         return near[0], None
-    if drawn and "blue" in told and _contrast(planes["blue"]) >= SHOWN * max(map(_contrast, planes.values())):
-        return None, "blue"
     return None, near[0]

@@ -278,9 +278,9 @@ six wrong ones have a DAPI name, which comes first; the others are two views of 
 orders of the same two properties were no better (21 to 23, 47 to 54); none was fitted. It is a first guess to be corrected with
 「核の色」, and no result.
 
-A colour picture (RGB) is drawn for the eye, and nuclei are drawn blue. So, on 2026-12-30, its likely colour is blue where the pixels are in
-doubt, unless blue has less than a quarter of the contrast of the strongest colour. The rule was decided before it was counted; the limit
-was added after the first count, which gave blue for the trace that a JPEG leaves in an empty blue. Right without and with the rule:
+Tested on 2026-12-30 and not taken in: that nuclei are drawn blue in a colour picture (RGB), so that its likely colour is blue where the
+pixels are in doubt. A limit (blue with at least a quarter of the contrast of the strongest colour) was added after the first count, which
+took the trace that a JPEG leaves in an empty blue for nuclei. Right without and with that rule:
 
 | Images | Without | With |
 |---|---|---|
@@ -292,8 +292,8 @@ was added after the first count, which gave blue for the trace that a JPEG leave
 | the same as JPEG, nuclei red or green, blue empty | 50, 52 | **46, 47** |
 | the same as JPEG, nuclei red, blue the other stain | 51 | **30** |
 
-The two that it adds are two views of one specimen. It is wrong more often where somebody draws nuclei in another colour than blue. What the
-pixels are sure of is not touched, and all colours are shown until the outlines are used, so that a wrong guess can be seen.
+The two pictures that it adds are two views of one specimen, and it is wrong far more often where nuclei are drawn in another colour. The
+guess stays that of the pixels. All colours are shown until its outlines are used, so that a wrong one can be seen.
 
 ## One place or several
 

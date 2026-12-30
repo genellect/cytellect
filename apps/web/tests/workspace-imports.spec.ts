@@ -466,6 +466,43 @@ test("how an image was read stands below it, and is changed for all images of it
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+/** Holds the first detection until `end`; `cancelled`: how often the page has asked to end one. */
+async function heldDetection(page:Page){
+  let end!:()=>void;const ended=new Promise<void>(done=>{end=done;}),told={end:()=>end(),cancelled:0};
+  await page.route("**/v1/workspaces/w/runs/run-*",async route=>{await ended;await route.fallback();});
+  await page.route("**/v1/workspaces/w/runs/run-*/cancel",async route=>{if(route.request().method()==="POST"){told.cancelled++;end();}await route.fallback();});
+  return told;
+}
+test("the reading is changed while the nuclei are being detected: that detection ends, and all images are detected as they are read then",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path.startsWith("stack")?{...stained,planes:14}:stained}),detection=await heldDetection(page);
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["stack.czi","flat.tif"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);await expect.poll(()=>state.detected.length).toBe(1);
+  await cards(page).filter({hasText:"stack"}).click();
+  await page.getByRole("button",{name:"読み方を変える",exact:true}).click({timeout:5000});
+  const dialog=page.getByRole("dialog",{name:"画像の読み方"});
+  await dialog.getByLabel(/^Z の 1 枚だけを使う/).fill("3");await dialog.getByRole("button",{name:"使う",exact:true}).click({timeout:5000});
+  await expect(page.getByText("読み方：Z 14 枚のうち、3 枚目")).toBeVisible();expect(detection.cancelled).toBeGreaterThan(0);
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  expect(state.service.changes).toHaveLength(1);expect(state.detected[0]).toHaveLength(2);
+  // The image that was read anew has a new id, which is looked at.
+  const ids=state.service.fields.map(({id})=>id);expect(state.detected.slice(1).flat()).toContain(ids.find(id=>!state.detected[0].includes(id)));
+  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+test("the pixel size is entered while the nuclei are being detected, and is saved once they are",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),detection=await heldDetection(page),saved:unknown[]=[];
+  await page.route("**/v1/workspaces/w/calibration",async route=>{if(route.request().method()!=="PUT")return route.fallback();saved.push(route.request().postDataJSON());
+    await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:"[]"});});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("A.czi")]);
+  await expect(cards(page)).toHaveCount(1);await expect.poll(()=>state.detected.length).toBe(1);
+  await page.getByText(/^画素：/).getByRole("button",{name:/入力/}).click({timeout:5000});
+  const form=page.getByRole("dialog").or(page.locator("form")).filter({has:page.getByRole("button",{name:"変える",exact:true})}).last();
+  await form.getByRole("textbox").or(form.getByRole("spinbutton")).first().fill("0.5");await form.getByRole("button",{name:"変える",exact:true}).click({timeout:5000});
+  await page.waitForTimeout(500);expect(saved).toEqual([]);
+  detection.end();await expect.poll(()=>saved.length).toBe(1);expect(detection.cancelled).toBe(0);expect(state.detected).toHaveLength(1);
+  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("what an earlier version could not read is named, and its record is taken away in one step",async({page,context})=>{
   const row=(id:string,name:string)=>({id,field_id:null,revision_id:null,exclusion_reason:null,intake:{names:[name],state:"rejected" as const,stage:"register" as const,code:"unsupported_or_invalid_region_image"}});
   const state=await importWorkspace(page,context,{existing:true,rows:[row("e1","slide.czi"),row("e2","stack.nd2")]});
