@@ -63,12 +63,12 @@ describe("the stains merged for a requested measure (#317 D5)", () => {
     const all = compositeLayers(field);
     expect(compositeLayers(field, ["eu5"])[0].color).toBe(all[2].color);
   });
-  it("shows all stains while the nuclear one is a guess that no name tells, four at most", () => {
+  it("shows all stains where no name tells the nuclear one, also once its outlines are used, four at most", () => {
     const unnamed = (id: string, role: ReviewChannel["role"]): ReviewChannel => ({id, label: id, stain: null, role});
     const guessed = {channels: [unnamed("c1", "measure"), unnamed("c2", "nuclear"), unnamed("c3", "unused"), unnamed("c4", "measure"), unnamed("c5", "measure"), unnamed("c6", "measure")]};
     expect(overlayChannels(guessed, null)).toEqual(["c2", "c1", "c4", "c5"]);
-    // Its outlines are used: it is known. So it is where its name says it.
-    expect(overlayChannels({...guessed, nuclearChannelId: "c2"}, null)).toEqual(["c2", "c1"]);
+    // Using its outlines takes no colour away. Where its name says it, one other is enough.
+    expect(overlayChannels({...guessed, nuclearChannelId: "c2"}, null)).toEqual(["c2", "c1", "c4", "c5"]);
     expect(overlayChannels({channels: [unnamed("c1", "measure"), {...channel("DAPI", "nuclear")}, unnamed("c4", "measure")]}, null)).toEqual(["DAPI", "c1"]);
     // A requested measure still shows what it reads.
     expect(overlayChannels(guessed, {metric: "mean", region_set_id: "nuclei", channel_id: "c4"})).toEqual(["c2", "c4"]);

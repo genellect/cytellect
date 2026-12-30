@@ -86,6 +86,8 @@ export const chosenFile = (name: string, content = "image") => ({name, mimeType:
 export async function importWorkspace(page:Page,context:BrowserContext,{find,existing=false,rows=[]}:{find?:(path:string,content:string)=>Found;existing?:boolean;rows?:WorkspaceSelection["entries"]}={}){
   const service=importService(find),titles:string[]=[];
   const state={service,titles,created:existing,rows,version:0,entries:[] as WorkspaceSelection["entries"],unexpected:[] as string[],pageErrors:[] as string[],warmed:0,detected:[] as string[][],
+    /** The runs of the detection and of the measurement, as they were started. */
+    runs:[] as Array<{id:string;state:string;purpose:string;created:number;steps:Array<{field_id:string;revision_id:string;recipe:{defining_channel_id:string}}&Record<string,unknown>>}&Record<string,unknown>>,
     /** The code with which the images are answered instead, as by a service with a fault. */
     failing:"",
     specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[];decided?:Decided}>}};
@@ -131,18 +133,24 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     if(path.endsWith("/assistant-messages"))return json({messages:[]});
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:fields.length,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:fields.length,known_field_ids:[]},dates:{}});
-    // The nuclei are looked for once the images are there, and none are found: what is found is another test's.
-    const recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"recorded_stain"};
-    const run=(ids:string[])=>({id:`run-${ids.join("+")}`,workspace_id:"w",spec_version:state.specification.version,target:"nuclei",state:"succeeded",created:1,updated:1,
-      steps:ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}`,job_id:`job-${id}`,recipe,error:null}))});
-    if(path.endsWith("/runs")&&method==="POST"){const ids=request.postDataJSON().field_ids as string[];state.detected.push(ids);return json(run(ids),202);}
-    if(path.includes("/runs/run-"))return json(run(path.split("/runs/run-")[1].split("+")));
-    const measured=/\/revisions\/r-([^/]+)\/(region-result|nucleus-table)$/.exec(path);
-    if(measured?.[2]==="nucleus-table")return json(nucleusTableFixture({fieldId:measured[1],revision:`r-${measured[1]}`,channels:[{channel_id:"c1",label:"c1",stain:null}],nuclei:[]}));
-    if(measured)return json({config:{recipe,measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{},confirmed_channel_ids:[]},masks:{regions:[],metadata:{mask_revision_id:`m-${measured[1]}`}},
-      report:{revision_id:`r-${measured[1]}`,protocol_version:"3.0.0",field_failures:[],exclusions:[],field_tables:{[measured[1]]:{rows:[]}}}});
-    if(path.endsWith("/runs"))return json(state.detected.map((ids,at)=>({...run(ids),created:at+1,spec_current:true})));
-    if(path.endsWith("/revisions")||path.endsWith("/jobs"))return json([]);
+    // The nuclei are looked for in the colour that is saved for them, and none are found: what is found is another test's.
+    const nuclear=(id:string)=>(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(({role})=>role==="nuclear")?.channel_id??"c1";
+    const recipe=(channel="c1")=>({id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:channel,nuclear_role_source:"recorded_stain"});
+    if(path.endsWith("/runs")&&method==="POST"){const {field_ids:ids,purpose}=request.postDataJSON() as {field_ids:string[];purpose:string},at=state.runs.length+1;state.detected.push(ids);
+      const run={id:`run-${at}`,workspace_id:"w",spec_version:state.specification.version,target:"nuclei",purpose,state:"succeeded",created:at,updated:at,
+        steps:ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}_${nuclear(id)}`,job_id:`job-${id}`,recipe:recipe(nuclear(id)),error:null}))};
+      state.runs.push(run);return json(run,202);}
+    const asked=/\/runs\/(run-\d+)(\/accept|\/cancel)?$/.exec(path),run=asked&&state.runs.find(({id})=>id===asked[1]);
+    if(run&&asked[2]==="/accept"){run.state="adopted";state.version++;const own=new Map(run.steps.map(step=>[step.field_id,step.revision_id]));
+      state.entries=fields.map(({id})=>own.has(id)?{id,field_id:id,revision_id:own.get(id)!,target_revisions:{nuclei:own.get(id)!},exclusion_reason:null}:state.entries.find(entry=>entry.field_id===id)??{id,field_id:id,revision_id:null,exclusion_reason:null});return json(run);}
+    if(run)return json(run);
+    const measured=/\/revisions\/r-(field-\d+)(?:_([^/]+))?\/(region-result|nucleus-table)$/.exec(path);
+    if(measured?.[3]==="nucleus-table")return json(nucleusTableFixture({fieldId:measured[1],revision:path.split("/")[3],channels:[{channel_id:"c1",label:"c1",stain:null}],nuclei:[]}));
+    if(measured)return json({config:{recipe:recipe(measured[2]),measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{},confirmed_channel_ids:[]},masks:{regions:[],metadata:{mask_revision_id:`m-${measured[1]}`}},
+      report:{revision_id:path.split("/")[3],protocol_version:"3.0.0",field_failures:[],exclusions:[],field_tables:{[measured[1]]:{rows:[]}}}});
+    if(path.endsWith("/runs"))return json(state.runs.map(one=>({...one,spec_current:one.steps.every(step=>step.recipe.defining_channel_id===nuclear(step.field_id))})));
+    if(path.endsWith("/revisions"))return json(state.runs.flatMap(one=>one.steps.map(step=>({id:step.revision_id,state:"succeeded",created:one.created,config:{recipe:step.recipe,field_ids:[step.field_id]}}))));
+    if(path.endsWith("/jobs"))return json([]);
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#777"/></svg>'});
     state.unexpected.push(`${method} ${path}`);
     return json({detail:"unexpected_route"},404);

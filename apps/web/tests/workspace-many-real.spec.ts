@@ -22,7 +22,7 @@ for (const count of [101, 300]) test(`${count} images come and are there when th
   await expect(page.locator("footer").getByRole("status").filter({hasText: /画像|ファイル/})).toHaveText(`画像を ${count} 枚追加`, {timeout: 900_000});lap("all images");
   await expect(cards(page)).toHaveCount(count);
   // One colour each: nothing is asked, and nothing stands before the images.
-  await expect(page.getByRole("region", {name: "核の画像"})).toHaveCount(0);
+  await expect(page.getByRole("region", {name: "核の色",exact:true})).toHaveCount(0);
   began = Date.now();await page.reload();await expect(cards(page)).toHaveCount(count, {timeout: 120_000});lap("opened again");
   // The last one can be opened, and looks like the first.
   await cards(page).last().click();await expect(page.getByRole("group", {name: new RegExp(`^place ${count}`)})).toBeVisible({timeout: 60_000});lap("the last image");

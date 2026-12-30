@@ -379,7 +379,7 @@ test("two analyses behind the list both come to their detection; one without a n
   expect(await Promise.all(addresses.map(address => runs(page, address)))).toEqual([1, 1, 0]);
   // Opened, it asks for what it needs.
   await link(addresses[2]).click();
-  await expect(page.getByText("核の画像を選択").first()).toBeVisible();
+  await expect(page.getByText("核の色を選択").first()).toBeVisible();
 });
 
 test("what one person searched is not there for the next one in the same tab", async ({ page }) => {

@@ -75,10 +75,10 @@ export interface ChannelConfirmation {channel: string; label: string}
 export interface RunTargets {scope: "selected" | "all"; fields: Array<{id: string; label: string}>; excluded: number}
 /** An image that an earlier version recorded as not readable; the oldest rows hold no names. */
 export interface UnreadImage {entry:string; names:string[]}
-/** Shown when a nuclear detection is asked for while no chosen field has a nuclear stain; the screen offers 設定 with it. */
-export const NUCLEAR_STAIN_REQUIRED="核の検出には、核染色の指定が必要です。";
-/** A field's failure in a run of several fields when it has no nuclear stain; the screen offers 設定 with it too. */
-export const NUCLEAR_STAIN_MISSING="核染色の指定なし";
+/** Shown when a nuclear detection is asked for while no chosen field has a nuclear stain; the screen leads to 核の色 with it. */
+export const NUCLEAR_STAIN_REQUIRED="核の検出には、核の色の指定が必要です。";
+/** A field's failure in a run of several fields when it has no nuclear stain; the screen leads there too. */
+export const NUCLEAR_STAIN_MISSING="核の色の指定なし";
 /** How many results of a run are read at once while it goes on (#317 A2). */
 const READ_LIMIT=4;
 /** How long after it was asked for the engine is asked for again while images keep coming: a session that is not used
@@ -263,16 +263,23 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
    * the detection, the steps back and the candidates of the other images stay, also when images are added. */
+  /** Images whose nuclei were in use when their stains changed, with the last region that was found with them: nothing falls back by itself, so
+   * they are measured again. `formerly`: what was in use under the stains of then. It comes back with them, with the corrections by hand. */
+  const fallen=new Map<string,ReviewTarget>(),formerly=new Map<string,Map<string,string[]>>(),CHAIN=["nuclei","nucleoli","nucleoplasm"] as const;
+  const stainKey=(id:string)=>fingerprint(effectiveChannelAssignments(state.assignments,id).map(value=>[value.channel_id,value.stain,value.role]).sort());
+  const fallenIds=()=>[...fallen.keys()].filter(id=>{const field=fieldOf(id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!!confirmedNuclear(id);});
   async function storeAssignments(assignments:ChannelAssignment[],field_ids?:string[],decided?:Decided){
     if(field_ids?.some(id=>!registered.has(id)))throw new Error("登録した画像が見つかりません。");
     const said=(values:readonly ChannelAssignment[])=>fingerprint(values.map(value=>[value.channel_id,value.stain,value.role].join("\u0000")).sort());
     const changed=new Set((field_ids??[...registered.keys()]).filter(id=>{const before=effectiveChannelAssignments(state.assignments,id);return (before.length>0||!!currentTargets.get(id)?.nuclei)&&said(before)!==said(assignments);}));
     // The settings of the detection name channels, and hold for all images: they stay while an image keeps the stains that they were made for.
     const kept=[...registered.keys()].some(id=>!changed.has(id)&&effectiveChannelAssignments(state.assignments,id).length>0);
+    const used=[...changed].flatMap(id=>{const own=currentTargets.get(id);return own?.nuclei?[{id,key:stainKey(id),had:CHAIN.filter(target=>own[target]),revisions:CHAIN.flatMap(target=>own[target]?.result.revision??[])}]:[];});
     await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{}),...(decided?{decided}:{})});
     for(const id of changed)for(const key of [...histories.keys()])if(key.startsWith(`${id}:`))histories.delete(key);
     if(changed.size)publish({proposal:null,...(kept?{}:{processing:null})});
     await refresh(workspace());proposeDefinition();
+    for(const {id,key,had,revisions} of used)if(!currentTargets.get(id)?.nuclei){fallen.set(id,had.at(-1)!);formerly.set(id,(formerly.get(id)??new Map<string,string[]>()).set(key,revisions));}
   }
   /** The field an answer is about: the one selected when its message was sent (the model saw that field's channel
    * configuration), while it is still registered; otherwise the field selected now. */
@@ -1384,7 +1391,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
       publish({startingDetection:true});
       const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
-        try{await runInternal("nuclei",[...ready,...left],true);}catch(error){if(!interrupted)throw error;}}).then(()=>ready);
+        // Its turn may have come after another action, which measured some of them: those are not made candidates again.
+        const still=[...ready.filter(id=>!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id)),...left.filter(id=>!currentTargets.get(id)?.nuclei)];if(!still.length)return;
+        try{await runInternal("nuclei",still,true);}catch(error){if(!interrupted)throw error;
+          // Ended for other stains: no image says any more that it waits for this run.
+          const progress={...state.progress};for(const id of still)if(["準備中","待機","検出中"].includes(progress[id]??""))delete progress[id];publish({progress});}}).then(()=>ready);
       // Told at once: until then it looked like an action that holds the others, and a press in that moment was lost.
       background=run;publish({});void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;if(state.startingDetection)publish({startingDetection:false});});
       return run;
@@ -1392,6 +1403,21 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
     /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
     run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
+    /** The images whose nuclei were in use until their stains changed, as far as their nuclei can be found now. */
+    fallen:fallenIds,
+    /** Measures them again and uses what is found, as they were in use; each is tried once. What was in use under these stains before comes back. */
+    measureFallen(){return exclusive(`${labels.nuclei}を解析中`,async()=>{
+      const ids=fallenIds(),last=new Map(ids.map(id=>[id,fallen.get(id)!])),problems:unknown[]=[];for(const id of ids)fallen.delete(id);
+      const back=ids.filter(id=>formerly.get(id)?.has(stainKey(id)));
+      if(back.length){await checkCurrent();for(const id of back)for(const revision of formerly.get(id)!.get(stainKey(id))!)await adapter.selectRevision(workspace(),revision,id);await refresh(workspace());}
+      const definition=state.settings.nucleolarDefinition,rest=ids.filter(id=>!currentTargets.get(id)?.nuclei);
+      const wanted=(id:string)=>definition.source!=="dapi_poor"&&definition.marker===confirmedNuclear(id)?"nuclei":last.get(id)!,active=state.activeTarget;
+      // The region that is worked on comes last: it stays the one of the settings.
+      for(const target of [...CHAIN].sort((one,other)=>Number(one===active)-Number(other===active))){
+        const own=rest.filter(id=>wanted(id)===target);if(!own.length)continue;
+        try{if(target!=="nuclei"&&definition.source==="ncl")await runInternal("nuclei",own);await runInternal(target,own);}catch(error){problems.push(error);}}
+      if(problems.length)throw problems[0];
+    });},
     /** The candidates of `target` that one action adopts together, or null when there are none (#326 D4). */
     adoption:adoptionOf,
     /** 「N 視野の候補を採用」 (#326 D4): adopts the run's candidates, only from the researcher's action (U05, L02). */

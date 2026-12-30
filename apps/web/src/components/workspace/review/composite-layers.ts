@@ -39,7 +39,7 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
  * intensity: that stain. A nucleolar measure with nucleoli defined on a stain (`nucleolarMarker`): that stain. A
  * measure that reads no stain (an area, a shape, nucleoli found as the dim regions of the nuclear stain): the nuclear
  * stain only. Without a requested measure: the nuclear stain and the first other stain in use (null with fewer than two); where no
- * name says that the nuclear stain is one, and its outlines are not used yet, all stains: it can be a wrong guess, and the nuclei are
+ * name says that the nuclear stain is one, all stains, also once its outlines are used: it can be a wrong guess, and the nuclei are
  * then seen in another colour.
  * Roles and measurements are not changed.
  */
@@ -49,7 +49,7 @@ export function overlayChannels(field: Pick<ReviewField, "channels" | "nuclearCh
   // set aside, not every stain (three or more stains brightened the background); 重ねる染色 adds the others.
   if (!request) {
     const light = throughTheSample(field), other = field.channels.find(channel => channel.id !== nuclear && channel.role !== "unused" && !light.has(channel.id))?.id;
-    const known = field.nuclearChannelId || field.channels.some(channel => channel.id === nuclear && nuclearStain(channel));
+    const known = field.channels.some(channel => channel.id === nuclear && nuclearStain(channel));
     if (nuclear && !known) return [nuclear, ...field.channels.filter(({id, role}) => id !== nuclear && role !== "unused" && !light.has(id)).map(({id}) => id)].slice(0, MOST);
     const ids = [nuclear, other].filter((id): id is string => !!id);
     return ids.length > 1 ? ids : null;

@@ -164,7 +164,10 @@ leaving that one out, or changing it alone, changes no other. Taking back an ans
 recorded, unless somebody changed them since or adopted results that rest on them: adopted results never leave the screen for it. A person
 who set a wrong name right goes before that name for the later images whose files say the same. A guess, and a stain that came with it, says
 nothing to the reading of the next files and to the assistant; whoever applies an answer that names the same colour has chosen it. The colour
-beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A result records it as well:
+beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A guess is shown as one
+(「Green（推測）」) until a person picks a colour, also the same one. The choice holds for all images like this one and says for how many (「ほか 2 枚も
+同じ」). Those with candidates are detected again; those whose nuclei were in use are measured again and stay in use. Outlines corrected by
+hand belong to the colour in which they were made, and come back with it while the page is open. A result records it as well:
 `nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
 recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe
 itself, the record of the reading and the saved roles have no value that an earlier version does not know: it opens the workspace and its
@@ -226,8 +229,8 @@ field's result is one request (`region-result`, A4), and neither the end of the 
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
-stain does not start and says so (「核の検出には、核染色の指定が必要です。」, with 設定); in a run of several
-fields, a field without one fails as 「核染色の指定なし」.
+stain does not start and says so (「核の検出には、核の色の指定が必要です。」, and leads to 核の色); in a run of several
+fields, a field without one fails as 「核の色の指定なし」.
 
 Statistics display cells/fields/independent units separately. Confirm
 the experimental units explicitly. Matplotlib figures and source CSVs are downloaded
