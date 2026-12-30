@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
 import {resultAcquisition, settingsLine, withheldText} from "../src/lib/workspace/acquisition.ts";
-import {HOME, deleted, figureOf, linesOf} from "./flow-screen.mjs";
+import {NeverAtRest} from "./flow-shape.mjs";
+import {HOME, deleted, figureOf, openScreen, linesOf} from "./flow-screen.mjs";
 
 const TABLES = Object.fromEntries(["a", "b", "c", "d"].map((id, index) => [id, {region_set: {region_set_id: "nuclei", defining_channel_id: "ch0"}, rows: Array.from({length: index + 1}, (_, n) => [{region_id: `r${n}`}, {region_id: `r${n}`}]).flat()}]));
 const row = (id, status = "selected") => ({field_id: id, status}), unit = (condition, name, ids, more = {}) => ({condition, experimental_unit: name, field_ids: ids, status: "selected", ...more});
@@ -61,4 +62,18 @@ test("what could not be deleted is named, and does not keep the rest from being 
 test("the first screen of the Web service still has the buttons by which it is known", () => {
   const source = readFileSync(new URL("../src/components/workspace/entry/NewAnalysis.tsx", import.meta.url), "utf8");
   assert.deepEqual([...source.matchAll(/>([^<>{}]+)<\/button>/g)].map(([, name]) => name).filter(name => HOME.test(name)), ["フォルダーを選ぶ", "新しい解析"]);
+});
+
+/** As much of a page as openScreen needs: the first screen of the Web service, or an analysis without a number yet, over the text of `main`. */
+function pageOf(text) {
+  const shown = there => {const one = {count: async () => there ? 1 : 0, isVisible: async () => there, first: () => one, innerText: async () => text, setInputFiles: async () => {}, getByRole: () => shown(false), getByText: () => shown(false),
+    or: other => shown(there || other.there), there, waitFor: async () => {if (!there) throw new Error("not there");}};return one;};
+  return {on() {}, goto: async () => {}, url: () => "https://app.example/workspace/", waitForTimeout: () => new Promise(done => {setTimeout(done, 1);}), request: {get: async () => ({ok: () => true, json: async () => []})},
+    getByLabel: () => shown(false), locator: () => shown(true), getByRole: (role, {name} = {}) => shown(role === "main" || name === HOME)};
+}
+test("what goes on in the other analyses of the laboratory keeps nobody waiting; what goes on in the own one does", async () => {
+  for (const others of ["画像を読み取り中", "図を作成中"]) {
+    const screen = await openScreen(pageOf(others), {origin: "https://app.example", act: (what, name, does) => does(), until: Date.now() + 300});
+    await assert.rejects(screen.choose(["a.tif"]), NeverAtRest);
+  }
 });

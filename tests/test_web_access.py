@@ -1,4 +1,4 @@
-"""The way of the tools to the Web service (scripts/web_service.py) and a run of many images (scripts/variety_run.py): where the session goes,
+"""The way of the tools to the Web service (scripts/web_access.py) and a run of many images (scripts/variety_run.py): where the session goes,
 how the files reach the storage, and what becomes of a run in which something fails. Nothing here leaves this process."""
 import json
 import os
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import variety  # noqa: E402
 import variety_run  # noqa: E402
-import web_service  # noqa: E402
+import web_access  # noqa: E402
 
 VALUE = "s" * 43  # of no service
 ORIGIN = "https://app.example"
@@ -24,12 +24,12 @@ ORIGIN = "https://app.example"
 
 @pytest.fixture(autouse=True)
 def no_wait(monkeypatch):
-    monkeypatch.setattr(web_service, "WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(web_access, "WAITS", (0, 0, 0, 0))
 
 
-def service(answer, stored=None) -> web_service.WebApi:
+def service(answer, stored=None) -> web_access.WebApi:
     """The tool's side of the service, whose answers `answer` gives, and `stored` those of the storage."""
-    api = web_service.WebApi(web_service.Session(ORIGIN, VALUE))
+    api = web_access.WebApi(web_access.Session(ORIGIN, VALUE))
     api.client._transport, api.client._mounts = httpx.MockTransport(answer), {}
     api.storage._transport, api.storage._mounts = httpx.MockTransport(stored or (lambda request: httpx.Response(500))), {}
     return api
@@ -38,27 +38,27 @@ def service(answer, stored=None) -> web_service.WebApi:
 @pytest.mark.parametrize("origin", ["http://app.example", "https://app.example/path", "https://me@app.example", "ftp://localhost", "app.example"])
 def test_a_session_goes_to_no_address_that_others_can_read(origin):
     with pytest.raises(SystemExit) as refused:
-        web_service.Session(origin, VALUE)
+        web_access.Session(origin, VALUE)
     assert VALUE not in str(refused.value)
 
 
 def test_a_session_comes_from_outside_and_is_said_nowhere(monkeypatch, tmp_path):
-    assert web_service.given(ORIGIN, None) is None
-    monkeypatch.setenv(web_service.VARIABLE, VALUE)
-    session = web_service.given(ORIGIN, None)
-    assert session.environment() == {web_service.VARIABLE: VALUE} and VALUE not in repr(session)
-    assert web_service.VARIABLE not in os.environ  # programs that are started later do not get it
+    assert web_access.given(ORIGIN, None) is None
+    monkeypatch.setenv(web_access.VARIABLE, VALUE)
+    session = web_access.given(ORIGIN, None)
+    assert session.environment() == {web_access.VARIABLE: VALUE} and VALUE not in repr(session)
+    assert web_access.VARIABLE not in os.environ  # programs that are started later do not get it
     (tmp_path / "session").write_text(VALUE + "\n")
-    assert web_service.given("http://localhost:8970", tmp_path / "session").origin == "http://localhost:8970"
+    assert web_access.given("http://localhost:8970", tmp_path / "session").origin == "http://localhost:8970"
     with pytest.raises(SystemExit, match="outside the checkout"):
-        web_service.given(ORIGIN, ROOT / "README.md")
+        web_access.given(ORIGIN, ROOT / "README.md")
     for nothing in ("", " \n"):  # what a shell or a workflow gives for a value that is not there
-        monkeypatch.setenv(web_service.VARIABLE, nothing)
+        monkeypatch.setenv(web_access.VARIABLE, nothing)
         with pytest.raises(SystemExit, match="not a session"):
-            web_service.given(ORIGIN, None)
+            web_access.given(ORIGIN, None)
     (tmp_path / "session").write_text("something else")
     with pytest.raises(SystemExit) as refused:
-        web_service.given(ORIGIN, tmp_path / "session")
+        web_access.given(ORIGIN, tmp_path / "session")
     assert "something else" not in str(refused.value)
 
 
@@ -75,7 +75,7 @@ def test_the_session_goes_to_its_own_address_alone():
         api.client.get("https://other.example/v1")
     with pytest.raises(SystemExit, match="another address"):
         api.client.get("http://app.example/v1")
-    assert seen == [("app.example", f"{web_service.COOKIE}={VALUE}")]
+    assert seen == [("app.example", f"{web_access.COOKIE}={VALUE}")]
 
 
 def test_a_file_goes_to_the_storage_in_its_parts_and_without_the_session(tmp_path):
@@ -102,7 +102,7 @@ def test_a_file_goes_to_the_storage_in_its_parts_and_without_the_session(tmp_pat
             raise httpx.ReadError("lost")
         return httpx.Response(200)
 
-    web_service.new_meter()
+    web_access.new_meter()
     service(answer, storage).send_files("/v1/workspaces/w/imports/i", [path])
     assert b"".join(stored[at] for at in sorted(stored)) == path.read_bytes()
 
@@ -111,7 +111,7 @@ def test_a_storage_that_takes_nothing_ends_the_run_and_not_the_image(tmp_path):
     path = tmp_path / "a.tif"
     path.write_bytes(b"1234")
     part = {"offset": 0, "bytes": 4, "url": "https://storage.example/0", "headers": {}}
-    with pytest.raises(web_service.Away):
+    with pytest.raises(web_access.Away):
         service(lambda request: httpx.Response(200, json=[{"number": 0, "received": 0, "parts": [part]}])).send_files("/p", [path])
     with pytest.raises(ValueError, match="https"):
         service(lambda request: httpx.Response(200, json=[{"number": 0, "received": 0, "parts": [{**part, "url": "http://storage.example/0"}]}])).send_files("/p", [path])
@@ -120,33 +120,33 @@ def test_a_storage_that_takes_nothing_ends_the_run_and_not_the_image(tmp_path):
 def test_a_service_that_is_away_a_session_that_has_ended_and_jobs_that_are_held_back_say_nothing_of_an_image():
     answers = [503, 503, 200]
     assert service(lambda request: httpx.Response(answers.pop(0), json=[])).get("/v1/workspaces") == []
-    with pytest.raises(web_service.Away, match="does not answer"):
+    with pytest.raises(web_access.Away, match="does not answer"):
         service(lambda request: httpx.Response(503)).get("/v1/workspaces")
-    with pytest.raises(web_service.Away, match="session has ended"):
+    with pytest.raises(web_access.Away, match="session has ended"):
         service(lambda request: httpx.Response(401)).get("/v1/workspaces")
-    web_service.held_back([{"state": "queued", "waiting": "workers"}, {"state": "running", "waiting": None}])
-    with pytest.raises(web_service.Away, match="budget"):
-        web_service.held_back([{"state": "queued", "waiting": "budget"}])
+    web_access.held_back([{"state": "queued", "waiting": "workers"}, {"state": "running", "waiting": None}])
+    with pytest.raises(web_access.Away, match="budget"):
+        web_access.held_back([{"state": "queued", "waiting": "budget"}])
 
 
 def test_the_wait_for_the_jobs_ends_so_too(monkeypatch, tmp_path):
     for name in ("drain", "log"):  # the run puts its own there
-        monkeypatch.setattr(web_service.build, name, getattr(web_service.build, name))
+        monkeypatch.setattr(web_access.build, name, getattr(web_access.build, name))
     jobs = [{"id": "j", "kind": "analysis", "state": "queued", "waiting": "workers"}]
     monkeypatch.setattr(variety_run, "JOB_SECONDS", -1)
-    monkeypatch.setattr(web_service, "web_api", lambda session: SimpleNamespace(version=lambda: "1" * 40, get=lambda path: jobs if path.endswith("jobs") else []))
+    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=lambda: "1" * 40, get=lambda path: jobs if path.endswith("jobs") else []))
     with variety_run.product(variety_run.arguments(here=False, api=ORIGIN, session_added=True, output=tmp_path)) as api:
-        with pytest.raises(web_service.Away, match="workers"):
-            web_service.build.drain(api, "w")
+        with pytest.raises(web_access.Away, match="workers"):
+            web_access.build.drain(api, "w")
         jobs[0] |= {"state": "running", "waiting": None}
         with pytest.raises(variety_run.Broken):
-            web_service.build.drain(api, "w")
+            web_access.build.drain(api, "w")
 
 
 def test_what_an_image_asks_is_counted_by_the_kind_of_the_job(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr(web_service.time, "monotonic", lambda: now[0])
-    meter = web_service.new_meter()
+    monkeypatch.setattr(web_access.time, "monotonic", lambda: now[0])
+    meter = web_access.new_meter()
     for at, state in ((1, "queued"), (2, "running"), (6, "running"), (8, "succeeded"), (9, "succeeded")):
         now[0] = at
         meter.saw([{"id": "a", "kind": "import", "state": state}])
@@ -165,8 +165,8 @@ def test_what_an_image_asks_is_counted_by_the_kind_of_the_job(monkeypatch):
 
 
 def test_a_session_that_is_added_on_the_way_is_nowhere_here(monkeypatch):
-    session = web_service.given(ORIGIN, None, added=True)
-    assert session.added and session.environment() == {web_service.ADDED: "1"}
+    session = web_access.given(ORIGIN, None, added=True)
+    assert session.added and session.environment() == {web_access.ADDED: "1"}
     seen = []
 
     def answer(request):
@@ -182,10 +182,10 @@ def test_a_session_that_is_added_on_the_way_is_nowhere_here(monkeypatch):
     with pytest.raises(SystemExit, match="another address"):
         api.client.get("https://other.example/v1")
     with pytest.raises(SystemExit, match="https alone"):
-        web_service.given("http://localhost:8970", None, added=True)
-    monkeypatch.setenv(web_service.VARIABLE, VALUE)
+        web_access.given("http://localhost:8970", None, added=True)
+    monkeypatch.setenv(web_access.VARIABLE, VALUE)
     with pytest.raises(SystemExit, match="not both"):
-        web_service.given(ORIGIN, None, added=True)
+        web_access.given(ORIGIN, None, added=True)
 
 
 SIGNED = "https://0123456789abcdef.storage.example/bucket/labs/l/analysis.zip?X-Amz-Credential=key&X-Amz-Signature=5f"
@@ -196,7 +196,7 @@ def linked(stored):
 
 
 def test_no_address_of_the_storage_gets_into_a_record():
-    with pytest.raises(web_service.build.ApiError) as refused:
+    with pytest.raises(web_access.build.ApiError) as refused:
         linked(lambda request: httpx.Response(404)).zip_of("j", "analysis.zip")
     assert "404" in str(refused.value) and "storage.example" not in str(refused.value)
     way = variety_run.Way(None, {"id": "T1"}, [], Path())
@@ -208,7 +208,7 @@ def test_no_address_of_the_storage_gets_into_a_record():
 def test_who_cannot_answer_now_ends_the_run_and_not_the_image(status):
     api = service(lambda request: httpx.Response(status, json={"detail": "busy_try_again"}))
     for ask in (lambda: api.post("/v1/workspaces", {}), lambda: api.put("/v1/workspaces/w/channel-assignments", {}), lambda: linked(lambda request: httpx.Response(status)).zip_of("j", "a.zip")):
-        with pytest.raises(web_service.Away, match=str(status)):
+        with pytest.raises(web_access.Away, match=str(status)):
             ask()
 
 
@@ -216,7 +216,7 @@ def test_a_zip_that_breaks_off_is_asked_for_again():
     def cut(request):
         raise httpx.RemoteProtocolError("peer closed connection")
 
-    with pytest.raises(web_service.Away, match="storage does not answer"):
+    with pytest.raises(web_access.Away, match="storage does not answer"):
         linked(cut).zip_of("j", "analysis.zip")
     answers = [httpx.Response(503), httpx.Response(200, content=b"zip")]
     assert linked(lambda request: answers.pop(0)).zip_of("j", "analysis.zip") == b"zip"
@@ -225,10 +225,10 @@ def test_a_zip_that_breaks_off_is_asked_for_again():
 def test_a_job_that_waits_for_a_container_until_the_time_is_over_is_the_trouble_of_the_service():
     for why in ("workers", "storage"):
         jobs = [{"state": "queued", "waiting": why}]
-        web_service.held_back(jobs)
-        with pytest.raises(web_service.Away, match=why):
-            web_service.held_back(jobs, late=True)
-    web_service.held_back([{"state": "running", "waiting": None}], late=True)  # that one hangs: the product's fault
+        web_access.held_back(jobs)
+        with pytest.raises(web_access.Away, match=why):
+            web_access.held_back(jobs, late=True)
+    web_access.held_back([{"state": "running", "waiting": None}], late=True)  # that one hangs: the product's fault
 
 
 # --- a run of many images ------------------------------------------------------------------------------------------------
@@ -294,7 +294,7 @@ def test_several_images_go_at_once_and_one_that_fails_does_not_stop_the_others(m
 def test_a_run_that_was_stopped_goes_on_with_the_images_that_have_no_record(many):
     def away(name):
         if name == "T2":
-            raise web_service.Away("the session has ended")
+            raise web_access.Away("the session has ended")
 
     with pytest.raises(SystemExit, match="Stopped: the session has ended"):
         many(away)
@@ -310,7 +310,7 @@ def test_a_run_that_was_stopped_goes_on_with_the_images_that_have_no_record(many
 
 def silent(name):
     if name == "T2":
-        raise web_service.Silent("the service does not answer (503)")
+        raise web_access.Silent("the service does not answer (503)")
 
 
 def test_an_image_that_never_gets_an_answer_does_not_keep_the_others_from_their_turn(many):
@@ -324,13 +324,38 @@ def test_an_image_that_never_gets_an_answer_does_not_keep_the_others_from_their_
         many(silent, again=True)
 
 
+def test_only_an_image_that_was_alone_is_blamed(many):
+    """T1 brings the service down, and those beside it get no answer either. T0 is the first to notice."""
+    together = threading.Barrier(3)
+
+    def beside(name):
+        together.wait(5)
+        time.sleep({"T0": 0, "T1": 0.1, "T2": 0.2}[name])
+        raise web_access.Silent("the service does not answer (503)")
+
+    with pytest.raises(SystemExit, match="Stopped"):
+        many(beside, at_once=3)
+    seen = []
+
+    def way(name):
+        seen.append((name, many.state.together))
+        time.sleep(0.02)
+        if name == "T1":
+            raise web_access.Silent("the service does not answer (503)")
+
+    assert many(way, at_once=3) == 1
+    records = variety_run.newest(many.results)
+    assert [name for name, one in records.items() if one["failures"]] == ["T1"] and len(records) == 6
+    assert seen[:3] == [("T0", 1), ("T1", 1), ("T2", 1)]  # each of them alone, before the others
+
+
 def test_while_the_service_is_away_no_image_is_blamed(many):
     with pytest.raises(SystemExit, match="Stopped"):
         many(silent)
 
     def away():
         if "T2" in many.state.began:
-            raise web_service.Silent("the service does not answer (503)")
+            raise web_access.Silent("the service does not answer (503)")
 
     many.state.began.clear()
     many.state.ready = away
@@ -341,7 +366,7 @@ def test_while_the_service_is_away_no_image_is_blamed(many):
 
 def test_a_run_that_holds_the_service_back_blames_no_image_either(many):
     def held(name):
-        raise web_service.Away("the service holds its jobs back (budget)")
+        raise web_access.Away("the service holds its jobs back (budget)")
 
     for _ in range(2):
         with pytest.raises(SystemExit, match="budget"):
@@ -354,7 +379,7 @@ def test_open_analyses_are_deleted_at_their_own_address_also_after_a_new_version
         opened = many.results.parent / "open"
         opened.mkdir(exist_ok=True)
         (opened / "w1").touch()
-        raise web_service.Away("stopped")
+        raise web_access.Away("stopped")
 
     with pytest.raises(SystemExit, match="Stopped"):  # no image has a record: only the open analysis is there
         many(left)

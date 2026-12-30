@@ -211,16 +211,16 @@ def test_a_session_reaches_the_browser_and_no_file(played, tmp_path):
 
 def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(yard.__file__).parent))
-    import web_service
+    import web_access
 
     versions, played = [], []
 
     def said():
         if (version := versions.pop(0)) is None:
-            raise web_service.Silent("the service does not answer (503)")
+            raise web_access.Silent("the service does not answer (503)")
         return version
 
-    monkeypatch.setattr(web_service, "web_api", lambda session: SimpleNamespace(version=said))
+    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=said))
     monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
 
     def play(listed, experiment, args, cache, session):

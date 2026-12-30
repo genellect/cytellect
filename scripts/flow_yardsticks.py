@@ -322,9 +322,9 @@ def main(arguments: list[str] | None = None) -> int:
     # What takes a session with it needs the environment of the product, and nothing else here does.
     session = None
     if args.session_added or args.session_file or "CYTELLECT_WEB_SESSION" in os.environ:
-        import web_service
+        import web_access
 
-        session = web_service.given(args.origin, args.session_file, args.session_added)
+        session = web_access.given(args.origin, args.session_file, args.session_added)
     local = urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
     try:  # A local address is never asked through a proxy.
         urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else [])).open(args.origin, timeout=60).close()
@@ -332,19 +332,19 @@ def main(arguments: list[str] | None = None) -> int:
         raise SystemExit(f"No Cytellect answers at the address of --origin ({type(error).__name__}); start one first, see CONTRIBUTING.md") from None
     args.version, service = version(), None
     if session:
-        service = web_service.web_api(session)
+        service = web_access.web_api(session)
 
         def now() -> str | None:
             """The version of the service; None while it does not answer."""
             try:
                 return service.version()
-            except web_service.Away:
+            except web_access.Away:
                 return None
 
         says = args.version = now()
         if says is None:
             raise SystemExit("The service does not answer")
-        if not web_service.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
+        if not web_access.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
             args.version = f"{says} ({datetime.datetime.now().isoformat(timespec='seconds')})"
     for experiment in chosen:
         record = play(listed, experiment, args, cache, session)

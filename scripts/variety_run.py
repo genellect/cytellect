@@ -41,7 +41,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import web_service  # noqa: E402 (beside this file)
+import web_access  # noqa: E402 (beside this file)
 
 AXES = {"target": "対象と染色", "mode": "撮り方", "file": "ファイル", "look": "写り"}
 ANSWERS = {"automatic": "自動で検出", "outline": "囲んで測定", "part": "一部を使用", "aside": "脇に置いた", "refused": "断った", "absent": "動かしていない"}
@@ -243,30 +243,30 @@ def product(args) -> Iterator[Any]:
         end = time.monotonic() + JOB_SECONDS
         while True:
             runs, jobs = (api.get(f"/v1/workspaces/{wid}/{kind}") for kind in ("runs", "jobs"))
-            web_service.meter().saw(jobs)
+            web_access.meter().saw(jobs)
             if not any(item["state"] in ("queued", "running") for item in (*runs, *jobs)):
                 return 0
-            web_service.held_back(jobs)
+            web_access.held_back(jobs)
             if api.failed:
                 raise api.failed[0]
             if api.ending.is_set():
-                raise web_service.Away("the run was stopped")
+                raise web_access.Away("the run was stopped")
             if time.monotonic() > end:
-                web_service.held_back(jobs, late=True)
+                web_access.held_back(jobs, late=True)
                 raise Broken("stopped", f"{JOB_SECONDS} 秒で終わらない")
             time.sleep(0.3 if args.here else 1)
 
     build.drain, build.log = wait, lambda *said: None
     with tempfile.TemporaryDirectory(prefix="variety-", dir=args.output, ignore_cleanup_errors=True) as work:
         if not args.here:
-            if (session := web_service.given(args.api, args.session_file, args.session_added)) is not None:
-                api = web_service.web_api(session)
+            if (session := web_access.given(args.api, args.session_file, args.session_added)) is not None:
+                api = web_access.web_api(session)
                 now = api.version
             else:
                 import baseline  # beside this file
 
                 api, version = baseline.open_server(args, Path(work))
-                web_service.counted(api.client)
+                web_access.counted(api.client)
 
                 def now() -> str:
                     return version  # an edition says no more of itself
@@ -281,7 +281,7 @@ def product(args) -> Iterator[Any]:
         api = build.open_api(Path(work) / "data", "http://127.0.0.1", fiji)
         store, stopped = api.app.state.store, threading.Event()
         threads, api.failed = start_slots(store, api.settings, stopped)
-        web_service.counted(api.client)
+        web_access.counted(api.client)
         import flow_yardsticks  # beside this file: which state of the checkout this is
 
         state = f"{flow_yardsticks.version()} here"
@@ -301,7 +301,7 @@ def brought(api, wid: str, files: list[tuple[str, Path]]) -> dict:
                            "plan": screen(paths=[name for name, _ in files])})
     from cytellect_showcase.build import HEADERS
 
-    if isinstance(api, web_service.WebApi):
+    if isinstance(api, web_access.WebApi):
         api.send_files(f"{base}/{view['id']}", [path for _, path in files])
         files = []
     for number, (_, path) in enumerate(files):
@@ -339,7 +339,7 @@ def saved_labels(api, space, revision: str, fid: str) -> np.ndarray:
 
     job = api.post(f"/v1/revisions/{revision}/export")["job_id"]
     build.wait_job(api, space.wid, job)
-    if isinstance(api, web_service.WebApi):
+    if isinstance(api, web_access.WebApi):
         content = api.zip_of(job, "analysis.zip")
     else:
         answer = api.client.get(f"/v1/jobs/{job}/files/analysis.zip")
@@ -461,19 +461,19 @@ class Way:
         self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
 
     def fails(self, kind: str, said: str) -> None:
-        said = web_service.without_addresses(said)
+        said = web_access.without_addresses(said)
         if {"kind": kind, "said": said} not in self.failures:
             self.failures.append({"kind": kind, "said": said})
 
     def go(self) -> dict:
-        started, wid, meter = time.monotonic(), None, web_service.new_meter()
+        started, wid, meter = time.monotonic(), None, web_access.new_meter()
         opened = self.output / "open"
         try:
             wid = self.api.post("/v1/workspaces", {"title": self.image["id"]})["id"]
             opened.mkdir(exist_ok=True)
             (opened / wid).touch()
             self.through(wid)
-        except web_service.Away:
+        except web_access.Away:
             raise
         except Broken as end:
             self.fails(end.kind, str(end))
@@ -493,7 +493,7 @@ class Way:
         view = brought(self.api, wid, self.files)
         fields = self.api.get(f"/v1/workspaces/{wid}/region-fields")
         self.record["fields"] = len(fields)
-        web_service.meter().part = "outline"
+        web_access.meter().part = "outline"
         self.accounted(view, fields)
         if not fields:
             if view["aside"] and not view["without_picture"]:
@@ -755,13 +755,13 @@ class Way:
             return
         space.assignments_version = self.api.put(f"/v1/workspaces/{space.wid}/channel-assignments", {"version": space.assignments_version, "assignments": [
             {"channel_id": channel["channel_id"], "stain": channel["stain"], "role": "nuclear" if channel["channel_id"] == nuclear else "measure"} for channel in channels]})["version"]
-        web_service.meter().part = "nuclei"
+        web_access.meter().part = "nuclei"
         try:
             space.run("nuclei")
         except build.ApiError as error:
             self.fails("detection", str(error)[:300])
             return
-        web_service.meter().part = "outline"
+        web_access.meter().part = "outline"
         revision = space.adopted("nuclei")[fid]
         count = len({row["region_id"] for row in self.api.get(f"/v1/revisions/{revision}/region-measurements")["field_tables"][fid]["rows"]})
         empty = "何も写っていない視野" in self.image["kinds"]["look"]
@@ -861,8 +861,9 @@ def newest(results: Path) -> dict[str, dict]:
 
 def run(args, images: list[dict]) -> int:
     """Takes the images through the product, `args.at_once` at the same time. One that fails does not stop the others. A run that was stopped
-    goes on with those that have no record yet, on the same state of the product. Where the same image gets no answer a second time, and the
-    service is there, that is recorded, and the others follow. The number of images with a failure; all of them where
+    goes on with those that have no record yet, on the same state of the product. Where nobody answers any more, each of the images under way
+    can be the cause: the next run begins with them, one alone after the other. One that gets no answer then, while the service is there, is
+    recorded so, and the others follow. The number of images with a failure; all of them where
     none was there."""
     args.output = args.output.expanduser().resolve()
     if args.output.is_relative_to(ROOT):
@@ -870,11 +871,12 @@ def run(args, images: list[dict]) -> int:
     (args.output / "outlines").mkdir(parents=True, exist_ok=True)
     results, state, turn = args.output / "results.jsonl", args.output / "product.txt", threading.Lock()
     done = {} if args.again else {ident for ident, record in newest(results).items() if record["answer"] != "absent"}
-    silent = args.output / "silent.txt"  # the images at which a run ended because nobody answered
+    silent = args.output / "silent.txt"  # the images that were under way when nobody answered any more
+    under_way = set[str]()
     before = {*silent.read_text(encoding="utf-8").split()} if silent.is_file() else set[str]()
     warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
 
-    def one(api, image: dict) -> None:
+    def one(api, image: dict, alone: bool = False) -> None:
         if api.ending.is_set():
             return
         files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
@@ -887,31 +889,34 @@ def run(args, images: list[dict]) -> int:
             return
         try:
             if shutil.disk_usage(args.output).free < FEWEST_FREE + 3 * args.at_once * sum(path.stat().st_size for _, path in files):
-                raise web_service.Away("the disk is nearly full")
+                raise web_access.Away("the disk is nearly full")
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
             way, started = Way(api, image, files, args.output), time.monotonic()
+            with turn:
+                under_way.add(image["id"])
             try:
                 record = way.go()
-            except web_service.Silent as problem:
-                if image["id"] not in before:
+            except web_access.Silent as problem:
+                if not alone:
                     with turn:
-                        if not api.ending.is_set():  # else another image has ended the run
+                        if not api.ending.is_set():  # else those that were under way are noted
                             api.ending.set()
-                            silent.write_text("\n".join([*before, image["id"]]), encoding="utf-8")
+                            silent.write_text("\n".join(sorted(before | under_way)), encoding="utf-8")
                     raise
                 time.sleep(READY_SECONDS)  # and if the service is away, version_now() ends the run
-                way.fails("stopped", f"2 回続けて、ここで答えがなかった。原因は分からない（{problem}）")
+                way.fails("stopped", f"1 点だけで動かしても、答えがなかった。原因は分からない（{problem}）")
                 record = way.said(started)
             if api.failed:
                 raise api.failed[0]
             if api.version_now() != version:
-                raise web_service.Away("the service has another version now: give another folder")
+                raise web_access.Away("the service has another version now: give another folder")
         except BaseException:
             api.ending.set()  # the others under way end, too, and none is begun
             raise
         with turn:
             note(results, record)
+            under_way.discard(image["id"])
             if image["id"] in before:
                 before.remove(image["id"])
                 silent.write_text("\n".join(before), encoding="utf-8")
@@ -925,15 +930,18 @@ def run(args, images: list[dict]) -> int:
         if any(opened.glob("*")) and kept.partition(" ")[2] != version.partition(" ")[2]:
             raise SystemExit("The output folder names analyses that are still open at another address: run there once more, or give another folder")
         left_behind(api, opened)  # also those of an earlier version
-        if results.is_file() and not (web_service.known(version.split()[0]) and kept == version):
+        if results.is_file() and not (web_access.known(version.split()[0]) and kept == version):
             raise SystemExit("The output folder holds the results of another state of the product, or of one that cannot be told: give another folder")
         state.write_text(version, encoding="utf-8")
         with ThreadPoolExecutor(args.at_once) as together:
-            under_way = [together.submit(one, api, image) for image in images if image["id"] not in done]
+            left_over = [image for image in images if image["id"] not in done]
+            suspects = [image for image in left_over if image["id"] in before]
             try:
-                for own in under_way:
+                for image in suspects:
+                    together.submit(one, api, image, True).result()
+                for own in [together.submit(one, api, image) for image in left_over if image not in suspects]:
                     own.result()
-            except web_service.Away as away:
+            except web_access.Away as away:
                 raise SystemExit(f"Stopped: {away}. The same command goes on with the images that have no record yet") from None
             finally:
                 if sys.exc_info()[0] is not None:

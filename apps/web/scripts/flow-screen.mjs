@@ -96,10 +96,13 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   page.on("request", request => {const url = new URL(request.url());if (url.pathname.startsWith("/v1/")) {api = url.origin;waiting.add(request);}});
   page.on("requestfinished", over);page.on("requestfailed", over);
   const read = async path => {const answer = await page.request.get(`${api}${path}`);return answer.ok() ? answer.json() : null;};
+  const empty = page.getByRole("button", {name: HOME}).first();  // The Web service opens here, without the list of images and its button.
+  let begun = false;  // images were chosen
   const made = new Set(), workspace = () => {const id = new URL(page.url()).searchParams.get("id");if (id) made.add(id);return id;};
 
   /** Waits until the page is at rest, however slow the machine is: no request open, no job left, no word of progress. */
-  const working = async () => waiting.size > 0 || BUSY.test(await main.count() ? await main.innerText() : "読み込み中")
+  // The first screen of the Web service lists the analyses of the whole laboratory. What goes on in those is no business of this one.
+  const working = async () => waiting.size > 0 || !(!begun && await seen(empty)) && BUSY.test(await main.count() ? await main.innerText() : "読み込み中")
     || !!workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).some(job => ["queued", "running"].includes(job.state));
   const settle = async () => {
     for (let calm = 0; calm < 3; calm = await working() ? 0 : calm + 1) {
@@ -113,7 +116,6 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
 
   await page.goto(`${origin}/workspace`);
   const code = page.getByLabel(/招待コード/).first(), start = button(/解析を開始/, false), fresh = button("新しいワークスペース");
-  const empty = page.getByRole("button", {name: HOME}).first();  // The Web service opens here, without the list of images and its button.
   await code.or(start).or(fresh).or(empty).first().waitFor({timeout: 60_000});
   if (await seen(code)) {await code.fill(invitation ?? "");await page.keyboard.press("Enter");} else if (await seen(start)) await start.click();
   await fresh.or(empty).first().waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
@@ -133,6 +135,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const screen = {
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
+      begun = true;
       await act("choose", folder ? "フォルダー" : "画像", () => page.locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
       await arrived();
     },
