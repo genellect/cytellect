@@ -1,0 +1,366 @@
+{
+ "{WT|KO}/Rep1/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "single",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "Rep1"
+   }
+  ],
+  "control_group_id": null,
+  "runs": [
+   {
+    "id": "WT",
+    "label": "WT",
+    "performed_on": null,
+    "acquired_on": null
+   },
+   {
+    "id": "KO",
+    "label": "KO",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "WT/Rep1/1.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/Rep1/2.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep1/1.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep1/2.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ },
+ "{WT|KO}/{Rep1|Rep2}/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "pair",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "Rep1"
+   },
+   {
+    "id": "group-2",
+    "label": "Rep2"
+   }
+  ],
+  "control_group_id": null,
+  "runs": [
+   {
+    "id": "WT",
+    "label": "WT",
+    "performed_on": null,
+    "acquired_on": null
+   },
+   {
+    "id": "KO",
+    "label": "KO",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "WT/Rep1/1.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/Rep1/2.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/Rep2/1.tif": {
+    "group_id": "group-2",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/Rep2/2.tif": {
+    "group_id": "group-2",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep1/1.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep1/2.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep2/1.tif": {
+    "group_id": "group-2",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/Rep2/2.tif": {
+    "group_id": "group-2",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ },
+ "Rep1/{WT|KO}/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "pair",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "WT"
+   },
+   {
+    "id": "group-2",
+    "label": "KO"
+   }
+  ],
+  "control_group_id": "group-1",
+  "runs": [
+   {
+    "id": "Rep1",
+    "label": "Rep1",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "Rep1/WT/1.tif": {
+    "group_id": "group-1",
+    "run_id": "Rep1",
+    "sample": null,
+    "acquired_on": null
+   },
+   "Rep1/WT/2.tif": {
+    "group_id": "group-1",
+    "run_id": "Rep1",
+    "sample": null,
+    "acquired_on": null
+   },
+   "Rep1/KO/1.tif": {
+    "group_id": "group-2",
+    "run_id": "Rep1",
+    "sample": null,
+    "acquired_on": null
+   },
+   "Rep1/KO/2.tif": {
+    "group_id": "group-2",
+    "run_id": "Rep1",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ },
+ "{WT|KO}/20240512/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "single",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "20240512"
+   }
+  ],
+  "control_group_id": null,
+  "runs": [
+   {
+    "id": "WT",
+    "label": "WT",
+    "performed_on": null,
+    "acquired_on": null
+   },
+   {
+    "id": "KO",
+    "label": "KO",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "WT/20240512/1.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/20240512/2.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240512/1.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240512/2.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ },
+ "{WT|KO}/{20240512|20240519}/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "pair",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "20240512"
+   },
+   {
+    "id": "group-2",
+    "label": "20240519"
+   }
+  ],
+  "control_group_id": null,
+  "runs": [
+   {
+    "id": "WT",
+    "label": "WT",
+    "performed_on": null,
+    "acquired_on": null
+   },
+   {
+    "id": "KO",
+    "label": "KO",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "WT/20240512/1.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/20240512/2.tif": {
+    "group_id": "group-1",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/20240519/1.tif": {
+    "group_id": "group-2",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "WT/20240519/2.tif": {
+    "group_id": "group-2",
+    "run_id": "WT",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240512/1.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240512/2.tif": {
+    "group_id": "group-1",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240519/1.tif": {
+    "group_id": "group-2",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   },
+   "KO/20240519/2.tif": {
+    "group_id": "group-2",
+    "run_id": "KO",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ },
+ "20240512/{WT|KO}/{1|2}.tif": {
+  "version": "1.0.0",
+  "layout": "pair",
+  "groups": [
+   {
+    "id": "group-1",
+    "label": "WT"
+   },
+   {
+    "id": "group-2",
+    "label": "KO"
+   }
+  ],
+  "control_group_id": "group-1",
+  "runs": [
+   {
+    "id": "20240512",
+    "label": "20240512",
+    "performed_on": null,
+    "acquired_on": null
+   }
+  ],
+  "independence_confirmed": false,
+  "fields": {
+   "20240512/WT/1.tif": {
+    "group_id": "group-1",
+    "run_id": "20240512",
+    "sample": null,
+    "acquired_on": null
+   },
+   "20240512/WT/2.tif": {
+    "group_id": "group-1",
+    "run_id": "20240512",
+    "sample": null,
+    "acquired_on": null
+   },
+   "20240512/KO/1.tif": {
+    "group_id": "group-2",
+    "run_id": "20240512",
+    "sample": null,
+    "acquired_on": null
+   },
+   "20240512/KO/2.tif": {
+    "group_id": "group-2",
+    "run_id": "20240512",
+    "sample": null,
+    "acquired_on": null
+   }
+  }
+ }
+}

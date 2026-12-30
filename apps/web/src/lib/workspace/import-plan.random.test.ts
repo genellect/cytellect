@@ -9,10 +9,11 @@ type PlannedField = NonNullable<ImportPlan["fields"]>[number];
  * chosen. No two images may ever become one field, however their files are named; that a field is not found is no error.
  *
  * Some names leave it open: samples called like colours whose own colours are called like none, or have no name at all (GFP_1
- * beside RFP_1, WT_c1 beside WT_c2), and one sample left for each colour. There the plan may take the samples for colours, as a
+ * beside RFP_1, WT_c1 beside WT_c2), one sample left for each colour, and a laser line in front of a sample that is called like a
+ * stain, as it may be the number of an animal (405_GFP beside 405_RFP). There the plan may take the samples for colours, as a
  * reader would, but has to say that it is not sure. Left out is only what no reader would take for the truth: samples called DAPI,
- * GFP and RFP whose own colours are no dyes (DAPI_c1, IF-405/DAPI, nuclei_IF/DAPI) or have no name, and samples called like
- * stains of which each is left in one colour alone (GFP_CH2, mCherry_CH1).
+ * GFP and RFP whose own colours are no dyes (DAPI_c1, IF-405/DAPI, nuclei_IF/DAPI), or none but in the sample of the same name
+ * (DAPI/DAPI, GFP/LC3), or have no name, and samples called like stains of which each is left in one colour alone (GFP_CH2, mCherry_CH1).
  *
  * RANDOM_SEED and RANDOM_EXPERIMENTS try others and more of them.
  */
@@ -32,6 +33,8 @@ const COLOURS = [["DAPI", "GFP"], ["DAPI", "GFP", "RFP"], ["DAPI", "Cy5"], ["DAP
   ["w1DAPI", "w2GFP"], ["1_DAPI", "2_GFP"], ["BF", "GFP"], ["blue", "green", "red"], ["nuclei", "actin"], ["DAPI", "GFP", "merge"], ["c1", "c2", "c1-2"], ["DAPI", "アクチン"],
   ["青", "緑"], ["Phase", "Green"], ["Channel1", "Channel2"], ["DAPI-405", "GFP-488"], ["DAPI", "NCL-Alexa488"], ["DAPI", "H3K4me1", "H3K4me3"], ["DAPI", "IL-1a", "IL-1b"], ["DAPI", "α-actin", "β-actin"], ["DAPI", "S6", "pS6"], ["DAPI", "γH2AX"], ["DAPI", "CD3+", "CD8"], ["DAPI", "NCL (rabbit)", "NCL (mouse)"],
   ["DAPI", "Cy3", "Cy5"], ["DAPI", "SYTO 13", "Cy5-5"], ["DAPI", "E-cadherin", "ZO-1"], ["DAPI", "H3"], ["DAPI", "MAP2", "NeuN"], ["DAPI", "Actin", "α-tubulin"], ["BF", "marker"], ["phase_contr", "GFP"]];
+/** Pictures that lie beside the colours in the folder of an image, and are none of them. */
+const BESIDE = [["mask"], ["overview"], ["1", "2"], ["image 1", "image 2"], ["area1", "area2"], ["cortex1", "cortex2"], ["control"], ["A", "B"], ["C1", "C2"]];
 const OVERLAY = /^(?:merge|Overlay|c1-2)$/;
 /** Colours that no sample is called after. */
 const DYE = /DAPI|Cy5|Hoechst|Alexa|TRITC|FITC|BF|phase_/;
@@ -58,21 +61,27 @@ function experiment(random: () => number): Experiment | null {
   // channels at the end of a name, where programs write them, or as Fiji does in front of it: elsewhere they are samples.
   const at = /^[cw]\d$/i.test(colour[0]) || random() < 0.7 ? parts.length : Math.floor(random() * parts.length), named = random() < 0.85;
   if (named) parts.splice(at, 0, {kind: "colour", texts: colour});
-  const usual = pick(["_", "_", "-", " "]), folder = random() < 0.3 ? Math.floor(random() * (parts.length - 1)) : -1, gaps = parts.map((_, at) => at === folder ? "/" : random() < 0.9 ? usual : pick(["_", "-", " "])).map((gap, at) => gap === "-" && parts[at + 1]?.texts[0].startsWith("_") ? "_" : gap);
+  // A folder for each image, whose files are called by nothing but their colour (WT_1/DAPI).
+  const alone = named && at === parts.length - 1 && random() < 0.25;
+  const usual = pick(["_", "_", "-", " "]), folder = random() < 0.3 ? Math.floor(random() * (parts.length - 1)) : -1, gaps = parts.map((_, gap) => gap === folder || alone && gap === at - 1 ? "/" : random() < 0.9 ? usual : pick(["_", "-", " "])).map((gap, at) => gap === "-" && parts[at + 1]?.texts[0].startsWith("_") ? "_" : gap);
   let files: File[] = [{path: "", image: "", colour: "", z: null, t: null, sample: ""}];
   parts.forEach(({kind, texts}, at) => {files = files.flatMap(own => texts.map(text => {
     const path = own.path + text + (at < parts.length - 1 ? gaps[at] : ".tif"), number = Number(/\d+$/.exec(text)?.[0]);
     return kind === "colour" ? {...own, path, colour: text} : kind === "z" || kind === "t" ? {...own, path, [kind]: number} : {...own, path, image: `${own.image}|${text}`, ...(kind === "condition" ? {sample: text} : {})};
   }));});
-  const kept = random() < 0.4 ? 0.7 : 1, left = files.filter(() => random() < kept), dapi = condition.includes("DAPI"), seen = new Set(left.flatMap(({colour}) => UNKNOWN.test(colour) ? [] : [colour]));
-  if (dapi && (!named || /^(?:[cw]\d|\d{3}|nuclei)$/i.test(colour[0]) || ![...seen].some(text => DYE.test(text)))) return null;
+  const kept = random() < 0.4 ? 0.7 : 1, left = files.filter(() => random() < kept), others = alone && left.some(({colour}) => DYE.test(colour)) && random() < 0.4 ? pick(BESIDE) : [];
+  const beside = [...new Map(left.map(file => [file.path.slice(0, file.path.lastIndexOf("/") + 1), file]))].flatMap(([path, file]) => others.map(other => ({...file, path: `${path}${other}.tif`, image: `${file.image}|${other}`, colour: ""})));
+  const dapi = condition.includes("DAPI"), seen = new Set(left.flatMap(({colour}) => UNKNOWN.test(colour) ? [] : [colour]));
+  if (dapi && (!named || /^(?:[cw]\d|\d{3}|nuclei)$/i.test(colour[0]) || !left.some(({sample, colour}) => DYE.test(colour) && colour !== sample))) return null;
   // Samples that are called like none of these are told from colours in any name.
   if (!named) return {files: left, open: condition.some(text => /^\d{3}$/.test(text)) || [...STAINED, ...COUNTED].some(texts => texts.includes(condition[0]))};
   // What tells the colours has to be there: two names that are known, or a dye beside samples that are not called like one.
-  // Else the samples may as well be the colours. And so they may where every sample is left in one colour of its own.
-  const each = !left.some(a => left.some(b => a.sample === b.sample !== (a.colour === b.colour)));
-  if (each && STAINED.some(texts => texts.includes(condition[0]))) return null;
-  return {files: left, open: each || seen.size < (dapi || ![...seen].some(text => DYE.test(text)) ? 2 : 1)};
+  // Else the samples may as well be the colours. And so they may where every sample is left in one colour of its own: c1_CD8_3 and
+  // c2_DAPI_3 read as channel 1 and channel 2 of image 3. A colour with a sign (CD3+) tells which cells are meant, and nothing else.
+  const told = left.filter(({colour}) => !/\+$/.test(colour)), each = told.length > 0 && !told.some(a => told.some(b => a.sample === b.sample !== (a.colour === b.colour)));
+  const stained = STAINED.some(texts => texts.includes(condition[0]));
+  if (each && stained) return null;
+  return {files: [...left, ...beside], open: each || stained && /^\d{3}$/.test(colour[0]) && at < parts.findIndex(({kind}) => kind === "condition") || seen.size < (dapi || ![...seen].some(text => DYE.test(text)) ? 2 : 1)};
 }
 
 /** What is wrong in the plan of one experiment, and how many of its images that lie in several files are there and whole. */
@@ -103,6 +112,6 @@ describe("experiments made up at random", () => {
     }
     expect(wrong).toEqual([]);
     // That nothing is wrong would be true of a plan that names nothing.
-    expect(whole / images).toBeGreaterThan(0.35);
+    expect(whole / images).toBeGreaterThan(0.8);
   }, Math.max(60_000, 20 * Number(process.env.RANDOM_EXPERIMENTS ?? 0)));
 });

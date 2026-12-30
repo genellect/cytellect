@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {beforeEach, describe, expect, it} from "vitest";
 import {addRun, assignFields, emptyDesign, unassignField} from "./experiment-design";
-import {addedTo, savedPlaces, savePlaces, toPlace, unattended, withPlaced, type Places} from "./import-places";
+import {addedTo, byNames, savedPlaces, savePlaces, toPlace, unattended, withPlaced, type Places} from "./import-places";
 import type {ImportView} from "./imports";
 
 const view = (id: string, fields: Array<[string, string[]?]>) => ({id: `at the service ${id}`, client_import_id: id, fields: fields.map(([field_id, replaces = []]) => ({field_id, name: field_id, path: `${field_id}.czi`, form: "f", replaces}))}) as unknown as ImportView;
@@ -44,6 +44,10 @@ describe("images that were read while no page was open", () => {
     const items = [item("i1", [["a"], ["b"]]), item("i2", [["c"]], true)];
     expect(unattended(items, null, null)).toEqual({all: [], arrange: []});
     expect(unattended(items, new Set(["a"]), null)).toEqual({all: ["b"], arrange: ["b"]});
+  });
+  it("wait on when they are read in another way, and stay out when the researcher took them out", () => {
+    const {fields} = view("i1", [["a"], ["b2", ["b"]], ["c2", ["c"]]]);
+    expect(byNames(["a", "b2", "c2"], fields, new Set(["b"]))).toEqual(["a", "b2"]);
   });
   it("are placed by their folders only when nothing of their import stands in the experiment", () => {
     const placed = assignFields(design, ["a"], target);
