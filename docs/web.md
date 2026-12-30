@@ -149,8 +149,8 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
-known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups of the folders (「群と実験回：フォルダー名 変える」 opens
-実験) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
+known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups that the names tell (「群と実験回：フォルダー名 変える」, or ファイル名, opens
+実験; marks that can mean several things and tell images of one group and run apart are named there: 「名前にあり、群に使っていない印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
 one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
 it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
@@ -263,9 +263,9 @@ number alone (`WT_1`, `WT_2`). Letters and digits of full width are read like th
 A field in two parts is seen at once. Two samples in one field are seen by nobody. So the files stay apart wherever these rules
 do not decide. Some names can be read in two ways, as the colours of one place or as several places. They are joined, and the
 field says `sure: false`: whether it is one place is left to the pixels. Such are a letter and a number (`WT_c1`, `WT_c2`), colours that samples are
-called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`), folders or titles
-called `Channel 1` that may be chambers of a slide, numbers that go with the colour (`1_DAPI`, `2_GFP`), and an identifier that no
-other file has.
+called after as well with no dye among them (`GFP_1`, `RFP_1`), a word that nobody knows beside a dye (`KRAS`, also where it is all
+that a file is called), folders or titles called `Channel 1` that may be chambers of a slide, numbers that go with the colour
+(`1_DAPI`, `2_GFP`), and an identifier that no other file has.
 
 - **A name says its colour once.** A sample may be called like a stain: GFP cells, an NCL knock-out, control 1 as `C1`. Where
   two parts of a name could each be the colour, the files stay apart, whatever the parts are written with, unless one of
@@ -280,16 +280,26 @@ other file has.
   image, which is not that of one stain.
 - **A folder may be the sample too.** It is a colour when it changes with the colour that its files say
   (`20585-Hoechst/A01_s1_w1`), or when they say none. One that holds several colours or a merged picture is none
-  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. One dye in the title of a folder is what its images
-  show: `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+  (`Actin/1_GFP` beside `Actin/1_merge`), unless it is called after a dye. Neither is one that holds a folder for each image,
+  with a file there called by another colour alone (`GFP/1/DAPI`). One dye in the title of a folder is what its images show:
+  `DAPI_HeLa/GFP_1` and `DAPI_HeLa/RFP_1` are two samples.
+- **A folder for each image, with files called by nothing but what they show** (`WT_1/DAPI`, `WT_1/Iba1`): such names have
+  nothing in common to be laid over each other, so they are compared as they are. Beside a dye or a kind of light that no
+  sample is called after (`BF`), a word that nobody knows is another colour of the image, with `sure: false`, when it stands
+  beside one wherever it is (one folder in twenty may lack it). It is none when it counts from the first (`cortex1`, `cortex2`),
+  says what is counted or how a picture was made (`cells`, `mask`), is called like a folder above it, or holds the name of
+  another file beside it (`XZ PAR3`, `PAR3`). Where a file beside a dye is called `WT` or `control`, no word is one, nor in a
+  folder of more than 60 files, about as many stains as the largest panels have.
 - **A sign on a stain names the cells that have it or not** (`RFP+`, `CD4-`, `GFPneg`), a dose or a time beside it what was done to
   them (`PI_100nM`): no channel is called so. Signs at the ends of a word belong to it, in the name of a field too (`Dox-`,
   `-_-_1`).
 - **A letter and a number (`C1`, `w1`) may be a control, a well or a week.** They are channels only when the others of the
   selection make it plain: counted from the first, at the end of the name or as Fiji writes them in front of it, with the same
-  partners in every field; `w1` only behind a well or a site (`A01_w1`). Five or more of them, or numbers of two digits, are a
+  partners in every field; `w1` only behind a well or a site (`A01_w1`). Six or more of them, or numbers of two digits, are a
   row of wells, clones or slices, unless they are counted from 0, as only programs do (`c0` to `c5`). `C01` in front of the counts
-  of its fields, planes or times is a well (`C01_f02_z0`).
+  of its fields, planes or times is a well (`C01_f02_z0`). At the end of a name `C01` to `C05` may be both (`BBBC007-a9-C01`): they
+  are joined with `sure: false` where they count from 1 without a gap and nothing in the selection is called like another well
+  (`B02`, or `C02` in another place), stands in a row (`r02-C01`) or says a colour.
 - **A number belongs to the word it counts** (`slide 1 GFP`, `exp 5`, `Ex1`), and a folder is a colour only with its whole name
   (`GFP`, `1_DAPI`). `HeLa GFP`, `WT_DAPI`, `DAPI 2` and `GFP+` are samples, and `300nm`, `350nm`, `400nm` are sizes.
 - **A height or a time is read from its form** (`z001`, `T0001_XY01`, `t01z01`, `Z[00001]`), or where the other names leave no
@@ -307,6 +317,143 @@ A few programs write what no comparison can tell; their forms are written out in
 Micro-Manager 1.4). A colour is given as the name writes it, and as a stain only when that text names one: a filter (Cy5) says
 nothing about what was stained, and a picture in transmitted light is called so, not after the filter that was in the way
 (`TL-Brightfield - dsRed`). The order in which files were chosen changes nothing.
+
+### Groups, runs and the control
+
+The groups, the independent runs or animals and the control are read from the folders and names of the fields chosen
+together (`readExperiment` in `experiment-reading.ts`). It is one reading with that of the colours: a word is one thing, wherever
+it stands. A field is one entry with the paths of all its files. What the plan reads in them as a colour, a height or a time is taken out as it cuts it
+(`restOf` in `import-plan.ts`) and is neither a group nor a run. A stain in the place where another name says nothing but a control is
+the sample (`control_1`, `NCL_1`) and names no channel; GFP is so only where nothing but controls and stains stands there. A word that the
+plan knows for a colour and could not use (`A488`, `A647` in names that do not match) is said, and is a group only where the names tell no other.
+
+Two forms come out of it, always from the names of all images of the workspace: one more image is told by what it has in common with the
+others. Images go where those of the same group and run stand, whatever the researcher calls them now, and where some were moved to those of the same
+mark; what was placed or taken out by hand stays so. Two groups of the names come into one group and run only where the researcher has put such
+together: a design of the version before can have the runs as its groups, and then new images wait.
+
+Images added in steps come where they come all at once, or wait; they never go into a group or a run whose name says something else. As long as the
+design is what the names made of the images before, it is made anew of all of them (`madeAnew` in `automatic-setup.ts`: `N=1/WT` and `N=1/KO`, then
+`N=2/WT`, then `N=2/KO` give two runs, and `WT`, then `KO` two groups), and groups and runs that keep their name keep their id. A design that the
+researcher changed is only added to. When images that stood come elsewhere, one line says so (「群と実験回を作り直しました」).
+Where all new images wait nothing is made anew, and one run keeps its name.
+A design that somebody changed is only added to. When its runs are the parts of one run that the names tell now (`BR1` and `BR2` of `Rep1`), the next run (`Rep2`)
+waits, as it would count one more than there are; a run that the researcher divided (`Rep1` and 「皿 B」) holds nothing back. On a PC and in the Web service this is the same: the screen reads the names
+that each image has in its record (`image_info.reading.sources`), and waits until an import is over.
+
+One condition holds for every design that the names make, all at once, made anew or added to (`admitted` in `assignment-suggestions.ts`): in one
+group and one run all images agree in what the names of all images, also of those that wait, are read to differ in (the group, the further
+difference, the run, an amount, an age, a line), and a group agrees over its runs. Of new images only those that keep it are placed; the others wait,
+and the comparison that is there stays (`Rep1/KO1_DMSO`, `Rep1/KO1_ActD`, then `KO2`: the images of KO2 wait). A well or a position makes no
+image wait, unless the run is called by it. What stands is never undone: where the researcher put images together, or names that came later tell them
+apart, `unusedMarks` says what is not kept apart, from the same table (`matesOf`). What an earlier step read of few names can differ from
+what all say where the design cannot hold it, with more than two groups.
+
+The screens place the images added to a design of two groups by `suggestAssignments`
+(`assignment-suggestions.ts`), and the design is saved without a question; until 2026-12-27 they took the folder above the file for the group and
+the one above it for the run, whatever these were called. `layoutOf` (`experiment-layout.ts`) gives the experiment design 2.0.0, with
+several groups, a further difference, animals, and null where the names are silent. No screen uses it yet.
+
+A plus or a minus on one side of a word stays with it
+(`-Dox`, `RFP+`), also at an end of the name. What is left is cut into what it says alone
+(`experiment-marks.ts`: a run, an animal, a date, a dose or a time, the count of an image, a word), and the names are laid
+over each other folder by folder (`experiment-columns.ts`). What can mean only one thing is used:
+
+- Words, doses and times that differ are groups, called as they are written, the control first and amounts by their size.
+  Those that vary beside the groups (cell lines, genotypes, days) are a further difference and are never put together
+  with the first.
+- The control is the one group whose name means one: `control`, `WT`, `DMSO`, `PBS`, `mock`, `healthy`, `normal`, `normoxia`,
+  `naive`, what was not done to it (`untreated`, `non-irradiated`), 「対照」, 「陰性対照」, 「空ベクター」, 「健常」, 「未刺激」 and others (`channel-words.ts`).
+  `NT`, `NC`, `Con` and `Ctr` count only as the whole name of a group. Where two groups mean one, none is chosen. Words that
+  often mean something else are left out (`HC`, `basal`, `blank`), and so is `naive` beside primed or memory cells.
+- A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」, 「一回目」), an n that holds the same groups as the next (`N=1`; `n1` where it
+  holds several images, as it may count them else; neither within a wild type and a knockout, where it may be an animal), a day on which several groups were taken, or a numbered
+  folder that holds the same groups as the next (`1/WT`, `1/KO`, `2/WT`, …; `Pt1`, 「検体1」 by a list of such words). `BR1`, a biological replicate, is a run
+  as `Rep1` is, also within a group; inside another run or an animal (`Rep1/BR1`, `mouse1/BR1`) it is only said. What the names state goes before a numbered folder: with `20250310/検体1` and `20250317/検体1` the runs are the two days, also
+  where the second day is added later, and with `1/n1` the n. Steps of the work (`Tx1`, `IF1`, 「Stain1」) are runs only where the names hold no day, run, n or
+  sample at all; a technical repeat (`TR1`) is none.
+- A number behind any other word belongs to a name (`KO1` and `KO2`, `sg1`, `MKL1`, `Lot1`). Images with another number are not put into one group, at once as
+  little as in steps: `Rep1/KO1_DMSO` and `Rep1/KO2_DMSO` are two lines, a further difference beside the groups. They wait, also in a folder around all of them (`Fig1`),
+  which says nothing about the runs. A number behind the name of the group itself (`WT1`, `WT2`, `KO1`, `KO2`), and one behind an unknown word within the folder of a group
+  (`exp/WT/WF1`, `exp/KO/WF1`) or in small letters beside its name (`WT_pl1`, `KO_pl1`), may count repeats, plates or images: these are put together, and the numbers are said.
+- An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
+  holds several groups only where they are written inside it, and the same number in two groups is two animals.
+- A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
+  microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it
+  stands and however many there are.
+- Right and left, before and after are groups only where nothing else gives groups, and then two groups of one body. What
+  a person calls the body by is the animal: a number in a circle in front of both sides (「①右」, 「①左」), or a folder for
+  each (`1/left`, `1/right`). Any other mark that has both for nearly every value, as many images of the one as of the
+  other, is only offered as the animal, because a number beside a side may count its pictures (`4KI1B1L` to `4KI1B4L` and
+  `4KI1B1R` to `4KI1B6R` in zenodo.3985099), and one beside before and after the places in a dish. A number at the end is
+  offered only where both sides have the same ones and no other number is there.
+- A number behind a word counts repeats only where something says so: every group has the same numbers or several, they go on from one group to
+  the next (`WT1`, `WT2`, `KO3`, `KO4`), the word is there without a number too, or a control has several. Else it belongs to the name:
+  `KO1` and `KO2` beside `WT`, `siCDK1` beside `siNIN`, `IL2` beside `IL6`.
+- A mark that is not explained and parts every group in the same two to four values is a further difference (`P7`, `P14`, `P28`; `H1` to `H3`;
+  1000 and 3000 cells), and so are times from `T0`. Letters that usually count are none (`s1`, `c1`, `P1`, `M1`).
+- `R1`, `R2`, `R3` are runs. `P1`, `M1` and, beside a control that has several, `#11` are animals where each is in one group alone.
+- A number is never cut. Digits, a point and digits are one number, whatever stands behind them (`1.5 uM`, `1·5 uM`, `Drug 1.5`), and the unit belongs to
+  the whole (`1,5_uM`, `2.5-h`, `5 wt%`, `6 J/cm2`, `1,000 nM`, `1.5E-6 M`, `1.5x10-6 M`, `10-20 uM`). A single capital is a unit only behind different
+  numbers that do not count (`0.1 M`, `1 M`, `5 U`, `50 U`, not `1M`, `2M`, `3F`). Two parts that both count (`1.1`, `1.2`, `2.1`) are two counts.
+- Different numbers beside a word that nobody knows are amounts of it (`5 foo`, `10 foo`), and so are those at one place of which some have a point
+  (`Drug 0.5`, `Drug 5`). Not where the numbers count (1, 2, 3), nor the numbers of samples: large ones (`13512_liver`), and those that differ within
+  every group and are the same in no two (`WT_3 neuron`, `WT_7 neuron`, `KO_5 neuron`, `KO_9 neuron`). Nor where the words take turns there.
+- A wild type is that of something: `NPM1 WT` and `MYO10WT` are the control of other forms of the same protein or line, for which at least half
+  of the other groups have its name (`NPM1 WT`, `NPM1 mut`, `FBL mut`). `EWSR1_WT1` has a gene in it.
+- The rows of a plate (`B - 02`, `C - 02`) are places and no groups.
+- Upper and lower case, a blank, a hyphen and an underscore make no other word (`ZnO PEEK`, `ZnO-PEEK`). A misspelt word
+  stays a group of its own. One character of a script without capitals is a whole word (「薬1」, 「右1」, 「3日」); a letter
+  alone is an initial that can mean anything (`D1`, `P3`).
+- A word that is written on to a number is read by itself where it takes turns with others behind the same numbers and
+  these count (`1WT`, `1KO`, `2WT`, `2KO`), and always when it is a side (「1右」, 「①左」, `1R` beside `1L`). A number that
+  is a part of the word or its amount stays with it (`12HD`, `4minCtrl`, `5PTX`). A word for a person or an animal that
+  takes turns with another word in front of the same numbers is a group (「正常1」, 「患者1」).
+
+Whatever differs among fields that are put together and was not used is returned as unread, with what every field has
+there, so that a mean does not hide it: marks that can mean several things (`#1`, `P1`, `C1`, four digits, a number
+between words, a minus sign that may be a hyphen), wells, slides and sections, sides, a second lens, runs or days that only
+some names have, and the colour of pictures that the plan leaves alone, as no field tells it. Only the number at the end of a
+name and a position go without saying. 「実験」 names these marks place by place, the
+ones that may be a difference before those that count, with an example (`WT_□_1`) where the same mark stands at two places. A press on one picks its
+images, and 「移す」 moves them together (`MoveFields.tsx`, `move-targets.ts`): to a run or a group that is there, or to a new one called like the
+mark (「新しい実験回：0523」). Images of several runs are offered a new run for each of these first (「N=1 P2、N=2 P2」), then one together. Images that
+only change their run keep their group, and an empty group that the researcher named keeps its name. 「画像」, 「統計」 and 「グラフ」 have the same line, with 「群と実験回を変える」. A mark
+that has a run of its own is used, and no longer named. At most one reading of the marks is offered, with what it would do; it is never used
+by itself.
+
+A field has no group when its name has nothing in common with the others, or when it shows another picture again, which
+would count one image twice: a `mask`, `crop`, `zoom` or `merge`, a picture saved in a second format (`ant.tif` beside
+`ant.nd2`), and the one of all colours beside the colours (`4x.tif` beside `4x_ch00.tif`, as microscopes save them; the plan
+leaves both alone). Of the same field the file that holds the most stays: that of the microscope, then colours in files of
+their own, then one picture of all; a photograph last. None of this changes how the others are read, and neither does the
+order of the files. More groups than an experiment can hold (100, and 50 levels of the further difference) are not read at
+all.
+
+The reading can be wrong, so what a researcher sets by hand has to go before it. Four times it was compared with answers that were
+written by hand from the names and descriptions of public studies: twice by the author and twice by somebody else. Each time the rules were
+fixed before, the studies had been looked at by nobody, and they were read once. "Seen" is a difference that the screen shows: one group is
+split, or groups are together and the mark that tells them apart is among the unread.
+
+| Selections that were read right / left unread / wrong but seen / wrong and not said | Groups | Runs and animals | Control (right / unread / wrong) |
+|---|---|---|---|
+| First evaluation, 75 of 54 studies | 36 / 9 / 28 / 2 | 64 / 5 / 5 / 1 | 63 / 11 / 1 |
+| Second, 67 of 30 studies, with rules corrected on the first | 34 / 12 / 19 / 2 | 61 / 6 / 0 / 0 | 59 / 8 / 0 |
+| Third, 116 of 63 studies, by somebody else, with rules corrected on both | 66 / 10 / 37 / 3 | 92 / 24 / 0 / 0 | 59 / 29 / 2 of 90 |
+| Fourth, 58 of 19 studies, by somebody else, with rules corrected on all three | 34 / 1 / 23 / 0 | 52 / 2 / 4 / 0 | 50 / 2 / 6 |
+| The 316 of these four with the code of today (75 + 67 + 116 + 58) | 191 / 41 / 83 / 1 | 277 / 33 / 5 / 1 | 240 / 45 / 5 of 290 |
+| 36 made sets of names of Japanese laboratories, written before they were read | 32 / 1 / 3 / 0 | 27 / 8 / 1 / 0 | 28 / 8 / 0 |
+| 32 other made sets, with rules corrected on the 36 | 30 / 0 / 2 / 0 | 31 / 1 / 0 / 0 | 27 / 5 / 0 |
+
+About half of the groups of a new study are read right, and every correction helped the names on which it was made more than new ones: 48 %, 51 %,
+57 % and 59 % in the four evaluations, and 51 % in the fourth when every study counts alike. Of names that nobody had seen, the fourth was the
+first in which nothing was put together without a word. Made names say less than those of studies: they are regular. What a new study brings are other
+ways of writing. The row of the code of today is no test of new
+names: rules and the words for a control were completed on these studies as well. Examples of every kind stand in
+`experiment-reading.test.ts` as they are read, and so do the two that put groups together without a word. Where every
+image has a number of its own that is said (`Td066_0D`, `Td071_3D`), the mark beside it is not (0D and 3D, a side, a
+slide). And a number that is a dose in some names and a slice in others (`MMF 1 1`, `MMF 1`) may be said as one and the
+same: with all the names of that study the doses are read, and the slices without a dose stand among those of the dose 1 without a word.
 
 ## Data boundary
 

@@ -13,7 +13,7 @@
  * has the same partners.
  */
 import {isAntibody, isNuclei, ACQUISITION, CARRIER, CHANNEL_MARKER, COUNTED, OTHER_MARKER, UNIT, isControl, isPlainLight, isProcessing, isWavelength, stainIn, stainOf, wordKind} from "./channel-words";
-import {GAP, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
+import {GAP, layoutOfAll, layouts, partTokens, parts, signed, span, splitPath, tokens, type Cut, type Layout, type Part, type Range, type Token} from "./name-parts";
 
 /** The colour of one file and the field it belongs to. */
 export interface Placement {
@@ -21,6 +21,8 @@ export interface Placement {
   key: string;
   /** What is left of the name once the colour, the height and the time are taken out; of the last folder, where nothing is. */
   name: string;
+  /** The folders and the name without the same, from the outermost: what a sample can be called by (experiment-reading.ts). */
+  rest?: readonly string[];
   /** The part of the name that says the colour, as it is written; null where the name says none. */
   colour: string | null;
   /** The same for one colour, however it is written (Hoechst 33342, hoechst33342). */
@@ -37,7 +39,7 @@ export interface Placement {
   /** A picture whose name calls it merged: it shows more than the colour that the name may say. */
   merged?: true;
 }
-type Colour = Pick<Placement, "colour" | "token" | "stain" | "sure">;
+type Colour = Pick<Placement, "colour" | "token" | "stain" | "sure" | "rest">;
 
 const INDEX = /^(?:c|ch|chan|channel|chs|w|wv|wave|wavelength|lambda|\u03bb)[ _-]?\d+$/i;
 /** The colour that a text of a name says. */
@@ -285,8 +287,9 @@ function folderNames(folders: readonly string[], level: number): Stretch {
 function folderStretches(folders: readonly string[], level: number): Stretch[] {
   const texts = [...new Set(folders)], row = new Map(texts.map((text, index) => [text, index]));
   if (texts.length < 2) return [];
-  const [layout, ...others] = layouts(texts.map(tokens)), order = new Map(layout.names.map((name, index) => [name, index]));
-  if (others.length) return [folderNames(folders, level)];
+  const layout = layoutOfAll(texts.map(tokens));
+  if (!layout) return [folderNames(folders, level)];
+  const order = new Map(layout.names.map((name, index) => [name, index]));
   const at = folders.map(folder => order.get(row.get(folder)!)!);
   return stretchesOf(texts, layout, texts.map(tokens), level).map(({values, cuts, marked}) => ({level, values: at.map(index => values[index]), cuts: at.map(index => cuts[index]), marked: at.map(index => marked[index])}));
 }
@@ -351,7 +354,7 @@ function cutOut(text: string, ranges: readonly Range[]): string {
 /** What is left of a path once some stretches are taken out of it, with the heights and times, and with the marks that go
  * with them: the marker left in front of a colour (wv UV - DAPI), the unit of a wavelength or an exposure (405nm, 50ms) and
  * identifiers of its own. A stain that the name holds elsewhere stays: it is the sample's (NCL-KO_1_NCL). */
-function leftOf({folders, stem, name, counts}: Source, cuts: readonly Cut[], shared: ReadonlySet<string>): Pick<Placement, "key" | "name"> {
+function leftOf({folders, stem, name, counts}: Source, cuts: readonly Cut[], shared: ReadonlySet<string>): Pick<Placement, "key" | "name" | "rest"> {
   const at = (level: number) => [...cuts, ...counts].flatMap(({level: own, range}) => own === level && range ? [range] : []);
   const extra: Range[] = name.filter(token => token.kind === "id" && !shared.has(token.text.toLowerCase())).map(token => [token.start, token.end]);
   for (const {level, range} of cuts) {
@@ -363,7 +366,7 @@ function leftOf({folders, stem, name, counts}: Source, cuts: readonly Cut[], sha
   const hyphens = (text: string) => text.replaceAll("\u2212", "-"), above = folders.map((folder, index) => {const own = at(folders.length - index);return own.length ? hyphens(cutOut(signed(folder), own)) : folder;}).filter(Boolean);
   // A name that is nothing but an identifier and a colour is that of the field the identifier names.
   const left = cutOut(signed(stem), [...at(0), ...extra]) || (name.find(token => token.kind === "id")?.text ?? "");
-  return {key: [...above, left.normalize("NFKC").split(/[-_ .]+/).filter(Boolean).join("-")].filter(Boolean).join("/").normalize("NFKC"), name: hyphens(left) || (above.at(-1) ?? "")};
+  return {key: [...above, left.normalize("NFKC").split(/[-_ .]+/).filter(Boolean).join("-")].filter(Boolean).join("/").normalize("NFKC"), name: hyphens(left) || (above.at(-1) ?? ""), rest: [...above, hyphens(left)].filter(Boolean)};
 }
 
 /** Which texts of a stretch are colours, when it can be the colour at all. */
@@ -400,6 +403,10 @@ function readingOf(stretch: Stretch, counts?: boolean): Reading | null {
   }
   const nuclei = values.filter(({text}) => isNuclei(text) || /^dna$/i.test(text)), antibodies = values.filter(({text}) => isAntibody(text));
   if (nuclei.length && antibodies.length && nuclei.length + antibodies.length === values.length) return {...reading(2, false, nuclei, antibodies), asked: new Set()};
+  // So are the symbols of proteins (核 beside 53BP1, GFAP), which are asked for like those beside a dye. A word (Axon, Ground_Truth) may be a
+  // drawing.
+  const unknown = values.filter(value => !nuclei.includes(value));
+  if (nuclei.length && unknown.length && unknown.every(value => value.look === "word" && /^[^\s_]*(?:\d|\p{Lu}[^\s_]*\p{Lu})[^\s_]*$/u.test(value.text) || antibodies.includes(value))) return reading(2, false, nuclei.map(value => ({...value, look: "structure" as const})), unknown);
   // A part in which one of the names says WT, DMSO or KO is the sample.
   if (as("control").length) return null;
   // A picture called merged says that the part names colours.
@@ -652,11 +659,22 @@ function take({sources, shared}: Comparison, family: Family, part: ColourPart, m
   // Channels are counted from the first (c0 or c1), and Fiji leaves none out.
   const numbers = unsure ? [...new Set(placed.map(({own}) => count(own)))].sort((a, b) => a - b) : [];
   if (numbers[0] > 1 || placed.some(({own}) => /^C\d/.test(own.text)) && reading.form && numbers.some((number, index) => number !== numbers[0] + index)) return null;
-  // Five or more of them, or numbers of two digits, are the wells of a row (C01 to C12), clones or slices. Programs count their
-  // channels from 0 as well, which nobody does with samples (idr0097: c0 to c5).
-  const letters = members.map(index => main.values[index]), all = new Set(letters.map(count));
-  if (unsure && !all.has(0) && letters.some(({sure}) => sure < 3) && (all.size > 4 || letters.some(({text}) => /^\D+\d\d$/.test(text.normalize("NFKC"))))) return null;
+  // Six or more of them, or numbers of two digits, are the wells of a row (C01 to C12), clones or slices, unless the wells may be
+  // channels as well. Programs count their channels from 0 too, which nobody does with samples (idr0097: c0 to c5).
+  const letters = members.map(index => main.values[index]), all = new Set(letters.map(count)), long = letters.filter(({text}) => /^\D+\d\d$/.test(text.normalize("NFKC")));
+  const open = () => !main.level && long.every(({text}) => /^\p{Lu}/u.test(text)) && Math.max(...all) === all.size && openWells(sources, new Map(members.map(index => [family.files[index], main.cuts[index]!])));
+  if (unsure && !all.has(0) && letters.some(({sure}) => sure < 3) && (all.size > 5 || long.length && !open())) return null;
   return placed;
+}
+/** Whether C01, C02, … may be channels as well as wells (BBBC007-a9-C01): nothing else in the selection is called like a well (B02, or
+ * C02 in another place) or stands in a row (r02-c01), and no name says a colour. `cuts`: where they stand, for every file. */
+function openWells(sources: readonly Source[], cuts: ReadonlyMap<number, Range>): boolean {
+  return sources.every(({name, folders}, file) => [name, ...folders.map(tokens)].every((own, level) => own.every((token, at) => {
+    const number = own[at + 1];
+    if (saysColour(token)) return false;
+    if (token.kind !== "word" || number?.kind !== "number" || number.start !== token.end || own[at - 1] && own[at - 1].kind !== "between") return true;
+    return !(/^r(?:ow)?$/i.test(token.text) || /^[a-p]$/i.test(token.text) && !/^[fp]$/.test(token.text) && /^(?:0[1-9]|1\d|2[0-4])$/.test(number.text)) || !level && cuts.get(file)?.[0] === token.start;
+  })));
 }
 /** Whether a count called `ch` may be that of a chamber or an animal (Channel 1/3, ch1_2): people write it so. Programs write it at
  * the end of a name, beside another count (pos1_ch1), or with zeros (ch00). */
@@ -699,9 +717,13 @@ interface Samples {words: ReadonlySet<string>; folders: ReadonlySet<string>; mer
 const isAmong = ({colours}: Reading, samples: ReadonlySet<string>) => [...colours.keys()].some(text => samples.has(fold(text)));
 function samplesOf(sources: readonly Source[], said: readonly Said[]): Samples {
   const words = new Set<string>(), folders = new Set<string>(), merged = new Set<string>(), channels = new Map<string, string>();
+  const sureOf = (folder: string) => nameOf(folder) || Number(isWavelength(folder));
   sources.forEach((source, file) => {
-    const {marks, pieces} = said[file], named = marks.filter(({count}) => !count), folder = unnumbered(source.folders.at(-1) ?? ""), above = nameOf(folder) || Number(isWavelength(folder));
+    const {marks, pieces} = said[file], named = marks.filter(({count}) => !count), folder = unnumbered(source.folders.at(-1) ?? ""), above = sureOf(folder);
     if (above && named.some(({text, level}) => level >= above && fold(text) !== fold(folder))) folders.add(fold(folder));
+    // The folder of a sample may hold one for each of its images, with files called by their colour alone (GFP/1/DAPI).
+    const whole = folderSays(source.stem);
+    if (whole && whole < 4) for (const own of source.folders.slice(0, -1).map(unnumbered)) if (sureOf(own) && whole >= sureOf(own) && fold(unnumbered(source.stem)) !== fold(own)) folders.add(fold(own));
     if (above && source.name.some(({says}) => says === "composite")) merged.add(fold(folder));
     for (const {text, count, level} of marks) if (above && count && level > 3) {const path = source.folders.join("/");if ((channels.get(path) ?? fold(text)) !== fold(text)) folders.add(fold(folder));channels.set(path, fold(text));}
     if (marks.some(({level}) => level > 1) || titleSays(source.folders.at(-1) ?? "")) for (const text of [...named.filter(({level}) => level < 2), ...pieces, ...source.name.filter((_, at) => isLine(source.name, at))].map(({text}) => fold(text))) words.add(text);
@@ -799,8 +821,9 @@ function overlaysOf(sources: readonly Source[]): Map<number, number[]> {
 export function readNames(paths: readonly string[], counts: ReadonlyMap<string, readonly Cut[]> = new Map()): Map<string, Placement> {
   const all = paths.map((path): Source => {const {folders, stem} = splitPath(path);return {path, folders, stem, name: tokens(stem), counts: counts.get(path) ?? []};}), lists = overlaysOf(all), shared = identifiers(all), result = new Map<string, Placement>();
   /** A file that is a field of its own, as far as its name says. */
-  const whole = (source: Source) => ({key: `\u0000${source.path}`, name: leftOf(source, [], shared).name});
+  const whole = (source: Source) => ({...leftOf(source, [], shared), key: `\u0000${source.path}`});
   read(all.filter((_, file) => !lists.has(file)), shared, (source, left, colour) => result.set(source.path, {...left ?? whole(source), ...colour, ...source.name.some(({says}) => says === "composite") ? {merged: true} : {}}));
+  for (const {file, left, colour} of bareWords(all, shared, result)) result.set(all[file].path, {...left, ...colourOf(colour.text, false)});
   // A picture of several colours goes with the field of the pictures it lists, or with the one that is left of its name
   // without the word that calls it merged, when several colours are there.
   const colours = new Map<string, {name: string; tokens: Set<string>}>();
@@ -815,6 +838,44 @@ export function readNames(paths: readonly string[], counts: ReadonlyMap<string, 
     } else if (result.get(source.path)!.colour === null) for (const key of mergedOf(source, shared)) if (!result.get(source.path)!.overlay) over(source, key);
   });
   return result;
+}
+/** More files than this in one folder are not the colours of one image: the largest panels of antibodies have about as many. */
+const PANEL = 60;
+/** Files called by nothing but a word that nobody knows, in the folder of one that is called by a dye, a kind of light or the nuclei alone (WT_1/Iba1
+ * beside WT_1/DAPI). Names that share nothing are no family, so these were compared with none. They are compared here by their whole names
+ * over all folders, and such a word is a colour where `take` would say so of any other name. It is none when it says how a picture was made
+ * or what is counted (cells), holds what another file beside it is called (XZ PAR3 beside PAR3, not p-ERK beside ERK), is called like a
+ * folder above it, or is one of several that count from the first (cortex1, cortex2). */
+function bareWords(sources: readonly Source[], shared: ReadonlySet<string>, placed: ReadonlyMap<string, Placement>): Taken[] {
+  const at = ({folders}: Source) => folders.join("/"), whole = ({stem}: Source): Range => [0, stem.length];
+  const isDye = (source: Source) => isNuclei(source.stem) && placed.get(source.path)?.colour === null || (isNuclei(source.stem) || folderSays(source.stem) === 2 && (wordKind(source.stem) !== "light" || isPlainLight(source.stem))) && placed.get(source.path)?.key === leftOf(source, [{level: 0, range: whole(source)}], shared).key;
+  const known = new Set(sources.flatMap((source, file) => isDye(source) ? [file] : [])), dyes = new Set([...known].map(file => at(sources[file])));
+  if (!dyes.size) return [];
+  const open = sources.flatMap((source, file) => !known.has(file) && placed.get(source.path)?.colour === null ? [file] : []), beside = new Map<string, Set<string>>(), numbers = new Map<string, Set<number>>();
+  for (const source of sources) beside.set(at(source), (beside.get(at(source)) ?? new Set()).add(fold(source.stem)));
+  const counted = ({stem}: Source) => /^(.*\D)(\d+)$/.exec(stem.normalize("NFKC").toLowerCase()) ?? [];
+  for (const file of open) {const [, word, number] = counted(sources[file]);if (word) numbers.set(word, (numbers.get(word) ?? new Set()).add(Number(number)));}
+  const inTurn = (source: Source) => {const own = [...numbers.get(counted(source)[1]) ?? []].sort((a, b) => a - b);return own.length > 1 && own[0] < 2 && own.every((number, index) => number === own[0] + index);};
+  // Cells, mice and slides, also one of them by a letter (cellA); two letters are short for a stain as well (NR), and FISH is one.
+  const isThing = (word: string) => !/^fish$/i.test(word) && [word, word.slice(0, -1)].some(own => !/^[a-z]{0,2}$/i.test(own) && COUNTED.test(own));
+  const isNone = (source: Source) => {
+    const {stem, folders} = source, near = beside.get(at(source))!, words = stem.split(/[\s_.-]+/).filter(Boolean), several = words.length > 1 && !/^p(?:hospho)?[\s_-]/i.test(stem);
+    return stem.trim().length < 2 || near.size > PANEL && dyes.has(at(source)) || inTurn(source) || folders.some(folder => fold(folder) === fold(stem)) || words.length < 2 && stem.length > 2 && OTHER_MARKER.test(words[0])
+      || words.some(word => isProcessing(word) || isThing(word) || several && near.has(fold(word)));
+  };
+  const values = new Map([...known, ...open].flatMap((file): Array<[number, Value]> => {
+    const source = sources[file], {stem, name} = source, value = valueOf(stem, stem, name, null, name);
+    // Beside a dye, a name like WT tells that the others are those of samples as well, and one that counts places (s2) that p53 may do so.
+    return known.has(file) || (value.look === "word" ? !isNone(source) : dyes.has(at(source)) && (value.look === "control" || value.look === "place")) ? [[file, value]] : [];
+  }));
+  const files = [...values.keys()], cuts = files.map(file => whole(sources[file])), main: Stretch = {level: 0, values: [...values.values()], cuts, marked: files.map((file, index) => ({text: sources[file].stem, range: cuts[index]}))};
+  // Folders that are called like colours beside each other may be the colour as well (GFP/LC3, RFP/LC3).
+  const above = folderNames(files.map(file => sources[file].folders.at(-1) ?? ""), 1), reading = readingOf(main);
+  // Beside a dye they say what the cells express (GFP/DAPI, GFP/LC3, mCherry/DAPI, mCherry/LC3).
+  const rival = looksOf(main).has("dye") && above.values.every(({look}) => look === "protein") ? null : readingOf(above);
+  if (!reading) return [];
+  const members = [...files.keys()].filter(index => isColour(reading, main.values[index]) && !(rival && isColour(rival, above.values[index]))), family: Family = {files, stretches: [main], folders: [], notChannels: []};
+  return (take({sources: [...sources], families: [family], shared}, family, {main, reading, stretches: [main]}, members) ?? []).filter(({colour, file}) => reading.asked.has(colour.text) || isAntibody(colour.text) || isNuclei(colour.text) && placed.get(sources[file].path)?.colour === null);
 }
 /** The fields that a picture may go with which is called merged: what is left of its name without the word that says so, or all of
  * it when the others were split from it (Merged_RGB, Merged_RGB_Red). None for any other name. */
@@ -844,7 +905,10 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
       varied.set(file, {family, index});
       const holds = ({main, reading}: ColourPart) => {const value = main.values[index];
         return isColour(reading, value) && !(value.look === "index" && !main.level && (family.notChannels[index].has(main.cuts[index]![0]) || both[file]));};
-      const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3), part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : null;
+      const possible = own.filter(holds), plainly = possible.filter(({reading}) => reading.level > 3);
+      // Beside a part that holds a dye, one of nothing but proteins says what the cells express (GFP_1_DAPI, GFP_1_GFP, mCherry_1_DAPI).
+      const dyed = possible.filter(({main, reading}) => !reading.count && reading.level === 2 && looksOf(main).has("dye")), express = possible.every(own => dyed.includes(own) || !own.reading.count && own.main.values.every(({look}) => look === "protein"));
+      const part = possible.length === 1 ? possible[0] : plainly.length === 1 ? plainly[0] : express && dyed.length === 1 ? dyed[0] : null;
       if (!part) {if (possible.length) torn.add(file);return;}
       const says = decided(sources[file], family, index, part, said[file], samples);
       if (says === "folder") inFolder(file);else if (says && says !== "part") put(file, without(file, says), colourOf(says.text, says.level > 1));else if (!says) torn.add(file);
@@ -857,7 +921,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
       for (const [key, own] of fields) {
         // The same rest of the name with colours of its own, written in another way, is another series of images.
         const again = own.length > 1 ? series.get(key) ?? 0 : 0;
-        for (const {file, left, colour, sure} of own) put(file, again ? {key: `${key}\u0000${again}`, name: left.name} : left, colourOf(colour.text, sure));
+        for (const {file, left, colour, sure} of own) put(file, again ? {...left, key: `${key}\u0000${again}`} : left, colourOf(colour.text, sure));
       }
       for (const [key, own] of fields) if (own.length > 1) series.set(key, (series.get(key) ?? 0) + 1);
       // A letter that did not make its set plain names no channel either.
@@ -868,9 +932,12 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
 
   // The others say their colour by themselves: with the one word or count that stands alone in the name, else with a stain
   // that is a piece of a longer name (H2B-GFP), else with the folder they lie in.
-  const alone: Array<{file: number; left: Pick<Placement, "key" | "name">; mark: Mark}> = [];
+  const alone: Array<{file: number; left: Pick<Placement, "key" | "name" | "rest">; mark: Mark}> = [];
   // What the sample is called in one name (GFP_1_DAPI) is no colour of a file alone either (GFP_1_KRAS), nor in a folder of DAPI.
   const isSample = (text: string, source: Source) => samples.words.has(fold(text)) || titleSays(source.folders.at(-1) ?? "");
+  /** A protein in the place where another name says nothing but control or WT is what was changed in the sample (control_1, NCL_1). GFP is so
+   * only where nothing but controls and stains stands there: beside other words (EGFP, Olig2, Merge) it is the colour. */
+  const besideControl = ({text: own, level, tokens: words}: Mark, {stretches}: Family, index: number) => level < 2 && stretches.some(stretch => {const cut = stretch.level ? null : stretch.cuts[index];return !!cut && cut[0] === words[0].start && cut[1] === words.at(-1)!.end && stretch.values.some(({look, text}) => look === "control" && isControl(text)) && (wordKind(own) !== "protein" || stretch.values.every(({look, text}) => look === "control" && isControl(text) || !!stainOf(text) || wordKind(text) === "protein" || wordKind(text) === "dye"));});
   for (const file of [...open]) {
     const source = sources[file], {family: changing, index} = varied.get(file)!, {pieces} = said[file], marks = said[file].marks.filter(mark => isChannel(mark, changing, index)), plainly = marks.filter(({level}) => level > 3), folder = source.folders.at(-1) ?? "";
     // The number of a channel may stand beside the name of its dye (DAPI_c1), as long as all names have the same.
@@ -879,7 +946,7 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
     const dyes = marks.filter(({count, level}) => !count && level === 2), apart = marks.length === 2 && !marks.some(({count}) => count) && dyes.length === 1 && source.name.some(({kind, start}) => kind !== "between" && start > marks[0].tokens.at(-1)!.start && start < marks[1].tokens[0].start);
     const mark = marks.length === 1 ? marks[0] : plainly.length === 1 ? plainly[0] : own ?? (apart ? dyes[0] : undefined);
     const whichever = marks.length === 2 && mark === own && changing.stretches.some(stretch => !stretch.level && looksOf(stretch).has("index"));
-    if (mark && !mark.count && mark.level < 2 && isSample(mark.text, source)) put(file, null, UNNAMED);
+    if (mark && !mark.count && mark.level < 2 && (isSample(mark.text, source) || besideControl(mark, changing, index))) put(file, null, UNNAMED);
     else if (mark && !whichever) {const whole = mark === own ? {...own, tokens: marks.flatMap(({tokens: words}) => words)} : mark;alone.push({file, mark: whole, left: without(file, whole)});}
     else if (marks.length) put(file, null, UNNAMED);
     else if (new Set(pieces.map(token => token.text.toLowerCase())).size === 1) put(file, null, isSample(pieces[0].text, source) ? UNNAMED : colourOf(pieces[0].text));
@@ -893,6 +960,6 @@ function read(sources: readonly Source[], shared: ReadonlySet<string>, place: (s
   for (const {file, left, mark} of alone) note(left.key, varied.get(file)!.family, fold(mark.text));
   for (const {file, left, mark} of alone) {
     const others = used.get(left.key)!, apart = others.get(varied.get(file)!.family)!.size > 1 || mark.count && mark.level < 4 && (others.size > 1 || isBare(sources[file].name, token => mark.tokens.includes(token)));
-    place(sources[file], apart ? null : left, apart && (mark.count || mark.level !== 2) ? UNNAMED : colourOf(mark.text, mark.level > 1 && !hasOwnId(sources[file], shared)));
+    place(sources[file], apart ? null : left, apart && (mark.count || mark.level !== 2) ? UNNAMED : {...colourOf(mark.text, mark.level > 1 && !hasOwnId(sources[file], shared)), rest: left.rest});
   }
 }

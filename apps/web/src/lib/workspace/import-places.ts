@@ -37,5 +37,11 @@ export function unattended(items: ReadonlyArray<Pick<ImportItem, "view" | "their
   const own = looked ? items.flatMap(({view, theirs}) => view && !theirs ? [view.fields.map(({field_id}) => field_id)] : []) : [], left = own.map(ids => ids.filter(id => !looked!.has(id)));
   return {all: left.flat(), arrange: left.filter((_, at) => !own[at].some(id => design?.fields?.[id])).flat()};
 }
+/** The new images that their names place. One that was read in another way is where the one before it was, also when the researcher had taken that
+ * one out; but it goes on waiting where that one waited (`added`: those that no design has taken yet). */
+export const byNames = (fresh: readonly string[], brought: ImportView["fields"], added: ReadonlySet<string>): string[] => fresh.filter(id => {
+  const before = brought.find(one => one.field_id === id)?.replaces ?? [];
+  return !before.length || before.some(own => added.has(own));
+});
 export const withPlaced = (places: Places, done: readonly ToPlace[]): Places => ({...places, ...Object.fromEntries(done.flatMap(({id, fields}) =>
   places[id] ? [[id, {...places[id], placed: [...places[id].placed, ...fields]}]] : []))});

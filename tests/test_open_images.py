@@ -33,6 +33,7 @@ from cytellect_analysis.open_images import MissingPlane, NoPicture, open_images,
 from defusedxml import ElementTree
 from PIL import Image
 from test_open_tiff import PIXELS, page, tiff
+from traced_memory import start_tracing
 
 FORMATS = Path(__file__).parents[1] / "fixtures/public/formats"
 needs_fiji = pytest.mark.skipif(not os.environ.get("CYTELLECT_FIJI_EXECUTABLE"), reason="the general reader is part of Fiji")
@@ -938,7 +939,7 @@ def test_a_page_of_a_damaged_size_takes_no_memory(tmp_path):
     whole, rows = (tmp_path / "a.tif").read_bytes(), struct.pack("<HHII", 257, 4, 1, 4)
     assert rows in whole
     (tmp_path / "a.tif").write_bytes(whole.replace(rows, struct.pack("<HHII", 257, 4, 1, 1 << 24)))
-    tracemalloc.start()
+    start_tracing()
     try:
         with pytest.raises(NoPicture), open_images(tmp_path / "a.tif"):
             pass
@@ -1042,7 +1043,7 @@ def test_a_large_picture_is_only_begun_when_it_is_opened(tmp_path, form):
     more = {"tile": (512, 512), "compression": "zlib"} if form == "tiles" else {}
     tiles = itertools.repeat(tile, (side // 512) ** 2) if form == "tiles" else (np.broadcast_to(tile[0, :1], (side, side)))
     tifffile.imwrite(tmp_path / "a.tif", tiles, shape=(side, side), dtype=">u2", byteorder=">", photometric="minisblack", metadata=None, **more)
-    tracemalloc.start()
+    start_tracing()
     try:
         with open_images(tmp_path / "a.tif") as file:
             assert sizes(file.pictures[0]) == (1, 1, 1, side, side) and tracemalloc.get_traced_memory()[1] < 30_000_000
