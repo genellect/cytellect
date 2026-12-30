@@ -69,6 +69,9 @@ CHANCE, FEWEST = 1e-4, 10
 # How many spreads above their middle the negative nuclei end: 99 in 100 of them lie below, if they spread as far to the bright
 # side as to the dark one.
 REACH = 2.326
+# A control holds positive nuclei when those above its own limit are usually this many times as bright as the others reach: the noise
+# of negative ones divides, too.
+LIT = 4
 # Of a control without the first antibody all nuclei are known to be negative: this part of them lies below the limit.
 KNOWN = .95
 # The scale turns from linear to logarithmic at the brightness of the darkest hundredth of the nuclei, and at least at this part
@@ -283,11 +286,14 @@ def populations(values: Sequence[float] | Values, above: float = -math.inf) -> P
 
 def _end_of_control(values: Values) -> float:
     """How bright the nuclei without the first antibody are: as far as their dark side says, and at least 19 in 20 of them. The few
-    brightest can be debris. A control that divides holds some positive nuclei, too: only those below its limit are counted, when they
-    are most of them. Else the limit lies in the noise of negative nuclei."""
-    found = populations(values)
-    negative = values if found.limit is None else values[values <= found.limit]
-    return max(found.end, float(np.quantile(negative if 2 * negative.size > values.size else values, KNOWN)))
+    brightest can be debris. A control that divides can hold some positive nuclei, too: only those below its limit are counted
+    then, when they are most of them and the others far brighter (``LIT``). Else the limit lies in the noise of negative nuclei."""
+    found, whole = populations(values), float(np.quantile(values, KNOWN))
+    if found.limit is not None and 2 * (negative := values[values <= found.limit]).size > values.size:
+        end = max(found.end, float(np.quantile(negative, KNOWN)))
+        if float(np.median(values[values > found.limit])) >= LIT * end:
+            return end
+    return max(found.end, whole)
 
 
 @dataclass(frozen=True)
@@ -348,9 +354,16 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
             start = known.get(unit) or (statistics.median(known.values()) if known and comparable else own.limit or min(own.end, own.brightest))
             found[unit] = start, "undivided"
     # Where the brightness is counted from: the background, or without one the darkest nuclei.
-    darkest = {unit: float(np.quantile(every if together else own, DARKEST)) for unit, own in nuclei.items()}
+    zeros = {}
+    for unit, those in nuclei.items():
+        darkest = float(np.quantile(every if together else those, DARKEST))
+        zeros[unit] = min(darkest, 0.0) if above_background else darkest
+        if found[unit][0] <= zeros[unit]:
+            # The nuclei of a control are darker still. The limit has to lie above the place that the slider counts from.
+            dark = [float(np.quantile(kept[name][control], DARKEST)) for name in ([unit] if unit in controls else controls)] if control else []
+            zeros[unit] = min([*dark, found[unit][0] - _scale(those)])
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
-    return Found([(unit, list(held[unit]), own, found[unit][0], min(darkest[unit], 0.0) if above_background else darkest[unit], found[unit][1],
+    return Found([(unit, list(held[unit]), own, found[unit][0], zeros[unit], found[unit][1],
                    seen[unit].limit is not None) for unit, own in nuclei.items()],
                  all(source != "undivided" for _, source in found.values()), together, axis, place)
 

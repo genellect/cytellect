@@ -3215,11 +3215,11 @@ def _nikon_taken(path: Path) -> list[dict[str, Any]]:
         text = _nikon_part(stream).decode("utf-16-le", "ignore").partition("TextInfoItem_5\0")[2].partition("\0")[0]
     head, *planes = re.split(r"^\S[^\n]*#\d+:[ \t]*\r?$", text, flags=re.M)
     planes, camera = planes or [head], re.search(r"^Camera Name: *([^\r\n]+)", text, re.M)
-    return [{"detector": _text(camera[1]) if camera else None, **_nikon_plane(plane, number, len(planes))} for number, plane in enumerate(planes)]
+    return [{"detector": _text(camera[1]) if camera else None, **_nikon_plane(plane, number, len(planes), head)} for number, plane in enumerate(planes)]
 
 
-def _nikon_plane(text: str, number: int, count: int) -> dict[str, Any]:
-    """How one of the colours was taken, by the lines about it: "Exposure: 800 ms", or "CH1<tab>{Laser Wavelength}: 404.1<tab>
+def _nikon_plane(text: str, number: int, count: int, head: str = "") -> dict[str, Any]:
+    """How one of the colours was taken, by the lines about it (``head``: those before all colours): "Exposure: 800 ms", or "CH1<tab>{Laser Wavelength}: 404.1<tab>
     {Laser Power}: 100.0" and below it "<tab>{PMT HV}: 103"."""
     def said(name: str) -> str:
         found = re.search(rf"(?:^|: +|\{{)[ \t]*{re.escape(name)}\}}?: *([^\t\r\n]*)", text, re.M)
@@ -3241,7 +3241,7 @@ def _nikon_plane(text: str, number: int, count: int) -> dict[str, Any]:
     exposure = re.match(r"([\d.,]+) *(\w+)", said("Exposure"))
     lamps = {float(line): float(power) for line, power in re.findall(r"ExW:(\d+); Power: *(\d+(?:\.\d+)?); On", text)}
     # Only a camera has a binning, but the settings of one can stand beside those of a laser and a pinhole. "Camera Name" can be a scanner.
-    if scanned is None and said("Binning") and not re.search(r"\{(?:Laser|Pinhole)|Pinhole Size", text):
+    if scanned is None and said("Binning") and not re.search(r"\{(?:Laser|Pinhole)|Pinhole Size", head + text):
         scanned = False
     return {"scanned": scanned, "gain": _number((said("Multiplier") or said("Gain")).rstrip("x ")), "light_power": light_on(lamps), "binning": _binned(said("Binning")),
             **({"exposure_ms": _positive(exposure[1], TIMES_S[exposure[2]] * 1000)} if exposure and exposure[2] in TIMES_S else {})}

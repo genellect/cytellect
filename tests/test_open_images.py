@@ -185,6 +185,14 @@ def test_how_a_colour_of_a_nikon_file_was_taken(text, place, said):
     assert reading._nikon_plane(text.replace("\n", "\r\n"), *place) == said
 
 
+def test_a_laser_that_stands_before_the_colours_speaks_against_a_camera():
+    """In a file of several colours each has its own lines, and what holds for all of them stands above."""
+    colour = " Binning: 1x1\r\n Exposure: 3 s\r\n"
+    assert reading._nikon_plane(colour, 0, 2)["scanned"] is False
+    for line in ("{Pinhole Size(um)}: 30.0", "CH1\t{Laser Power}: 5"):
+        assert reading._nikon_plane(colour, 0, 2, f"Metadata:\r\n {line}\r\n")["scanned"] is None
+
+
 def leica(*settings):
     return ElementTree.fromstring(f'<Element><Data><Image><Attachment Name="HardwareSetting">{"".join(settings)}</Attachment></Image></Data></Element>')
 

@@ -2115,8 +2115,8 @@ through, one of 15% takes the share from nine in ten studies with 80 and 90%.
 
 1. **A control without the first antibody** (`negative_control`, the name of its group). Its upper end is the least limit of its
    experiment, and of every experiment without one when a brightness means the same in all: `t + 2.326` spreads, and at least
-   the brightness below which 95% of its nuclei lie; of a control that itself divides, as above, with most of its nuclei below its
-   own limit, 95% of these, because the others are then positive. `t` is the brightness at the top of the density (smoothed twice as wide), the
+   the brightness below which 95% of its nuclei lie; of a control that itself divides, as above, 95% of those below its own limit,
+   because the others are then positive: when they are most of its nuclei, and the median of the others is at least 4 times that end. `t` is the brightness at the top of the density (smoothed twice as wide), the
    spread is `1.4826 × median(t − x)` over the nuclei below it, on an asinh scale that turns at `t`. Nuclei
    that make one population, or whose own limit is lower, have that end as their limit (`control`). The control is no group of the comparison and is not in the figure.
    Some nuclei of a control are often positive (EdU, Ki-67, pRb). Real EdU and pRb nuclei put together to known shares (three plates, 150 nuclei of each group and 60 of the
@@ -2124,18 +2124,25 @@ through, one of 15% takes the share from nine in ten studies with 80 and 90%.
 
    | True shares; positive nuclei in the control | EdU, before | EdU, now | pRb, before | pRb, now |
    |---|---|---|---|---|
-   | 0 / 0%; 0% | 5% | 13% | 6% | 7% |
-   | 0 / 0%; 5% | 2% | 9% | 2% | 5 / 4% |
-   | 0 / 10%; 5% | 0 / 8% | 0 / 10% | 0 / 9% | 1 / 9% |
+   | 0 / 0%; 0% | 5% | 13% | 6% | 6% |
+   | 0 / 0%; 5% | 2% | 9% | 2% | 4 / 3% |
+   | 0 / 10%; 5% | 0 / 8% | 0 / 10% | 0 / 9% | 0 / 9% |
    | 30 / 60%; 5% | 26 / 53% | 29 / 59% | 27 / 53% | 29 / 57% |
    | 30 / 60%; 20% | 9 / 18% | 29 / 59% | 9 / 18% | 22 / 45% |
    | 100 / 100%; 5% | 88 / 89% | 100% | 90% | 94% |
-   | 100 / 100%; 20% | 33 / 32% | 100% | 31 / 32% | 76 / 77% |
+   | 100 / 100%; 20% | 33 / 32% | 100% | 31 / 32% | 74 / 75% |
    | 100 / 100%; 40% | 16 / 15% | 93% | 16 / 17% | 80% |
 
-   The price is in the first row: the nearer end calls more of the nuclei positive where none is. A pRb control of 60 nuclei does not always divide, and its shares then stay too low; with 300 it does. In the EBOV organoids the cells
-   without virus divide in their own noise, 218 of 400 above: the end from those below it would call 23 and 90% of the nuclei positive that were seen as negative on two infected
-   days, so a control with most of its nuclei above its limit is taken as a whole (none of them).
+   **The price** is in the first row: where no nucleus is positive, the nearer end calls more of them so. For EdU, whose dark nuclei differ much, that is 13 to 16% on average with
+   controls of 20 to 300 nuclei (5% before), 22 to 23% on plate 863 with 100 or more, and up to 38% in a single group; for pRb 5 to 8%, as before. A pRb control does not always divide, and
+   its shares then stay too low.
+
+   **Why 4 times.** The noise of negative nuclei divides, too: of the EBOV organoids without virus 182 of 400 nuclei lie below such a limit, and of controls drawn from them by chance more than half.
+   Without the bound, more than 20% of other nuclei without virus were then called positive in up to 12% of the draws, and in 8% where one of three images of a pRb control was 4 times brighter. The bound was chosen
+   on EdU, pRb (plates 849, 863 and 887) and these organoids, and tried on what had no part in it: the whole EdU experiment of the same study, pRb on plate 368, another culture without virus and a
+   second colour of the organoids (and the whole culture of which the 400 nuclei are a part). There 2 and 3 times still left draws with more than 20% false (up to 32 and 28% on plate 368; 4 times 10%), and 6 and 10 times lost positive nuclei (all positive, a fifth of the control: 53 and
+   26% found instead of 87%). Dividing the nuclei of the control together with those of its experiment, which needs no number, was tried as well: it finds the positive nuclei
+   of pRb better, but not the noise of the organoids (up to 10% of the draws).
 2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
    with the same reason. `found_from: "undivided"` marks the experiments that it is about. The brightness of the same nuclei is measured all the same. Their slider starts
@@ -2151,7 +2158,8 @@ named and holds no nucleus with this stain is named, too (`control_without_nucle
 **Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
 **One number for all** (`shift`) moves every limit to `zero + (limit − zero) × 2^shift`, where `zero` is the background, or
-the darkest hundredth of the nuclei when there is none. The same number means the same whatever the staining or the exposure of
+the darkest hundredth of the nuclei when there is none; where the end of a control lies at that place or below it, the darkest hundredth of the control, so that the
+slider reaches every nucleus. The same number means the same whatever the staining or the exposure of
 a day was, and every limit can be reached. The result holds the version, the shift, the limit before and after it with where it
 is from, and for every experiment a histogram on one common axis; saved limits classify again without any calculation.
 

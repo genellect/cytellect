@@ -386,6 +386,53 @@ def test_the_slider_reaches_every_nucleus_also_beside_outlines_on_dark_places(ma
     assert max(shares(start).values()) < .5  # it starts at the upper end of the only population
 
 
+def false_shares(control, nuclei, draws=60):
+    """The share of a group without any positive nucleus, by controls that hold none either, drawn at random from real nuclei."""
+    rng = np.random.default_rng(1230)
+    return np.array([shares(decided({"1": {"a": rng.choice(nuclei, 150), "no antibody": control(rng)}}, control="no antibody"))["1"] for _ in range(draws)])
+
+
+@pytest.mark.parametrize("size", [40, 60, 100])
+def test_chance_does_not_put_positive_nuclei_into_a_control(size):
+    """The cells without virus divide in their own noise, by chance with a little more than half of them below: more than 20% of
+    other such cells were then called positive in one of ten draws, typically half of them."""
+    mock = runs("EBOV NP")["Mock Day1 Rep1"]["Mock Day1"]
+    found = false_shares(lambda rng: rng.choice(mock, size), mock)
+    assert found.max() < .2 and found.mean() < .04
+
+
+@pytest.mark.parametrize("brighter", [3, 4])
+def test_a_brighter_image_of_a_control_holds_no_positive_nuclei(brighter):
+    dark = nuclei("pRb", "plate 849")
+    dark = dark[dark <= populations(dark).limit]
+    found = false_shares(lambda rng: np.concatenate([rng.choice(dark, 40), rng.choice(dark, 20) * brighter]), dark)
+    assert found.max() < .2 and found.mean() < .04
+
+
+@pytest.mark.parametrize("above_background", [True, False])
+@pytest.mark.parametrize("lower", ["the control", "a dark plane"])
+def test_the_slider_reaches_every_nucleus_also_from_a_control_that_is_darker_than_the_background(above_background, lower):
+    """The limit lay below the place that the slider counts from: moved up, it went down, and all nuclei stayed positive."""
+    mock, every = runs("EBOV NP")["Mock Day1 Rep1"]["Mock Day1"], nuclei("Pax6", "Rep1")
+    rng = np.random.default_rng(3)
+    control = mock - mock.max() - 1 if lower == "the control" else np.concatenate([rng.normal(-20, 5, 57), [800, 900, 1000]]) if above_background else np.zeros(60)
+    values = {"1": {"a": every, "no antibody": control}}
+    low, start, high = (decided(values, shift=shift, control="no antibody", above_background=above_background) for shift in (-10, 0, 10))
+    assert start.units[0].found_from == "control" and low.units[0].limit < start.units[0].limit < high.units[0].limit
+    assert shares(low)["1"] == 1 and shares(high)["1"] == 0
+
+
+def test_one_limit_of_all_animals_lies_above_the_background_too():
+    """Outlines on dark places in one animal of ten: the limit of all lay between them and every nucleus."""
+    rng, measured = np.random.default_rng(1), nuclei("p21", "plate 849")
+    values = {f"animal {number}": {"ab"[number % 2]: rng.choice(measured, 100)} for number in range(10)}
+    values["animal 0"]["a"] = np.concatenate([values["animal 0"]["a"], rng.normal(-300, 50, 40)])
+    assert populations(np.concatenate([own for held in values.values() for own in held.values()])).limit < 0
+    start, high = (decided(values, shift=shift) for shift in (0, 10))
+    assert start.one_limit and min(limits(start).values()) > 0 and set(shares(high).values()) == {0}
+    assert not decided(values).measured
+
+
 def test_one_number_moves_every_limit_by_the_same_factor():
     values = {**runs("EdU", "plate 849", "plate 863"), "p21": runs("p21", "plate 863")["plate 863"]}
     still = decided(values, comparable=False)
