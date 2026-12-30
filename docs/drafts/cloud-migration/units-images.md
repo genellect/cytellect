@@ -45,7 +45,7 @@
 
 **目的** 全部の画像を、研究者と同じ順で製品に入れ、期待した答えと比べる。失敗も数えて、種類ごとに示す（IM-01、IM-02、IM-04、IM-05）。
 
-**状態** 道具と、PC 版（この開発環境の Linux）での 1 回目はできた（2026-12-29、[結果](../../varied-images.md)）。この仕様は R2 と R4 の前に書いたので、いまの製品に合わせて、下の 1、2、3、5 を直した。残りは、オーナーか研究者が輪郭を見ること（下の 3）、検証環境と本番（手順 2-7）、くじの 30 点（IM-02）。
+**状態** 道具と、PC 版（この開発環境の Linux）での結果はできた（2026-12-30、[結果](../../varied-images.md)）。この仕様は R2 と R4 の前に書いたので、いまの製品に合わせて、下の 1、2、3、5 を直した。残りは、オーナーか研究者が輪郭を見ること（下の 3）、検証環境と本番（手順 2-7）、くじの 30 点（IM-02）。
 
 **変えるもの** `scripts/variety.py` に `run` と `report`、新規 `scripts/variety_run.py`、`scripts/variety_planes.java`（Bio-Formats で読む別の読み手）、`apps/web/scripts/screen-decides.mjs`（画面が自分で決めることを、製品のコードのまま聞く）、`tests/test_variety_run.py`、`docs/varied-images.md`（最初の結果は、E2-1 の調査で書いた）、`.github/workflows/ci.yml`（下の 5）。
 
