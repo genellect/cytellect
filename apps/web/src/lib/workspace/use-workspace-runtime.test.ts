@@ -913,6 +913,25 @@ describe("the kind of request (#284 W7)",()=>{
     expect(adapter.run).toHaveBeenCalledTimes(1);expect(adapter.recordEffect).toHaveBeenCalledWith("w",id,"run");
     await expect(runtime.confirmNuclear(id,"c9","f1")).rejects.toThrow();
   });
+  it.each(["applyAnswer","runAnswer"] as const)("records the colour of an answer that names the guessed one as the choice of whoever applies it: %s",async way=>{
+    const context=fixture();let decided:"image"|undefined="image";
+    const channels=()=>[{id:"c4",label:"c4",stain:null,role:"nuclear" as const},{id:"c5",label:"c5",stain:null,role:"measure" as const}];
+    context.loadPreview.mockImplementation(async()=>({workspaceId:"w",title:"fixture",channels:channels(),fields:[{id:"f1",label:"View",width:10,height:10,channels:channels(),...(decided?{decided}:{}),previews:{},results:{}}]}) as never);
+    const saveChannelAssignments=vi.fn(async()=>{decided=undefined;});Object.assign(context.adapter,{saveChannelAssignments});
+    await context.runtime.load("w");
+    const base=(await (context.adapter.draft.getMockImplementation() as unknown as ()=>Promise<{proposal:ValidatedProposal}>)()).proposal;
+    const proposal={...base,needs_confirmation:["c4"],draft:{...base.draft,intent:"run" as const,scope:"all" as const,channels:[{token:"c4",stain:null,role:"nuclear"},{token:"c5",stain:null,role:"measure"}]}} as ValidatedProposal;
+    context.adapter.draft.mockResolvedValue({proposal,message:message("m-run"),fields:[]} as never);
+    const {runtime,adapter}=context,id=(await runtime.requestProposal("核を数えて","f1")).message.id;
+    // Nothing is asked: the page and the answer say the same.
+    expect(runtime.confirmationOf(id,"f1")).toEqual([]);expect([runtime.canApply(id,"f1"),runtime.canRun(id,"f1")]).toEqual([true,true]);
+    await (way==="applyAnswer"?runtime.applyAnswer(id,true,"f1"):runtime.runAnswer(id,"f1"));
+    expect(saveChannelAssignments).toHaveBeenCalledTimes(1);expect(saveChannelAssignments.mock.calls[0]).toEqual(["w",expect.not.objectContaining({decided:expect.anything()})]);
+    expect(saveChannelAssignments.mock.calls[0]).toEqual(["w",expect.objectContaining({assignments:[{channel_id:"c4",stain:null,role:"nuclear"},{channel_id:"c5",stain:null,role:"measure"}]})]);
+    expect(adapter.run).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().error).toBe("");
+    // Of a colour that a person chose already nothing is saved again.
+    await runtime.requestProposal("もう一度","f1");await runtime.applyAnswer(id,false,"f1");expect(saveChannelAssignments).toHaveBeenCalledTimes(1);
+  });
   it("saves what the names settle, the stain and the design, and runs nothing by itself (#337)",async()=>{
     // Hoechst's stain is recorded (OME), its role is not; the answer proposes it as the nuclear stain.
     const context=fixture();let role:"nuclear"|null=null;

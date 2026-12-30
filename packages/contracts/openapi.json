@@ -5447,8 +5447,7 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role",
-              "automatic_role"
+              "user_selected_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -6456,8 +6455,7 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role",
-              "automatic_role"
+              "user_selected_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -12761,20 +12759,6 @@
               }
             ],
             "title": "Nuclei"
-          },
-          "nuclei_likely": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 80,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9_-]+$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nuclei Likely"
           }
         },
         "additionalProperties": false,
@@ -22261,6 +22245,19 @@
             ],
             "title": "Display Name"
           },
+          "nuclei_likely": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nuclei Likely",
+            "description": "Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them",
+            "readOnly": true
+          },
           "reading_lines": {
             "items": {
               "type": "string"
@@ -22291,6 +22288,7 @@
           "metadata",
           "image_info",
           "synthetic",
+          "nuclei_likely",
           "reading_lines",
           "axis_note"
         ],
@@ -26157,8 +26155,7 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role",
-              "automatic_role"
+              "user_selected_role"
             ],
             "title": "Nuclear Role Source"
           },
@@ -26574,8 +26571,7 @@
             "type": "string",
             "enum": [
               "recorded_stain",
-              "user_selected_role",
-              "automatic_role"
+              "user_selected_role"
             ],
             "title": "Nuclear Role Source"
           },

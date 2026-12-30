@@ -31,9 +31,9 @@ export function importService(find: (path: string, content: string) => Found = (
     const {channels = files.map((_, number): Colour => ({channel_id: `c${number + 1}`, label: `c${number + 1}`, stain: null})), planes, likely, nuclei, shape = [32, 32]} = image, stored = core.imports().find(one => one.id === own)!;
     const plane = (JSON.parse(way) as [unknown, {heights?: {first?: number} | null} | null])[1]?.heights?.first ?? null;
     const reading = {version: "field-reading/1.0.0", import_id: own, sources: files.map(number => ({path: stored.files[number].path, sha256: "0".repeat(64), bytes: 1})), format: "TIFF", reader: "tifffile", number: 0, of: 1, form,
-      colours: channels.map(({channel_id}, number) => ({channel_id, number, transmitted: false, matched: "new"})), axis: "recorded", times: null, ...(likely ? {nuclei_likely: likely} : {}), ...(nuclei ? {nuclei} : {}),
+      colours: channels.map(({channel_id}, number) => ({channel_id, number, transmitted: false, matched: "new"})), axis: "recorded", times: null, ...(nuclei ? {nuclei} : {}),
       heights: planes ? {count: planes, mode: plane === null ? "projection" : "plane", first: plane ?? 0, last: plane ?? planes - 1} : null} as unknown as NonNullable<ImportedField["image_info"]["reading"]>;
-    return {id, workspace_id: "w", display_name: name, metadata: {}, image_info: {shape, input_mode: "native", channels, reading},
+    return {id, workspace_id: "w", display_name: name, metadata: {}, image_info: {shape, input_mode: "native", channels, reading}, ...(likely ? {nuclei_likely: likely} : {}),
       reading_lines: !planes ? [] : [plane === null ? `Z ${planes} 枚：明るさは合計、輪郭は最大値` : `Z ${planes} 枚のうち、${plane + 1} 枚目`], axis_note: !planes ? null : plane === null ? `Z ${planes} 枚の合計` : `Z の ${plane + 1} 枚目`};
   }
   const service = {

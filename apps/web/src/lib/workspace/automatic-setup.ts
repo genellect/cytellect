@@ -89,10 +89,10 @@ export interface GroupingItem {
 }
 
 /** How an image was taken, as far as its file says it: its form (the kind of file and the colours in it) and its pixels. */
-export function takenAs({read, pixelSizeUm, width, height, channels, paths}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "likely" | "through" | "bright" | "pattern"> {
+export function takenAs({read, pixelSizeUm, width, height, channels, paths, likely}: Pick<ReviewField, "read" | "pixelSizeUm" | "width" | "height"> & Partial<Pick<ReviewField, "channels" | "paths" | "likely">>): Pick<SetupField, "taken" | "frame" | "nuclei" | "likely" | "through" | "bright" | "pattern"> {
   const pixels = pixelSizeUm ? [pixelSizeUm.x, pixelSizeUm.y].map(size => Number(size.toPrecision(3))) : null;
   const through = read ? [...throughTheSample({read})] : [];
-  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(read?.how.nuclei_likely ? {likely: read.how.nuclei_likely} : {}), ...(through.length ? {through} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
+  return {taken: JSON.stringify([read?.how.form ?? null, pixels]), ...(pixels ? {} : {frame: `${width}×${height}`}), ...(read?.how.nuclei ? {nuclei: read.how.nuclei} : {}), ...(likely ? {likely} : {}), ...(through.length ? {through} : {}), ...(read?.how.bright_ground ? {bright: true} : {}),
     ...(paths?.length ? {pattern: patternOf(paths), ...(channels?.length === 1 ? {words: wordsIn(paths[0])} : {})} : {})};
 }
 
@@ -173,8 +173,10 @@ export function nuclearItems(fields: readonly SetupField[]): NuclearItem[] {
   // No name and no image before it says it: then the pixels do.
   const parts = [...kinds.values()].flatMap(({item, images}) => (item.proposed ? [{proposed: item.proposed, images}] : byTheirPixels(images)).map(part => ({...part, item})));
   // Images that are compared get the same colour: those that are left open are guessed together, whatever their pixel size.
-  const firm = usable.flatMap(field => settled(field) ? [{field, nuclear: nuclearOf(field)}] : []).concat(parts.flatMap(({proposed, images}) => proposed ? images.map(field => ({field, nuclear: proposed})) : []));
-  const open = parts.flatMap(({proposed, images}) => proposed ? [] : images.filter(({measured}) => !measured)), best = new Map<string, readonly string[]>();
+  // A guess that was measured stays, and speaks for the others with its pixels alone, as it would without having been measured.
+  const guesses = usable.filter(field => standsBehind(field) === "guess");
+  const firm = usable.flatMap(field => !settled(field) ? [] : !guesses.includes(field) ? [{field, nuclear: nuclearOf(field)}] : field.nuclei ? [{field, nuclear: field.nuclei as string | undefined}] : []).concat(parts.flatMap(({proposed, images}) => proposed ? images.map(field => ({field, nuclear: proposed})) : []));
+  const open = parts.flatMap(({proposed, images}) => proposed ? [] : images.filter(({measured}) => !measured)).concat(guesses.filter(({nuclei}) => !nuclei)), best = new Map<string, readonly string[]>();
   const orderFor = (field: SetupField) => {
     const colours = configuration(field), own = JSON.stringify([colours, field.channels.map(channel => [channel.id, nameOf(channel)]).sort()]);
     /** What is known of other images counts for a colour without a name, or of the same name: not for NPM1 where an unnamed one was meant. */

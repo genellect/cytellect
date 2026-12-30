@@ -522,6 +522,33 @@ def test_what_was_not_read_is_not_read_again_when_it_is_taken_back(bench):
     assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
 
 
+def test_the_likely_colour_is_kept_where_an_earlier_version_does_not_look(bench, monkeypatch):
+    """The record of a reading is closed: with a field that it does not know, an earlier version answers nothing of the whole workspace."""
+    monkeypatch.setattr(importing, "nuclei_among", lambda planes: (None, [*planes][-1]))
+
+    def likely():
+        found, = rows(bench)
+        with bench.store.read() as conn:
+            row = conn.execute(select(fields.c.image_info, fields.c.made_of).where(fields.c.id == found["id"])).mappings().one()
+        assert "nuclei_likely" not in row["image_info"]["reading"] and "made_of" not in found
+        assert row["made_of"]["nuclei_likely"] == found["nuclei_likely"]
+        return found["nuclei_likely"]
+
+    view = chosen(bench, [("a.tif", stack(colours=2)[0])])
+    row, = rows(bench)
+    assert likely() == row["image_info"]["channels"][-1]["channel_id"]
+    # Read in another way, and as before again: an image that was measured comes back unread, with what was known of it.
+    outlined(bench, "a", "r1")
+    assert bench.change({"field_id": row["id"], "reading": LAST}).status_code == 202
+    view = read(bench, view)
+    assert likely()
+    now, = rows(bench)
+    monkeypatch.setattr(importing, "nuclei_among", lambda planes: (None, None))
+    assert bench.change({"field_id": now["id"], "reading": None}).status_code == 202
+    read(bench, view)
+    assert likely()
+
+
 def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
     """With their groups, which differed, and the exclusion, outlines, roles, links and settings of each."""
     view = chosen(bench, [joined(bench, 16, f"well1_{number}.tif") for number in (1, 2, 3)])

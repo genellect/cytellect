@@ -6,7 +6,7 @@ scientific models in ``regions`` remain strict, with explicit tuple conversion.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -246,9 +246,10 @@ class RegionNuclearRecipe(RegionModel):
         return value
 
 
-# Who said which colour shows the nuclei: the recorded stain, a person, or the product by names or pixels (since 2026-12-30; before it such
-# a choice was recorded as that of a person).
-NuclearRoleSource = Literal["recorded_stain", "user_selected_role", "automatic_role"]
+# Whether a recorded stain of the nuclei says which colour shows them. "user_selected_role": none does. Whether then a person chose it, the name
+# of the file says it (nuclei, 核) or the product found it is in the configuration beside the recipe (`role_evidence`): an earlier version
+# opens no result whose recipe has a value that it does not know, and a computer of the cloud that still has it measures none.
+NuclearRoleSource = Literal["recorded_stain", "user_selected_role"]
 
 
 class AdoptedNuclearRecipe(RegionModel):
@@ -387,10 +388,19 @@ def records_nuclei(stain: str | None) -> bool:
     return "".join(character for character in (stain or "").casefold() if character.isalnum()) in RECORDED_NUCLEAR_STAINS
 
 
+def role_evidence(source: str, config: Mapping[str, Any]) -> str:
+    """What the record says of who chose the colour of the nuclei. `nuclear_roles` names the images for which no person did: "name", "image"
+    (its pixels and the other images: a guess). One guess is enough for a set. Results from before 2026-12-30 do not have it."""
+    roles = config.get("nuclear_roles") or {}
+    if "image" in roles.values():
+        return "automatic_role"
+    return "recorded_name" if source == "user_selected_role" and roles and roles.keys() >= set(config["field_ids"]) else source
+
+
 def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionImageInfo) -> None:
     """Bind recorded evidence to the acquired channel; never infer it from labels.
 
-    A user-selected role remains an explicit choice, and an automatic one the product's, distinct from recorded stain
+    A user-selected role remains distinct from recorded stain
     evidence. This guard is shared by admission, worker and saved-mask replay.
     """
     if not isinstance(recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):

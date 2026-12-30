@@ -915,6 +915,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
+  const savedNuclei=(value:ReviewField)=>value.channels.some(({role})=>role==="nuclear");
   // Whether an image is measured is what the record of the selection says, also when its result could not be read now.
   const isMeasured=(value:ReviewField)=>!!value.adopted||r.hasAnalysis(value.id);
   const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,...rolesSaved(value,isMeasured(value)),paths:addedNames.get(value.id)??[],...takenAs(value),
@@ -926,7 +927,8 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const setupWaits=!!setupKey&&setupTried!==setupKey;
   // Which colour shows the nuclei is known, or guessed, and changed beside the image (核の色). Where nothing gives a guess, the choice
   // stands above the image, never in its place, and only once its detection waits for it; the list says which images do.
-  const undecidedKinds=demo||r.loading||data?.rolesUnread?[]:undecidedNuclei(setupFields),undecided=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id));
+  const withSaved=new Set(fields.filter(savedNuclei).map(value=>value.id));
+  const undecidedKinds=demo||r.loading||data?.rolesUnread?[]:undecidedNuclei(setupFields).flatMap(item=>{const fieldIds=item.fieldIds.filter(id=>!withSaved.has(id));return fieldIds.length?[{...item,fieldIds,fields:fieldIds.length}]:[];}),undecided=undecidedKinds.find(({fieldIds})=>!!field&&fieldIds.includes(field.id));
   const undecidedIds=new Set(undecidedKinds.flatMap(({fieldIds})=>fieldIds));
   // What is on screen is chosen, by the page until somebody chooses: an image that comes, also one that stands before it in the list,
   // does not take its place.
@@ -938,8 +940,9 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
   // channel roles, which a candidate is bound to. Each field is tried once; adopting stays the
   // researcher's action (U05, L02). The public demo opens on its recorded results and never detects.
-  // `found`: what the names and pixels say of the image, until it is saved. It is newer than what is saved.
-  const found=field&&named?.stains.find(({fieldIds})=>fieldIds.includes(field.id))?.assignments,shows=field?.channels.filter(({id})=>!throughTheSample(field).has(id))??[];
+  // `found`: what the names and pixels say of the image, until it is saved. Where a colour is saved, that one is shown until another one
+  // is: the outlines on the screen, 測定 and 採用 belong to it.
+  const found=field&&!savedNuclei(field)?named?.stains.find(({fieldIds})=>fieldIds.includes(field.id))?.assignments:undefined,shows=field?.channels.filter(({id})=>!throughTheSample(field).has(id))??[];
   const nuclearHere=(found?found.find(({role})=>role==="nuclear")?.channel_id:field?.channels.find(ch=>ch.role==="nuclear")?.id??field?.nuclearChannelId)??"";
   const nuclearRoles=(nuclear:string):ChannelAssignment[]=>(field?.channels??[]).map(ch=>{const own=found?.find(value=>value.channel_id===ch.id);return {channel_id:ch.id,stain:own?own.stain:ch.stain,role:ch.id===nuclear?"nuclear":(own?.role??ch.role)==="unused"?"unused":"measure"};});
   const [detectQueue,setDetectQueue]=useState<string[]>([]);

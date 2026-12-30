@@ -161,8 +161,12 @@ by the pixels and the other images; absent, a person chose) and is no evidence f
 comes, for all images with the same colours together, so that the order and the number of additions do not matter. What a person has chosen,
 adopted or measured stays, also when its result cannot be read at the moment, and nothing is saved until the saved roles were read. A person
 who set a wrong name right goes before that name for the later images whose files say the same. A guess, and a stain that came with it, says
-nothing to the reading of the next files and to the assistant. A result records it as well: `nuclear_role_source` is `automatic_role` for a
-guess, `recorded_stain` for DAPI, Hoechst or DRAQ in the file, and `user_selected_role` for a person's choice. It changes no outline: outlines
+nothing to the reading of the next files and to the assistant; whoever applies an answer that names the same colour has chosen it. The colour
+beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A result records it as well:
+`nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
+recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe
+itself, the record of the reading and the saved roles have no value that an earlier version does not know: it opens the workspace and its
+results, and during a deployment the analysis computers of the version before go on. It changes no outline: outlines
 corrected by hand stay when a person confirms the guess. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
 what their names say of them and in how they were taken (「ほか 7 枚も同じ」), and no other image takes it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and

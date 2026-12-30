@@ -804,7 +804,7 @@ def run_region_analysis(store, settings, job, output, *, revision: dict | None =
         "measurement_protocol": protocol, "detector_executed": detector_executed,
         "detector_attempted": detector_attempted,
         **({"cohort_sources": cohort, "cohort_version": config["cohort_version"]} if cohort is not None else {}),
-        **({name: config[name] for name in ("nuclear_scales", "nuclear_channels") if config.get(name)}),
+        **({name: config[name] for name in ("nuclear_scales", "nuclear_roles", "nuclear_channels") if config.get(name)}),
         **policy,
     })
     return output

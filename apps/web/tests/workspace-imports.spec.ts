@@ -175,6 +175,21 @@ test("the colour of an image that is measured stays, also when its result cannot
   expect(nuclear("field-1")).toBe("c1");
 });
 
+test("the colour that is shown is the saved one until another one is saved: 測定 uses it",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...(path==="a.czi"?{likely:"c1"}:{nuclei:"c2"})})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);
+  const colour=page.getByRole("combobox",{name:"核の色",exact:true}),nuclear=()=>(state.roles.groups.find(group=>group.field_ids.includes("field-1"))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);await expect(colour).toHaveValue("c1");expect(nuclear()).toBe("c1");
+  // The others say another colour, and that is not saved yet.
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/channel-assignments",async route=>{if(route.request().method()==="PUT")await held;await route.fallback();});
+  const asked=page.waitForRequest(request=>request.method()==="PUT"&&request.url().endsWith("/channel-assignments"));
+  await page.getByTestId("file-input").setInputFiles(["b.czi","c.czi","d.czi","e.czi"].map(name=>chosenFile(name)));
+  await asked;await page.waitForTimeout(300);await expect(colour).toHaveValue("c1");
+  free();await expect(colour).toHaveValue("c2");expect(nuclear()).toBe("c2");
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("one colour is asked about never, and a guess is changed in one step beside the image",async({page,context})=>{
   const unnamed=(...ids:string[])=>ids.map(id=>({channel_id:id,label:id,stain:null}));
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="one.czi"?{channels:unnamed("c1")}:{channels:unnamed("c1","c2"),likely:"c2"}});

@@ -140,8 +140,6 @@ class FieldReading(RegionModel):
     how: Literal["one_place", "several_places", "undecided"] | None = Field(default=None, exclude_if=_absent)
     # Where no name says which colour shows the nuclei: the one that does by its pixels (nuclear_colour.py), if they tell.
     nuclei: Id | None = Field(default=None, exclude_if=_absent)
-    # Where they do not: the colour that is most like nuclei. It counts only where nothing else says which one it is.
-    nuclei_likely: Id | None = Field(default=None, exclude_if=_absent)
 
 
 class HeightsChoice(RegionModel):

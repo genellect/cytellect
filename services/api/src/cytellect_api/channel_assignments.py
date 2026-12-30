@@ -120,6 +120,11 @@ def effective_assignments(snapshot, field_id):
     return {"version": snapshot["version"], "assignments": entries}
 
 
+def unsaid_roles(snapshot, field_ids) -> dict[str, Decided]:
+    """The images whose roles no person chose, each with how they were found. It is kept with a result (role_evidence)."""
+    return {fid: way for fid in field_ids if (way := effective_assignments(snapshot, fid).get("decided"))}
+
+
 def said_by_person(snapshot) -> dict[str, Any]:
     """The assignments that a person stands behind. What a name says stands in the file of the image already."""
     return {**snapshot, "groups": [group if decided_of(group) is None else {**group, "assignments": []} for group in snapshot.get("groups", [])]}
@@ -166,8 +171,7 @@ def with_nuclear(effective, channel):
     if channel is None:
         return effective
     others = [entry for entry in effective["assignments"] if entry["channel_id"] != channel]
-    # The page proposes it: nobody has said it yet.
-    return {**effective, "decided": "image", "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
+    return {**effective, "assignments": [*others, {"channel_id": channel, "stain": None, "role": "nuclear"}]}
 
 
 def validate_assigned_roles(recipe, snapshot):

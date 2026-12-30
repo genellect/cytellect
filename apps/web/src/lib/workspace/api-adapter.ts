@@ -49,6 +49,8 @@ export interface ImportedField {
     reading?: components["schemas"]["FieldReading"] | null};
   /** The same in words, and what of it changes the values (「Z 14 枚の合計」). */
   reading_lines?: string[]; axis_note?: string | null;
+  /** Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them. */
+  nuclei_likely?: string | null;
 }
 export interface MeasurementRow {
   region_id: number; channel_id: string; area_px: number; area_um2: number | null;
@@ -100,7 +102,7 @@ export interface Recipe {
   detector?: AnyCellposeProcessingDetector | NclObjectProcessingDetector | NuclearProcessingDetector | SignalProcessingDetector | {engine?: "fiji-nucleolar-compartments"; protocol_version?: "1.0.0" | "1.1.0"; threshold_method?: "otsu" | "manual"; threshold?: number | null; smoothing_sigma_px: number; minimum_area_px: number; maximum_area_px?: number | null; split_touching: boolean}
     | {engine: "cytellect-nucleolar-v2"; protocol_version: "2.0.0" | "2.1.0" | "2.2.0"; source: "dapi_poor" | "marker"; smoothing_sigma_px: number; rim_exclusion_px: number; relative_threshold: number; marker_fraction: number; background_radius_px: number; minimum_area_px: number; maximum_area_px: number | null; minimum_solidity: number; minimum_area_um2?: number | null; minimum_contrast_snr?: number};
   nucleolar_revision_id?: string;
-  nuclear_role_source?: "recorded_stain" | "user_selected_role" | "automatic_role";
+  nuclear_role_source?: "recorded_stain" | "user_selected_role";
   detection_max_side_px?: number; detection_scale?: "nuclear-size/1.0.0" | "nuclear-size/1.1.0" | "nuclear-size/1.2.0" | "nuclear-size/1.3.0"; nucleus_diameter_px?: number | null;
 }
 export interface ProposalMetric {metric:string;channel:string|null;region?:string|null}
@@ -227,7 +229,7 @@ export function nuclearRecipe(channel: ChannelDefinition, detectionMaxSide?: num
   // nuclei are not split into their texture, and touching ones in tissue are not taken for one.
   return {id: "region-2d", version: detectionMaxSide == null ? "1.9.0" : "1.5.0", region_set_id: "nuclei", label: "核", source: "stardist_nuclear",
     ...(detectionMaxSide == null ? {detection_scale: "nuclear-size/1.3.0" as const} : {detection_max_side_px: detectionMaxSide}),
-    defining_channel_id: channel.token, nuclear_role_source: channel.evidence === "user" ? "user_selected_role" : channel.evidence === "automatic" ? "automatic_role" : "recorded_stain"};
+    defining_channel_id: channel.token, nuclear_role_source: channel.evidence === "user" ? "user_selected_role" : "recorded_stain"};
 }
 
 /** Figure identity includes both the saved revision and every editable setting. */

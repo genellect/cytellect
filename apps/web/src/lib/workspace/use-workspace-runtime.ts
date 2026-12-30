@@ -147,7 +147,8 @@ export function runtimeRecipe(target:ReviewTarget,channel:ChannelDefinition,sett
   if(target === "nuclei") {
     const base=nuclearRecipe(channel,settings.nuclearMaxSide);
     const saved=targets.nuclei?.recipe;
-    if(saved?.defining_channel_id===channel.token && saved.nuclear_role_source && saved.nuclear_role_source!=="automatic_role")base.nuclear_role_source=saved.nuclear_role_source;
+    // A recorded stain says it only while the colour is still called so (nuclear_role of the service).
+    if(saved?.defining_channel_id===channel.token && saved.nuclear_role_source==="recorded_stain" && recordsNuclei(channel.stain))base.nuclear_role_source=saved.nuclear_role_source;
     // Saved automatically scaled nuclei keep their scale protocol and a given nucleus diameter (as run_recipes.py).
     if(saved?.defining_channel_id===channel.token && saved.detection_scale && base.detection_scale)Object.assign(base,{version:saved.version,detection_scale:saved.detection_scale,...(saved.nucleus_diameter_px!=null?{nucleus_diameter_px:saved.nucleus_diameter_px}:{})});
     const recipe=withProcessingSettings(base,processing);
@@ -288,10 +289,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
     if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
   }
-  /** Applying an answer that names one nuclear stain, shown with it, also records that stain. */
+  /** Applying an answer that names one nuclear stain, shown with it, also records that stain, as the choice of whoever applies it: also
+   * where the page had guessed the same one, for nobody stands behind a guess. */
   async function recordProposedNuclear(messageId:string,selectedFieldId?:string){
-    const pending=pendingConfirmation(messageId,selectedFieldId);
-    if(pending.length===1)await recordNuclear(messageId,pending[0].channel,selectedFieldId);
+    const proposal=answers.get(messageId),field=state.data?.fields.find(value=>value.id===answerField(messageId,selectedFieldId));
+    const pending=pendingConfirmation(messageId,selectedFieldId).map(({channel})=>channel);
+    const named=pending.length?pending:proposal?.needs_confirmation.filter(token=>field?.channels.some(value=>value.id===token))??[];
+    if(named.length!==1)return;
+    if(!pending.length&&field&&standsBehind(field)==="person")answers.set(messageId,{...proposal!,needs_confirmation:[]});
+    else await recordNuclear(messageId,named[0],selectedFieldId);
   }
   function pendingConfirmation(messageId:string,selectedFieldId?:string):ChannelConfirmation[]{
     const proposal=answers.get(messageId);if(!proposal?.needs_confirmation.length)return [];
@@ -321,7 +327,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let indexed:{fields:readonly ReviewField[];byId:Map<string,ReviewField>;short?:Map<string,string>}|null=null;
   const index=()=>{const fields=state.data?.fields??[];if(indexed?.fields!==fields)indexed={fields,byId:new Map(fields.map(field=>[field.id,field]))};return indexed!;};
   const fieldOf=(id:string)=>index().byId.get(id);
-  const evidenceOf=(stain:string|null,field?:ReviewField):ChannelDefinition["evidence"]=>{const stands=field?standsBehind(field):null;return stands==="guess"||stands==="name"&&!recordsNuclei(stain)?"automatic":stands==="name"?"registered_source":"user";};
+  /** The service keeps who said it, where no recorded stain does (role_evidence). */
+  const evidenceOf=(stain:string|null,field?:ReviewField):ChannelDefinition["evidence"]=>field&&standsBehind(field)==="name"&&recordsNuclei(stain)?"registered_source":"user";
   const definitions=(fieldId?:string):ChannelDefinition[]=>(fieldId?fieldOf(fieldId)?.channels??[]:state.data?.channels??[]).map(value=>({token:value.id,stain:value.stain,role:value.role === "unused" ? null:value.role,evidence:evidenceOf(value.stain,fieldId?fieldOf(fieldId):undefined)}));
   function nuclearChannel(fieldId?:string){let choices=definitions(fieldId).filter(value=>value.role === "nuclear");if(!choices.length && !state.assignments.version){const adopted=new Set((fieldId?[fieldOf(fieldId)]:state.data?.fields??[]).map(field=>field?.nuclearChannelId).filter(Boolean));if(adopted.size===1)choices=definitions(fieldId).filter(value=>adopted.has(value.token)).map(value=>({...value,role:"nuclear"}));}if(choices.length!==1)throw new Error("核検出に使うチャンネルを1つ指定してください。");return choices[0];}
   function bound(field:string,target:ReviewTarget,revision?:string){const result=currentTargets.get(field)?.[target];if(!result || (revision && result.result.revision!==revision))throw new Error("操作対象の解析版が変更されています。再読み込みしてください。");return result;}
@@ -1467,11 +1474,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     applySetup(choice:AutomaticSetup){const run=(choice.design&&!choice.stains.length?arrange:exclusive<void>)("群と染色を保存中",async()=>{
       await checkCurrent();
       for(const {fieldIds,assignments,decided} of choice.stains)await storeAssignments(assignments,fieldIds,decided);
-      // An answer's proposed nuclear channel that is now the nuclear stain of its field is confirmed (as 「核染色に … を指定」).
-      for(const [id,proposal] of answers){const field=state.data?.fields.find(value=>value.id===answerField(id));
-        const left=proposal.needs_confirmation.filter(token=>field?.channels.find(value=>value.id===token)?.role!=="nuclear");
-        if(left.length===proposal.needs_confirmation.length)continue;
-        const next={...proposal,needs_confirmation:left};answers.set(id,next);if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:next};}
       if(choice.design)await writeDesign(choice.design);
       publish({});
     },"setup");

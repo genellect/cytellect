@@ -25,6 +25,7 @@ from .channel_assignments import (
     assignments_at,
     assignments_of,
     effective_assignments,
+    unsaid_roles,
     validate_assigned_roles,
     with_nuclear,
 )
@@ -270,6 +271,8 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
               "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: field_snapshot(f) for f in selected}}
     if assignment_snapshot["version"]:
         config["channel_assignments"] = assignments_of(assignment_snapshot, config["field_ids"])
+    if hasattr(body.recipe, "nuclear_role_source") and (roles := unsaid_roles(assignment_snapshot, config["field_ids"])):
+        config["nuclear_roles"] = roles
     if annotation_updates:
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],

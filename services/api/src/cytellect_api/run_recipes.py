@@ -54,6 +54,17 @@ def _nucleolar_defaults(definition):
     return detector
 
 
+def nuclear_role(channel: str | None, assignments: dict, parent_recipe: dict) -> str:
+    """Whether a recorded stain says that this colour shows the nuclei, as things are now: a stain that was called otherwise since does not
+    support what an earlier result was made with. Who else said it is kept beside the recipe (`unsaid_roles`)."""
+    entry = next((item for item in assignments["assignments"] if item["channel_id"] == channel), None)
+    before = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
+    if entry is None:  # nothing was saved of it since
+        return before or "user_selected_role"
+    recorded = stands_behind(assignments) == "name" or before == "recorded_stain"
+    return "recorded_stain" if recorded and records_nuclei(entry["stain"]) else "user_selected_role"
+
+
 def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
                       channel_assignments: dict, nuclear_scale: str | None = None,
                       raw_version: str | None = None) -> RegionAnalysisRequest:
@@ -105,9 +116,7 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
             "engine": "fiji-stardist-2d", "model": "Versatile (fluorescent nuclei)",
             "percentile_low": 1, "percentile_high": 99.8}
         detector.update(probability=settings["nuclearProbability"], nms=settings["nuclearNms"])
-        role = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
-        if role in (None, "automatic_role"):  # what a person has said since is theirs
-            role = {"person": "user_selected_role", "name": "recorded_stain" if records_nuclei(next(item["stain"] for item in channel_assignments["assignments"] if item["channel_id"] == channel)) else "automatic_role", "guess": "automatic_role"}[stands_behind(channel_assignments)]
+        role = nuclear_role(channel, channel_assignments, parent_recipe)
         # Re-running saved automatically scaled nuclei keeps their scale protocol (saved records are not upgraded) and
         # the diameter that was given for them.
         same = parent_recipe if parent_recipe.get("defining_channel_id") == channel else {}

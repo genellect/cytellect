@@ -1837,7 +1837,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role";
             detector?: components["schemas"]["NuclearDetectorSpec"];
         };
         /** AdoptedPlan */
@@ -2207,7 +2207,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role";
             /**
              * Detection Scale
              * @default nuclear-size/1.1.0
@@ -4426,8 +4426,6 @@ export interface components {
             how?: ("one_place" | "several_places" | "undecided") | null;
             /** Nuclei */
             nuclei?: string | null;
-            /** Nuclei Likely */
-            nuclei_likely?: string | null;
         };
         /**
          * FieldResult
@@ -7931,6 +7929,11 @@ export interface components {
             /** Display Name */
             display_name?: string | null;
             /**
+             * Nuclei Likely
+             * @description Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them
+             */
+            readonly nuclei_likely: string | null;
+            /**
              * Reading Lines
              * @description How an import read it, in words: one line for each thing that can be seen or changed
              */
@@ -9064,7 +9067,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role";
             /** Detection Max Side Px */
             detection_max_side_px: number;
             detector?: components["schemas"]["NuclearDetectorSpec"];
@@ -9241,7 +9244,7 @@ export interface components {
              * Nuclear Role Source
              * @enum {string}
              */
-            nuclear_role_source: "recorded_stain" | "user_selected_role" | "automatic_role";
+            nuclear_role_source: "recorded_stain" | "user_selected_role";
             /**
              * Detection Scale
              * @default nuclear-size/1.3.0

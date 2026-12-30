@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 import math
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from cytellect_analysis.display_contracts import (
@@ -81,6 +81,12 @@ class RegionFieldView(BaseModel):
     image_info: RegionImageInfo
     synthetic: bool
     display_name: str | None = None
+    made_of: dict[str, Any] | None = Field(default=None, exclude=True)
+
+    @computed_field(description="Where neither a name nor the pixels say which colour shows the nuclei: the one that is most like them")  # type: ignore[prop-decorator]
+    @property
+    def nuclei_likely(self) -> str | None:
+        return (self.made_of or {}).get("nuclei_likely")
 
     @computed_field(description="How an import read it, in words: one line for each thing that can be seen or changed")  # type: ignore[prop-decorator]
     @property

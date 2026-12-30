@@ -217,7 +217,10 @@ class Book:
             "metadata": former["metadata"] if former else NOTHING_SAID, "image_info": info,
             "display_name": former["display_name"] if former and found["returns"] else found["name"], "import_id": self.record["id"], "import_key": f"{found['way']}:{found['key']}",
             "import_form": found["form"], "import_path": found["path"],
-            "made_of": {**found["made_of"], "read": {
+            # The colour that is most like nuclei stands here and not in the record of the reading, which no earlier version opens with a field
+            # that it does not know. An image that comes back unread keeps its own.
+            "made_of": {**({"nuclei_likely": likely} if not found["image_info"] and former and (likely := former["made_of"].get("nuclei_likely")) else {}),
+                        **found["made_of"], "read": {
                 "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": found["passing"],
                 "colours": [[one["number"], one["channel_id"], one.get("matched", "new")] for one in reading["colours"]]}}}
 
