@@ -22,7 +22,7 @@ The limits are found from all nuclei, those of all groups together, by one rule 
 
 The place between two populations hardly depends on how many nuclei each of them has, as Otsu's threshold does. One number
 moves the limits of all experiments together: it multiplies every limit, counted from the background, so it means the same
-whatever the staining or the exposure of a day was, and any limit can be reached.
+whatever the staining or the exposure of a day was, and at its upper end no nucleus is positive.
 
 Values are those of the comparison (brightness.py). Every number that the screen draws and that a saved figure needs is in the
 result; ``is_positive`` classifies by the limits that are written there and calculates none. Definitions, and the images that
@@ -356,12 +356,10 @@ def find_limits(values: Mapping[str, Mapping[str, Sequence[float] | Values]], *,
     # Where the brightness is counted from: the background, or without one the darkest nuclei.
     zeros = {}
     for unit, those in nuclei.items():
-        darkest = float(np.quantile(every if together else those, DARKEST))
-        zeros[unit] = min(darkest, 0.0) if above_background else darkest
-        if found[unit][0] <= zeros[unit]:
-            # The nuclei of a control are darker still. The limit has to lie above the place that the slider counts from.
-            dark = [float(np.quantile(kept[name][control], DARKEST)) for name in ([unit] if unit in controls else controls)] if control else []
-            zeros[unit] = min([*dark, found[unit][0] - _scale(those)])
+        darkest, limit = float(np.quantile(every if together else those, DARKEST)), found[unit][0]
+        # And at least a thousandth of the way to the brightest nucleus below the limit: from a control that ends at the background, or
+        # below it, the slider, which multiplies the distance by up to 1,024, would not reach the bright nuclei.
+        zeros[unit] = min(darkest, 0.0 if above_background else darkest, limit - (seen[unit].brightest - limit) / 1000)
     axis, place = _axis(nuclei, [limit for limit, _ in found.values()])  # it stays where it is while the slider moves
     return Found([(unit, list(held[unit]), own, found[unit][0], zeros[unit], found[unit][1],
                    seen[unit].limit is not None) for unit, own in nuclei.items()],

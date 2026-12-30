@@ -2140,8 +2140,9 @@ through, one of 15% takes the share from nine in ten studies with 80 and 90%.
    **Why 4 times.** The noise of negative nuclei divides, too: of the EBOV organoids without virus 182 of 400 nuclei lie below such a limit, and of controls drawn from them by chance more than half.
    Without the bound, more than 20% of other nuclei without virus were then called positive in up to 12% of the draws, and in 8% where one of three images of a pRb control was 4 times brighter. The bound was chosen
    on EdU, pRb (plates 849, 863 and 887) and these organoids, and tried on what had no part in it: the whole EdU experiment of the same study, pRb on plate 368, another culture without virus and a
-   second colour of the organoids (and the whole culture of which the 400 nuclei are a part). There 2 and 3 times still left draws with more than 20% false (up to 32 and 28% on plate 368; 4 times 10%), and 6 and 10 times lost positive nuclei (all positive, a fifth of the control: 53 and
-   26% found instead of 87%). Dividing the nuclei of the control together with those of its experiment, which needs no number, was tried as well: it finds the positive nuclei
+   second colour of the organoids (and the whole culture of which the 400 nuclei are a part). There 2 and 3 times still left draws with more than 20% false (up to 32 and 28% on plate 368). **4 times leaves some, too**: 10% there with 60 nuclei in the control. And 6 and 10 times lost positive nuclei (all positive, a fifth of the control: 53 and
+   26% found instead of 87%). With only 20 nuclei in the control the bound costs
+   positive nuclei: of a pRb group that is all positive, with a fifth in the control, 57% are found instead of 65%. Dividing the nuclei of the control together with those of its experiment, which needs no number, was tried as well: it finds the positive nuclei
    of pRb better, but not the noise of the organoids (up to 10% of the draws).
 2. Otherwise **it is not known whether all nuclei are positive or none, and no share is given** (`measured: false`, `undivided`). The live answer
    (`LiveUndivided`) holds the histogram and the reason `positive_nuclei_not_divided`, on the screen 「陽性と陰性に分かれない。スライダーで境目を決める」; a job refuses
@@ -2158,9 +2159,9 @@ named and holds no nucleus with this stain is named, too (`control_without_nucle
 **Animals that hold one group each** have one limit from all nuclei together when a brightness means the same in all.
 
 **One number for all** (`shift`) moves every limit to `zero + (limit − zero) × 2^shift`, where `zero` is the background, or
-the darkest hundredth of the nuclei when there is none; where the end of a control lies at that place or below it, the darkest hundredth of the control, so that the
-slider reaches every nucleus. The same number means the same whatever the staining or the exposure of
-a day was, and every limit can be reached. The result holds the version, the shift, the limit before and after it with where it
+the darkest hundredth of the nuclei when there is none; but at least a thousandth of the way from the limit to the brightest nucleus below the limit, because the
+slider multiplies by up to 1,024: from a control that ends near the background or below it, it would else not reach the bright nuclei. The same number means the same whatever the staining or the exposure of
+a day was, and at its upper end no nucleus is positive. The result holds the version, the shift, the limit before and after it with where it
 is from, and for every experiment a histogram on one common axis; saved limits classify again without any calculation.
 
 **How it was chosen.** On EdU, pRb and p21 of S-BIAD1013 (37 wells drawn at random, five plates, 22,851 nuclei) and c-Fos of

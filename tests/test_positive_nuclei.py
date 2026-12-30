@@ -422,6 +422,24 @@ def test_the_slider_reaches_every_nucleus_also_from_a_control_that_is_darker_tha
     assert shares(low)["1"] == 1 and shares(high)["1"] == 0
 
 
+def test_the_slider_reaches_the_bright_nuclei_from_a_control_that_ends_near_the_background():
+    """Just above the background, 1,024 times a small distance was still less than the brightness of positive nuclei."""
+    rng, bright = np.random.default_rng(8), only("EdU", True)
+    for mean in (-5, 0, 20):
+        for _ in range(10):
+            values = {"1": {"a": rng.choice(bright, 150), "no antibody": rng.normal(mean, 3, 60)}}
+            start, high = (decided(values, shift=shift, control="no antibody") for shift in (0, 10))
+            assert shares(start)["1"] == 1 and shares(high)["1"] == 0
+
+
+def test_a_place_of_the_slider_means_the_same_on_both_sides_of_the_background():
+    """At half its way up it stood at 30,000 for a control that ended just below the background, and at 150 for one just above."""
+    rng, bright = np.random.default_rng(8), only("EdU", True)
+    group, noise = rng.choice(bright, 150), rng.normal(0, 3, 60)
+    at = [limits(decided({"1": {"a": group, "no antibody": noise + mean}}, shift=5.0, control="no antibody"))["1"] for mean in (-30, -10, 0, 10)]
+    assert max(at) < 1.5 * min(at)
+
+
 def test_one_limit_of_all_animals_lies_above_the_background_too():
     """Outlines on dark places in one animal of ten: the limit of all lay between them and every nucleus."""
     rng, measured = np.random.default_rng(1), nuclei("p21", "plate 849")
