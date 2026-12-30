@@ -35,7 +35,7 @@ const plain = (text: string) => [...Array(text.length).keys()].map(at => {const 
 const fold = (text: string) => text.normalize("NFKC").toLowerCase();
 
 /* Words that count something: Rep 1, mouse12, slide 3. */
-const RUN = /^(?:(?:bio(?:l|logical)?)?rep(?:s|eats?|licates?|lica|l)?|exp(?:t|eriments?)?|runs?|trials?|\u5b9f\u9a13|\u53cd\u5fa9)$/;
+const RUN = /^(?:(?:bio(?:l|logical)?)?rep(?:s|eats?|licates?|lica|l)?|br|exp(?:t|eriments?)?|runs?|trials?|\u5b9f\u9a13|\u53cd\u5fa9)$/;
 /** A repeat of the measurement alone is no run (techrep2, technical replicate 2). */
 const TECHNICAL = /^tech(?:nical)?(?:rep(?:s|eats?|licates?|l)?)?$/;
 const ANIMAL = /^(?:mouse|mice|maus|m[a\u00e4]use|souris|rats?|ratten?|tiere?|animals?|anm|rabbits?|hamsters?|pigs?|dogs?|monkeys?|macaques?|sheep|fish(?:es)?|zebrafish|larva[e]?|embryos?|fl(?:y|ies)|worms?|pups?|donors?|patients?|subjects?|participants?|individuals?|cases?|persons?|\u30de\u30a6\u30b9|\u30e9\u30c3\u30c8|\u500b\u4f53|\u60a3\u8005|\u30c9\u30ca\u30fc|\u75c7\u4f8b|\u80da|\u52d5\u7269)$/;
@@ -75,7 +75,7 @@ export const isLiving = (word: string) => word !== "FISH" && counts(word) === "a
 /** Words that count the same thing: rep and replicate, exp and experiment, mouse and mice. */
 const family = (word: string) => {
   const text = fold(word);
-  if (/^(?:bio.*)?rep|\u53cd\u5fa9/.test(text)) return "rep";
+  if (/^(?:bio.*)?rep|^br$|\u53cd\u5fa9/.test(text)) return "rep";
   if (RUN.test(text)) return "exp";
   return /^(?:pos|series|cs|nucleus)$/.test(text) ? text : text.replace(/^prep.*/, "prep").replace(/ies$/, "y").replace(/(?<=[cs]h)es$/, "").replace(/(?<=..)s$/, "").replace("mice", "mouse").replace("larvae", "larva").replace("nuclei", "nucleus");
 };

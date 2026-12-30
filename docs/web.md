@@ -366,11 +366,15 @@ over each other folder by folder (`experiment-columns.ts`). What can mean only o
   often mean something else are left out (`HC`, `basal`, `blank`), and so is `naive` beside primed or memory cells.
 - A run is what the names call one (`Rep1`, `Exp3`, 「1 回目」, 「一回目」), an n that holds the same groups as the next (`N=1`; `n1` where it
   holds several images, as it may count them else; neither within a wild type and a knockout, where it may be an animal), a day on which several groups were taken, or a numbered
-  folder that holds the same groups as the next (`BR1`, `Pt1`, 「検体1」 by a list of such words; not `KO1`, `KO2`: there the number belongs to the name. Both have the same form, so an unknown word is taken for a name). What the names state goes before such a folder: with `20250310/BR1` and
-  `20250317/BR1` the runs are the two days, also where the second day is added later, and with `n1/BR1` the n. Steps of the work (`Tx1`, `IF1`, 「Stain1」) are
-  runs only where the names hold no day, run or n at all; a technical repeat (`TR1`) is none. A numbered folder of which this stays open (`Lot1/WT`, `Lot1/KO`, `Lot2/…`) gives no run:
-  the images wait, also in a folder around all of them (`Fig1`), which says nothing about the runs. In a folder that is a day, and where the numbers stand
-  inside the groups (`exp/WT/BR1`, `exp/KO/BR1`), the images are one run and the numbers are said. An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
+  folder that holds the same groups as the next (`1/WT`, `1/KO`, `2/WT`, …; `Pt1`, 「検体1」 by a list of such words). `BR1`, a biological replicate, is a run
+  wherever it stands, as `Rep1` is. What the names state goes before a numbered folder: with `20250310/検体1` and `20250317/検体1` the runs are the two days, also
+  where the second day is added later, and with `1/n1` the n. Steps of the work (`Tx1`, `IF1`, 「Stain1」) are runs only where the names hold no day, run, n or
+  sample at all; a technical repeat (`TR1`) is none.
+- A number behind any other word belongs to a name (`KO1` and `KO2`, `sg1`, `MKL1`, `Lot1`). Images with another number are not put into one group, at once as
+  little as in steps: `Rep1/KO1_DMSO` and `Rep1/KO2_DMSO` are two lines, a further difference beside the groups. They wait, also in a folder around all of them (`Fig1`),
+  which says nothing about the runs. A number behind the name of the group itself (`WT1`, `WT2`, `KO1`, `KO2`), and one behind an unknown word within the folder of a group
+  (`exp/WT/WF1`, `exp/KO/WF1`) or in small letters beside its name (`WT_pl1`, `KO_pl1`), may count repeats, plates or images: these are put together, and the numbers are said.
+- An animal is what the names call one (`mouse12`, `donor2`, 「患者A」, 「3 匹目」); it
   holds several groups only where they are written inside it, and the same number in two groups is two animals.
 - A number at the end of a name counts images. So does a folder whose name is only a position with a number, as
   microscopes make them (`XY01`, `Position001`, `Series003`, `Scene-01`, `Point0001`, `Image_0001`, 「視野1」), wherever it

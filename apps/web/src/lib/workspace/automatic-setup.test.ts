@@ -342,23 +342,35 @@ describe("images that are added in steps", () => {
     const one = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"]], true)!, two = steps([["Rep1/WT/1.tif", "Rep1/WT/2.tif"], ["Rep1/KO/1.tif", "Rep1/KO/2.tif"]], true)!;
     expect(two.layout).toBe("pair");expect(two.groups.map(({label}) => label).sort()).toEqual(["KO", "WT"]);expect(two.groups.find(({label}) => label === "WT")!.id).toBe(one.groups[0].id);expect(two.control_group_id).toBe(one.groups[0].id);
   });
-  // Parts of the first day (transfections, stainings, repeats) are its runs only until a second day tells what the runs are: never two runs of one day beside another day.
+  // Parts of the first day (transfections, stainings, samples) are its runs only until a second day tells what the runs are: never two runs of one day beside another day.
   it.each([["20250310", "20250317"], ["Rep1", "Rep2"], ["n1", "n2"]])("%s, then %s: two runs, whatever each of them is divided into", (first, second) => {
-    for (const part of ["Tx", "IF", "Stain", "BR", "\u57f9\u990a", "Set", ""]) for (const name of [(run: string, at: number, group: string, image: number) => `${run}/${part}${at}/${group}_${image}.tif`, (run: string, at: number, group: string, image: number) => `Fig1/${run}/${part}${at}/${group}/${image}.tif`]) for (const open of [true, false]) {
+    for (const part of ["Tx", "IF", "Stain", "Bio", "\u57f9\u990a", "Set", ""]) for (const name of [(run: string, at: number, group: string, image: number) => `${run}/${part}${at}/${group}_${image}.tif`, (run: string, at: number, group: string, image: number) => `Fig1/${run}/${part}${at}/${group}/${image}.tif`]) for (const open of [true, false]) {
       const day = (run: string) => [1, 2].flatMap(at => ["DMSO", "ActD"].flatMap(group => [1, 2].map(image => name(run, at, group, image)))), design = steps([day(first), day(second)], open)!, paths = Object.keys(design.fields!);
       expect(design.runs!.map(({label}) => label), name(first, 1, "DMSO", 1)).toEqual([first, second]);expect(paths).toHaveLength(16);
       expect(unusedText(unusedMarks(paths.map(id => ({id, paths: [id]})), design))).toMatch(/1\u3001(?:Set)?2$/);
     }
   });
   // A folder around all images says nothing about the runs: the names are read as if it were not there.
-  it.each(["Lot", "Assay", "WB", "Transfection", "\u30ed\u30c3\u30c8", "TR", "KO"])("%s1, %s2, %s3 with the same groups each wait, also in a folder Fig1, and are not one run", word => {
+  it.each(["Lot", "Assay", "WB", "Transfection", "\u30ed\u30c3\u30c8", "TR", "KO"])("%s with a number, each with the same groups, waits, also in a folder Fig1, and is not one run", word => {
     const images = (around: string, inner = (at: number, group: string, image: number) => `${word}${at}/${group}/${image}.tif`) => [1, 2, 3].flatMap(at => ["DMSO", "ActD"].flatMap(group => [1, 2].map(image => around + inner(at, group, image))));
     for (const around of ["", "Fig1/", "Paper/Fig1/"]) expect(steps([images(around)], true), around).toBeNull();
-    // A day around them is said to be the run, and the numbers are said; so are those in the folder of a group.
-    for (const [around, inner] of [["20250310/", undefined], ["Fig1/", (at: number, group: string, image: number) => `${group}/${word}${at}/${image}.tif`]] as const) {
+    // Within a day and a run they are not put together either, but for technical repeats. In the folder of a group a word that is not known may count images: one run, and the numbers are said.
+    for (const around of ["20250310/", "Rep1/"]) expect(steps([images(around)], true) === null, around).toBe(word !== "TR");
+    if (word !== "KO") for (const [around, inner] of [["Fig1/", (at: number, group: string, image: number) => `${group}/${word}${at}/${image}.tif`]] as const) {
       const paths = images(around, inner), design = steps([paths], true)!;
       expect(design.runs!.map(({label}) => label)).toEqual([around.slice(0, -1)]);expect(unusedText(unusedMarks(paths.map(id => ({id, paths: [id]})), design))).toContain("1\u30012\u30013");
     }
+  });
+  // Two lines, guides or clones of one number each, all at once and line by line: never one group.
+  it.each(["KO1", "KO_1", "KO 1", "KO#1", "sg1", "si1", "sh#1", "MKL1"])("%s and the same with 2 are never put together in runs that are told", one => {
+    const names: Array<(run: number, line: string, drug: string, image: number) => string> = [(r, l, d, i) => `Rep${r}/${l}_${d}/${i}.tif`, (r, l, d, i) => `Rep${r}/${l}/${d}_${i}.tif`, (r, l, d, i) => `Rep${r}/${d}_${l}_0${i}.tif`, (r, l, d, i) => `2025031${r}/${l}_${d}_0${i}.tif`];
+    for (const name of names) {
+      const all = [one, one.replace("1", "2")].map(line => [1, 2, 3].flatMap(run => ["DMSO", "ActD"].flatMap(drug => [1, 2].map(image => name(run, line, drug, image)))));
+      for (const parts of [[all.flat()], all]) {const design = steps(parts, true), held = Object.keys(design?.fields ?? {});expect(held.every(id => all[0].includes(id)), parts[0][0]).toBe(true);}
+    }
+    if (!/[ _]/.test(one) && one !== "MKL1") expect(steps([[1, 2, 3].flatMap(run => ["DMSO", "ActD"].flatMap(drug => [one, one.replace("1", "2")].map(line => `Rep${run}/${drug}_${line}.tif`)))], true)).toBeNull();
+    // Behind the name of the group itself the numbers are repeats.
+    expect(steps([[1, 2, 3].flatMap(run => ["WT", "KO"].flatMap(group => [1, 2].map(at => `Rep${run}/${group}${at}/1.tif`)))], true)!.groups).toHaveLength(2);
   });
   // Two factors (a line or an age, and a treatment) in three runs, a part at a time: whatever a group holds that the names tell apart is said, and
   // with several runs nothing is put together.

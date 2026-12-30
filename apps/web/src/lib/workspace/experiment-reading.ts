@@ -63,6 +63,8 @@ export interface ExperimentReading {
   units: {kind: "run" | "animal" | "single"; matched: boolean; count: number};
   /** Numbered folders that hold the same groups each, of which the names do not say whether they are runs (Lot1/WT, Lot1/KO, Lot2/WT, Lot2/KO). */
   maybeRuns: boolean;
+  /** Numbers of what is compared, of which the names say nothing more and that count nothing, each in several runs (the strains Y1286, Y1288, Y1319). */
+  maybeGroups: boolean;
   fields: ReadonlyMap<string, FieldReading>;
   unread: Unread[];
   /** Whatever the names of each field say but the count of the image, used or not: what stands at each place where they can differ (its `group`,
@@ -345,28 +347,45 @@ function individuals(marks: ReadonlyArray<Told | null>, {groups, group, beside, 
   const one = opposite === "sides" || !several || !born(groups?.values ?? []) && marks.every((mark, field) => !mark || inside(mark, field));
   return marks.map((_, field) => one ? "" : beside(field));
 }
-/** Words with a number written on to them that count repeats, samples or people, as the names of folders. BR1/WT, BR1/KO, BR2/WT, BR2/KO and KO1/DMSO,
- * KO1/drug, KO2/DMSO, KO2/drug have the same form: that the first are repeats and the others two lines, only the word can tell. A word that is
- * not here is taken for a name, and its images wait (`maybeRuns`). So is TR, a technical repeat. */
-const COUNTS_REPEATS = /^(?:br|ex|tests?|bio|biol|pt|pat|hd|ms|\u691c\u4f53|\u57f9\u990a|\u8a66\u884c|\u56de|\u6a19\u672c|\u8a66\u6599|\u30b5\u30f3\u30d7\u30eb)$/i;
+/** Words with a number written on to them that count samples or people, as the names of folders. \u691c\u4f531/WT, \u691c\u4f531/KO, \u691c\u4f532/WT, \u691c\u4f532/KO and KO1/DMSO, KO1/drug, KO2/DMSO,
+ * KO2/drug have the same form: that the first are repeats and the others two lines, only the word can tell. A word that is not here is taken for a name
+ * (`named`), and so is TR, a technical repeat. BR, a biological one, is a run wherever it stands, as Rep is (experiment-marks.ts). */
+const COUNTS_REPEATS = /^(?:ex|tests?|bio|biol|pt|pat|hd|ms|\u691c\u4f53|\u57f9\u990a|\u8a66\u884c|\u56de|\u6a19\u672c|\u8a66\u6599|\u30b5\u30f3\u30d7\u30eb)$/i;
 /** Steps of the work (a transfection, a staining). They count the repeats only where the names say nothing else of these: within a day or an n they are parts of it. */
 const COUNTS_STEPS = /^(?:tx|if|ip|chip|stain(?:ing)?)$/i;
+/** The word in front of the number of a column, and whether the number is written on to it. */
+const wordAt = (names: Names, level: number, field: number, {start}: Mark) => {const [text = "", word = ""] = /(\p{L}+)[ _.-]?$/u.exec(names.at(level, field).slice(0, start)) ?? [];return {word, on: text === word};};
+/** Whether the number belongs to the name of something (KO1, KO 2, sg1). */
+const inName = (names: Names, level: number, field: number, mark: Mark) => {const {word, on} = wordAt(names, level, field, mark);return !!word && (on ? !COUNTS_REPEATS.test(word) && !COUNTS_STEPS.test(word) : BORN.test(word.toLowerCase()));};
 /** A numbered folder that holds the same groups as the next is a run (1/WT, 1/KO, 2/WT, 2/KO; Dataset I, Dataset II), but
  * not one in the folder of a group (WT/1, KO/1), nor one whose number belongs to its name (KO1/DMSO, KO2/DMSO). Letters are the panels of a figure (Fig 4/C, 2A). `groups`: the places
  * that tell the groups; `cells`: what they say. What the names state (a day, a run, an n) goes before it: only where every one of these lies within one
- * such folder is the folder the run (BR1/20250310, BR2/20250317). */
+ * such folder is the folder the run (\u691c\u4f531/20250310, \u691c\u4f532/20250317). */
 function numberedFolder(columns: readonly Column[], groups: readonly Column[], cells: Values, names: Names): Column | undefined {
-  const inName = (level: number, field: number, {start}: Mark) => {const name = names.at(level, field), word = /(\p{L}+)[ _.-]?$/u.exec(name.slice(0, start));return !!word && (/[ _.-]$/.test(word[0]) ? BORN.test(word[1].toLowerCase()) : !COUNTS_REPEATS.test(word[1]) && !COUNTS_STEPS.test(word[1]));};
-  const step = (level: number, field: number, {start}: Mark) => COUNTS_STEPS.test(/(\p{L}+)[ _.-]?$/u.exec(names.at(level, field).slice(0, start))?.[1] ?? "");
-  const stated = [names.outermost("run"), names.outermost("date"), names.outermost("mark", "n")].filter(told => told.some(Boolean));
-  /** An n that is counted anew in every folder counts within it, where the folder is a repeat itself (BR1/n1, BR1/n2, BR2/n1, BR2/n2). */
-  const free = ({level, ids, marks}: Column) => marks.some((mark, field) => step(level, field, mark!)) ? !stated.length
-    : stated.every(told => !varies(keysOf(told)) || follows(ids, keysOf(told)) || told.every(own => !own || own.key.startsWith("n ") && own.level > level));
+  const counts = ({level, marks}: Column, words: RegExp) => level !== STEM && marks.some((mark, field) => mark && words.test(wordAt(names, level, field, mark).word));
+  const stated = [names.outermost("run"), names.outermost("date"), names.outermost("mark", "n")].filter(told => told.some(Boolean)), samples = columns.some(column => counts(column, COUNTS_REPEATS));
+  // An n that is counted anew in every folder counts within it, where the folder is a sample itself (Pt1/n1, Pt1/n2, Pt2/n1, Pt2/n2).
+  const free = (column: Column) => counts(column, COUNTS_STEPS) ? !stated.length && !samples
+    : stated.every(told => !varies(keysOf(told)) || follows(column.ids, keysOf(told)) || told.every(own => !own || own.key.startsWith("n ") && own.level > column.level));
   return groups.length ? columns.find(column => {
-    const {level, kind, marks, ids} = column, told = marks.every(mark => mark?.says === "mark" && REPEATED.test(mark.name)), plain = marks.every(mark => mark?.says === "number" && /^\d+$/.test(mark.key)) && !marks.some((mark, field) => inName(level, field, mark!)) && counting(marks.map(mark => mark!.value));
+    const {level, kind, marks, ids} = column, told = marks.every(mark => mark?.says === "mark" && REPEATED.test(mark.name)), plain = marks.every(mark => mark?.says === "number" && /^\d+$/.test(mark.key)) && !marks.some((mark, field) => inName(names, level, field, mark!)) && counting(marks.map(mark => mark!.value));
     return level !== STEM && (told || plain) && free(column) && kind === "number" && groups.every(own => own.level > level) && !columns.some(other => other !== column && other.level === level) && crossed(ids, cells);
   }) : undefined;
 }
+/** Whether a number belongs to the name of what is compared, and every group has the same few (KO1_DMSO, KO1_drug, KO2_DMSO, KO2_drug): two lines,
+ * guides or clones are never one group. Not a number behind the name of the group itself (WT1, WT2, KO1, KO2). A word that is not known counts what it
+ * likes in the folder of a group (WT/WF1, KO/WF1), and beside its name when it is written small (N2_pl1, N2_pl2); elsewhere it is a name as well (MKL1_DMSO, Lot1/WT). */
+function named(names: Names, {level, kind, marks, ids, last}: Column, group: Values, groups: readonly Column[]): boolean {
+  const given = [...marks.keys()].filter(field => marks[field]), words = given.map(field => wordAt(names, level, field, marks[field]!)), [{word, on} = {word: "", on: false}] = words;
+  if (kind !== "number" || given.length < 0.9 * marks.length || words.some(own => own.word !== word || own.on !== on) || !crossed(ids, group)) return false;
+  // At the end of a name a number counts the images, but for a few that are written on to such a word (DMSO_KO1, DMSO_KO2).
+  if (last && (!on || distinct(ids) > 4)) return false;
+  if (BORN.test(word.toLowerCase()) || on && LINES.test(word)) return given.every(field => marks[field]!.says === "number" || marks[field]!.name === "#");
+  return !last && given.every(field => marks[field]!.says === "number" && inName(names, level, field, marks[field]!)) && distinct(ids) < 5 && word !== "TR" && word.length > 1
+    && (groups.every(own => own.level > level) || groups.some(own => own.level === level) && /^\P{Ll}/u.test(word));
+}
+/** Words that a cell line, a guide or an RNA is numbered behind. */
+const LINES = /^(?:sg|sh|si|sgRNA|gRNA|shRNA|siRNA|guide|[Ll]ine|[Cc]lone|cl)$/;
 /** The n of a paper (N=1, N=2; n1, n2, n3): an independent run where every one holds the same groups. Not where it may be an animal, which
  * the groups of a run would wrongly be matched by: within a wild type and a knockout, or in a tissue. Without the sign of equality it may
  * count the images, unless it holds several. */
@@ -413,8 +432,10 @@ function unitsOf(known: Known): Units {
   const days = date && [...holders(keysOf(date))].filter(([id]) => id).map(([, fields]) => new Set(fields.map(field => group[field])).size);
   if (date && crossed(keysOf(date), group) && days!.filter(count => count > 1).length > days!.length / 2) return made("run", date);
   const folder = numberedFolder(columns, groups?.factor.columns ?? [], joint(size, group, second), names);
-  if (folder) return {...made(opposite === "sides" ? "animal" : "run", folder.marks.map((mark, field): Told => ({key: mark!.key, text: names.at(folder.level, field), level: folder.level, start: mark!.start}))), column: folder};
   const sample = numberedSample(known);
+  // The n that the names state goes before a folder that says no more than a number (1/n1, 1/n2, 2/n1, 2/n2).
+  const says = folder && wordAt(names, folder.level, 0, folder.marks[0]!).word;
+  if (folder && (!sample || says && COUNTS_REPEATS.test(says))) return {...made(opposite === "sides" ? "animal" : "run", folder.marks.map((mark, field): Told => ({key: mark!.key, text: names.at(folder.level, field), level: folder.level, start: mark!.start}))), column: folder};
   if (sample) return {...made("run", sample.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: sample.level, start: mark.start})), column: sample};
   const own = numberedAnimal(known);
   if (own) return {...made("animal", own.marks.map((mark): Told | null => mark && {key: mark.key, text: mark.text, level: own.level, start: mark.start})), column: own};
@@ -633,7 +654,7 @@ function read(all: readonly Named[]): ExperimentReading {
   };
   // A mark of which nobody knows what it is, and that parts every group in the same few, is a further difference: images that differ in it are
   // not put together. What it counts (runs, animals, images) is none.
-  const before_ = placed(), parting = groups && !notes ? varied.filter(column => column !== before_.units.column && parts(column, group)).filter(({ids}, at, all) => !all.slice(0, at).some(other => follows(ids, other.ids))) : [];
+  const before_ = placed(), parting = groups && !notes ? varied.filter(column => column !== before_.units.column && (parts(column, group) || named(names, column, group, groups.factor.columns))).filter(({ids}, at, all) => !all.slice(0, at).some(other => follows(ids, other.ids))) : [];
   for (const {marks, ids} of parting) {
     const keys = [...new Map(marks.flatMap(mark => mark ? [[mark.key, mark] as const] : [])).values()].sort((a, b) => a.value - b.value).map(({key}) => key);
     further.push({factor: {columns: [], ids: [...ids]}, values: keys.map(key => marks.find(mark => mark?.key === key)!.text), at: marks.map(mark => mark ? keys.indexOf(mark.key) : -1)});
@@ -680,6 +701,7 @@ function read(all: readonly Named[]): ExperimentReading {
     second: two ? fitted(levels.map(([, [field]]) => further_(field))) : [],
     units: {kind: units.kind, matched: [...held.values()].some(own => new Set(own.map(field => group[field])).size > 1), count: Math.max(1, held.size)},
     maybeRuns: units.kind === "single" && shown !== null && open.some(({level, ids}) => level !== STEM && shown.factor.columns.every(own => own.level > level) && crossed(ids, cells)),
+    maybeGroups: shown === null && !notes && open.some(({ids, marks}) => marks.every(Boolean) && !counting(marks.map(mark => mark!.value)) && varies(units.ids) && crossed(ids, units.ids)),
     fields,
     unread: [...unread, ...rest.map(({why, of: texts, marks, where}): Unread => ({why, ...where ? {where} : {}, marks: marks ? inOrder(marks) : [...new Set(texts.filter(text => text !== null))].sort(natural.compare), of: of(texts.map(text => text ?? undefined))}))],
     said: new Map(all.map(({id}, field) => [id, said_[field]])),

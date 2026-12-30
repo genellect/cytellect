@@ -152,7 +152,7 @@ export function suggestAssignments(design: ExperimentDesign | null, fields: read
   // A folder around all images (Fig1, a project) says nothing about the runs: it is called one only where no numbered folders in it may be several.
   const around = shared.stated || !reading.maybeRuns ? shared.run : null;
   const single = reading.units.kind === "single", only = runs.length === 1 ? runs[0].label : null, read = (id: string) => {
-    const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length ? null : shared.group;
+    const own = reading.fields.get(id), groupLabel = own && (own.group !== null || own.second !== null) ? group(own) : reading.groups.length || reading.maybeGroups ? null : shared.group;
     return {groupLabel, runLabel: own?.unit ? alike.get(own.unit.label)!.size > 1 && groupLabel ? `${own.unit.label} ${groupLabel}` : own.unit.label : single ? only ?? around : null};
   };
   // Images that the names put together with others go where these stand, whatever the researcher calls it now. Where those stand in several places

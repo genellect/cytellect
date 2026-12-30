@@ -110,7 +110,7 @@ describe("the studies evaluated first, on which the rules were corrected since",
   it.each([...REPEATS.map(word => [word, 3] as const), ...STEPS.map(word => [word, 1] as const)])("%s with a number on one day: %i", (word, count) => {
     for (const names of [`${word}{1|2|3}/20250310/{WT|KO}/{1|2}.tif`, `20250310/${word}{1|2|3}/{WT|KO}/{1|2}.tif`]) expect(read(names).units.count, names).toBe(count);
   });
-  it.each([...REPEATS, ...STEPS, "", "Set"])("the days, the runs and the n that the names state go before a folder %s1, %s2 in them", word => {
+  it.each([...REPEATS.slice(1), ...STEPS, "", "Set"])("the days, the runs and the n that the names state go before the folders %s1 and 2 in them", word => {
     for (const [one, two] of [["20250310", "20250317"], ["Rep1", "Rep2"], ["n1", "n2"], ["N1", "N2"]]) for (const names of [`{${one}|${two}}/${word}{1|2}/{DMSO|ActD}_{1|2}.tif`, `{${one}|${two}}/${word}{1|2}/{WT|KO}/{1|2}.tif`]) expect(runs(names), names).toEqual([2, 2, [one, two]]);
   });
   it("an n inside a transfection is the run, and inside a repeat it is not", () => {
@@ -118,6 +118,25 @@ describe("the studies evaluated first, on which the rules were corrected since",
     expect(runs("BR{1|2}/{DMSO|ActD}_{n1|n2}_{1|2}.tif")).toEqual([2, 2, ["BR1", "BR2"]]);
     // Within a wild type and a knockout n may be an animal: no runs, and both are said.
     expect(told("Tx{1|2}/{WT|KO}_{n1|n2}_{1|2}.tif")).toMatch(/one run; unread mark: .*1 2/);
+  });
+  it("BR, a biological replicate, is a run wherever it stands, as Rep is", () => {
+    for (const names of ["exp/{WT|KO}/BR{1|2}/{1|2}.tif", "{WT|KO}/BR{1|2}/{1|2}.tif", "{WT|KO}_BR{1|2}_0{1|2}.tif", "{WT|KO}/BR{1|2}_{1|2}.tif", "Tx{1|2|3}/BR{1|2}/{WT|KO}/{1|2}.tif", "{20250310|20250317}/BR{1|2}/{WT|KO}_{1|2}.tif"]) {
+      expect(runs(names), names).toEqual([2, 2, ["BR1", "BR2"]]);expect(runs(names.replace("BR", "Rep")), names).toEqual([2, 2, ["Rep1", "Rep2"]]);
+    }
+    expect(runs("{20250310/BR1|20250310/BR2|20250317/BR3}/{WT|KO}_{1|2}.tif")).toEqual([2, 3, ["BR1", "BR2", "BR3"]]);
+  });
+  it("strains that only have a number (zenodo.13880486) are not one group called by the folder of all images", () => {
+    expect(read("Raw/{240713, BR1|240714, BR2|240714, BR3}, Y{1286|1288|1582}, SC, control, {1|2}.czi")).toMatchObject({groups: [], units: {count: 3}, maybeGroups: true});
+    expect(read("Raw/{BR1|BR2}_control_{1|2}.czi")).toMatchObject({maybeGroups: false});
+  });
+  it("a step beside a sample counts no runs, and an n goes before a folder that says no more than a number", () => {
+    for (const word of REPEATS.slice(1)) expect(read(`Tx{1|2|3}/${word}{1|2}/{WT|KO}/{1|2}.tif`).units.count, word).toBe(2);
+    for (const folder of ["{1|2|3}", "Set{1|2|3}"]) expect(runs(`${folder}/N{1|2}/{WT|KO}/{1|2}.tif`)).toEqual([2, 2, ["N1", "N2"]]);
+  });
+  it("a number behind the name of what is compared is a further difference, and one that may count images or repeats is not", () => {
+    for (const line of ["KO{1|2}", "KO_{1|2}", "KO#{1|2}", "sg{1|2}", "si{1|2}", "MKL{1|2}", "clone{1|2}"]) expect(read(`Rep{1|2|3}/${line}_{DMSO|ActD}/{1|2}.tif`).second, line).toHaveLength(2);
+    // S-BIAD1563, S-BSST979, zenodo.5059552 and S-BIAD2388: plates, images, and repeats behind the names of the groups.
+    for (const names of ["raw/2024-08-{19|20}/{N2|pdl-1}_pl{1|2}/00{1|2}.nd2", "{N2|rad-54}/spread_1_SI_00{2|3}_SIR_{1|2}.tif", "HeLa{L|S}_Control/WF{1|2|3}/Pos0.tif", "Rep{1|2}/{WT|KO}{1|2|3}/{1|2}.tif"]) expect(read(names).second, names).toEqual([]);
   });
   it("a technical repeat is no run", () => {expect(told("TR{1|2|3}/{WT|KO}/{1|2}.tif")).toMatch(/^WT\* \| KO; one run; unread mark: 1 2 3/);});
   it("the number of a line, a guide or a clone makes no run", () => {
@@ -154,7 +173,7 @@ describe("the studies of the second evaluation, read once after the rules were f
       "N2 | spo-11-rad-54 | TG3319 | AV776-spo-11 | rad-54.L-spo-11-rad-54; one run"],
     ["S-BIAD1666, chemicals whose names begin with a number", ["NoRNA/ProcessedDataAndMasks/{12CHD/19|12CHD/20|14BD/7|14BD/8|NoDiol/1|NoDiol/3}.png", "polyU_RNA/ProcessedDataAndMasks/{12CHD/12CHD|14BD/14BD|NoDiol/NoDiol}_image{1|2|3}_mask.png"],
       "12CHD | 14BD | NoDiol × NoRNA | polyU_RNA; one run"],
-    ["zenodo.13880486, a replicate a day", "{230607, BR1|240713, BR2}, Y1288, SC, 12h, {control|IAA}, {1|2|3}.czi", "control* | IAA; 2 runs across groups: 230607, 240713"],
+    ["zenodo.13880486, a replicate a day", "{230607, BR1|240713, BR2}, Y1288, SC, 12h, {control|IAA}, {1|2|3}.czi", "control* | IAA; 2 runs across groups: BR1, BR2"],
     ["S-BIAD1266, N is the culture and n the cell", ["N1_{miR153|miRCon}_{Sham|iLTP}_n{1|2|3}", "N2_{miR153|miRCon}_{Sham|iLTP}_n{13|14|15}", "N3_{miR153|miRCon}_{Sham|iLTP}_n{25|26|27}"].map(name => `Fig.5D-E_${name}.Project Maximum Z_XYc<488|561|640>.tif`),
       "Sham* | iLTP × miR153 | miRCon; 3 runs across groups: N1, N2, N3; unread mark: n1 n2 n3 n13 n14 n15 n25 n26 n27"],
     ["zenodo.22667171, four days", ["220618/{WT_dazl_cyclinB1_1|d6_dazl_cyclinB1_1|d6+11_dazl_cyclinB1_1}", "220904/{WT_dazl_cyclinB1_12|d6_dazl_cyclinB1_6|d6+11_dazl_cyclinB1_14}", "230114/{WT_dazl_cyclinB1_22|d6_dazl_cyclinB1_16|d6+11_dazl_cyclinB1_27}"].map(name => `oocyte_zstacks_${name}.tif`),
@@ -166,7 +185,7 @@ describe("the studies of the second evaluation, read once after the rules were f
   ]));
   it("what is left unread there", () => check([
     ["zenodo.13375846: the dorsal and the ventral side", ["LEPI_WHI_{001|002|003}_{D|V}.svs", "LEPI_WHI_{287|436}_{D1|D2|D3|V1|V2|V3}.svs"], "no groups; one run; unread mark: D1 D2 D3 V1 V2 V3; unread mark: 001 002 003 287 436"],
-    ["zenodo.13880486: strains by a number of the laboratory; what is offered are the replicates", "{BR1-230603|BR2-240621|BR3-240621}/transversal/data/{Y1288|Y1439|Y1440},SC,30h,control,{1|2|3}.czi", "no groups; one run; unread unit: 230603 240621; unread mark: 1 2 3; unread mark: Y1288 Y1439 Y1440; offered as 3 groups: 1 2 3"],
+    ["zenodo.13880486: strains by a number of the laboratory", "{BR1-230603|BR2-240621|BR3-240621}/transversal/data/{Y1288|Y1439|Y1440},SC,30h,control,{1|2|3}.czi", "no groups; 3 runs: BR1, BR2, BR3; unread mark: Y1288 Y1439 Y1440"],
     ["zenodo.5045374: S is a muscle like the others", ["Pig 1", "Pig 2", "Pig 3"].flatMap(pig => ["EDL", "PL", "S"].map(muscle => `${pig}/${pig} ${muscle}/raw_images/${pig} ${muscle} <TRITC>-BTX SV22H3${pig === "Pig 2" ? "" : " "}{001|002}.nd2`)),
       "EDL | PL; 6 without a group; 3 animals across groups: Pig 1, Pig 2, Pig 3; unread mark: 3 3001 3002"],
   ]));
