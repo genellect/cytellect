@@ -36,7 +36,7 @@ from .one_colour import (
 from .region_contracts import DISPLAY_NAME
 from .region_measurement_v2 import require_region_metric
 from .region_policy import MEASUREMENT_POLICY, measurement_protocol
-from .regions import CHANNEL_SPEC, Calibration2D
+from .regions import STORED_CHANNEL, Calibration2D
 from .review import unresolved_nucleolar_failures
 from .saturation import by_condition, warnings_of
 from .saved_report import table_parts
@@ -315,7 +315,7 @@ def prepare_region_observations(report, field_snapshot, selector, features=None)
         # (Outlines of the nuclei are the same definition whatever channel shows them.)
         own, defined = read.ids.get(fid), table.region_set.defining_channel_id
         definitions.add((table.region_set.label, "nuclei" if defined is not None and defined == nuclei_in(report, fid) else defined))
-        declared = [CHANNEL_SPEC.validate_python(item) for item in field_snapshot[fid].get("image_info", {}).get("channels", [])]
+        declared = [STORED_CHANNEL.validate_python(item) for item in field_snapshot[fid].get("image_info", {}).get("channels", [])]
         channel_map = {item.channel_id: item for item in declared}
         provenance_map = {item.channel.channel_id: item for item in table.channel_provenance}
         if (not channel_map or len(channel_map) != len(declared)

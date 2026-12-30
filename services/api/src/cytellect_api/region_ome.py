@@ -82,7 +82,9 @@ def register_region_ome_routes(api, store, owner, workspace, touch, view_model, 
                 # The oldest entries go first; the file's own size stays in calibration_proposal.
                 history = [*info.get("calibration_history", []), info.get("calibration")][-100:]
                 updated = RegionImageInfo.model_validate({**info, "calibration": entered, "calibration_history": history})
-                conn.execute(update(fields).where(fields.c.id == fid).values(image_info=updated.model_dump(mode="json")))
+                # What a later version wrote beside it stays.
+                size = {name: updated.model_dump(mode="json")[name] for name in ("calibration", "calibration_history")}
+                conn.execute(update(fields).where(fields.c.id == fid).values(image_info={**info, **size}))
             touch(conn, wid)
             saved = rows_by_id(conn, fields, field_ids)
         return [saved[fid] for fid in field_ids]

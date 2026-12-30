@@ -58,6 +58,7 @@ from .regions import (
     RegionSetSpec,
 )
 from .signal_engine import SignalDetectorSpec
+from .stored_record import known_facts
 
 Point = Annotated[list[FiniteFloat], Field(min_length=2, max_length=2)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -173,6 +174,12 @@ class RegionImageInfo(RegionModel):
     plane_types: dict[Id, SampleType] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # How an import made this field from the files that were chosen; absent for a field registered in another way.
     reading: FieldReading | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def facts_of_this_version(cls, saved):
+        """Nobody but Cytellect writes this record, and a later version may know more of an image. Whoever saves it again keeps that."""
+        return known_facts(cls, saved)
 
     @model_validator(mode="after")
     def stored_channel_mapping(self):

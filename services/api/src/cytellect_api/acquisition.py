@@ -69,8 +69,8 @@ def read_missing_records(store, wid) -> None:
             updated = {**current, "acquisition": record.model_dump(mode="json")}
             if updated.get("calibration") is None:
                 updated["calibration"] = file_calibration(updated.get("calibration_proposal"))
-            info = RegionImageInfo.model_validate(updated)
-            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=info.model_dump(mode="json")))
+            RegionImageInfo.model_validate(updated)
+            conn.execute(update(fields).where(fields.c.id == fid).values(image_info=updated))  # with what a later version wrote
 
 
 def current_report(store, rev, report, field_id):

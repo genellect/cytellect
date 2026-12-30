@@ -58,6 +58,17 @@ Three errors speak of the place of the files and not of what a request asks for 
 
 A saved file is only read; a change is a new result elsewhere. What a result takes over unchanged (the outlines of a comparison, the values of a figure drawn again) is the same file under a second name, or a copy where the disk has no second names ([`kept_files.py`](../services/worker/src/cytellect_worker/kept_files.py)); deleting one result leaves the other whole. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). The files that a researcher chose for an import lie in `workspaces/<id>/imports/<first 8 of the import's ID>/files/`.
 
+## Records of a later version
+
+After a return to the version before, and while the analysis computers are replaced one by one, a version reads what a later one wrote.
+The record of an image (`RegionImageInfo`), also the copy that an analysis keeps, and the channels in its results are therefore read
+without the facts that this version does not know (`stored_record.py`), and whoever saves the record again leaves them in the database.
+What comes from outside (requests, answers of the AI, uploaded files) and every other record is refused with an unknown field, as before.
+
+A change that adds to these records gives the new fact a field of its own, which may be missing. A new value of a field that is there is
+refused by the version before; only the way in which a colour was recognised (`matched`) is read as `new`. Versions before this rule
+(until 69cc7782e) refuse any new field.
+
 ## SQLite and PostgreSQL
 
 The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg, and boto3 for the [object storage](#the-api-of-the-web-service).

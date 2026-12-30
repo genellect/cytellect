@@ -13,7 +13,16 @@ from heapq import merge
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from .field_bands import band_rows, let_go
 from .masks import region_boxes, validate_label_array
@@ -28,6 +37,7 @@ from .pixel_values import (
     numbers,
     sample_code,
 )
+from .stored_record import known_facts
 
 if TYPE_CHECKING:
     from .region_corrections import Unchanged
@@ -110,7 +120,9 @@ class ObservedChannelSpec(ChannelDefinition):
 
 
 ChannelSpecType = ChannelSpec | ObservedChannelSpec
-CHANNEL_SPEC: TypeAdapter[ChannelSpecType] = TypeAdapter(ChannelSpecType)
+# As a result keeps it, and the record of an image: a later version may have written it (stored_record.py).
+StoredChannel = Annotated[ChannelSpecType, BeforeValidator(lambda saved: known_facts(ChannelSpecType, saved))]
+STORED_CHANNEL: TypeAdapter[ChannelSpecType] = TypeAdapter(StoredChannel)
 
 
 class CalibrationProposal(RegionModel):

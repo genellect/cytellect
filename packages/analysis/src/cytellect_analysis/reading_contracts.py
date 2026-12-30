@@ -6,9 +6,9 @@ screens, the figures and the methods say about it comes from import_words.py. Pl
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import BeforeValidator, Field, FiniteFloat, model_validator
+from pydantic import BeforeValidator, Field, FiniteFloat, field_validator, model_validator
 
 from .regions import Id, Label, RegionModel
 
@@ -85,6 +85,12 @@ class ColourRead(RegionModel):
     # ``number``: both files only count their colours ("CH1"). ``position``: neither of the two names it, and both hold as many
     # colours: that they are the same is taken from their order. Of one colour alone it says that nobody names it, here and there.
     matched: Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"] = "new"
+
+    @field_validator("matched", mode="before")
+    @classmethod
+    def ways_of_this_version(cls, saved):
+        """It was found in a way that only a later version knows: the ID stands, and nothing more is said of it."""
+        return saved if saved in get_args(cls.model_fields["matched"].annotation) else "new"
 
 
 class PlanesNotRead(RegionModel):
