@@ -80,3 +80,42 @@ test("when the storage stays out of reach, the screen says so, and one press goe
   await expect(async () => { await page.clock.runFor(1000); await expect(images(page)).toHaveCount(3, { timeout: 500 }); }).toPass({ timeout: 60_000 });
   expect(storage.puts).toHaveLength(6);
 });
+
+test("images whose reading waits for the budget say so and until when, at the start and beside the work, which goes on", async ({ page }) => {
+  // The budget is not used up here: these answers say so of the import that is held.
+  let held = "";
+  await page.route(/\/v1\/workspaces\/[^/]+\/imports(?:\/[^/]+(?:\/start)?)?(?:\?.*)?$/, async route => {
+    const answer = await route.fetch(), body = await answer.json() as unknown;
+    const hold = (view: { client_import_id?: string; state: string; progress: object }) => view.client_import_id === held && view.state !== "receiving"
+      ? { ...view, state: "queued", waiting: "budget", fields: [], progress: { ...view.progress, read: 0, fields: 0, now: null } } : view;
+    await route.fulfill({ response: answer, json: Array.isArray(body) ? body.map(hold) : answer.ok() ? hold(body as Parameters<typeof hold>[0]) : body });
+  });
+  const holdNext = () => page.waitForRequest(request => request.method() === "POST" && /\/imports$/.test(request.url())).then(request => { held = (request.postDataJSON() as { client_import_id: string }).client_import_id; });
+  const why = /待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも \d+月1日）。画像の読み取り：0 \/ 2/;
+  const looked = async () => {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByText(why)).toBeVisible();
+      await page.evaluate(axe.source);
+      expect(await page.evaluate(async () => (await (window as unknown as { axe: typeof axe }).axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] })).violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target)}`))).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  let named = holdNext();
+  await add(page, FILES.slice(0, 2)); await named;
+  await looked();
+  held = "";
+  await expect(images(page)).toHaveCount(1, { timeout: 60_000 });
+  named = holdNext();
+  await add(page, FILES.slice(2, 4)); await named;
+  await looked();
+  // Nobody has to wait for it: once the detection has let go of the image that is there, all can be done with it.
+  const stop = page.getByRole("button", { name: "実行を中止" });
+  if (await stop.isVisible()) await stop.click();
+  await expect(page.getByRole("button", { name: "入力" }).first()).toBeEnabled();
+  await expect(page.getByText(why)).toBeVisible();
+  held = "";
+  await expect(images(page)).toHaveCount(2, { timeout: 60_000 });
+  await expect(page.getByText(why)).toHaveCount(0);
+});

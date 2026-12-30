@@ -111,6 +111,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("GET", "/v1/region-fields/{fid}/preview"): Case(params={"channel_id": "dna"}),
     ("PUT", "/v1/workspaces/{wid}/region-fields/{fid}/calibration"): Case(SIZE),
     ("PUT", "/v1/workspaces/{wid}/calibration"): Case({**SIZE, "field_ids": ["{field}"]}),
+    ("GET", "/v1/workspaces/{wid}/waiting-edits"): Case(),
     ("GET", "/v1/workspaces/{wid}/imports"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports"): Case({"client_import_id": "00000000-0000-4000-8000-000000000001", **FILES}),
     ("GET", "/v1/workspaces/{wid}/imports/{iid}"): Case(),

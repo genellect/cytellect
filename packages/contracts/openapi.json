@@ -13542,6 +13542,25 @@
                 "type": "null"
               }
             ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "budget",
+                  "paused",
+                  "lab_images",
+                  "workers",
+                  "storage"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting",
+            "description": "In the Web service: why the reading waits for more than its turn, as of a job"
           }
         },
         "type": "object",

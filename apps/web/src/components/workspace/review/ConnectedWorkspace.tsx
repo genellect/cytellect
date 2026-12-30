@@ -58,7 +58,7 @@ import {shortFieldNames} from "@/lib/workspace/field-names";
 import {enclosedRegions,enclosingOutline,outerRings} from "@/lib/workspace/context-pick";
 import {EmptyStart,NotOpened} from "./EmptyStart";
 import {ImportReport,reported} from "../imports/ImportReport";
-import {underWay} from "@/lib/workspace/imports";
+import {heldImport,underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
@@ -172,7 +172,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // Every chosen file that may hold a picture is sent as it is, and the images inside appear one by one
   // (docs/drafts/open-any-image/plan.md). Files of one colour each are one image where their names say so. What gave no image
   // is listed with its reason, and holds nothing up.
-  const imports=useImports(r,{enabled:!demo,plan:planOf}),adding=imports.under!==null||r.arriving;
+  const imports=useImports(r,{enabled:!demo,plan:planOf}),coming=imports.under!==null||r.arriving,adding=coming&&!heldImport(imports.under);
   /** The import of the files chosen last, until it is over; empty before it has a name. */
   const chosenLast=useRef<string|null>(null);
   // The cell of the experiment that images were added to: they go there, before what their names say.
@@ -321,14 +321,14 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const {count:intakeCount,any:intakeAny}=demo?{count:0,any:false}:reported(imports,told,r.unread,stains);
   // The images that came since the page was opened; one that is read in another way is not counted again.
   const brought=imports.views.flatMap(view=>view.fields),came=brought.filter(one=>[one.field_id,...one.replaces??[]].every(id=>imports.arrived.includes(id))).length;
-  const underWayLine=underWay(imports),elsewhereLine=imports.elsewhere?`ほかの画面で取り込み中：${imports.elsewhere.done} / ${imports.elsewhere.of}`:"",apartLine=imports.apart?`別の解析へ取り込み中：${imports.apart.done} / ${imports.apart.of}`:"",intakeLine=underWayLine||elsewhereLine||apartLine||(cancelled?"選択：取り消し":came?`画像を ${came} 枚追加`:"");
+  const underWayLine=underWay(imports),elsewhereLine=heldImport(imports.elsewhere,{what:"ほかの画面の画像の読み取り"})||(imports.elsewhere?`ほかの画面で取り込み中：${imports.elsewhere.done} / ${imports.elsewhere.of}`:""),apartLine=heldImport(imports.apart,{what:"別の解析の画像の読み取り"})||(imports.apart?`別の解析へ取り込み中：${imports.apart.done} / ${imports.apart.of}`:""),intakeLine=underWayLine||elsewhereLine||apartLine||(cancelled?"選択：取り消し":came?`画像を ${came} 枚追加`:"");
   // Files that gave no image at all are explained at once, not only counted: in the start's own place, or beside the work.
   const starting=mode==="image"&&!field;
   const tellNothingCame=useEffectEvent(()=>{const key=chosenLast.current;if(key===null)return;
     const item=key?imports.items.find(value=>value.key===key):imports.items.at(-1);
     if(!item||item.stage==="stopping")return;
     chosenLast.current=null;if(!starting&&(item.error||!item.view?.fields.length))dispatchPanel("open-imports");});
-  useEffect(()=>{if(!adding)tellNothingCame();},[adding,imports.items]);
+  useEffect(()=>{if(!coming)tellNothingCame();},[coming,imports.items]);
   const [guide,setGuide]=useState(false);
   // The in-browser API downloads after the recorded view has painted (capable devices only).
   const loaded=!!data;
@@ -1022,6 +1022,8 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
       {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
           A run has no other place for the whole of the reason, and neither have two images side by side. */}
       {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>!!field&&(r.waitingEdit(field.id,target)===edit||r.keptEdit(field.id,target)===edit)))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
+      {/* The start has a place of its own for it. */}
+      {!starting&&heldImport(imports.under)&&<p className={styles.heldLine} data-run>{heldImport(imports.under,{whole:true})}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}
       {CLOUD_MODE&&(!!field||mode!=="image")&&<h1 className={styles.title}>画像解析</h1>}
       {demo&&showcase.scene&&<SceneIntro intro={intro} dataset={showcase.dataset}/>}
@@ -1033,7 +1035,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
       <section hidden={mode!=="image"||setupShown} className={styles.imageWork}>
         {/* While a workspace is being read there is no field yet: the start (「画像を追加」) waits for the first answer
             (also in the prerendered page), so a workspace with fields never opens on it. */}
-        {!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:"読み込み中…"}</p></div>:CLOUD_MODE&&!data&&!notOpened?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:""}</p></div>:notOpened?<NotOpened reason={r.error} disabled={busy} onAgain={()=>void act(()=>r.reload())}/>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")} progress={underWayLine||elsewhereLine} onStop={underWayLine?stopImports:undefined} report={adding?null:report}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} others={fields.filter(value=>value.id!==undecidedField.id&&undecided.fieldIds.includes(value.id))} total={fields.length} disabled={busy&&!r.detecting}
+        {!field&&!fields.length&&!r.error&&(demo||r.loading||!opened)?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:"読み込み中…"}</p></div>:CLOUD_MODE&&!data&&!notOpened?<div className={styles.start}><p role="status">{untaken>0?`受け取り：${untaken}`:""}</p></div>:notOpened?<NotOpened reason={r.error} disabled={busy} onAgain={()=>void act(()=>r.reload())}/>:!field&&!demo?<EmptyStart disabled={intakeDisabled} onFiles={()=>chooseFiles()} onFolder={()=>chooseFiles(true)} onExperiment={()=>changeMode("experiment")} onMeasured={()=>changeMode("statistics")} progress={heldImport(imports.under,{whole:true})||underWayLine||elsewhereLine} onStop={underWayLine?stopImports:undefined} report={coming?null:report}/>:!field?<div className={styles.start}><h1>画像解析</h1><div className={styles.startActions}><button className={styles.primary} disabled={intakeDisabled} onClick={()=>chooseFiles()}>画像を追加</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダーを追加</button></div><button onClick={()=>changeMode("statistics")}>測定済みデータを使用</button></div>:undecided&&undecidedField?<NuclearPicker field={undecidedField} others={fields.filter(value=>value.id!==undecidedField.id&&undecided.fieldIds.includes(value.id))} total={fields.length} disabled={busy&&!r.detecting}
           onChoose={channel=>{asked.current=true;void act(()=>saveStains(rolesOf(undecided,channel),undecided.fieldIds));}}
           onNone={()=>{asked.current=true;void act(()=>saveStains(rolesOf(undecided,""),undecided.fieldIds));}}/>:<>
           {/* What the image shows on the left (region, stain, colour mode), how it is laid out on the right (MV-08). */}

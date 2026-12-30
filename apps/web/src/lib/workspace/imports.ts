@@ -9,7 +9,9 @@
  * service has.
  */
 import {ApiError, CLOUD_MODE, request} from "../api";
+import {WAITING_MESSAGES, waitingInFull} from "../cloud-messages";
 import type {components} from "../generated";
+import {HELD_POLL_MS} from "./api-adapter";
 import {intakePath} from "./dropped-files";
 import {away, codeOf, ofAll, out, toApi, toStorage, TRIES, within, type Carry, type FileWay} from "./file-ways";
 import {browserClaims, type Claims} from "./import-claims";
@@ -51,6 +53,8 @@ export interface UnderWay {
   bytes?: {done: number; of: number};
   /** The file that is read at this moment. */
   now: string | null;
+  /** Why the Web service holds the reading back, which can be for days: nobody has to wait for it. */
+  waiting?: ImportView["waiting"];
 }
 /** An import as the screen shows it. */
 export interface ImportItem {
@@ -105,9 +109,17 @@ export interface ImportsOptions {
 export type Imports = ReturnType<typeof createImports>;
 
 const LARGE = 200 * 1024 ** 2;
+/** Why a reading is held back, in the words of every other job that is, and how far it is; empty when it is not. `whole`: with what goes on
+ * then, and when. */
+export const heldImport = (own: UnderWay | null, {what = "画像の読み取り", whole = false}: {what?: string; whole?: boolean} = {}): string => {
+  const why = own?.waiting ? WAITING_MESSAGES[own.waiting] : undefined;
+  return !own || !why ? "" : `${whole ? waitingInFull(why) : `${why} · `}${what}：${own.done} / ${own.of}`;
+};
 /** What is under way, in one line; empty when nothing is. Where the files are large, their number alone would stand still. */
 export const underWay = ({under}: Pick<ImportsState, "under">): string => {
   if (!under) return "";
+  const held = heldImport(under);
+  if (held) return held;
   const share = under.bytes && under.bytes.of >= LARGE ? `（${Math.floor(100 * under.bytes.done / under.bytes.of)}%）` : "";
   return `${under.phase === "sending" ? "ファイルを取り込み中" : "画像を読み取り中"}：${under.done} / ${under.of}${share}`;
 };
@@ -196,12 +208,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       return {phase: "sending", done: view ? of - own.todo.size - own.given.length : 0, of, bytes: {done: sum([...files.keys()].map(number => there.get(number) ?? 0)), of: sum([...files.values()].map(({size}) => size))}, now: null};
     }
     if (view?.state === "receiving") return {phase: "sending", done: [...known].filter(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes).length, of: view.progress.files, now: null};
-    return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null};
+    return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null, waiting: view?.waiting};
   }
   function together(all: readonly UnderWay[]): UnderWay | null {
     const sending = all.filter(({phase}) => phase === "sending"), own = sending.length ? sending : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
     if (!own.length) return null;
-    return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null,
+    return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null, ...(own.every(({waiting}) => waiting) ? {waiting: own[0].waiting} : {}),
       ...(own.some(({bytes}) => bytes) ? {bytes: {done: total(({bytes}) => bytes?.done ?? 0), of: total(({bytes}) => bytes?.of ?? 0)}} : {})};
   }
   const active = ({stage}: Own) => stage === "sending" || stage === "reading";
@@ -481,7 +493,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     else {
       own.theirs = !await within(claims.take(own.view!.id), signal);
       enter(own, own.theirs ? "elsewhere" : "reading");
-      await within(wait(own.looks++ < 10 ? 400 : 1000), signal);
+      await within(wait(own.view!.waiting ? HELD_POLL_MS : own.looks++ < 10 ? 400 : 1000), signal);
       await look(own, signal);
     }
     return true;

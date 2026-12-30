@@ -13,7 +13,7 @@ import pytest
 import statements
 from cytellect_api.cloud import arrivals
 from cytellect_api.cloud.objects import Objects
-from cytellect_api.db import imports, workspaces
+from cytellect_api.db import imports, jobs, workspaces
 from fake_s3 import FakeS3, Kept, Refused
 from sqlalchemy import event, update
 from test_cloud_app import HEADERS, operations, service, signed_in
@@ -292,6 +292,22 @@ def test_a_name_may_hold_any_character(lab):
     lab.send(iid, 0, 1)
     assert lab.arrived(iid, 0) == [3]
     assert [one["received"] for one in lab.of(iid, "/files", method="GET")] == [3, 0] and lab.arrived(iid, 0, 1) == [3, 3]
+
+
+def test_an_import_says_why_its_reading_waits_as_every_other_job_does(lab):
+    """The budget of the month is used up: the reading can wait for days, and the screen says so."""
+    iid = lab.choose(b"small")["id"]
+    lab.send(iid, 0)
+    lab.arrived(iid, 0)
+    started = lab.of(iid, "/start", 202)
+    assert (started["state"], started["waiting"]) == ("queued", None)
+    for changed, said in (({"waiting": "budget"}, ("queued", "budget")), ({"state": "running"}, ("reading", None))):
+        with lab.store.transaction() as conn:
+            conn.execute(update(jobs).where(jobs.c.id == started["job_id"]).values(**changed))
+        [listed], alone = lab.ask("GET", f"/v1/workspaces/{lab.wid}/imports"), lab.of(iid, "", method="GET")
+        assert (listed["state"], listed["waiting"]) == (alone["state"], alone["waiting"]) == said
+        if said[1]:
+            assert lab.ask("GET", f"/v1/jobs/{started['job_id']}")["waiting"] == said[1]
 
 
 def test_no_request_moves_the_lists_of_the_import(lab):

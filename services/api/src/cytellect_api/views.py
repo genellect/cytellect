@@ -78,6 +78,9 @@ class RevisionView(BaseModel):
     created: float
 
 
+Waiting = Literal["budget", "paused", "lab_images", "workers", "storage"]
+
+
 class JobView(BaseModel):
     id: str
     revision_id: str
@@ -94,7 +97,7 @@ class JobView(BaseModel):
     # The statistics job whose result a figure re-render draws, so that a result redrawn many times is read once.
     source_job_id: str | None = None
     # In the Web service: why a queued job waits for more than its turn (cloud/job_queue.py).
-    waiting: Literal["budget", "paused", "lab_images", "workers", "storage"] | None = None
+    waiting: Waiting | None = None
 
 
 class ContourView(BaseModel):

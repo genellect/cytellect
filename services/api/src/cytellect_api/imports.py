@@ -39,6 +39,7 @@ from .db import (
 )
 from .registration import holds_other_workflow
 from .request_body import Checked
+from .views import Waiting
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
@@ -169,6 +170,7 @@ class ImportView(BaseModel):
     aside: list[SetAside]
     without_picture: list[WithoutPicture]
     problem: ImportProblem | None = None
+    waiting: Waiting | None = Field(default=None, description="In the Web service: why the reading waits for more than its turn, as of a job")
 
 
 def import_folder(store, wid: str, iid: str, *more: str):
@@ -358,7 +360,7 @@ def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False) -> 
 def import_view(conn, record, fields_from: int = 0, web: bool = False) -> dict[str, Any]:
     """An import as the API answers it. ``record`` needs no list of files. ``web``: in the words of the Web service."""
     iid = record["id"]
-    job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
+    job = conn.execute(select(jobs.c.id, jobs.c.state, jobs.c.error, jobs.c.waiting).where(jobs.c.revision_id == iid, jobs.c.kind == "import")
                        .order_by(jobs.c.created.desc(), jobs.c.id)).first()
     states: dict[str, ImportState] = {"queued": "queued", "running": "reading", "succeeded": "done", "failed": "failed", "cancelled": "cancelled"}
     live = conn.execute(select(fields.c.id, fields.c.display_name, fields.c.import_form, fields.c.import_path)
@@ -384,6 +386,7 @@ def import_view(conn, record, fields_from: int = 0, web: bool = False) -> dict[s
         "without_picture": without_picture(found, out, web),
         "problem": (dict(zip(("code", "reason", "next"), (job.error, *problem_words(job.error, web)), strict=True))
                     if job is not None and job.state == "failed" else None),
+        "waiting": job.waiting if job is not None and job.state == "queued" else None,
     }
 
 

@@ -59,6 +59,8 @@ export interface ServiceOptions<T> {
 export function createImportService<T>({find, named = count => `field-${count}`, pieceBytes = 64 * 1024 ** 2, copies = false, onePlace = () => true}: ServiceOptions<T>) {
   let imports: Stored[] = [], fields: StoredField<T>[] = [], serial = 0, count = 0, jobCount = 0, pass: Pass<T> | null = null;
   const jobs: Job[] = [], readings = new Map<string, unknown>(), successor = new Map<string, string | null>();
+  /** Why the Web service holds the readings back that wait. */
+  let holding: ImportView["waiting"] = null;
   /** An image that comes back is the one that it was. */
   const once = new Map<string, string>();
   const stored = (id: string) => {const own = imports.find(one => one.id === id);if (!own) throw new Refused("import_not_found", 404);return own;};
@@ -88,6 +90,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       aside: own.found.aside.map(({id, path, picture, why, reason, count, of}) => ({id, path, picture, why, reason, count, of, used: own.use.includes(id)})),
       without_picture: [...rows.values()].sort((a, b) => ORDER.indexOf(a.why) - ORDER.indexOf(b.why)),
       problem: job?.state === "failed" ? {code: job.error, reason: PROBLEMS[job.error][0], next: PROBLEMS[job.error][1]} : null,
+      waiting: job?.state === "queued" ? holding : null,
     };
   }
   function numbered(own: Stored, plan: ImportPlan | null): Planned[] {
@@ -325,7 +328,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
     return true;
   }
   return {
-    answer, work, toStorage,
+    answer, work: () => !holding && work(),
+    hold(why: ImportView["waiting"]) {holding = why;}, toStorage,
     /** The addresses that were given are good no more. */
     expire: () => addresses.clear(),
     refusing, refused,

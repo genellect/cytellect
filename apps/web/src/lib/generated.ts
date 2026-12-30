@@ -4785,6 +4785,11 @@ export interface components {
             /** Without Picture */
             without_picture: components["schemas"]["WithoutPicture"][];
             problem?: components["schemas"]["ImportProblem"] | null;
+            /**
+             * Waiting
+             * @description In the Web service: why the reading waits for more than its turn, as of a job
+             */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /** ImportedField */
         ImportedField: {

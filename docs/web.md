@@ -617,7 +617,8 @@ usable, stopped or cannot be read, and offer no set-up and no check of its servi
 holds back (`waiting`) says why for its field, and in the header unless a chosen action waits behind the detection.
 A correction says so in the header and at its field, where it can be withdrawn; a result says so in place of 「解析中…」.
 Both are followed until they are done, for days if need be, and the rest of the workspace stays usable. A correction is
-shown again when the analysis is opened.
+shown again when the analysis is opened. The reading of an import that waits (`waiting` of the import) says so in the same words, at the
+start or above the work, and holds up nothing else: the images that are there can be detected, measured and described.
 `cloud-messages.test.ts` reads every code of both tables and of the
 [contract](drafts/cloud-migration/contracts.md#83-失敗のコード); it fails on a word of the PC edition, and on a
 sentence that differs from the contract's.
