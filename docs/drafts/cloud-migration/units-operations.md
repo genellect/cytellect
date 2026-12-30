@@ -310,7 +310,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 2 | `api` | 新しい版を、名前を付けて通信なしで置き、動いたら、その名前に全部の通信を向ける。いま通信を受けている版を読めなければ、置かずに止まる | 戻す |
 | 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`）、仕事の渡し方（`CYTELLECT_DISPATCH_MODE`）を渡す。台の数と渡し方は、API と同じ値。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | テスト環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
-| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
+| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。置いたことが Cloudflare の各地に届くまでは、番号を指定しても前の版が答えるので、20 秒おきに 12 回まで待つ。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
 | 6 | 確認 | `cloud_check.py closed` と、変数 `CHECK_LEVEL` の確認 | 戻す |
 
 - 置く版のファイル（設定、入口、台）は、そのコミットから取り出したものを使う。動かす手順（`cloud_place.sh` など）は、`main` の先頭のもの。戻す時も、直した手順で動く。

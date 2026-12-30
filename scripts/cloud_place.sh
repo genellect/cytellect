@@ -211,7 +211,9 @@ front() {
   step="the new entry gets no requests"
   wrangler versions deploy "$before@100" "$new@0" --message "$there" --yes
   step="the new entry is asked by its number"
-  outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --worker-version "$new"
+  # Until a place of Cloudflare's network knows of the deployment, it ignores the number and answers with the version before
+  # (https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/). It has taken more than 40 seconds.
+  outside page "${asked[@]}" --origin "$CLOUD_APP_ORIGIN" --commit "$commit" --worker-version "$new" --tries 12
   step="the new entry gets all requests"
   wrangler versions deploy "$new@100" --message "$commit" --yes
   # What comes next, and the next release, is to find this version without asking for it.
