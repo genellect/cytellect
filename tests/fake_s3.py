@@ -1,7 +1,7 @@
 """Test helper: an object storage on this computer, which stands in for that of the Web service. The standard library alone.
 
 It answers what the service and its containers ask of any storage of this kind (S3): PUT, GET, HEAD, lists in pages, DELETE of one
-object and of many. Every request has to be signed (version 4), in a header or in its address, and what was signed has to be what
+object and of many, and an object that is sent in parts. Every request has to be signed (version 4), in a header or in its address, and what was signed has to be what
 arrives. As the bucket of the service does, it keeps what lies under `labs/` and `ledger/` for 14 days. Like other storages than
 Amazon's own it knows no checksum of an object that is written. Its refusals are those of Cloudflare R2: what is kept cannot be
 written either (409, whatever the request asks for besides), and one name can be written once a second (429).
@@ -37,6 +37,14 @@ class Kept:
     written: float
 
 
+@dataclass
+class Sending:
+    key: str
+    headers: dict[str, str]
+    begun: float
+    parts: dict[int, bytes]
+
+
 class Refused(Exception):
     def __init__(self, status: int, code: str):
         super().__init__(code)
@@ -48,10 +56,13 @@ class FakeS3:
 
     def __init__(self) -> None:
         self.objects: dict[str, Kept] = {}
+        self.sending: dict[str, Sending] = {}  # what comes in parts and is not put together, by its number
         self.asked: list[tuple[str, str]] = []  # the method and the name; "" for a list, and for a DELETE of many
         self.bucket, self.access_key, self.secret = "bucket-of-the-tests", "key-of-the-tests", "secret-of-the-tests"
+        self.origin = ""  # of the screens that may ask from a browser, as the bucket is set up to allow it (contracts.md, section 5.3)
         self.later = 0.0  # seconds by which its clock is ahead
         self.page = 1000  # names in one answer to a list
+        self.busy = 0  # so many of the next requests to put the parts of an object together are answered with 429
         self.failing = 0  # so many of the next requests are answered with 503
         self.denied: set[str] = set()  # the methods that the key may not use
         self.lost = 0  # so many of the next objects are written, and the answer never comes
@@ -104,8 +115,23 @@ class _Handler(BaseHTTPRequestHandler):
 
     do_PUT = do_HEAD = do_DELETE = do_POST = do_GET
 
+    def do_OPTIONS(self) -> None:
+        """What a browser asks before it sends anything from another site."""
+        wanted = {name.strip().lower() for name in self.headers.get("access-control-request-headers", "").split(",") if name.strip()}
+        allowed = self._from_the_screens() and self.headers.get("access-control-request-method") in ("PUT", "GET", "HEAD") and wanted <= {"content-type", "if-none-match"}
+        self.send_response(204 if allowed else 403)
+        for name, value in {"Access-Control-Allow-Origin": self.storage.origin, "Access-Control-Allow-Methods": "PUT, GET, HEAD",
+                            "Access-Control-Allow-Headers": "content-type, if-none-match"}.items() if allowed else ():
+            self.send_header(name, value)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _from_the_screens(self) -> bool:
+        return bool(self.storage.origin) and self.headers.get("origin") == self.storage.origin
+
     def _answer(self) -> None:
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
+        self.broken_off = len(body) < int(self.headers.get("content-length", 0))
         path, _, self.query = self.path.partition("?")
         _, bucket, key = (*unquote(path).split("/", 2), "")[:3]
         storage = self.storage
@@ -132,6 +158,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(status)
             for name, value in (headers if status == 204 else {**headers, "Content-Length": str(len(answer))}).items():
                 self.send_header(name, value)
+            if self._from_the_screens() and status != 403:  # An address whose time is over is answered without: the browser is told nothing.
+                self.send_header("Access-Control-Allow-Origin", storage.origin)
+                self.send_header("Access-Control-Expose-Headers", "etag")
             self.end_headers()
             if self.command == "GET" and key and status == 200 and storage.cut:
                 storage.cut -= 1
@@ -172,6 +201,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _done(self, key: str, query: dict[str, str], body: bytes) -> tuple[int, dict[str, str], bytes]:
         objects, xml = self.storage.objects, {"Content-Type": "application/xml"}
+        if "uploads" in query or "uploadId" in query:
+            return self._in_parts(key, query, body, xml)
         if self.command == "PUT":
             if any(name.lower().startswith(("x-amz-checksum", "x-amz-sdk-checksum", "x-amz-trailer")) for name in (*self.headers, *query)):
                 raise Refused(501, "NotImplemented")
@@ -181,6 +212,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise Refused(409, "ObjectLockedByBucketPolicy")
             if self.headers.get("if-none-match") == "*" and key in objects:
                 raise Refused(412, "PreconditionFailed")
+            if self.broken_off:
+                raise Refused(400, "IncompleteBody")
             objects[key] = Kept(body, {name: self.headers[name] for name in ("Content-Type", "Content-Disposition") if name in self.headers},
                                 self.storage.now())
             return 200, {}, b""
@@ -202,6 +235,61 @@ class _Handler(BaseHTTPRequestHandler):
         if key not in objects:
             raise Refused(404, "NoSuchKey")
         return 200, objects[key].headers, objects[key].data
+
+    def _in_parts(self, key: str, query: dict[str, str], body: bytes, xml: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
+        """An object that is sent in parts of one size and at least 5 MiB, but for the last one, which may be shorter. As R2 says it, a part
+        that is sent once more and breaks off is lost: the one before it is gone as well."""
+        storage = self.storage
+        if "uploads" in query and self.command == "POST":
+            number = f"sending-{len(storage.asked)}"
+            storage.sending[number] = Sending(key, {"Content-Type": self.headers.get("Content-Type", "")}, storage.now(), {})
+            return 200, xml, f"<InitiateMultipartUploadResult {XML}><Key>{escape(key)}</Key><UploadId>{number}</UploadId></InitiateMultipartUploadResult>".encode()
+        if "uploads" in query:
+            found = sorted((one.key, number, one) for number, one in storage.sending.items() if one.key.startswith(query.get("prefix", "")))
+            after = (query.get("key-marker", ""), query.get("upload-id-marker", ""))
+            found = [one for one in found if one[:2] > after]
+            shown = found[:storage.page]
+            entries = "".join(f"<Upload><Key>{escape(name)}</Key><UploadId>{number}</UploadId><Initiated>{datetime.fromtimestamp(one.begun, UTC):%Y-%m-%dT%H:%M:%S.%fZ}</Initiated></Upload>"
+                              for name, number, one in shown)
+            more = len(found) > len(shown)
+            last = f"<NextKeyMarker>{escape(shown[-1][0])}</NextKeyMarker><NextUploadIdMarker>{shown[-1][1]}</NextUploadIdMarker>" if more else ""
+            return 200, xml, f"<ListMultipartUploadsResult {XML}><IsTruncated>{str(more).lower()}</IsTruncated>{last}{entries}</ListMultipartUploadsResult>".encode()
+        one = storage.sending.get(query["uploadId"])
+        if one is None or one.key != key:
+            raise Refused(404, "NoSuchUpload")
+        if self.command == "DELETE":
+            del storage.sending[query["uploadId"]]
+            return 204, {}, b""
+        if self.command == "PUT":
+            if self.headers.get("if-none-match"):
+                raise Refused(501, "NotImplemented")
+            one.parts.pop(int(query["partNumber"]), None)
+            if self.broken_off:
+                raise Refused(400, "IncompleteBody")
+            one.parts[int(query["partNumber"])] = body
+            return 200, {"ETag": f'"{hashlib.md5(body).hexdigest()}"'}, b""
+        if self.command == "GET":
+            numbers = [number for number in sorted(one.parts) if number > int(query.get("part-number-marker") or 0)]
+            shown_ = numbers[:storage.page]
+            entries = "".join(f'<Part><PartNumber>{number}</PartNumber><ETag>"{hashlib.md5(one.parts[number]).hexdigest()}"</ETag><Size>{len(one.parts[number])}</Size></Part>'
+                              for number in shown_)
+            more = len(numbers) > len(shown_)
+            last = f"<NextPartNumberMarker>{shown_[-1]}</NextPartNumberMarker>" if more else ""
+            return 200, xml, f"<ListPartsResult {XML}><IsTruncated>{str(more).lower()}</IsTruncated>{last}{entries}</ListPartsResult>".encode()
+        if storage.busy:
+            storage.busy -= 1
+            raise Refused(429, "TooManyRequests")
+        named = [(int(number), etag) for number, etag in re.findall(r"<PartNumber>(\d+)</PartNumber><ETag>([^<]*)</", re.sub(r"<ETag>([^<]*)</ETag><PartNumber>(\d+)</PartNumber>", r"<PartNumber>\2</PartNumber><ETag>\1</ETag>", body.decode()))]
+        if not named or named != sorted(named) or any(
+                number not in one.parts or unescape(etag, {"&quot;": '"'}).strip('"') != hashlib.md5(one.parts[number]).hexdigest() for number, etag in named):
+            raise Refused(400, "InvalidPart")
+        if any(len(one.parts[number]) < 5 * 1024**2 for number, _ in named[:-1]):
+            raise Refused(400, "EntityTooSmall")
+        if len({len(one.parts[number]) for number, _ in named[:-1]}) > 1 or len(one.parts[named[-1][0]]) > len(one.parts[named[0][0]]):
+            raise Refused(400, "InvalidPart")
+        storage.objects[key] = Kept(b"".join(one.parts[number] for number, _ in named), one.headers, storage.now())
+        del storage.sending[query["uploadId"]]
+        return 200, xml, f"<CompleteMultipartUploadResult {XML}><Key>{escape(key)}</Key></CompleteMultipartUploadResult>".encode()
 
     def _list(self, query: dict[str, str]) -> bytes:
         """The names after the last one of the page before, in their order."""

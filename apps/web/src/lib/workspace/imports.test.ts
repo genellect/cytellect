@@ -1,9 +1,11 @@
 import {describe, expect, it, vi} from "vitest";
 import {UNREACHABLE_CODE} from "../api";
 import {planOf} from "./import-plan";
-import {createWorld, type Window} from "./import-world.fixture";
+import {createWorld, sending, type Window} from "./import-world.fixture";
 import {createImports, folderOf, underWay} from "./imports";
 
+/** What only the way to the API does; that to the storage has its own in file-ways.test.ts. */
+const itAtTheApi = it.runIf(sending.by === "api");
 /** A window with the workspace open. */
 async function opened(world = createWorld()) {
   const window = world.window();
@@ -117,7 +119,7 @@ describe("a file that cannot be sent", () => {
 });
 
 describe("a connection that ends", () => {
-  it("for a moment costs nothing: each file goes on from what the service has", async () => {
+  itAtTheApi("for a moment costs nothing: each file goes on from what the service has", async () => {
     const {world, window, imports, asked, choose} = await opened();
     void imports.add(choose(["a.tif", "image 123456"]));
     // The piece arrives, and its answer is lost.
@@ -137,13 +139,13 @@ describe("a connection that ends", () => {
     expect(asked("PUT")).toHaveLength(1);expect(window.state()).toMatchObject({error: "", items: [{stage: "done"}]});expect(paths(window)).toEqual(["a.tif", "b.tif"]);
     expect(world.service.imports()).toHaveLength(1);
   });
-  it("for a moment at the service, which says so, costs nothing either", async () => {
+  itAtTheApi("for a moment at the service, which says so, costs nothing either", async () => {
     const {world, window, imports, asked, choose} = await opened();
     world.faults.set("a.tif", {code: "service_unavailable", status: 503});
     void imports.add(choose(["a.tif", "image 1"]));await until(world, () => world.timers().length > 0);world.faults.clear();await world.rest();
     expect(paths(window)).toEqual(["a.tif"]);expect(asked("PUT").filter(line => line.endsWith("offset=0"))).toHaveLength(2);expect(asked("POST").filter(line => line.endsWith("/start"))).toHaveLength(1);
   });
-  it("and a service that lost a part of a file: it is sent from what is there", async () => {
+  itAtTheApi("and a service that lost a part of a file: it is sent from what is there", async () => {
     const {world, window, imports, asked, choose} = await opened();
     void imports.add(choose(["a.tif", "image 1234567890"]));await until(world, () => asked("PUT").length === 3);
     const [stored] = world.service.imports()[0].files;stored.content = stored.content.slice(0, 2);await world.rest();
@@ -690,7 +692,7 @@ describe("a file that is taken out", () => {
   });
   it("is missed no more: what has arrived is read", async () => {
     const world = createWorld(), first = await opened(world);
-    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => first.asked("PUT").length >= 3);world.close(first.window);
+    void first.imports.add(first.choose(["a.tif", "image 1"], ["b.tif", "image 2"]));await until(world, () => world.service.imports()[0]?.files.some(({content, bytes}) => content.length === bytes));world.close(first.window);
     const {window, imports, item} = await opened(world), lacking = world.service.imports()[0].files.findIndex(({content, bytes}) => content.length < bytes);
     expect(item().stage).toBe("waiting");
     void imports.takeOut(item().key, [lacking]);await world.rest();
@@ -734,7 +736,8 @@ describe("a file that is taken out", () => {
     void imports.takeOut(item().key, [1, 5]);await until(world, () => world.service.imports()[0].files.filter(({out}) => out).length === 2);
     world.faults.set("b.tif", {code: "disk_full", status: 413});await world.rest();
     expect(item()).toMatchObject({stage: "done", failed: [], error: ""});expect(paths(window)).toEqual(["a.tif", "c.tif", "d.tif", "e.tif"]);
-    expect(asked("PUT /imports/i1/files/5")).toEqual([]);
+    // (More files are under way at once on the way to the storage: there the last one had begun.)
+    if (sending.by === "api") expect(asked("PUT /imports/i1/files/5")).toEqual([]);
   });
   it("is not, when there is an image of it, or is gone already", async () => {
     const {world, window, imports, item, choose} = await opened(), told = vi.fn();

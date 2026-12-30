@@ -776,7 +776,7 @@
 arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done(): Promise<void>}
 ```
 
-1. `sendFields` の `field`（1 視野の `complete` が終わった知らせ）から、核の染色が決まっている視野だけを `add` する。染色は、W14-3 で送る前に選んだ答えか、名前から決まるもの。決まらない視野は入れず、いまと同じに、追加の後で尋ねる。
+1. 取り込みの答えに新しい画像が出た時（`imports.ts` の `onFields`）に、核の染色が決まっている視野だけを `add` する。染色は、W14-3 で送る前に選んだ答えか、名前から決まるもの。決まらない視野は入れず、いまと同じに、追加の後で尋ねる。
 2. `add` した視野は、次の順で処理する。同時に動かす実行は 1 つだけ。
    1. `save`：待っている視野をチャンネルの組み合わせごとに分け、1 組に 1 回、染色の設定を保存する（核の染色は `nuclear`、ほかは、いまの `applySetup` と同じく `measure`。`unused` はそのまま）。続けて `proposeDefinition()` を呼び、核小体の既定の決め方（要件 A02）を、最初の実行の前に決める。候補ができた後では、既定が暗い所のまま残るため。最後に解析の条件を保存する（`target: "nuclei"`。いまの `persistSpecification` と同じ中身）。
    2. `run`：待っている視野の全部で `POST …/runs`（`target: "nuclei"`、`purpose: "preview"`）。番号（`request_id`）は実行ごとに新しくする。

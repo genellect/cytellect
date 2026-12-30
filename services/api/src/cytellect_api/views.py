@@ -1,10 +1,10 @@
 """Public response contracts; paths and authentication hashes never leave storage."""
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from cytellect_analysis.contracts import FieldMetadata
 from cytellect_analysis.plan_adoption import AdoptedPlan
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SessionView(BaseModel):
@@ -112,3 +112,28 @@ class FileLink(BaseModel):
     """Where a browser takes a ZIP of the Web service: from its storage, at an address that is good for a few minutes."""
     url: str
     expires: int = Field(description="When the address ends, in seconds since 1970")
+
+
+class AddressesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    numbers: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=100, description="Files of an import, by their places in its list")]
+
+
+class PartAddress(BaseModel):
+    offset: int
+    bytes: int
+    url: str = Field(description="Where to PUT these bytes of the file")
+    headers: dict[str, str] = Field(description="What has to be sent with them, and nothing else")
+
+
+class FileAddresses(BaseModel):
+    """Where the browser sends what the object storage of the Web service lacks of a file (cloud/arrivals.py)."""
+    number: int
+    received: int = Field(description="Bytes that lie in the storage")
+    url_expires: int = Field(description="When the addresses end, in seconds since 1970")
+    parts: list[PartAddress] = Field(description="What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there")
+
+
+class ArrivedRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    numbers: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1000, description="Files of an import, by their places in its list")]

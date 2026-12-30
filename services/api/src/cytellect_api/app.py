@@ -93,7 +93,18 @@ from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
-from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
+from .views import (
+    AddressesRequest,
+    ArrivedRequest,
+    FieldView,
+    FileAddresses,
+    FileLink,
+    JobView,
+    MasksView,
+    RevisionView,
+    SessionView,
+    WorkspaceView,
+)
 from .workspace_runs import register_workspace_run_routes
 from .workspace_selection import register_workspace_selection_routes
 
@@ -145,9 +156,10 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         expose_headers=[PREVIEW_DISPLAY_HEADER],
     )
     principal = make_principal(store, settings)
-    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The Web service will
-    # log it (W22 of the cloud migration plan).
+    # Called with a workspace that someone asks for who is not its owner; the answer is as if there were none. The second with an error
+    # that the answer does not name. The Web service logs both (cloud/logs.py); here nobody does.
     api.state.refused = lambda wid: None
+    api.state.failed = lambda request, error: None
     api.add_middleware(UploadGuardMiddleware, store=store, settings=settings, principal=principal,
                        refused=lambda wid: api.state.refused(wid))
     attempts: dict[str, list[float]] = {}
@@ -171,13 +183,17 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             response = await call_next(request)
         # These two come from another middleware (upload_guard.py); an endpoint's are answered before they get here.
         except HTTPException as error:
+            if error.status_code >= 500:
+                api.state.failed(request, error.__cause__ or error)
             response = JSONResponse({"detail": error.detail}, status_code=error.status_code)
         except DataError:
             response = JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
-        except CommitUnanswered:
+        except CommitUnanswered as error:
+            api.state.failed(request, error)
             response = JSONResponse({"detail": "busy_try_again"}, status_code=503)
         except Exception as error:
             # Never send exception details or request payloads to public logs.
+            api.state.failed(request, error)
             full = ended_by_full_disk(store, error)
             response = JSONResponse({"detail": "disk_full" if full else "internal_error"}, status_code=413 if full else 500)
         response.headers["Cache-Control"] = "no-store"
@@ -195,6 +211,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         read."""
         if error.__cause__ is not None and ended_by_full_disk(store, error.__cause__):
             error = HTTPException(413, "disk_full")
+        if error.status_code >= 500:
+            api.state.failed(request, error.__cause__ or error)
         return await http_exception_handler(request, error)
 
     @api.exception_handler(RequestValidationError)
@@ -207,12 +225,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
         return JSONResponse({"detail": "invalid_request_parameters"}, status_code=422)
 
     @api.exception_handler(CommitUnanswered)
-    async def unanswered(_request, _error):
+    async def unanswered(request, error):
         """Sent again, a request with a key of its own finds what the first one saved."""
+        api.state.failed(request, error)
         return JSONResponse({"detail": "busy_try_again"}, status_code=503)
 
     @api.exception_handler(ValueError)
-    async def invalid_input(_request, _error):
+    async def invalid_input(request, error):
+        api.state.failed(request, error)
         return JSONResponse({"detail": "invalid_analysis_input"}, status_code=422)
 
     def owner(request: Request):
@@ -1226,11 +1246,13 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_cohort_routes(api, store, owner, workspace, revision, queue)
     register_intake_routes(api, store, settings, owner)
     register_import_routes(api, store, settings, owner, workspace, touch)
-    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink)
+    register_contract_schemas(api, PreviewDisplayMetadata, PagedDescriptiveOutput, PagedDescriptiveResult, FileLink, AddressesRequest, FileAddresses, ArrivedRequest)
     if settings.runtime == "cloud":
         from .cloud.app import install
+        from .cloud.arrivals import connect_arrival_routes
         from .cloud.links import register_link_routes
 
         install(api, settings, store)
         register_link_routes(api, store, owner, job_artifact)
+        connect_arrival_routes(api, store, owner, workspace, touch)
     return api
