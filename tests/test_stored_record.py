@@ -22,10 +22,9 @@ CHANNEL = {"channel_id": "c1", "label": "c1", "stain": None, "identity_source": 
 
 
 def later(info):
-    """The record as a later version would have written it: facts beside the record, of how the image was read, and of a colour as it was
-    read, and a way to recognise a colour that this version does not have."""
+    """The record as a later version would have written it: facts of how the image and a colour of it were read, and a way to recognise a
+    colour that this version does not have."""
     info = json.loads(json.dumps(info))
-    info["a_later_fact"] = {"any": ["thing"]}
     info["reading"]["a_later_fact"], info["reading"]["sources"][0]["a_later_fact"] = {"size": 0.26}, 1
     for colour in info["reading"]["colours"]:
         colour["a_later_fact"], colour["matched"] = "GFP", "in a later way"
@@ -40,7 +39,7 @@ def test_only_what_says_how_an_image_was_read_may_hold_more(bench):  # noqa: F81
     assert RegionImageInfo.model_validate(later(info)) == RegionImageInfo.model_validate({**info, "reading": {**info["reading"]}})
     # A channel is compared with that of every result, and a size with the current one: they hold no more than every version knows.
     size = {"pixel_size_x_um": .2, "pixel_size_y_um": .2, "source": "entered"}
-    for wrong in ({"channels": [{**one, "a_later_fact": 1} for one in info["channels"]]}, {"calibration": {**size, "a_later_fact": 1}},
+    for wrong in ({"a_later_fact": 1}, {"channels": [{**one, "a_later_fact": 1} for one in info["channels"]]}, {"calibration": {**size, "a_later_fact": 1}},
                   {"calibration_history": [{**size, "a_later_fact": 1}]}, {"inputs": {"ome": {**info["inputs"]["ome"], "a_later_fact": 1}}},
                   {"axes": "ZYX"}, {"reading": {**info["reading"], "axis": "a guess"}}, {"reading": {**info["reading"], "form": None}}):
         with pytest.raises(ValidationError):
