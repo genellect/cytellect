@@ -202,7 +202,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | そのほか | 起動時の CPU の増強。`ingress: all`。起動の確認は `/v1/health` を 1 秒ごとに 120 回まで（1 秒は、[指定できる最小](https://docs.cloud.google.com/run/docs/configuring/healthchecks)） | 引数を替えて、上の表の `cloud` のコマンドにも使う | — |
 | 秘密 | `cytellect-api` | `cytellect-api` と `cytellect-jobs` | 同左 |
 
-- **起動を軽く保つ**（2026-12-31。目標は [PF-10](tests.md#速さ)）。Cloud Run では、手元で 3 秒の起動に 12〜18 秒かかっていた。イメージのファイルは、読む時に初めて運ばれ、システムコールも手元より遅い。効くのはイメージの大きさではなく（[説明](https://docs.cloud.google.com/run/docs/tips/general)）、起動が開くファイルの数なので、最初の答えに要らないものは、使う関数の中で読み込む：matplotlib、scipy、scikit-image、pandas、保管先の道具（boto3）、エラーの知らせ先の道具（sentry_sdk）。`tests/test_cloud_app.py` が、設定をそろえた起動で、どれも読み込まないことを確かめる。
+- **起動を軽く保つ**（2026-12-31。目標は [PF-10](tests.md#速さ)）。Cloud Run では、手元で 3 秒の起動に 12〜18 秒かかっていた。イメージのファイルは、読む時に初めて運ばれ、システムコールも手元より遅い。効くのはイメージの大きさではなく（[説明](https://docs.cloud.google.com/run/docs/tips/general)）、起動が開くファイルの数なので、最初の答えに要らないものは、使う関数の中で読み込む：matplotlib、scipy、scikit-image、pandas、保管先の道具（boto3）。エラーの知らせ先の道具（sentry_sdk）は、住所がある時だけ、これまでどおり起動の時に読み込む（手元で約 0.07 秒。先送りすると、読み込みの途中のエラーと停止の扱いが複雑になるため）。`tests/test_cloud_app.py` が、設定をそろえた起動で、どれも読み込まないことを確かめる。
 
   | 手元で、イメージと同じ形に入れて測った値（中央値） | 前 | 後 |
   |---|---|---|

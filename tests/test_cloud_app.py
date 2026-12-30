@@ -151,8 +151,7 @@ print(*sorted({{*{LATE}}} & {{*sys.modules}}))
 def test_the_start_takes_along_nothing_that_the_first_answer_does_not_need(tmp_path):
     """While no container runs, everyone who comes waits for the start. In Cloud Run each file that it reads costs far more than on this
     computer, and these are thousands. Whoever draws, measures, detects or asks the object storage imports them in the function that does it."""
-    reporter = "https://key@errors.invalid/1"  # of nobody
-    values = {**configured("staging", tmp_path), "CYTELLECT_ERROR_DSN": reporter, "MODAL_TOKEN_ID": "a", "MODAL_TOKEN_SECRET": "b"}
+    values = {**configured("staging", tmp_path), "MODAL_TOKEN_ID": "a", "MODAL_TOKEN_SECRET": "b"}
     ended = subprocess.run([sys.executable, "-c", START], capture_output=True, text=True, cwd=ROOT, env={**without_ours(), **values})
     assert (ended.returncode, ended.stdout.splitlines()[-1:]) == (0, [""]), (ended.stdout, ended.stderr)
 

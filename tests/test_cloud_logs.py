@@ -305,56 +305,18 @@ def test_a_message_without_an_error_is_not_sent(service, sent):
     assert sent == []
 
 
-@pytest.mark.parametrize("address", [None, "https://key@errors.invalid/1"])
-def test_the_reporter_is_not_loaded_before_the_first_error(tmp_path, address):
+def test_without_an_address_the_reporter_is_not_loaded(tmp_path):
     ended = subprocess.run([sys.executable, "-c", "import sys; from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('sentry_sdk' in sys.modules)"],
-                           capture_output=True, text=True, cwd=tmp_path,
-                           env={**without_ours(), **({"CYTELLECT_ERROR_DSN": address} if address else {})})
+                           capture_output=True, text=True, cwd=tmp_path)
     assert ended.stdout == "False\n"
 
 
 def test_an_address_that_is_none_does_not_stop_the_service_and_is_not_shown(tmp_path):
     pytest.importorskip("sentry_sdk")
-    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('goes on'); raise RuntimeError"], capture_output=True, text=True,
+    ended = subprocess.run([sys.executable, "-c", "from cytellect_api.cloud import logs; logs.install(); logs.connect(); print('goes on')"], capture_output=True, text=True,
                            cwd=tmp_path, env={**without_ours(), "CYTELLECT_ERROR_DSN": MARK})
-    begun, *said = ended.stdout.splitlines()
-    assert begun == "goes on" and MARK not in ended.stdout + ended.stderr
-    assert [(line["event"], line["error"]) for line in map(json.loads, said)] == [("process_error", "RuntimeError"), ("process_error", "BadDsn")]
-
-
-FIRST = """
-import threading, time
-from cytellect_api.cloud import logs
-
-class Late:
-    def __del__(self):
-        raise KeyError
-
-def report_to(address):
-    time.sleep(0.5)
-    Late()
-    logs.report = lambda error: told.append((type(error).__name__, logs.REQUEST_ID.get()))
-
-told, logs.report_to = [], report_to
-logs.install()
-logs.connect()
-logs.REQUEST_ID.set("one")
-begun = time.monotonic()
-logs.report(ValueError())
-waited = time.monotonic() - begun
-for thread in threading.enumerate():
-    if thread is not threading.main_thread():
-        thread.join()
-logs.report(TypeError())
-print(waited < 0.4, told)
-"""
-
-
-def test_the_first_error_holds_nobody_up_and_one_that_arises_while_the_reporter_is_loaded_waits_for_nothing(tmp_path):
-    """Python raises the error of a `__del__` in whatever thread the object ends, here in the one that loads."""
-    ended = subprocess.run([sys.executable, "-c", FIRST], capture_output=True, text=True, cwd=tmp_path, timeout=60,
-                           env={**without_ours(), "CYTELLECT_ERROR_DSN": "an address"})
-    assert ended.returncode == 0 and ended.stdout.splitlines()[-1] == "True [('ValueError', 'one'), ('KeyError', None), ('TypeError', 'one')]", ended.stderr
+    first, second = ended.stdout.splitlines()
+    assert json.loads(first)["event"] == "process_error" and second == "goes on" and MARK not in ended.stdout + ended.stderr
 
 
 def test_the_number_of_a_request_is_that_of_the_answer():
