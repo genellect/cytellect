@@ -508,7 +508,8 @@ def test_what_was_not_read_is_not_read_again_when_it_is_taken_back(bench):
         assert back == bench.view(first["id"]) == first and waits() == []
     bench.change({**whole, "reading": plane})
     stopped = stop(bench.change({**whole, "reading": {"heights": {"mode": "plane", "first": 1}}}).json()[0])
-    assert bench.change({**whole, "reading": plane, "stopped": [stopped]}).json()[0]["state"] == "cancelled" and waits() == []
+    for _ in range(2):  # The older change is still recorded and not read: the import does not say that it is done.
+        assert bench.change({**whole, "reading": plane, "stopped": [stopped]}).json()[0]["state"] == "cancelled" and waits() == []
     assert bench.change({**whole, "stopped": [stopped]}).json() == [first] and waits() == []
     assert [row["id"] for row in store.rows(fields)] == [image["id"]]
     # Files that came meanwhile were to be read as well, and so was what had begun: these are read.

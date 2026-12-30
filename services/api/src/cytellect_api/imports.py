@@ -369,9 +369,10 @@ def ask_for_reading(conn, settings, wid: str, iid: str, again: bool = False, cha
         conn.execute(update(jobs).where(jobs.c.id == waiting.id).values(payload=payload))
 
 
-def never_read(conn, iid: str, stopped: Collection[str]) -> bool:
+def never_read(conn, iid: str, stopped: Collection[str], news: bool = True) -> bool:
     """A change is taken back whose reading was stopped before it began: whether the import is again as it was read. The Web service can
-    hold a reading back for days, and one of images that did not change would wait as well."""
+    hold a reading back for days, and one of images that did not change would wait as well. ``news``: whether the request changed anything. One
+    whose answer was lost comes twice, and does not count for another change that the same job was to read."""
     last = conn.execute(select(jobs).where(jobs.c.revision_id == iid, jobs.c.kind == "import").order_by(jobs.c.created.desc(), jobs.c.id)).mappings().first()
     if last is None or last["id"] not in stopped or last["state"] != "cancelled":
         return False
@@ -379,8 +380,10 @@ def never_read(conn, iid: str, stopped: Collection[str]) -> bool:
     if last["error"] != TAKEN_BACK:
         if not changes or last["attempts"] or last["payload"].keys() & {"pauses", "returns", "carried"}:
             return False
+        if not news and (changes > 1 or "taken" in last["payload"]):
+            return True
         conn.execute(update(jobs).where(jobs.c.id == last["id"]).values(
-            payload={**last["payload"], "changes": changes - 1}, error=TAKEN_BACK if changes == 1 else None))
+            payload={**last["payload"], "changes": changes - 1, "taken": True}, error=TAKEN_BACK if changes == 1 else None))
     return True
 
 
@@ -737,6 +740,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 raise HTTPException(404, "field_not_found")
             if row.import_id is None:
                 raise HTTPException(409, "field_was_not_imported")
+            saved = readings = None
             if body.scope == "form":
                 saved = conn.execute(select(workspaces.c.readings).where(workspaces.c.id == wid)).scalar_one() or {}
                 readings = {name: value for name, value in saved.items() if name != row.import_form} | ({} if choice is None else {row.import_form: choice})
@@ -751,7 +755,7 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
                 if body.scope == "field" and choice is not None:
                     own[picture_key(now[0])] = choice
                 conn.execute(update(imports).where(imports.c.id == iid).values(choices={**choices, "fields": own}))
-                if not never_read(conn, iid, body.stopped):
+                if not never_read(conn, iid, body.stopped, news=readings != saved or own != choices.get("fields", {})):
                     ask_for_reading(conn, settings, wid, iid, change=True)
             return [shown(conn, light(conn, wid, iid)) for iid in asked]
 
