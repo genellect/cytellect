@@ -58,9 +58,9 @@ test("the image on the screen stays when others come, also when the list of the 
     await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(told)});return true;
   };
   await open(page,"/workspace?id=w");
-  await page.getByTestId("file-input").setInputFiles(["A01.czi","A02.czi","A03.czi"].map(name=>chosenFile(name)));
+  await page.getByTestId("file-input").setInputFiles(["A01.czi","A02.czi","A00.czi"].map(name=>chosenFile(name)));
   await expect(cards(page)).toHaveCount(2);await expect(shown("A01")).toBeVisible();
-  // The page is read again: nobody has chosen an image, and the third one comes.
+  // The page is read again: nobody has chosen an image, and one comes that stands before it in the list.
   await page.reload();await expect(cards(page)).toHaveCount(2);await expect(shown("A01")).toBeVisible();
   service.until=Infinity;
   await expect(cards(page)).toHaveCount(3);await expect(line(page)).toHaveText(/画像を \d 枚追加/);await expect(shown("A01")).toBeVisible();

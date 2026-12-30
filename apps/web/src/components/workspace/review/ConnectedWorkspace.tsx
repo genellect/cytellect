@@ -883,6 +883,10 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   // The image that nobody has chosen gives way, once, to one whose nuclei are known: a question does not stand before what is
   // measured. The list says which images wait for an answer.
   const byItself=useRef<string|null>(null);
+  // What is on screen is chosen, by the page until somebody chooses: an image that comes, also one that stands before it in the list,
+  // does not take its place.
+  const onScreen=r.loading?undefined:field?.id;
+  useEffect(()=>{if(!selected&&onScreen){byItself.current=onScreen;setSelected(onScreen);}},[selected,onScreen]);
   const instead=selectedKind&&(!selected||selected===byItself.current)?fields.find(value=>value.kind!=="reference"&&!value.exclusionReason&&!undecidedIds.has(value.id)&&(r.hasAnalysis(value.id)||r.canDetectNuclei(value.id)))?.id:undefined;
   useEffect(()=>{if(instead)setSelected(instead);},[instead]);
   // What is on screen is read: the picker's images while it asks, else the fields shown.
@@ -901,10 +905,7 @@ function Workspace({runtime:r,initialMode,first}:{runtime:Runtime;initialMode?:D
   const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
     // One that was read in another way is where the one before it was, also when the researcher had taken that one out.
-    setAdded(previous=>new Set([...previous,...fresh.filter(id=>(imports.arrived.includes(id)||waited.arrange.includes(id))&&!brought.some(one=>one.field_id===id&&one.replaces?.length))]));queueDetection(fresh);
-    // The image on screen stays, and the first one that came is the first one shown. The list can be ahead of what is told of an
-    // import: one that nobody was told of yet does not have to have been there before.
-    const shown=fields[0]?.id??fresh[0];setSelected(previous=>{if(!previous)byItself.current=shown;return previous||shown;});});
+    setAdded(previous=>new Set([...previous,...fresh.filter(id=>(imports.arrived.includes(id)||waited.arrange.includes(id))&&!brought.some(one=>one.field_id===id&&one.replaces?.length))]));queueDetection(fresh);});
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */
   const undetected=()=>fields.filter(value=>!r.hasAnalysis(value.id)&&(detectQueue.includes(value.id)||!!r.progress[value.id]||!!r.candidateResult(value.id,"nuclei"))).map(value=>value.id);
