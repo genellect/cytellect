@@ -131,7 +131,7 @@
 6. 並び順。`FIELD_ORDER = (position NULLS LAST, id)`、`row_order(table)` は、`fields` なら `FIELD_ORDER`、`created` があれば `(created, id)`、ほかは主キー。`rows()` と上の 6 か所に付ける。`next_position(conn, wid)` は `max(行の数, 最大の position + 1)`。登録の取引の中で呼ぶ。同じ PR で `field_snapshot(row)` を作り、`region_enqueue.py:188`、`app.py:627`、`proposals.py:706`（`_source_stamp`）で使う。いまの 8 つの列（`id`、`workspace_id`、`metadata`、`image_info`、`synthetic`、`client_upload_id`、`upload_fingerprint`、`display_name`）だけを返し、`fields` に足した列が、版の `config.field_snapshot`、書き出し、ハッシュ値に入らないようにする。`_source_stamp` は、保存した AI の答えを引く鍵に入るので、列が増えると前の答えが見つからず、同じ質問にもう一度費用がかかる。
 7. `Store.now(conn)`。`claim`、`heartbeat`、`finish`、やり直し（`app.py:948`）、`purge_workspace`、AI の 2 か所は、取引の中でこれを読み、`lease_until` の計算と比較に使う。`created` は `time.time()` のまま。解析の子プロセスの見張り（`worker/child.py` の `lease_is_live`）は、作業プロセスと同じ計算機の SQLite を使うので、`time.time()` のまま。作業プロセスは、`database_url` があると起動しない（Web サービスでは、仕事を 1 件ずつ台に渡す。台の DB は手元の SQLite）。
 8. 移行 `0016_cloud_base`：PostgreSQL だけ `bytes` を `BigInteger` にする。SQLite だけ、既存の `fields.position` を `rowid` の順で 0 から埋める。`db.py` の定義は `BigInteger().with_variant(Integer, "sqlite")`。PC 版の更新の後の最初の起動は、公開デモの DB を 25 倍にしたもの（解析 100、画像 1,800、仕事 5,475、50 MiB）で 0.1 秒長くなる。
-9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で、その環境の保存の決まり `CYTELLECT_WORKSPACE_RETENTION_MODE`（本番は `manual`、検証環境は `ttl`）を `retention_policy` に書き、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。もう行があれば書き換えない。行と設定が違えば、何も変えずに失敗し、違いを示す（K7 で直した。前は、どの環境でも `manual` を書いた）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
+9. `cytellect cloud migrate`：`CYTELLECT_DATABASE_DIRECT_URL` でつなぎ、ロックを取った 1 つの取引で最新まで上げる（この取引だけ `statement_timeout` を 15 分にする）。同じ取引で、その環境の保存の決まり `CYTELLECT_WORKSPACE_RETENTION_MODE`（本番は `manual`、テスト環境は `ttl`）を `retention_policy` に書き、前と後の版を 1 行の JSON で出す（`{"before": "0015", "after": "0016"}`）。もう行があれば書き換えない。行と設定が違えば、何も変えずに失敗し、違いを示す（K7 で直した。前は、どの環境でも `manual` を書いた）。失敗したら終了コード 1 で、標準エラーに `cloud_migrate_failed: <例外の型> <SQLSTATE>` だけを出す。例外の文には、住所が入ることがあるため。2 つ同時に動いても、後のほうは待って、何もしない。ロックを待つのは、ほかの書き込みと同じ 10 秒まで。PC 版と Docker 版の `cytellect migrate` は、`database_url` がある時は、何もせずに終わる代わりに断る（終了コード 2）。段階 1 の Supabase は直接の接続が IPv6 だけなので、同じ中継のセッションの方式（ポート 5432）の住所を入れる。
 10. 試験を PostgreSQL で動かすしくみ（`tests/postgres_store.py`）。`CYTELLECT_TEST_DATABASE_URL` がある時、`Store(root)` と `Settings(root)` に、保存先ごとに別のスキーマを使う `database_url` を入れる。ロックの番号も、スキーマごとに変える（SQLite でも、保存先ごとに別のロック）。1 つの番号のままだと、同時に動く別の試験が互いに待ち、1 つの試験が 2 つの保存先の取引を開くと止まる。スキーマは最初に 1 回だけ作って移行し、試験の終わりに消す。移行は 1 回だけ本当に動かし、2 つ目のスキーマからは、その時に送った文を 1 回で送る（1 つ約 0.05 秒）。スキーマの選び方は `CYTELLECT_TEST_DATABASE_SCHEMA` で決める。`connection`（既定）は住所の `options=-csearch_path=…` で、子プロセスにも効く。`transaction` は SQLAlchemy の `begin` で `SET LOCAL search_path` を送り、取引ごとの中継を通す時に使う。
 11. 印 `sqlite_only`（`pyproject.toml` の `markers`）を付けた試験は、PostgreSQL では飛ばす。条件（`-m`）で外さずに飛ばすのは、SQLite の時と同じ命令、同じ分割で動かすため。付けるのは、SQLite のファイルそのものを試す試験、PC 版だけの試験、公開デモの試験の時だけ。それ以外の失敗は直す。
     - ファイルごと飛ばすもの（`tests/conftest.py` の `SQLITE_ONLY`）：`test_showcase_*.py`、`test_local.py`、`test_app_update.py`。
@@ -375,7 +375,7 @@
    - PC 版の画面は `adopt` を付けず、いまと同じく自分で採用する。
 6. `cytellect cloud ledger --month 2027-01`：`pool` と `lab_id` ごとの、件数、秒数、`settled`、`reserved` の合計を JSON で出す。CO-01 で提供元の明細と比べる時に使う。
 
-**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。台を起こさなかった試行は、行が残らない。台を起こして始まらなかった試行と、始まる前に取り消した仕事の台は、起動の時間の額が残る。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。待った直しは、画面がなくても採用される。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。検証環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
+**試験** `tests/test_cloud_ledger.py`：54 件で 54 行、すべて `settled`。戻らない試行は確保した額のまま。台を起こさなかった試行は、行が残らない。台を起こして始まらなかった試行と、始まる前に取り消した仕事の台は、起動の時間の額が残る。枠が 2 件分なら 2 件だけ渡し、残りに理由が付き、枠を増やすか翌月にすると進む。待った直しは、画面がなくても採用される。同じ試行の `settle` を 2 回呼ぶ。JB-01 の台帳の側（K12-2 と合わせる）。テスト環境では CO-09（枠を小さくして使い切り、検証だけが待つ）。命令は `uv run pytest tests/test_cloud_ledger.py`。
 
 **完了の条件** 台帳の行の数が、渡した回数と一致する（`warm-` で始まる行を除く。W15-1）。枠を使い切っても、受け付け、表示、書き出しの依頼は通る（書き出しの仕事は、ほかの仕事と同じく、枠が空くまで待つ）。
 
@@ -393,7 +393,7 @@
 
 **いまの動き** 作業プロセスが 0.25 秒ごとに `process_one`、2 秒ごとに `cleanup` を動かす（`worker/main.py:853` から `857`）。クラウドには、動き続けるプロセスがない。
 
-**変えるもの** 新しい `api/cloud/maintenance.py`。`api/cloud/app.py` で登録する。`purge_workspace` を、作業プロセスの `main.py` から新しい `api/purge.py` へ移し、両方が使う。`api/config.py` と `scripts/cloud_release.py`（`CYTELLECT_MAINTENANCE_CALLERS`）。消す期限を過ぎたものの削除は、夜間の処理（K16-2）で行う。検証環境の 30 日の期限（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）だけは、ここで行う。
+**変えるもの** 新しい `api/cloud/maintenance.py`。`api/cloud/app.py` で登録する。`purge_workspace` を、作業プロセスの `main.py` から新しい `api/purge.py` へ移し、両方が使う。`api/config.py` と `scripts/cloud_release.py`（`CYTELLECT_MAINTENANCE_CALLERS`）。消す期限を過ぎたものの削除は、夜間の処理（K16-2）で行う。テスト環境の 30 日の期限（[契約 §1.1](contracts.md#11-テスト環境と本番の違い)）だけは、ここで行う。
 
 **仕様**
 
@@ -403,12 +403,12 @@
    - `Bearer ` の後の 3 つの部分のうち 2 つ目を base64url で戻し、`email_verified` が真の時だけ `email` を返す。署名は Cloud Run が確かめ済みなので、確かめない。
    - `email` が `CYTELLECT_MAINTENANCE_CALLERS` になければ、403 `caller_not_allowed`。
 3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`（実行は解析ごとに進める。進められない解析があっても、ほかを進めて仕事を渡す）、(3) `ttl` の時だけ、`expires` を過ぎた解析を、PC 版の削除と同じ関数（`purge_workspace`）で、5 件まで消す（60 秒を過ぎたら次を始めない。順は毎回変え、時間をかけて失敗する解析が、ほかをいつまでも止めないようにする。消せない解析があっても、ほかを消す）。消した後に行が戻った解析も、もう一度消す（数えない。行のないファイルは K16-2 の掃除が消す）、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する（W22 の `log`。進められない、または消せない解析があれば `severity` は `ERROR`）。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
-4. 進められない、または消せない解析があれば、解析の番号と例外の型の名前を記録し（`advance_failed`、`removal_failed`）、数を記録してから 500 `maintenance_incomplete` を返す。ほかの失敗でも 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-検証環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
+4. 進められない、または消せない解析があれば、解析の番号と例外の型の名前を記録し（`advance_failed`、`removal_failed`）、数を記録してから 500 `maintenance_incomplete` を返す。ほかの失敗でも 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-テスト環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
 5. 同時に 2 つ来ても、書き込みの取引が順番になるので、同じ仕事を 2 回渡さない。
 
 **試験** `tests/test_cloud_maintenance.py`：ヘッダーの 4 通り（前者だけ、後者だけ、両方で前者が違うアカウント、どちらもない）、知らないアカウント、壊れた値。JB-08 を時刻を進めて行う：18 件を渡して始め、台を消し、241 秒より後の最初の `tick` で、全部が `queued` に戻って渡し直される。`tick` を 2 つ同時に呼んでも、渡すのは 1 回ずつ。`ttl` で 30 日を過ぎた解析は、行とファイルが消える。29 日のもの、使うたびに延びたもの、`manual` のものは消えない。命令は `uv run pytest tests/test_cloud_maintenance.py`。
 
-**完了の条件** 台をすべて止めても、15 分以内に解析が戻る（検証環境でも 1 回確かめる）。
+**完了の条件** 台をすべて止めても、15 分以内に解析が戻る（テスト環境でも 1 回確かめる）。
 
 **戻し方** RB-11。Cloud Scheduler の仕事を一時停止する。
 
@@ -422,7 +422,7 @@
 
 **目的** 同じ `create_app` を、設定 1 つでクラウド用にも起動できるようにする。記録の中身の規則は W22 が決める。
 
-**いまの動き** `Settings.from_env()`（`api/config.py`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`api/app.py`）は DB を見ない。例外は `security`（`api/app.py`）が 500 `internal_error` に変え、何も残さない（K2-2 が決めた 503 と 422 を除く）。`cytellect cloud migrate`（K2-2）は、どの環境の DB にも `manual`（消すまで残す）と記録する。検証環境を 30 日の `ttl` にすると（N2 の決まり）、その DB への書き込みは、すべて断られる。
+**いまの動き** `Settings.from_env()`（`api/config.py`）は `CYTELLECT_DATA_DIR` だけを必須にする。`/v1/health`（`api/app.py`）は DB を見ない。例外は `security`（`api/app.py`）が 500 `internal_error` に変え、何も残さない（K2-2 が決めた 503 と 422 を除く）。`cytellect cloud migrate`（K2-2）は、どの環境の DB にも `manual`（消すまで残す）と記録する。テスト環境を 30 日の `ttl` にすると（N2 の決まり）、その DB への書き込みは、すべて断られる。
 
 **変えるもの** `api/config.py`、`api/app.py`（最後と `security`）、`api/cli.py`、新しい `api/cloud/app.py`、`api/cloud/cli.py`（`migrate` が記録する保存の決まりと、設定の確認）、`api/db.py`（記録と違う決まりの書き込みを断る）、`api/cloud/postgres.py`（DB を待つ秒数と、書き込めるかの確認）、`api/local.py`（作業プロセスに、起動した側の `CYTELLECT_RUNTIME` と、空の `CYTELLECT_ENVIRONMENT` を渡す）、`pyproject.toml` と `uv.lock`（`psycopg` の下限を、待つ秒数を渡せる 3.3.6 にする）。
 
@@ -431,7 +431,7 @@
 1. `Settings` に `runtime`（`local` / `cloud`）、`environment`、`code_revision` を足す。`code_revision` は、いまもある `CYTELLECT_CODE_REVISION`（40 桁の Git のコミット。`compose.yaml`、`worker/provenance.py:29`）を読む。コンテナを作る時に入れる。実行の形は `config.runtime_from_env()` だけが決め、API（`Settings.from_env()`）と `cytellect cloud …` の両方が、これを呼ぶ。値がなければ `local`、ほかの値は `cloud_setting_invalid: CYTELLECT_RUNTIME`。`CYTELLECT_ENVIRONMENT` は Web サービスだけが持つので、これがあるのに `cloud` でなければ（綴りの誤り、抜け）、同じ形の文で始めない。
 2. `cloud` の必須。足りなければ `ValueError("cloud_setting_missing: <変数の名前>")`、形が違えば `cloud_setting_invalid: <変数の名前>`。値と元の例外は出さない。`cytellect serve` と `cytellect cloud …` はこれを 1 行で出し、終了コード 2 で終わる。`create_app` の中で起きた時（W06-1 の公開鍵など）も同じ。確かめるのは `config.check_cloud_settings()` で、`runtime_from_env()` が呼ぶ（W20-1 の `prepare()` も、これを使う）。
    - 名前は `config.py` の表 `CLOUD_REQUIRED`（名前と、値がその環境に合うかを答える関数）に並べ、設定を足す作業が、そこに 1 行ずつ足す。この作業では `CYTELLECT_ENVIRONMENT`、`CYTELLECT_APP_ORIGIN`（ブラウザーが `Origin` に書く形。`https://` で始まり、小文字で、`:443` を付けない）、`CYTELLECT_DATABASE_URL`、`CYTELLECT_DATA_DIR`、`CYTELLECT_WORKSPACE_RETENTION_MODE`、`CYTELLECT_CODE_REVISION`。
-   - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-検証環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
+   - 受け付ける画像を環境で変える設定は作らない（[契約 §1.1](contracts.md#11-テスト環境と本番の違い)）。`CYTELLECT_ENVIRONMENT` を読む場所の一覧を試験で固定する。
    - `CYTELLECT_DATABASE_URL` は `postgresql+psycopg://` で始まり、`sslmode` を含むこと。値は `require`、`verify-ca`、`verify-full` のどれか（ほかの値は、暗号化しない接続を許す）。`production` は `sslmode=verify-full` と `sslrootcert=/etc/ssl/certs/ca-certificates.crt`。
    - `CYTELLECT_DESKTOP_OWNER` が真なら断る（`CYTELLECT_DEMO` は N4 で消した）。`CYTELLECT_WORKSPACE_RETENTION_MODE` は、`production` では `manual`、`staging` では `ttl` だけ（`config.py:126` の「自分の PC だけ」の確認は `local` に残す）。`staging` の `CYTELLECT_RETENTION_SECONDS` は `2592000`（30 日）でなければ断る。
 3. 起動の時に移行はしない（K2-2 の `Store.open`）。DB が止まっていても、API は起動する。`create_app` の最後で、`settings.runtime == "cloud"` の時だけ `from .cloud.app import install` を呼ぶ。`install(api, settings, store)` がすること。
@@ -493,7 +493,7 @@
 
 **手順** (1) 移行、`updated`、消す処理。(2) `deletions.py`。(3) `trash.purge` を、手元のフォルダーで。(4) `replay-deletions`。
 
-**試験** `tests/test_cloud_trash.py`（SQLite と、オブジェクトの代わりの手元のフォルダー）：動いている間に消して戻した解析を、もう一度実行できる、消すと 404、期限の前は残る、4 つの段のそれぞれで止めて続きから終わる、終わった後にどの表にも番号がない（`purges` を除く。表は `meta.tables` から数え、足し忘れを見つける）。消す、戻す、消す、の後に古い DB へ戻し、`replay-deletions` で最後の状態になる。OS-07 は検証環境で行い、13 日目に戻して、すべてのファイルのハッシュ値を比べる。命令は `uv run pytest tests/test_cloud_trash.py tests/test_lifecycle.py tests/test_workspace_retention.py`。
+**試験** `tests/test_cloud_trash.py`（SQLite と、オブジェクトの代わりの手元のフォルダー）：動いている間に消して戻した解析を、もう一度実行できる、消すと 404、期限の前は残る、4 つの段のそれぞれで止めて続きから終わる、終わった後にどの表にも番号がない（`purges` を除く。表は `meta.tables` から数え、足し忘れを見つける）。消す、戻す、消す、の後に古い DB へ戻し、`replay-deletions` で最後の状態になる。OS-07 はテスト環境で行い、13 日目に戻して、すべてのファイルのハッシュ値を比べる。命令は `uv run pytest tests/test_cloud_trash.py tests/test_lifecycle.py tests/test_workspace_retention.py`。
 
 **完了の条件** 期限の後に、ファイルも記録も残らない（消した番号と時刻の控えを除く）。途中で止まっても、続きから消せる。マージ前の確認を済ませた。
 
@@ -523,7 +523,7 @@
 5. `incoming/` は、書かれてから 48 時間を過ぎ、`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` のどの `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。取り込みの番号（名前の 3 つ目）の行が `imports` にある間は、そのものも、終わっていない分けた送信も残す。送っている途中のものと、届いたことがまだ記録されていないものを消さないため（W13-2。送信に期限はない）。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。
 6. DB の外の最後の記録と、いまの状態が違う解析には、足りない記録（ゴミ箱の中なら `trash`、戻してあるなら `restore`）を書く。
 
-**試験** `tests/test_cloud_nightly.py`：使っているファイル、14 日より新しい候補、形の違う名前は消えない。1% と 10 個の境で止まる。`--accept` は、数が違えば消さない。確かめ直しの間に行が増えたら止まる。段の 1 つが失敗しても、残りが動く。OS-06 は検証環境で 14 日。OS-08 は、削除の防止を付けない試験専用の置き場所を使い、`nightly --now <時刻>`（`staging` だけで使える）で 31 日進め、本体、DB、バックアップを番号で探す。消した控え（`purges` と `ledger/deletions/`）は探す対象から除く。命令は `uv run pytest tests/test_cloud_nightly.py`。
+**試験** `tests/test_cloud_nightly.py`：使っているファイル、14 日より新しい候補、形の違う名前は消えない。1% と 10 個の境で止まる。`--accept` は、数が違えば消さない。確かめ直しの間に行が増えたら止まる。段の 1 つが失敗しても、残りが動く。OS-06 はテスト環境で 14 日。OS-08 は、削除の防止を付けない試験専用の置き場所を使い、`nightly --now <時刻>`（`staging` だけで使える）で 31 日進め、本体、DB、バックアップを番号で探す。消した控え（`purges` と `ledger/deletions/`）は探す対象から除く。命令は `uv run pytest tests/test_cloud_nightly.py`。
 
 **完了の条件** 14 日のあいだ、使っているファイルが 1 つも挙がらない。1% を超える候補を入れると、何も消さずに止まり、失敗として残る。
 
@@ -719,9 +719,9 @@
 3. `/v1/ready` は、`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user` が真なら、503 `role_ignores_row_security` を返す。
 4. 番号を渡し忘れた取引には、行が 1 つも見えず、足すこともできない。
 
-**手順** (1) 本番で、`lab_id` が空の行が 0 であることを確かめる。(2) 検証環境で移行し、TN-01、TN-06、K2-3 を動かす。(3) 本番で、書き込みの少ない時間に移行する。短い変更だが、表ごとに他の処理を待たせるため。
+**手順** (1) 本番で、`lab_id` が空の行が 0 であることを確かめる。(2) テスト環境で移行し、TN-01、TN-06、K2-3 を動かす。(3) 本番で、書き込みの少ない時間に移行する。短い変更だが、表ごとに他の処理を待たせるため。
 
-**試験** TN-06、`tests/test_row_security.py`（PostgreSQL。試験の中で、制限を受ける役割を作る）。すべての表で：A と B の行を入れ、絞り込みのない `SELECT` が自分の行だけを返す。番号なしでは 0 行。`*` では両方。B が A の行を直すと 0 行、A の番号で足すと断られる。行の番号を A に書き換えることも断られる。1 本の接続を続けて使い、前の番号が残らない。`claim` が全部の研究室の仕事を渡せる。同じ試験を、検証環境の DB（本番と同じ会社）でも動かす。本番では、`cytellect cloud check` に足す確認を、API の役割で動かす：役割が制限を受けること、上の表のすべてに見える範囲の決まりがあること、番号を渡さない `SELECT` が 0 行であること。研究データのある DB に、制限を受けない役割の試験を向けない。命令は `uv run --extra cloud pytest tests/test_row_security.py`。
+**試験** TN-06、`tests/test_row_security.py`（PostgreSQL。試験の中で、制限を受ける役割を作る）。すべての表で：A と B の行を入れ、絞り込みのない `SELECT` が自分の行だけを返す。番号なしでは 0 行。`*` では両方。B が A の行を直すと 0 行、A の番号で足すと断られる。行の番号を A に書き換えることも断られる。1 本の接続を続けて使い、前の番号が残らない。`claim` が全部の研究室の仕事を渡せる。同じ試験を、テスト環境の DB（本番と同じ会社）でも動かす。本番では、`cytellect cloud check` に足す確認を、API の役割で動かす：役割が制限を受けること、上の表のすべてに見える範囲の決まりがあること、番号を渡さない `SELECT` が 0 行であること。研究データのある DB に、制限を受けない役割の試験を向けない。命令は `uv run --extra cloud pytest tests/test_row_security.py`。
 
 **完了の条件** 絞り込みを忘れた問い合わせでも、ほかの研究室の行が出ない。TN-01 と K2-3 の試験が、制限を受ける役割でも合格する。
 

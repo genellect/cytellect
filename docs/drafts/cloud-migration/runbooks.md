@@ -51,13 +51,13 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 
 `--reason` の文に、空白、カンマ、研究室の名前を入れない。新しい資源を足す作業（K18 の Cloud Tasks の列、K21 の 2 つのジョブなど）は、作り方と戻し方を、同じ PR でこの文書に足す。
 
-## 1. 検証環境を用意する
+## 1. テスト環境を用意する
 
-**目的** 本番と同じに動く検証環境を、上限を先に付けて作る（手順 1-2、1-9）。違ってよいものは[契約 §1.1](contracts.md#11-検証環境と本番の違い)の表だけ。
+**目的** 本番と同じに動くテスト環境を、上限を先に付けて作る（手順 1-2、1-9）。違ってよいものは[契約 §1.1](contracts.md#11-テスト環境と本番の違い)の表だけ。
 
 **担当** オーナー（契約、上限、鍵）。エージェントは、ファイルの用意と確認。
 
-**始める前に** 0-1 と 0-4 の決定がある。別紙の「検証環境」の行を手元に開く。次の 2 つを、請求先の画面で確かめる。
+**始める前に** 0-1 と 0-4 の決定がある。別紙の「テスト環境」の行を手元に開く。次の 2 つを、請求先の画面で確かめる。
 
 - **つなげる数** 1 つの請求先につなげるプロジェクトの数には、アカウントごとの上限がある。プロジェクトを作れる数とは別（[説明](https://support.google.com/cloud/answer/6330231)）。上限で断られたら、くり返さずに止まり、請求先の要らないプロジェクトがないかを見る。Google のログインだけに使うプロジェクトなら、外せる見込みがある（請求先のないプロジェクトでログインを試してから外し、入り直せることを確かめてから、空いた枠を使う）。上限を避けるために請求先を増やすことはしない（[規約](https://cloud.google.com/terms)）。
 - **無料の分の残り** Secret Manager の無料の 6 版と、Cloud Scheduler の無料の 3 件は、請求先のすべてのプロジェクトで分け合う。使い切っていれば、置いた時から費用が出るので、オーナーの許可を得てから置く。鍵（14 から 17）は、最初の配置（G）の直前に置く。
@@ -76,7 +76,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… release`、`… release --stop` | 18、21 | 自動の反映を動かして 1 回始める、止める |
 | `… person` | 20 の後 | ログインできる人を、研究室に登録する |
 | `… tick` | 22 | 10 分ごとの定期処理 |
-| `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先が検証環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
+| `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先がテスト環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
 
 **日を分ける時** 端末を開き直したら、「読み方」の始めの値を、もう一度決める。1 から 8、13 から 17 は、道具と画面だけでできる。18 から 22 は、道具と、G にある短い命令でできる（始めの値は要らない）。9 から 11 を命令で行う時は、このリポジトリの写しと `pnpm install --frozen-lockfile`、`jq` が要り、Cloudflare には 12 の鍵で入る（`read -rsp "鍵: " CLOUDFLARE_API_TOKEN; export CLOUDFLARE_API_TOKEN`）。`place-entry` と `forget` は、`keys` と同じ Cloud Shell で動かす（渡した記録が、その端末のホームにある）。
@@ -199,7 +199,7 @@ E. 秘密の値を置く。
 
 F. GitHub。
 
-16. 環境を作り、`main` だけに限る。`cloud-synthetic` を使うのは段階 2 の自動の利用（手順 2-9、作業 K20-3）からなので、検証環境の用意では作らない（[説明](https://docs.github.com/en/rest/deployments/environments)）。
+16. 環境を作り、`main` だけに限る。`cloud-synthetic` を使うのは段階 2 の自動の利用（手順 2-9、作業 K20-3）からなので、テスト環境の用意では作らない（[説明](https://docs.github.com/en/rest/deployments/environments)）。
 
     ```sh
     for name in "cloud-$ENVIRONMENT"; do                                   # 段階 2 の手順 2-9 で、cloud-synthetic も同じに作る
@@ -280,7 +280,7 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
     - 端末の控えをなくした時は、どの鍵が使われているかを言えない。`place-entry --new-entry-key` で新しい鍵に替えると、前の鍵を消せるようになる。
     - 鍵を作れない（`Key creation is not allowed`）時は、組織の決まり `iam.disableServiceAccountKeyCreation` が効いている。このプロジェクトだけ外すかを決めてから、続ける。
 
-    続けて、使う人を登録する（21 のログインの前に。別の日でもよい）。検証環境の中継サービスには管理ページの住所がなく、登録していない人はログインできない。
+    続けて、使う人を登録する（21 のログインの前に。別の日でもよい）。テスト環境の中継サービスには管理ページの住所がなく、登録していない人はログインできない。
 
     ```sh
     cd ~/cytellect && python3 scripts/cloud_setup.py person
@@ -330,7 +330,7 @@ printf %s "$API_ORIGIN" | gh secret set API_ORIGIN --env "cloud-$ENVIRONMENT" --
 API_ORIGIN=$(gcloud run services describe cytellect-api --region="$REGION" --format='value(status.url)')
 read -rsp "Cloudflare のアカウント ID: " CLOUDFLARE_ACCOUNT_ID; read -rsp "API トークン（12）: " CLOUDFLARE_API_TOKEN
 export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN WRANGLER_WRITE_LOGS=false
-read -rp "ログインの記録の DB の番号（11。検証環境のもの）: " RELAY_DATABASE_ID
+read -rp "ログインの記録の DB の番号（11。テスト環境のもの）: " RELAY_DATABASE_ID
 read -rp "管理者のメール（別紙）: " RELAY_OWNER_EMAIL; read -rp "メールの差出人（別紙）: " RELAY_MAIL_FROM
 export CLOUD_RELAY_DATABASE_ID="$RELAY_DATABASE_ID" CLOUD_RELAY_OWNER_EMAIL="$RELAY_OWNER_EMAIL" CLOUD_RELAY_MAIL_FROM="$RELAY_MAIL_FROM"
 scripts/cloud_place.sh relay "$COMMIT"                      # D1 の移行と、中継サービス。オーナーの許可が要る
@@ -371,14 +371,14 @@ gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --sched
 - 一覧にない相手が API を呼べない：`gcloud run services get-iam-policy cytellect-api --region="$REGION"` に、`cytellect-front` と `cytellect-tick` だけがある。
 - 費用の上限が効くことは、「費用の歯止めを試す」の CO-04 で確かめる。
 
-**研究室の画像を使う時** いつでも使える。いつ、どの画像から使うかは、オーナーが決める。知っておくこと：検証環境の解析は、最後に使ってから 30 日で消え、バックアップは取らない。
+**研究室の画像を使う時** いつでも使える。いつ、どの画像から使うかは、オーナーが決める。知っておくこと：テスト環境の解析は、最後に使ってから 30 日で消え、バックアップは取らない。
 
 **エージェントが読めるもの** 公開画像だけを置いている間は、保管先、DB、記録、画面を読み、不具合の調査と確認に使ってよい。鍵は、値を見ない形で使う（2026-12-29、オーナーの判断。[チーム開発ルール §6](../../team-development.md#6-研究データの扱い)、[使い方](../../../CONTRIBUTING.md#オーナーの環境)）。研究室が未公開の画像を置いたら、その画像、ファイル名、結果、画面の写真は見ない。どう分けるか（例：未公開の画像だけの保管先と DB を別に作る、AI の鍵の範囲を替える）は、置く時にオーナーが決める。エージェントは、その時に読める範囲の一覧と、分け方の案を示す。
 
-**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`（番号と ID が検証環境のものと同じことを確かめてから。ほかのログインに使うプロジェクトは消さない）。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
+**戻し方** 使うのをやめる時は、`gh variable delete CLOUD_STAGING_ENABLED`、`gcloud scheduler jobs pause cytellect-tick --location="$REGION"`（`cytellect-nightly` も）、続けて `gcloud projects delete "$PROJECT"`（番号と ID がテスト環境のものと同じことを確かめてから。ほかのログインに使うプロジェクトは消さない）。Supabase、保管先、ログインの記録の DB、Modal の環境は、それぞれの画面で消す。保管先は、14 日の保護が切れるまで消せない。
 
 **注意**
-- 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。検証環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
+- 無料で動かせる定期処理は、請求先ごとに 3 件まで。本番と合わせると 4 件になる。テスト環境を使わない間は消す（`gcloud scheduler jobs delete`。止めただけの処理も、数に入る）。
 - 移行が `cloud_migrate_failed: the database records the retention mode …` で止まったら、つなぐ先（`CYTELLECT_DATABASE_DIRECT_URL`）が、別の環境の DB。住所を直してから、もう一度動かす。
   - つなぐ先が正しく、解析がまだ 1 件もない時（`SELECT count(*) FROM workspaces` が 0）は、前に別の環境の設定で移行した DB。`DELETE FROM retention_policy` で記録を消してから、もう一度動かす。
   - 解析がある DB の記録は、消さず、書き換えない。`ttl` に替えると、作ってから 24 時間を過ぎた解析が、次の掃除で消える（本番の解析にも、この期限は書いてある。`manual` の間は使わない）。
@@ -386,19 +386,19 @@ gcloud scheduler jobs create http cytellect-nightly --location="$REGION" --sched
 
 ## 2. 本番環境を用意する
 
-**目的** 検証環境と鍵も置き場所も分けて、本番環境とバックアップの置き場所を作る（手順 2-1）。
+**目的** テスト環境と鍵も置き場所も分けて、本番環境とバックアップの置き場所を作る（手順 2-1）。
 
 **担当** オーナー。エージェントは、値の一覧と確認。
 
-**始める前に** 段階 1 の判定が済んでいる。「検証環境を用意する」を 1 回通している。別紙の「本番環境」の行を開く。端末は、検証環境とは別に開き直す（値を取り違えないため）。開発用 AI が使う Cloudflare の API トークンに R2 の読み取りがあれば、本番の保管先を作る前に外す（この権限は、アカウントのすべての保管先に及ぶ）。
+**始める前に** 段階 1 の判定が済んでいる。「テスト環境を用意する」を 1 回通している。別紙の「本番環境」の行を開く。端末は、テスト環境とは別に開き直す（値を取り違えないため）。開発用 AI が使う Cloudflare の API トークンに R2 の読み取りがあれば、本番の保管先を作る前に外す（この権限は、アカウントのすべての保管先に及ぶ）。
 
 **手順**
 
-本番とバックアップの 2 つを、検証環境を残したまま請求先につなげることを、作る前に確かめる（[§1](#1-検証環境を用意する) の「始める前に」）。片方しかつなげない時は、どちらも作らずに止まる。
+本番とバックアップの 2 つを、テスト環境を残したまま請求先につなげることを、作る前に確かめる（[§1](#1-テスト環境を用意する) の「始める前に」）。片方しかつなげない時は、どちらも作らずに止まる。
 
 A. Google Cloud。
 
-1. 「検証環境を用意する」の A の 1、3、4、5 を、`ENVIRONMENT=production` と本番のプロジェクトで行う。プロジェクトは新しく作り、検証環境のものを使わない。
+1. 「テスト環境を用意する」の A の 1、3、4、5 を、`ENVIRONMENT=production` と本番のプロジェクトで行う。プロジェクトは新しく作り、テスト環境のものを使わない。
 2. 費用の上限（Spend cap）は付けない。使っている研究室の操作が、月の途中で止まるため。代わりに、知らせだけの予算を付ける（[説明](https://docs.cloud.google.com/sdk/gcloud/reference/billing/budgets/create)）。額は別紙。
 
    ```sh
@@ -438,10 +438,10 @@ B. DB（[作り方](https://planetscale.com/docs/cli/database)、[役割](https:
 
 C. Cloudflare、Modal、秘密の値、GitHub。
 
-6. 「検証環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つも検証環境と共用しない。
+6. 「テスト環境を用意する」の C（保管先と鍵）、D、E、F を、本番の名前で行う。ログインの記録の DB（11）は作らず、いまの中継サービスのものを使う。鍵は、1 つもテスト環境と共用しない。
 7. AI の鍵を分ける。中継サービスの本番と検証用に、別の鍵を作る（オーナーの許可が要る）。検証用の上限は 0 のままにする。
 8. 中継サービスの本番に、W05 の移行と設定を入れる。`docs/proposal-deployment.md` の手順で、先に 0006 から 0008 を当てる。`wrangler.enabled.json` の `main` を `src/worker.ts` にし、`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN`、`HOSTED_API_TOKEN_SHA256`、`LAB_PROPOSAL_USD_MONTH` を足して、コードを置く。続けて `IDENTITY_SIGNING_KEY` と、本番用の `GOOGLE_LOGIN_CLIENT_ID`、`GOOGLE_LOGIN_CLIENT_SECRET` を入れ、配布済みの PC 版でログインできることを確かめる。
-9. 「検証環境を用意する」の G の、手で行う時の 19、20（入口だけ）、22 を行う（道具は検証環境だけに使える）。`scripts/cloud_place.sh fetch` には、検証環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
+9. 「テスト環境を用意する」の G の、手で行う時の 19、20（入口だけ）、22 を行う（道具はテスト環境だけに使える）。`scripts/cloud_place.sh fetch` には、テスト環境で通ったコミットを渡す。`CPU_CONTAINERS` の値は別紙。
 10. 監視を当てる（K20-2 のファイル）。通知の条件には、将来、費用がかかることがあるので、オーナーの許可が要る。宛先のアプリは、[Google Cloud のアプリ](https://docs.cloud.google.com/monitoring/support/notification-options#mobile-app)を入れて、このプロジェクトを選ぶと一覧に出る。
 
     ```sh
@@ -462,8 +462,8 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 11. `gh variable set CLOUD_PRODUCTION_ENABLED --body true` の後、「公開する」の手順で初めて置く。
 
 **確かめ方**
-- 「検証環境を用意する」の確かめ方と同じ 3 つ。
-- 検証用の鍵で本番に触れない：検証環境の保管先の鍵で本番の保管先を読む、検証用の DB の役割で本番の DB に入る、検証用のサービスアカウントで本番の API を呼ぶ。3 つとも断られる。
+- 「テスト環境を用意する」の確かめ方と同じ 3 つ。
+- 検証用の鍵で本番に触れない：テスト環境の保管先の鍵で本番の保管先を読む、検証用の DB の役割で本番の DB に入る、検証用のサービスアカウントで本番の API を呼ぶ。3 つとも断られる。
 - K20-2 の 5 つの通知を、わざと起こして届くことを確かめる。
 
 **最初の研究室で使い始める** 使い始める日は、オーナーが決める。エージェントは、それまでにバックアップ（K19-2）と、利用者向けの説明（W25-1）を用意する。間に合わない時は、まだできていないものをオーナーに伝える。ほかの研究室は、段階 2 と 3 の判定の後に招く。
@@ -479,7 +479,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 **始める前に** いまの DNS の記録を書き出して、手元に残す。公開サイトと `api.cytellect.app` の記録には触らない。
 
 **手順**
-1. 住所は、最初に入口を置く時の `--domain` で決まる（「検証環境を用意する」の 20。[説明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。DNS の記録と証明書は、その時に作られる。リポジトリのファイルには書かない。
+1. 住所は、最初に入口を置く時の `--domain` で決まる（「テスト環境を用意する」の 20。[説明](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)）。DNS の記録と証明書は、その時に作られる。リポジトリのファイルには書かない。
 2. 住所は 1 つだけ使える（API と保管先が、1 つの送り元だけを許すため）。替える時は、オーナーの許可を得て、続けて行う：保管先の CORS に新しい住所を足す、GitHub の `APP_ORIGIN` と中継サービスの `WEB_APP_ORIGIN` を替える、`scripts/cloud_place.sh front-settings "$COMMIT"` の後に `pnpm cf deploy … --domain <新しい住所>` を 1 回動かす、同じコミットを「公開する」で置き直す（API の設定が替わるまで、書き込みは 403）、監視と自動の利用の住所を替える、古い住所を CORS から外す。全員がログインし直す。以後の公開（`versions deploy`）は、住所を変えない。
 3. メールの差出人を確かめる。中継サービスの本番の `MAIL_FROM` と、Resend の画面の、そのドメインの状態を見る。
 4. 差出人のドメインがまだなら、サブドメインで足す（[説明](https://resend.com/docs/dashboard/domains/introduction)）。画面が示す 3 つの記録（`send` の MX と TXT、`resend._domainkey` の TXT）を、DNS に足す。オーナーの許可が要る。`cytellect.app` 自体の SPF（`-all`）と DMARC（`p=reject`）は変えない。差出人のドメインと署名のドメインが同じサブドメインなので、そのまま通る。
@@ -499,7 +499,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 
 **担当** オーナー。
 
-**始める前に** 1 つずつ替える。2 つを同時に替えない。検証環境で先に試す。
+**始める前に** 1 つずつ替える。2 つを同時に替えない。テスト環境で先に試す。
 
 | 鍵（設定の名前） | 置き場所 | できること | 替え方 |
 |---|---|---|---|
@@ -540,17 +540,17 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 ```
 
 - A. 入口の鍵：`gcloud iam service-accounts keys create "$W/front.json" --iam-account="cytellect-front@$PROJECT.iam.gserviceaccount.com"`、`services/app-worker` で `pnpm cf secret put GOOGLE_SERVICE_ACCOUNT_KEY --name <入口の Worker の名前> < "$W/front.json"`、`page` を確かめる、`gcloud iam service-accounts keys delete <古い番号> --iam-account=…`。
-- B. 身元の書類：「検証環境を用意する」の 14 で新しい組を作る。名前（`--kid`）は、いまの鍵と違うものにする（同じ名前が 2 つあると、API は起動しない）。公開の側を、いまの一覧に足して（`jq -s '{keys: map(.keys[])}' <いまの一覧> "$W/identity-public.json"`）`change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。API が書類を断っても（順番を誤った時など）、入口は書類を取り直して 1 回だけ送り直し、だめなら 503 `busy_try_again` を返すので、ログイン中の人がログインの画面へ移ることはない。
+- B. 身元の書類：「テスト環境を用意する」の 14 で新しい組を作る。名前（`--kid`）は、いまの鍵と違うものにする（同じ名前が 2 つあると、API は起動しない）。公開の側を、いまの一覧に足して（`jq -s '{keys: map(.keys[])}' <いまの一覧> "$W/identity-public.json"`）`change cytellect-api CYTELLECT_IDENTITY_KEYS`、`restart`。次に、中継サービスの `IDENTITY_SIGNING_KEY` を替える。10 分待ち（漏れた疑いの時は待たずに）、古い公開の側を消して、もう一度 `change` と `restart`。API が書類を断っても（順番を誤った時など）、入口は書類を取り直して 1 回だけ送り直し、だめなら 503 `busy_try_again` を返すので、ログイン中の人がログインの画面へ移ることはない。
 - C. 票：`cloud flag accept_analysis false --reason=key` で新しい解析を止め、動いている解析が終わるのを待つ（最長 15 分。急ぐ時は待たない。動いていた解析は、やり直しになる）。`change cytellect-api CYTELLECT_TICKET_KEY`、`restart`、`cloud flag accept_analysis true --reason=key`。
 - D. DB。API の役割は、新しい名前の役割を `pscale role create` で作り、`change`、`cloud check`（新しい住所と権限を、API に渡る前に確かめる）、`restart`。`page` と、解析の一覧が開くことを確かめてから、古い役割を `pscale role delete` で消す。ジョブの既定の役割は、`pscale role reset-default cytellect main` で新しいパスワードにし、すぐ `change cytellect-jobs CYTELLECT_DATABASE_DIRECT_URL`、`cloud check`。替えた時から古いパスワードは使えないので、公開の途中と、夜間の処理の時間（3 時から 4 時）を避ける。Supabase では、画面でパスワードを替える（その間、つながっている依頼は切れる）。
 - E. 画面か CLI で新しい鍵を作り、`change`（組の鍵は 2 回続けて）、最後に `restart` を 1 回。確かめてから、古い鍵を消す。Modal は `modal workspace service-users create` で新しいサービスユーザーを作り、替えた後に古いほうを `delete`。
-- F. 新しい鍵を作り、`gh secret set <名前> --env cloud-<環境>`。検証環境は `gh workflow run cloud-staging.yml` で確かめる。古い鍵を消す。
+- F. 新しい鍵を作り、`gh secret set <名前> --env cloud-<環境>`。テスト環境は `gh workflow run cloud-staging.yml` で確かめる。古い鍵を消す。
 - G. 提供元で新しい鍵を作り、`pnpm cf secret put <名前> --config wrangler.enabled.json`（`docs/proposal-deployment.md`）。古い鍵を消す。
 - H. W23 の `create-web-session.mjs` で、先に `--revoke` で古い値を止め、次に新しい値を作る。
 
 替えた後の片付け：7 日たって問題がなければ、古い版を `gcloud secrets versions destroy <番号> --secret=<入れ物>` で消す。無効にしただけの版は、数に入る（無料は、請求先ごとに 6 版まで）。
 
-**確かめ方** 替えた鍵ごとに、始めた時刻、`page` と `cpu` の確認が通った時刻、古い鍵が使えないことを記録する。15 分を超えたものは、手順を直して、もう一度行う。検証環境で、すべてを 1 回ずつ行う（CO-07）。
+**確かめ方** 替えた鍵ごとに、始めた時刻、`page` と `cpu` の確認が通った時刻、古い鍵が使えないことを記録する。15 分を超えたものは、手順を直して、もう一度行う。テスト環境で、すべてを 1 回ずつ行う（CO-07）。
 
 **戻し方** 古い鍵を消す前なら、`gcloud secrets versions access <前の番号> --secret=<入れ物>` の中身を新しい版として足し、`restart`。
 
@@ -558,12 +558,12 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
 ## 5. 公開する
 
-**目的** 検証環境で動いた版を、本番に置く（手順 2-5）。
+**目的** テスト環境で動いた版を、本番に置く（手順 2-5）。
 
 **担当** エージェントかオーナー。マージの許可は、本番への反映の許可を兼ねる。切り戻しと、マージしていない版の公開は、別の指示が要る。
 
 **始める前に**
-- 検証環境の `cloud-staging.yml` が、そのコミットで最後まで成功している。
+- テスト環境の `cloud-staging.yml` が、そのコミットで最後まで成功している。
 - `cytellect-tick` の記録に、待ちの行列がない。研究室が大きな解析を流している時は、終わるのを待つ。
 - 列を消す移行がある時は、`REMOVES_SINCE` のコミットが、いまの本番の版に含まれている。
 
@@ -589,7 +589,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
 **目的** 前の版に、10 分以内に戻す（RB-5、RB-6、RL-01）。DB は戻さない（RB-4）。
 
-**担当** オーナーの指示が要る。検証環境と、許可された自動の切り戻しは、指示なしで行ってよい。
+**担当** オーナーの指示が要る。テスト環境と、許可された自動の切り戻しは、指示なしで行ってよい。
 
 **始める前に** 戻すきっかけを確かめる：5xx が 5 分間 2% を超える、自動の利用が 2 回続けて失敗、参照の画像の基準から外れる、1 枚の時間が 1.5 倍になる。数値が変わった疑いなら、先に「解析を止める、再開する」で止める。
 
@@ -605,7 +605,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 
    途中で落ちた部分があっても、残りは続く。最後の行 `not done: …` に、できなかった部分が出る。その時は、同じ `back` をもう一度動かす。部分を 1 つずつ動かさない（`front` だけを動かすと、壊れた API も確かめて止まる）。画面（`front`）が戻らないと、API は新しい版のまま残る。API だけを急いで戻すなら、次の 4。
 
-   検証環境の自動の `back` が落ちた時も、上の 2 つのコマンドを手元で動かす。GitHub の「失敗した仕事だけをやり直す」では戻らない。落ちた版を置く仕事からやり直しになり、API が始めの版でなければ、そこで止まって `back` は動かない。
+   テスト環境の自動の `back` が落ちた時も、上の 2 つのコマンドを手元で動かす。GitHub の「失敗した仕事だけをやり直す」では戻らない。落ちた版を置く仕事からやり直しになり、API が始めの版でなければ、そこで止まって `back` は動かない。
 
 4. API だけを急いで戻す時は、`scripts/cloud_place.sh api-kept "$COMMIT"`（数秒）。その後 30 分以内に、台も戻すか、直した版を置く。新しい台と古い API の組み合わせを、長く残さない。
 5. GPU の結果が変わった時は、戻した後に、影響した解析に印を付け、計算し直しを案内する。使ったコンテナの版は、結果に残っている。
@@ -628,7 +628,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 - 見るだけにする：`cloud flag read_only true --reason=restore`。
 - 「鍵の一覧と交換」の `change` と `restart` を、この端末に貼る。
 - `SINCE` は、書き出しから戻す時は、その書き出しを始めた時刻（名前に入っている）にする。
-- 本番では `--yes-production` を付ける。`restore-workspace`、`restore-files`、`verify` は、「見るだけ」の間しか動かない（K19-2）。検証環境では付けない。
+- 本番では `--yes-production` を付ける。`restore-workspace`、`restore-files`、`verify` は、「見るだけ」の間しか動かない（K19-2）。テスト環境では付けない。
 
 | 起きたこと | すること |
 |---|---|
@@ -744,7 +744,7 @@ CO-06（段階 1。48 時間、誰も使わない）
 3. 0 でない所があれば、何が動かしたかを記録から調べる。
 
 CO-09（段階 2。枠を使い切る）
-1. 検証環境の `CYTELLECT_BUDGET_USD` を、別紙の小さい額にして `restart`。
+1. テスト環境の `CYTELLECT_BUDGET_USD` を、別紙の小さい額にして `restart`。
 2. 18 枚の解析を続けて流す。待っている解析に、枠の理由と再開の日が画面に出ること、`jobs.waiting` が `budget` になることを確かめる。
 3. その間に、PC 版の細胞の検出と、本番の `cpu` の確認が、どちらも通ることを確かめる。
 4. 枠を元に戻す。待っていた解析が、頼み直さなくても動き出す（RB-11）。
@@ -784,7 +784,7 @@ gcloud run services update-traffic cytellect-api --region="$REGION" --to-revisio
 modal container list --env "$ENVIRONMENT" | grep -oE 'ta-[A-Za-z0-9]+' | sort -u | xargs -r -n 1 modal container stop --yes
 ```
 
-検証環境では、先に `gh variable delete CLOUD_STAGING_ENABLED`。次のマージが新しい版を置き、`CYTELLECT_DISPATCH_MODE` が元に戻るため。
+テスト環境では、先に `gh variable delete CLOUD_STAGING_ENABLED`。次のマージが新しい版を置き、`CYTELLECT_DISPATCH_MODE` が元に戻るため。
 
 `modal app stop` は使わない。止めたアプリは元に戻せず、置き直しになる。
 
@@ -875,7 +875,7 @@ E. データを、バックアップからも消すように求められた
 
 **確かめ方** 30 分の終わりに、次の 4 つが書けている：いま止めているもの、被害の範囲（分からない所は「未確認」）、次にすること、次に知らせる時刻。
 
-**戻し方** 止めたものを 1 つずつ戻し、そのたびに `page`、`closed`、`cpu` の確認を通す。A の後は、入口の鍵を、「鍵の一覧と交換」の A で新しく作り直す。外した権限は、「検証環境を用意する」の 19 の `add-iam-policy-binding`（`front`）で戻す。
+**戻し方** 止めたものを 1 つずつ戻し、そのたびに `page`、`closed`、`cpu` の確認を通す。A の後は、入口の鍵を、「鍵の一覧と交換」の A で新しく作り直す。外した権限は、「テスト環境を用意する」の 19 の `add-iam-policy-binding`（`front`）で戻す。
 
 **終わった後** 3 日以内に、起きたこと、気づいた方法、かかった時間、直したこと、次に防ぐことを、非公開の記録に書く。公開の PR には、直した内容だけを書く。原因が直るまでは、弱い所を公開の場所に書かない。
 
@@ -992,7 +992,7 @@ E. データを、バックアップからも消すように求められた
    job_output "$NAME"
    ```
 
-   手順 4-6 では、検証環境の DB（段階 2 からは、本番と同じ会社）で、`tests/test_row_security.py` に替えて動かす。本番では動かさない。この試験が使う既定の役割は、研究室ごとの制限を受けないため。本番の設定は、`cloud check`（K17-2 が足す確認）が、API の役割で確かめる。
+   手順 4-6 では、テスト環境の DB（段階 2 からは、本番と同じ会社）で、`tests/test_row_security.py` に替えて動かす。本番では動かさない。この試験が使う既定の役割は、研究室ごとの制限を受けないため。本番の設定は、`cloud check`（K17-2 が足す確認）が、API の役割で確かめる。
 
 **確かめ方** 21 通りと 54 件が、すべて合格（`CYTELLECT_TEST_STAGE=1` で、54 件は、0.5 秒の作業を 8 個と 24 個で 5 回ずつ）。54 件の試験が出す、ロックを待った時間の中央値と 95% の値を記録し、24 個の作業の 95% が 0.5 秒を超えたら、解析ごとのロックに分ける作業を起こす（比べ方の理由は [K2-3](units-database.md#k2-3-同時に起きる場面と-54-件の試験)）。
 
@@ -1067,7 +1067,7 @@ E. データを、バックアップからも消すように求められた
 
 **始める前に**
 - オーナーの許可がある（手順 0-2）。命令ごとに、下の 1 で出る秒数と、その日の公式の価格表で計算した額を示して、許可を得る。`gpu` は、1 秒の料金が種類ごとに違うので、種類ごとに示す。
-- `start`、`cpu`、`dispatch`、`gpu` は「検証環境を用意する」の D まで、`network` と `storage` は G まで済んでいる。
+- `start`、`cpu`、`dispatch`、`gpu` は「テスト環境を用意する」の D まで、`network` と `storage` は G まで済んでいる。
 - `gpu` を動かす PC に Fiji があり、`CYTELLECT_FIJI_EXECUTABLE` がその場所を指す（4DN の画像の核を見つけるため。入れ方は [CONTRIBUTING](../../../CONTRIBUTING.md#ローカル開発)）。
 - 測るコミットを取り出したフォルダーで動かす。変更が残っていると、`--once` のほかは始まらない。
 - この PC の時計が、自動で合っている。大きくずれていると、どの回も `call_expired` で失敗する。
@@ -1123,7 +1123,7 @@ E. データを、バックアップからも消すように求められた
    job cytellect-api network                                                                                 # オーナーの許可が要る
    ```
 
-5. 保管先を比べる。先に、Tigris の画面で、東京に置く保管先と、その中だけを読み書きできる鍵を作る（オーナーの許可が要る。画面の名前は、作る時に確かめる）。「検証環境を用意する」の 9 と同じ決まり（`labs/` の 14 日の削除の防止と、CORS）を付ける。Tigris の削除の防止は、保管先を作る時に [Object Lock](https://www.tigrisdata.com/docs/buckets/object-lock/) を有効にし、既定の保持を 14 日（`GOVERNANCE`）にする。`labs/` だけには付けられず、保管先の全体にかかる。付けられない決まりがあれば、そのまま進む。道具が、足りない機能として記録する。
+5. 保管先を比べる。先に、Tigris の画面で、東京に置く保管先と、その中だけを読み書きできる鍵を作る（オーナーの許可が要る。画面の名前は、作る時に確かめる）。「テスト環境を用意する」の 9 と同じ決まり（`labs/` の 14 日の削除の防止と、CORS）を付ける。Tigris の削除の防止は、保管先を作る時に [Object Lock](https://www.tigrisdata.com/docs/buckets/object-lock/) を有効にし、既定の保持を 14 日（`GOVERNANCE`）にする。`labs/` だけには付けられず、保管先の全体にかかる。付けられない決まりがあれば、そのまま進む。道具が、足りない機能として記録する。
 
    ```sh
    gcloud secrets versions access latest --secret=cytellect-api |
@@ -1143,7 +1143,7 @@ E. データを、バックアップからも消すように求められた
 
    1 行目で `tigris lacks …` と出たら、R2 に決まる。残りの 3 行（台からの `storage` と、2 つの `job`）は動かさない。
 
-6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、検証環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
+6. 決める。通信はしない。GPU の単価は、台 1 つ（GPU 1 つ、2 コア、8 GiB）の 1 秒の合計。測った日の公式の価格表で計算して渡す（値は別紙。表には出ない）。表を PR に書き、決まった値を、テスト環境の変数（`CPU_CONTAINERS`、`GPU_CONTAINERS`、`DISPATCH_MODE`）と、表が名前を挙げた所に入れる。
 
    ```sh
    uv run python scripts/cloud_measure.py decide "$RESULTS/all" --price L4=<値> --price A10=<値> --price L40S=<値>

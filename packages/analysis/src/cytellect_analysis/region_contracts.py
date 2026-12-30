@@ -25,7 +25,7 @@ from .compartment_engine import NucleolarDetector, NucleolarDetectorSpec
 from .compartment_review import recipe_of_field
 from .pixel_values import SampleType
 from .plan_adoption import PlanResolution
-from .reading_contracts import FieldReading
+from .reading_contracts import FieldReading, Kept
 from .region_measurement_v2 import (
     RegionMeasurementPolicy,
     RegionMeasurementSpecType,
@@ -142,7 +142,7 @@ class ValueRange(RegionModel):
     largest: FiniteFloat
 
 
-class RegionImageInfo(RegionModel):
+class RegionImageInfo(Kept):
     input_mode: Literal["native", "display-rgb"] = "native"
     kind: Literal["region-2d"] = "region-2d"
     shape: Annotated[list[Annotated[int, Field(ge=1)]], Field(min_length=2, max_length=2)]

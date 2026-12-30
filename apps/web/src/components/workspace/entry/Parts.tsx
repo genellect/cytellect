@@ -11,7 +11,7 @@ import styles from "./entry.module.css";
 /** The name of the product, in the same place on every screen. */
 export function Brand() {
   const account = useContext(SignedIn);
-  return <div className={styles.brand}>{account ? <a href="/">cytellect</a> : <span>cytellect</span>}{account?.environment === "staging" && <i>検証環境</i>}</div>;
+  return <div className={styles.brand}>{account ? <a href="/">cytellect</a> : <span>cytellect</span>}{account?.environment === "staging" && <i>テスト環境</i>}</div>;
 }
 /** The way to the account: the first letter of the address of whoever is signed in. */
 export function AccountLink({from}: {from: string}) {

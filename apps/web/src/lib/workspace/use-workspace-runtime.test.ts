@@ -231,6 +231,17 @@ describe("functional workspace runtime",()=>{
       expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
       await runtime.acceptRun("nuclei");expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);
     });
+    it("実行を中止 ends an analysis that was chosen while a design is saved beside the detection",async()=>{
+      const {runtime,adapter,detection,begin,finish,startWorkspaceRun,writeSpecification,written}=await detecting();begin();
+      Object.assign(adapter,{cancelWorkspaceRun:vi.fn(async()=>undefined)});
+      let save:()=>void=()=>undefined;const saving=new Promise<void>(resolve=>{save=resolve;}),write=writeSpecification.getMockImplementation()!;
+      let writing=false;writeSpecification.mockImplementation(async(...value)=>{writing=true;await saving;return write(...value);});
+      const saved=runtime.saveExperiment(design("A"));await vi.waitFor(()=>expect(writing).toBe(true));
+      const run=runtime.run("nuclei").catch(error=>String(error));
+      runtime.stop();save();finish();await Promise.all([saved,detection.catch(()=>undefined)]);
+      expect(await run).toContain("処理を中止しました");expect(written()).toEqual(["A"]);
+      expect(startWorkspaceRun).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().busy).toBe(false);
+    });
     it("is saved once the run exists, which is bound to the settings that it starts from",async()=>{
       const {runtime,detection,begin,finish,written}=await detecting(),saved=runtime.saveExperiment(design("A"));
       await new Promise(resolve=>setTimeout(resolve,10));expect(written()).toEqual([]);
@@ -356,6 +367,21 @@ describe("functional workspace runtime",()=>{
     await runtime.saveAssignments([{channel_id:"c4",stain:"DNA",role:"nuclear"}],"f1");await detection;
     expect(cancelWorkspaceRun).toHaveBeenCalledWith("w","registration");expect(saveChannelAssignments).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot().error).toBe("");
+  });
+  it("ends a run when it was stopped before the service had made it",async()=>{
+    for(const start of ["detectNuclei","run"] as const){
+      const {runtime,adapter,recipe}=fixture(false);
+      const step={field_id:"f1",target:"nuclei" as const,revision_id:null,job_id:"job1",recipe,error:null};
+      const run:import("./api-adapter").WorkspaceRun={id:"late",workspace_id:"w",spec_version:1,target:"nuclei",state:"running",created:1,updated:1,steps:[{...step,state:"running"}]};
+      let made:()=>void=()=>undefined,cancel:()=>void=()=>undefined;const making=new Promise<void>(resolve=>{made=resolve;}),cancelled=new Promise<void>(resolve=>{cancel=resolve;});
+      const cancelWorkspaceRun=vi.fn(async()=>{cancel();return run;}),startWorkspaceRun=vi.fn(async()=>{await making;return run;});
+      Object.assign(adapter,{cancelWorkspaceRun,startWorkspaceRun,currentRun:vi.fn(async()=>undefined),
+        waitWorkspaceRun:vi.fn(async()=>{await cancelled;return {...run,state:"cancelled",steps:[{...step,state:"cancelled"}]};})});
+      await runtime.load("w");const going=(start==="run"?runtime.run("nuclei"):runtime.detectNuclei(["f1"])).catch(()=>undefined);
+      await vi.waitFor(()=>expect(startWorkspaceRun).toHaveBeenCalled());
+      runtime.stop();expect(cancelWorkspaceRun).not.toHaveBeenCalled();made();await going;
+      expect(cancelWorkspaceRun).toHaveBeenCalledExactlyOnceWith("w","late");expect(runtime.getSnapshot().busy).toBe(false);
+    }
   });
   it("no longer offers nuclei detected under other stains than the saved ones (#337)",async()=>{
     const {runtime,adapter,recipe,assignments}=fixture(false);
