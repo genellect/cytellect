@@ -585,3 +585,17 @@ def test_synthetic_csv_escapes_human_text_and_preserves_signed_numbers(partition
     assert rows[0]["channel_label"] == "'=formula"
     assert rows[0]["reference_corrected_mean"] == "-2.0"
     assert rows[0]["reference_corrected_integrated"] == "-4.0"
+
+
+def test_synthetic_facts_of_a_later_version_say_nothing_against_the_same_pixels(partition_api):
+    """In the image as it is now, in the copies of the sources, or in both (Kept in reading_contracts.py)."""
+    client, store, _ = partition_api
+    before = client.get(JSON_ROUTE, params=PARAMS)
+    assert before.status_code == 200, before.text
+    with store.transaction() as conn:
+        conn.execute(update(fields).where(fields.c.id == "f").values(image_info={**store.one(fields, id="f")["image_info"], "a_later_fact": 1}))
+    now = [client.get(JSON_ROUTE, params=PARAMS)]
+    for rid in ("nuclear", "target", "reference"):
+        _edit_source(store, rid, config_edit=lambda config: config["field_snapshot"]["f"]["image_info"].update(a_later_fact=1))
+    now.append(client.get(JSON_ROUTE, params=PARAMS))
+    assert [(answer.status_code, answer.json()["rows"]) for answer in now] == [(200, before.json()["rows"])] * 2

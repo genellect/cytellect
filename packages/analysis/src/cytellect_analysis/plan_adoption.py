@@ -99,7 +99,7 @@ def resolve_plan(value, resolution, recipe, fields, workflow, measurement=None):
     from .contracts import Recipe, required_channel_roles
     from .descriptive_contracts import LegacyMetric, RegionMetric
     from .region_contracts import RegionRecipeType
-    from .regions import STORED_CHANNEL, Calibration2D
+    from .regions import CHANNEL_SPEC, Calibration2D
 
     generic = workflow == "regions"
     try:
@@ -123,7 +123,7 @@ def resolve_plan(value, resolution, recipe, fields, workflow, measurement=None):
             raise ValueError("planning_channel_unavailable")
         for field in fields:
             try:
-                channels = [STORED_CHANNEL.validate_python(item) for item in field["image_info"]["channels"]]
+                channels = [CHANNEL_SPEC.validate_python(item) for item in field["image_info"]["channels"]]
             except ValueError:
                 raise ValueError("planning_channel_unavailable") from None
             ids = [item.channel_id for item in channels]

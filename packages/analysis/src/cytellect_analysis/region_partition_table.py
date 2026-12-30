@@ -10,7 +10,7 @@ from pydantic import Field, FiniteFloat, model_validator
 from .exports_csv import _write_rows
 from .pixel_values import SampleType
 from .region_contracts import RegionStoredFile
-from .regions import Calibration2D, Id, Label, MissingPixels, RegionModel, StoredChannel
+from .regions import Calibration2D, ChannelSpecType, Id, Label, MissingPixels, RegionModel
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 RegionId = Annotated[int, Field(ge=1, le=4294967295)]
@@ -33,7 +33,7 @@ class PartitionSource(RegionModel):
 
 
 class PartitionPixelSource(RegionModel):
-    channel: StoredChannel
+    channel: ChannelSpecType
     input_mode: Literal["native"] = "native"
     dtype: SampleType
     pixel_sha256: Digest

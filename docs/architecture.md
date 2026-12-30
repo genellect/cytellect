@@ -61,13 +61,14 @@ A saved file is only read; a change is a new result elsewhere. What a result tak
 ## Records of a later version
 
 After a return to the version before, and while the analysis computers are replaced one by one, a version reads what a later one wrote.
-The record of an image (`RegionImageInfo`), also the copy that an analysis keeps, and the channels in its results are therefore read
-without the facts that this version does not know (`stored_record.py`), and whoever saves the record again leaves them in the database.
-What comes from outside (requests, answers of the AI, uploaded files) and every other record is refused with an unknown field, as before.
+A new fact about an image therefore goes into `reading` (`FieldReading`, how the image was read), at any depth, or into a field of its own
+beside the others in `image_info`. Both are read without the facts that a version does not know (`Kept` in `reading_contracts.py`), and
+whoever saves the record again leaves them in the database.
 
-A change that adds to these records gives the new fact a field of its own, which may be missing. A new value of a field that is there is
-refused by the version before; only the way in which a colour was recognised (`matched`) is read as `new`. Versions before this rule
-(until 69cc7782e) refuse any new field.
+Channels, pixel sizes and the records of files get no new facts: results are compared by them, in many places and in both forms, the
+saved one and the one that was read. An unknown field in them is refused, as in all that comes from outside (requests, answers of the AI,
+uploaded files) and in every other record. A new value of a field that is there is a new fact, and gets a field of its own; only the way in
+which a colour was recognised (`matched`) is read as `new` where it is not known. Versions before this rule (until 69cc7782e) refuse all.
 
 ## SQLite and PostgreSQL
 

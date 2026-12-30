@@ -1,4 +1,4 @@
-"""A record of an image that a later version wrote (stored_record.py): this version reads what it knows of it, measures and compares the
+"""A record of an image that a later version wrote (Kept in reading_contracts.py): this version reads what it knows of it, measures and compares the
 image, and keeps the rest where it saves the record again. What comes from outside is as strict as ever. The pixels are synthetic."""
 import io
 import json
@@ -7,12 +7,9 @@ import numpy as np
 import pytest
 import tifffile
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
-from cytellect_analysis.reading_contracts import FieldReading
+from cytellect_analysis.reading_contracts import ImportPlan, ReadingChoice
 from cytellect_analysis.region_contracts import RegionFieldInput, RegionImageInfo
-from cytellect_analysis.regions import STORED_CHANNEL
-from cytellect_analysis.stored_record import known_facts
-from cytellect_api.db import fields, jobs, revisions
-from cytellect_api.storage import read_json
+from cytellect_api.db import fields, jobs
 from kept_child import kept_child, process_one  # noqa: F401
 from pydantic import ValidationError
 from sqlalchemy import update
@@ -25,34 +22,37 @@ CHANNEL = {"channel_id": "c1", "label": "c1", "stain": None, "identity_source": 
 
 
 def later(info):
-    """The record as a later version would have written it: facts of the image, of how it was read, of a colour and of its settings, and a
-    way to recognise a colour that this version does not have."""
+    """The record as a later version would have written it: facts beside the record, of how the image was read, and of a colour as it was
+    read, and a way to recognise a colour that this version does not have."""
     info = json.loads(json.dumps(info))
-    info["seen_by"] = {"any": ["thing"]}
-    info["reading"]["resolution"] = {"size": 0.26, "unit": "µm"}
-    for channel, colour in zip(info["channels"], info["reading"]["colours"], strict=True):
-        channel["of_file"], colour["of_file"], colour["matched"] = "GFP", "GFP", "apart"
-    info["acquisition"]["channels"][info["channels"][0]["channel_id"]]["weather"] = "rain"
+    info["a_later_fact"] = {"any": ["thing"]}
+    info["reading"]["a_later_fact"], info["reading"]["sources"][0]["a_later_fact"] = {"size": 0.26}, 1
+    for colour in info["reading"]["colours"]:
+        colour["a_later_fact"], colour["matched"] = "GFP", "in a later way"
     return info
 
 
-def test_only_facts_that_are_not_known_are_left_out():
-    known = {**CHANNEL, "acquisition_saturation_value": None, "acquisition_saturation_confirmed": False}
-    assert STORED_CHANNEL.validate_python({**CHANNEL, "of_file": "GFP"}).model_dump() == known
-    assert known_facts(RegionImageInfo, {"channels": [{**CHANNEL, "new": 1}], "inputs": {"ome": {"sha256": "0", "bytes": 1, "new": 1}}, "new": 1}) == {
-        "channels": [CHANNEL], "inputs": {"ome": {"sha256": "0", "bytes": 1}}}
-    assert known_facts(RegionImageInfo, {"calibration": None, "calibration_history": [None, {"source": "file", "new": 1}], "reading": "?"}) == {
-        "calibration": None, "calibration_history": [None, {"source": "file"}], "reading": "?"}
-    for wrong in ({"channel_id": "c1"}, {**CHANNEL, "identity_source": "a dream"}, {**CHANNEL, "label": ""}):  # what is known has to be right
+def test_only_what_says_how_an_image_was_read_may_hold_more(bench):  # noqa: F811
+    file = io.BytesIO()
+    tifffile.imwrite(file, np.arange(288, dtype=np.uint16).reshape(2, 12, 12), imagej=True, metadata={"axes": "CYX"})
+    bench.read(bench.choose([("a.tif", file.getvalue())])["id"])
+    [info] = [row["image_info"] for row in bench.fields().values()]
+    assert RegionImageInfo.model_validate(later(info)) == RegionImageInfo.model_validate({**info, "reading": {**info["reading"]}})
+    # A channel is compared with that of every result, and a size with the current one: they hold no more than every version knows.
+    size = {"pixel_size_x_um": .2, "pixel_size_y_um": .2, "source": "entered"}
+    for wrong in ({"channels": [{**one, "a_later_fact": 1} for one in info["channels"]]}, {"calibration": {**size, "a_later_fact": 1}},
+                  {"calibration_history": [{**size, "a_later_fact": 1}]}, {"inputs": {"ome": {**info["inputs"]["ome"], "a_later_fact": 1}}},
+                  {"axes": "ZYX"}, {"reading": {**info["reading"], "axis": "a guess"}}, {"reading": {**info["reading"], "form": None}}):
         with pytest.raises(ValidationError):
-            STORED_CHANNEL.validate_python(wrong)
+            RegionImageInfo.model_validate({**info, **wrong})
 
 
 def test_what_comes_from_outside_is_as_strict_as_ever(bench):  # noqa: F811
     with pytest.raises(ValidationError, match="Extra inputs"):
-        RegionFieldInput.model_validate({"version": "1.1.0", "channels": [{**CHANNEL, "of_file": "GFP"}]})
-    with pytest.raises(ValidationError, match="Extra inputs"):
-        FieldReading.model_validate({"resolution": {"size": 1}})
+        RegionFieldInput.model_validate({"version": "1.1.0", "channels": [{**CHANNEL, "a_later_fact": "GFP"}]})
+    for asked in (ReadingChoice, ImportPlan):
+        with pytest.raises(ValidationError, match="Extra inputs"):
+            asked.model_validate({"a_later_fact": 1})
     answer = bench.client.put(f"/v1/workspaces/{bench.wid}/channel-assignments", headers=HEADERS, json={"version": 0, "assignments": [], "new": 1})
     assert answer.status_code == 422
 
@@ -76,7 +76,7 @@ def test_images_of_a_later_version_are_opened_measured_compared_and_kept(bench):
     rows = client.get(f"/v1/workspaces/{wid}/region-fields")
     assert rows.status_code == 200, rows.text
     [first, *_] = [row["image_info"] for row in rows.json()]
-    assert "seen_by" not in first and "resolution" not in first["reading"] and {one["matched"] for one in first["reading"]["colours"]} == {"new"}
+    assert "a_later_fact" not in json.dumps(first) and {one["matched"] for one in first["reading"]["colours"]} == {"new"}
     assert client.get(f"/v1/region-fields/{fids[0]}/preview?channel_id=c1").status_code == 200
 
     def queued(url, body):
@@ -105,14 +105,3 @@ def test_images_of_a_later_version_are_opened_measured_compared_and_kept(bench):
     done = [queued(f"revisions/{result}/common-statistics", compared["spec"]), queued(f"revisions/{result}/descriptive", {"mode": "descriptive", "selection": selection}),
             queued(f"revisions/{result}/export?include_raw=true", None)]
     assert [(job["state"], job["error"]) for job in (store.one(jobs, id=one["job_id"]) for one in done)] == [("succeeded", None)] * 3
-
-    # A result whose channels a later version described with more is read, too.
-    place = store.files.get(store.one(revisions, id=result)["result_dir"], "measurements.json")
-    report = read_json(place)
-    for table in report["field_tables"].values():
-        for one in table["channel_provenance"]:
-            one["channel"]["of_file"] = "GFP"
-    place.write_text(json.dumps(report), encoding="utf-8")
-    for path in ("region-measurements", f"region-result?field_id={fids[0]}"):
-        answer = client.get(f"/v1/revisions/{result}/{path}")
-        assert answer.status_code == 200, (path, answer.text)

@@ -28,6 +28,7 @@ from .regions import (
     LIMIT_UNKNOWN,
     NO_NUMBERS,
     Calibration2D,
+    ChannelSpecType,
     Id,
     MissingPixels,
     RegionMeasurementSpec,
@@ -36,7 +37,6 @@ from .regions import (
     RegionRow,
     RegionSetSpec,
     Saturation,
-    StoredChannel,
     _absent,
     _array_hash,
     check_acquisition_limit,
@@ -70,7 +70,7 @@ class RegionMeasurementSpecV2(RegionModel):
     field_id: Id
     analysis_revision_id: Id
     region_set: RegionSetSpec
-    channels: Annotated[tuple[StoredChannel, ...], Field(min_length=1)]
+    channels: Annotated[tuple[ChannelSpecType, ...], Field(min_length=1)]
     calibration: Calibration2D | None = None
 
     @model_validator(mode="after")
@@ -86,7 +86,7 @@ class RegionMeasurementSpecV2(RegionModel):
 
 
 class ChannelProvenanceV2(RegionModel):
-    channel: StoredChannel
+    channel: ChannelSpecType
     dtype: SampleType
     pixel_sha256: Digest64
     storage_maximum: int | FiniteFloat
