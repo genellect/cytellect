@@ -31,11 +31,8 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   analysis_paused: "点検のため、新しい解析を止めています。保存した結果は見られます。",
   service_read_only: "いまは見るだけの状態です。新しい解析と変更は止めています。",
 
-  upload_hash_mismatch: "送信の途中で画像が変わりました。もう一度送ってください。",
-  upload_expired: "送信の期限が切れました。もう一度送ってください。",
-  upload_incomplete: "届いていない画像があります。もう一度送ってください。",
-  upload_completed: "この画像は登録済みです。",
   upload_body_limit: "送る内容が大きいため、受け付けられません。",
+  upload_storage_unreachable: "画像の保管先に接続できません。通信の状態を確認してください。",
 
   worker_interrupted: "解析が途中で止まりました。もう一度実行してください。",
   job_time_limit: "解析が制限時間を超えました。",
@@ -77,6 +74,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   archive_empty: "終わった解析がありません。",
   archive_too_large: "画像の合計が大きいため、まとめてダウンロードできません。",
 
+  service_budget_exhausted: "サービス全体の今月の枠を使い切りました。再開日：{日付}",
   lab_limit_reached: "今月の枠を使い切りました。再開日：{日付}",
   lab_storage_full: "保管の容量がいっぱいです。使わない解析を消すと、続けられます。",
   // The refusal does not say until when, so the contract's sentence stands without its date.
@@ -115,7 +113,7 @@ export function cloudMessage(code: string, date = ""): string | undefined {
  * notice with the way back in (entry/Parts.tsx). "" in the other editions. */
 export const SESSION_ENDED = cloudMessage("session_required") ?? "";
 
-/** Why the service holds back a step of a run (`waiting`, contracts.md 6.2). */
+/** Why the service holds back a step of a run, or a job (`waiting`, contracts.md 6.2). */
 export const WAITING_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {} : {
   budget: "待機中：サービス全体の今月の枠",
   paused: "待機中：点検",

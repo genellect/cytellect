@@ -12,7 +12,7 @@ from uuid import uuid4
 import numpy as np
 import pytest
 from cytellect_analysis.region_contracts import RegionFieldInput
-from cytellect_api import regions as region_api
+from cytellect_api import registration
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
 from cytellect_api.db import Store, digest, fields, schema_head, sessions, workspaces
@@ -141,13 +141,13 @@ def test_simultaneous_requests_commit_one_field_and_one_quota_charge(tmp_path, m
         second_spec["metadata"]["condition"] = "other"
     rendezvous = []
     barrier = Barrier(2, action=lambda: rendezvous.append(True))
-    original = region_api.read_region_channel
+    original = registration.read_region_channel
 
     def synchronized_decode(path, input_mode):
         barrier.wait(timeout=15)  # Both passed the pre-decode lookup with no committed field.
         return original(path, input_mode)
 
-    monkeypatch.setattr(region_api, "read_region_channel", synchronized_decode)
+    monkeypatch.setattr(registration, "read_region_channel", synchronized_decode)
     # Start both ASGI portals before synchronizing requests. Cold portal startup
     # is not part of the upload race and must not consume its barrier deadline.
     with client, TestClient(client.app) as other:
@@ -218,7 +218,7 @@ def test_expiry_during_upload_rejects_before_key_resolution_and_cleans_temporary
     spec, images = upload_input()
     first = upload(client, wid, spec, images)
     assert first.status_code == 201
-    original = region_api.sha256
+    original = registration.sha256
 
     def expire_after_transfer(path):
         if path.name == "ch0.tif":
@@ -226,7 +226,7 @@ def test_expiry_during_upload_rejects_before_key_resolution_and_cleans_temporary
                 conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() - 1))
         return original(path)
 
-    monkeypatch.setattr(region_api, "sha256", expire_after_transfer)
+    monkeypatch.setattr(registration, "sha256", expire_after_transfer)
     result = upload(client, wid, spec, images)
     assert result.status_code == 404
     assert_single_upload(store, wid, first.json(), images)

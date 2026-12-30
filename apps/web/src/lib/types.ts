@@ -15,7 +15,9 @@ export type Job = {id:string;revision_id:string;kind:string;state:string;created
   /** Server time the statistics behind the job were calculated (a re-drawn figure gives its original statistics'). */
   calculated_at?:number|null;
   /** The statistics job whose result a re-drawn figure shows. */
-  source_job_id?:string|null};
+  source_job_id?:string|null;
+  /** In the Web service: why the queued job waits for more than its turn. */
+  waiting?:components["schemas"]["JobView"]["waiting"]};
 export type Cell = Record<string,string|number|boolean|null> & {field_id:string;nucleus_id:number;condition:string;excluded:boolean;gfp_positive:boolean};
 export type Measurements = {cells:Cell[];nucleoli:Cell[];manual_rois?:Cell[];field_failures:Array<{field_id:string;reason:string;category?:string}>;invalidated_nucleoli?:string[];engine_provenance?:Record<string,{engine:string}>;nucleolar_failures?:Array<{field_id:string;nucleus_id:number}>;field_status?:Record<string,string>};
 export type Contour = {id:number;points:Point[]};

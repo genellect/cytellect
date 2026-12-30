@@ -26,7 +26,7 @@ const SIGN_IN: Record<string, [string, SignIn]> = {
   "/v1/auth/web/me": ["GET", "me"],
 };
 /** The only internal routes with a way in from outside. An analysis worker calls them with a ticket, which the API checks. */
-const WORKER = ["start", "claim", "heartbeat", "outputs", "finish"].map((name) => `/v1/internal/worker/${name}`);
+const WORKER = ["start", "claim", "heartbeat", "outputs", "reading", "finish"].map((name) => `/v1/internal/worker/${name}`);
 
 const refuse = (status: number, detail: string): Route => ({ to: "refuse", status, detail });
 const within = (path: string, parent: string) => path === parent || path.startsWith(`${parent}/`);

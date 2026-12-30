@@ -408,6 +408,7 @@ now:
 | `format_not_read_yet` | No reader knows it (3DHISTECH `.mrxs`, Zarr, HEIC, films) |
 | `archive`, `password` | A 7z, RAR or tar file, or a ZIP with a password |
 | `not_an_image`, `not_received` | A text or a document; a file that has not arrived whole |
+| `too_much_at_once` | Only in the Web service: more was chosen than one container has room for. The other files are read |
 
 ### What was tried, and what is left
 

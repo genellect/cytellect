@@ -40,7 +40,7 @@ class Open(Failed):
 class Answer(NamedTuple):
     status: int
     text: str
-    ours: bool  # From the API itself, which names its version on every answer (api/cloud/app.py).
+    version: str | None  # Of the API, where it answered itself: it names its version on every answer (api/cloud/app.py).
 
     def field(self, name: str) -> str:
         """A field of the JSON object that was answered, or nothing."""
@@ -64,7 +64,7 @@ def ask(address: str, path: str, *, method: str = "GET", headers: dict[str, str]
         except urllib.error.HTTPError as error:
             answer = error
         with answer:
-            return Answer(answer.status, answer.read().decode("utf-8", "replace"), "X-Cytellect-Version" in answer.headers)
+            return Answer(answer.status, answer.read().decode("utf-8", "replace"), answer.headers.get("X-Cytellect-Version"))
     except (OSError, http.client.HTTPException):
         return None
 
@@ -77,7 +77,7 @@ def code_of(part: str, answer: Answer | None) -> str:
     return f"{part}_{answer.status}" + (f"_{reason}" if re.fullmatch(r"[a-z_]{1,40}", reason) else "")
 
 
-def check_page(origin: str, commit: str | None, version: str | None, closed: bool) -> None:
+def check_page(origin: str, commit: str | None, version: str | None, closed: bool, screens_only: bool = False) -> None:
     """The first screen, one of its scripts, the version of the screens, and whether the API is ready. The version of the API is
     not compared: during a release the two differ."""
     headers = {"Cloudflare-Workers-Version-Overrides": ", ".join(f'{name}="{version}"' for name in ENTRIES)} if version else {}
@@ -95,6 +95,8 @@ def check_page(origin: str, commit: str | None, version: str | None, closed: boo
     screens = found("version", "/version.json").field("commit")
     if commit not in (None, screens):
         raise Failed("version_differs")
+    if screens_only:
+        return
     if closed:
         # A closed entry has one answer for all of /v1 but the sign-in. /v1/ready gets the same from an open one whose API does
         # not answer; /v1/internal, which nobody may ask for, is then refused in another way (services/app-worker/src/route.ts).
@@ -124,7 +126,7 @@ WAYS: dict[str, tuple[str, str, dict[str, str]]] = {
 def check_closed(api: str) -> None:
     for name, (method, path, headers) in WAYS.items():
         answer = ask(api, path, method=method, headers=headers)
-        if answer is None or answer.status not in REFUSED or answer.ours:
+        if answer is None or answer.status not in REFUSED or answer.version is not None:
             raise (Open if answer else Failed)(code_of(name, answer))
 
 
@@ -154,7 +156,9 @@ def main() -> int:
     screens.add_argument("--origin", required=True, help="The address of the screens")
     screens.add_argument("--commit", help="The version that the screens are to have")
     screens.add_argument("--worker-version", help="The version of the entry to ask, by its number at Cloudflare, before people get it")
-    screens.add_argument("--closed", action="store_true", help="The entry is closed: it is to refuse all of /v1")
+    asked = screens.add_mutually_exclusive_group()
+    asked.add_argument("--closed", action="store_true", help="The entry is closed: it is to refuse all of /v1")
+    asked.add_argument("--screens", action="store_true", help="Ask the screens alone: the API is not in order, and is put back after them")
     direct = commands.add_parser("closed", help="Whether Cloud Run refuses whoever asks the API directly")
     direct.add_argument("--api", required=True, help="The address of the API at Cloud Run")
     for command in (screens, direct):
@@ -175,7 +179,7 @@ def main() -> int:
         # Cloudflare ignores a version that is not in the deployment, and answers with another one.
         if version is not None and not (commit and re.fullmatch(r"[0-9a-f-]{36}", version)):
             parser.error("--worker-version takes the number of a version, and --commit to see that this one answered")
-        result = tried(lambda: check_page(address, commit, version, arguments.closed), arguments.tries, all_of_them=arguments.closed)
+        result = tried(lambda: check_page(address, commit, version, arguments.closed, arguments.screens), arguments.tries, all_of_them=arguments.closed)
     print(json.dumps(result))
     return 0 if result["ok"] else 1
 

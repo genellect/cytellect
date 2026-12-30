@@ -4860,6 +4860,8 @@ export interface components {
             calculated_at?: number | null;
             /** Source Job Id */
             source_job_id?: string | null;
+            /** Waiting */
+            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
         };
         /**
          * LabelSource
@@ -9067,7 +9069,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "disk_full";
+            why: "not_an_image" | "format_not_read_yet" | "companions_missing" | "part_of_another" | "empty" | "cut_off" | "damaged" | "held" | "failed" | "memory" | "time" | "too_many_colours" | "too_large" | "password" | "archive" | "reader_missing" | "not_received" | "too_much_at_once" | "disk_full";
             /**
              * Reason
              * @description In words, for the screen
@@ -9625,6 +9627,64 @@ export interface components {
              * @description When the address ends, in seconds since 1970
              */
             expires: number;
+        };
+        /** AddressesRequest */
+        AddressesRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
+        };
+        /** PartAddress */
+        PartAddress: {
+            /** Offset */
+            offset: number;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Url
+             * @description Where to PUT these bytes of the file
+             */
+            url: string;
+            /**
+             * Headers
+             * @description What has to be sent with them, and nothing else
+             */
+            headers: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * FileAddresses
+         * @description Where the browser sends what the object storage of the Web service lacks of a file (cloud/arrivals.py).
+         */
+        FileAddresses: {
+            /** Number */
+            number: number;
+            /**
+             * Received
+             * @description Bytes that lie in the storage
+             */
+            received: number;
+            /**
+             * Url Expires
+             * @description When the addresses end, in seconds since 1970
+             */
+            url_expires: number;
+            /**
+             * Parts
+             * @description What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there
+             */
+            parts: components["schemas"]["PartAddress"][];
+        };
+        /** ArrivedRequest */
+        ArrivedRequest: {
+            /**
+             * Numbers
+             * @description Files of an import, by their places in its list
+             */
+            numbers: number[];
         };
     };
     responses: never;

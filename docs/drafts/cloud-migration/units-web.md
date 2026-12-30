@@ -510,13 +510,13 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 窓口が増えた時に、分離の試験がなければ CI が失敗するようにする（TN-01）。
 
-**いまの動き** b513c349 の API には、道と方法の組が 93 ある（`local` だけの窓口を除く）。35 の窓口は、道ではなく本文か問い合わせの中で、ほかの番号（画像、解析の版、仕事）を受ける。
+**いまの動き** 2182ba24 の API には、`cloud` で、道と方法の組が 106 ある。32 の窓口は、道ではなく本文か問い合わせの中で、ほかの番号（画像、解析の版、仕事、メッセージ）を、合わせて 64 か所で受ける。
 
-**変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py:126-131`（答えをそろえる）、`docs/ci.md`。
+**変えるもの** `tests/route_access_cases.py`（新規。表だけ）、`tests/test_route_access.py`（新規）、`api/region_enqueue.py` の `enqueue_region`（答えをそろえる）、`docs/ci.md`。
 
 **仕様**
-- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい。`tests/test_cloud_app.py` の `service()` と `signed_in()` が使える）。鍵は試験の中で作る（`tests/statements.py`）。ログインなしで答える窓口の一覧は、W06-1 の `tests/test_cloud_identity.py` にもあり、増やす時は両方を直す。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析 1 件、公開画像 1 枚、解析の版、仕事、数値表、会話を 1 つずつ、DB に入れる。
-- 表 `CASES` は `(方法, 道の型)` から、本文、問い合わせ、期待を引く。型の一覧は `app.routes` から作り、表と 1 つでも違えば失敗する（足りない行と、なくなった行の両方）。
+- アプリを `cloud` の設定で作る（`Settings(…, runtime="cloud")` を直接作る。DB は SQLite でよい。`tests/test_cloud_app.py` の `service()` と `signed_in()` が使える）。鍵は試験の中で作る（`tests/statements.py`）。ログインなしで答える窓口の一覧は、W06-1 の `tests/test_cloud_identity.py` にもあり、増やす時は両方を直す。K7 が外した窓口は、一覧に出ないので、表にも書かない。解析（公開画像 BBBC039 の 4 枚と、公開された輪郭）、解析の版、仕事、数値表、AI へのメッセージ、画像の取り込みと、初期の版の解析（BBBC013 の 1 枚）を、作業プロセスの処理で 1 度だけ作る。別の研究室には、番号だけが違う同じものを置く。依頼のたびに、DB の行を元へ戻す。
+- 表 `CASES` は `(方法, 道の型)` から、本文、問い合わせ、期待を引く。型の一覧は `app.routes` から作り、表と 1 つでも違えば失敗する（足りない行と、なくなった行の両方）。表は、標準ライブラリーのほかは読み込まない。番号は `"{field}"` のような名前で書き、試験が入れる（W23 が同じ表を使えるように）。
 - 4 人で依頼する。
 
 | 依頼する人 | 期待 |
@@ -526,15 +526,20 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | 別の研究室の人 | 404。本文は `{"detail": "…_not_found"}` だけ |
 | ログインなし | 401 `session_required` |
 
-- 別の研究室の人の試験では、本文を正しい形にする。形の誤りは持ち主の確認より先に 422 になり、分離を確かめたことにならないため。422 が返ったら失敗にする。
-- 番号のない窓口（`/v1/session`、`/v1/workspaces`、`/v1/ai/*`、`/v1/plans/preview`）は、別の表 `OPEN` に理由と期待を書く。`GET /v1/workspaces` は、自分の研究室の解析だけを返す。`/v1/health` と `/v1/ready` はログインなしで開く。
-- `/v1/internal/*` は、別の表 `INTERNAL` に置く。票か ID トークンがなければ、401 か 403 になる。
-- 本文と問い合わせの番号：`app.openapi()` から、名前が `field_id`、`field_ids`、`…revision_id(s)`、`…job_id`、`reuse_revision`、`target_revisions`、`message_id` の項目を集め、表 `FOREIGN` と照らす。自分の解析への依頼に、別の研究室の実在する番号を入れた時と、でたらめな番号を入れた時で、状態が同じになる。成功は 1 つもない。`detail` のコードの違いは許す（番号は、推測できない UUID のため）。
+- 別の研究室の人の試験では、本文を正しい形にする。形の誤りは持ち主の確認より先に 422 になり、分離を確かめたことにならないため。422 が返ったら失敗にする。別の研究室の人とログインなしの人の後で、DB の行が 1 つも変わっていないことも見る（ファイルは比べない）。本人と同じ研究室の人の答えには、別の研究室の番号が 1 つもない。
+- 番号のない窓口（`/v1/session`、`/v1/workspaces`、`/v1/ai/*`、`/v1/plans/preview`、`/v1/intake/inspect`）は、別の表 `OPEN` に理由と期待を書く。`GET /v1/workspaces` は、自分の研究室の解析だけを返す。`/v1/health` と `/v1/ready` はログインなしで開く。
+- `/v1/internal/*` は、別の表 `INTERNAL` に置く。票か ID トークンがなければ、401 か 403 になる。いまは、この道の窓口がないので空。
+- 道に番号が 2 つ以上ある窓口（いまは 15）：自分の解析の番号の後ろに、別の研究室の実在する番号、でたらめな番号、自分の番号を入れる。前の 2 つは 404、自分の番号は 404 以外になる。窓口は表から選ぶので、足すものはない。
+- 本文と問い合わせの番号：`app.openapi()` から、名前が `id`、`ids`、`…_id(s)`、`…_fields`、`reuse_revision`、`target_revisions`、`left_out` の項目と、番号の形（型 `Id`）の項目を集め、表 `FOREIGN` と照らす。色、領域、依頼の番号のように行の番号ではない名前は、理由とともに `NO_NUMBERS` に書く。`id`、`ids`、`run_id`、`parent_id` は、行の番号の名前にもなるので、名前の全体か、窓口と名前で書く。どちらにもない名前が増えると、失敗する。別の名前のただの文字列と、辞書のキーになる画像の番号（`backgrounds`、`metadata` など）は、集まらない。
+- 契約に出ない窓口（`include_in_schema=False`）は、番号を集められないので、`OPEN` か `INTERNAL` になければ失敗する。
+- `FOREIGN` の項目ごとに、自分の解析への依頼に、別の研究室の実在する番号を入れた時と、でたらめな番号を入れた時で、状態が同じになる。どちらも成功しない。自分の番号を入れた時は、答えが違う（番号が確かめられている証拠）。`detail` のコードの違いは許す（番号は、推測できない UUID のため）。
+- 送った時には誰も見ない番号（道の版が使われる `reuse_revision` など）は、`unread` に理由を書く。3 つの番号で答えが同じで、仕事ができる時は、その終わり方も、別の研究室の番号とでたらめな番号で同じになる。計算機が見る番号（`recipe.nucleolar_revision_id`）は `later` に書き、自分の番号の時だけ終わり方が違うことも見る。持ち主のほかはすべて合う核小体を断ることは、`test_a_job_takes_no_nucleoli_of_another_laboratory_that_fit_in_every_other_point` で見る。
+- 本文の番号をすべて別の研究室のものにした依頼（画像と、その画像の結果の組）も、でたらめな番号の時と同じ状態で断られ、何も変えない。
 - `reuse_revision` の答えも、この決まりに合わせる（持ち主の違う番号は、ない番号と同じ 409 `parent_revision_unavailable`）。
 
-**手順** 1. 表を作り、`cloud` に残る窓口の行をすべて埋める（b513c349 の 93 から、K7 が外す 4 つを引いた 89）。2. 4 人の試験を通す。3. `FOREIGN` の 35 の窓口を埋め、違いが出た所を直す。4. `docs/ci.md` に、窓口を足した時の手順を 1 行書く。
+**手順** 1. 表を作り、`cloud` の窓口の行をすべて埋める（106。番号のある 97 と、`OPEN` の 9）。2. 4 人の試験を通す。3. `FOREIGN` の 32 の窓口を埋め、違いが出た所を直す。4. `docs/ci.md` に、窓口を足した時の手順を 1 行書く。
 
-**試験** `tests/test_route_access.py` の `test_every_route_has_a_case`、`test_four_callers`、`test_ids_in_bodies_answer_like_unknown_ids`。コマンド：`uv run --extra cloud pytest tests/test_route_access.py`。TN-01 の本番の分は、W23 が同じ表を使い、2 つの試験用の研究室で行う。
+**試験** `tests/test_route_access.py` の `test_every_route_has_a_case`、`test_four_callers`、`test_a_second_number_in_a_path_belongs_to_the_first`、`test_ids_in_bodies_answer_like_unknown_ids`、`test_a_body_that_is_all_about_another_laboratory_answers_like_unknown_ids`。コマンド：`uv run --extra cloud pytest tests/test_route_access.py`。TN-01 の本番の分は、W23 が同じ表を使い、2 つの試験用の研究室で行う。
 
 **完了の条件** 別の研究室からの依頼が、すべての窓口で断られる。表にない窓口を足すと、CI が失敗する。
 
@@ -585,7 +590,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 - `me` の答えを待つのは 15 秒まで。Cookie を受け取らないブラウザーでは、そのことを書く。
 - WCAG 2.2 の AA。押す所の高さは 44 px 以上。幅 320 px でも、横に動かさずに読める。動く飾りは置かない。
 - 蛍光の形の出典は、[オープンソースの表示](../../oss.md#web-サイトの部品と素材)。
-- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API を手元でつなぐ。Google の代わりのページ（`http://127.0.0.1:8972`）で人を選ぶ。研究室 2 つ、人 3 人と、登録のない人 1 人。
+- `scripts/cloud_stack.py` は、画面、入口、中継サービス、API、保管先、取り込みを読む台を手元でつなぐ。解析は動かさない。Google の代わりのページ（`http://127.0.0.1:8972`）で人を選ぶ。研究室 2 つ、人 3 人と、登録のない人 1 人。
 - W09-2 が残した文を、`cloud` の時だけ替える：AI へ送り直す時の「課金される場合があります」は「今月の枠を使う場合があります」。「お問い合わせください」で終わる文の横に、リンク「お問い合わせ」。`waitJob` の「作業の保存期限を確認してください」は「処理が見つかりません。画面を再読み込みしてください。」。
 
 **試験**
@@ -652,148 +657,191 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 
 **目的** 画像 1 視野を登録する処理を、PC 版の窓口と、保管先から受け取る窓口（W13-3）で共有する。
 
-**いまの動き** 同じ手順が 2 つある。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、`draft` を開き（K4-3）、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、同じファイルの `save_region_field` と `save_ome` で行う。
+**前の動き** 同じ手順が 2 つあった。`api/regions.py` の `upload_region_field`（チャンネルごとの TIFF）と、`api/region_ome.py` の `upload_ome`（1 つの OME-TIFF）。どちらも、受信、ハッシュ値、同じ依頼の確認、読み取り、上限の確認、DB への登録を、別々に書いていた。
 
-**変えるもの** `api/registration.py`（新規）、`api/regions.py`、`api/region_ome.py`（受信だけを残す）、`tests/test_region_upload_idempotency.py`（差し替える先の名前を `registration.read_region_channel` と `registration.sha256` に変える）、`tests/test_registration.py`（新規）。
+**登録する所と、まとめる範囲**（2026-12-28 のコードで確かめた）
+
+| 所 | 登録 | 理由 |
+|---|---|---|
+| 染色ごとの TIFF（`upload_region_field`）、OME-TIFF（`upload_ome`） | `register_field` | 受け取るものと読み方のほかは、同じ手順 |
+| 旧形式の 3 染色（`api/app.py` の `upload_field`） | 受信（`receive`）と失敗の答え（`refusing`）だけを共有する | 行の中身と確認の順番が違い、同じ依頼を見分ける番号がない。Web サービスでは登録しない窓口 |
+| 作り物の画像（`api/app.py` の `synthetic`） | なし | N4 で、窓口ごと消した |
+| 取り込み（`worker/imports.py`。どの形式のファイルも読む） | 別のまま | 解析の台が、読み終えたファイルと行を持っている。容量は受け取る時に数え終わっていて、台が仕事をまだ持っているかを同じ取引で確かめ、前の画像との入れ替えもまとめて行う。共有するのは `next_position` だけ |
+
+**変えるもの** `api/registration.py`（新規）、`api/regions.py`（2 つの窓口。受け取って渡すだけ）、`api/region_ome.py`（読み取りと画素の大きさの窓口が残る）、`api/app.py`（旧形式の画像と CSV の窓口）、`api/upload_guard.py`、`tests/test_registration.py`（新規）、差し替える先の名前が変わる試験。
 
 **仕様**
 
 ```python
-FIELD_LIMIT = 256 * 1024**2          # いまの値。2 か所の数字をここに集める
+FIELD_LIMIT = 256 * 1024**2          # 1 視野のファイルの合計
 
 @dataclass(frozen=True)
-class SentFile:   path: Path; sha256: str; bytes: int      # 手元のファイルから測った値。送り手の申告は入れない
-@dataclass(frozen=True)
-class Submission: kind: Literal["channels", "ome"]; client_upload_id: str | None = None
-                  display_name: str | None = None; specification: RegionFieldInput | None = None
+class OmeInput: client_upload_id: str | None = None; display_name: str | None = None      # 染色ごとの画像では RegionFieldInput
 
-def register_field(store, settings, *, wid, fid, draft, submission, files, touch,
-                   confirm: Callable[[Connection], None] | None = None,
-                   keep_arrays=True) -> tuple[dict, bool]: ...                 # draft は store.files.draft(...)（K4-3）
-async def receive_field(store, settings, wid, submission, uploads, touch) -> dict: ...   # PC 版の 2 つの窓口
+def receive(folder, uploads) -> dict: ...            # <スロット>.tif に書き、書いたファイルから {"sha256", "bytes"} を測る
+def refusing(store, unreadable): ...                 # with で囲む。失敗を、決まった答え（413、422）に替える
+def register_field(store, settings, touch, wid, fid, draft, sent, inputs) -> dict: ...    # draft は store.files.draft(...)（K4-3）
+def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...                # PC 版の 2 つの窓口
 ```
 
-`register_field` の順番は、いまと同じにする：(1) 合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) 取引の中で、同じ `client_upload_id` の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(3) 取引の外で読み取り、`image_info` を作る。(4) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(5) 取引の中で (2) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、K2-2 の `next_position(conn, wid)` で決める。`confirm` があれば、行を足す直前に、同じ取引の中で呼ぶ（W13-3 が使う）。(6) 行を足した時だけ `draft.keep()` を呼ぶ。
+順番は、前と同じ：(1) 受け取りながら数え、合計が 256 MiB を超えたら 413 `field_upload_limit`。(2) `client_upload_id` があれば、取引の中で、同じ番号の行を探す。指紋が同じならその行を返し、違えば 409 `region_upload_id_conflict`。(3) 取引の外で読み取り、`image_info` を作る。(4) `draft.publish()` を 1 回呼び、ファイルを最後の場所に置く。(5) 取引の中で (2) をもう一度確かめ、上限（413 `workspace_limit`）と種類（409 `workflow_kind_mismatch`）を見て、行を足す。`position` は、`next_position(conn, wid)`（K2-2）で決める。(6) 行を足した時だけ `draft.keep()` を呼ぶ。
 
-- 指紋の作り方は、`channels` と `ome` で違う。どちらも、いまの文字列のまま変えない（保存済みの行と比べるため）。
-- `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す。先に読んだ値に足すと、同時の登録で消える（DB-03）。
-- `channels` では、中身と名前が同じで `identity_source` だけが違う画像も、いまと同じく、既存の画像を返す。
-- 答えの 2 つ目は、新しく作ったかどうか。
+- `inputs` は、手元のファイルから測った値。送り手の申告は入れない。
+- 新しく作ったかどうかは、`draft.kept` でわかる。
+- 指紋の作り方は、染色ごとと OME で違う。どちらも、前の文字列のまま変えない（保存済みの行と比べるため）。
+- `workspaces.bytes` は `bytes = bytes + <合計>` と SQL の中で足す（DB-03）。
+- 染色ごとの画像では、中身と名前が同じで `identity_source` だけが違う画像も、前と同じく、既存の画像を返す。
 - 確定の答えが届かず、成否がわからない時（`CommitUnanswered`。K2-2）は、ファイルを消さない。行のないファイルは、夜間の掃除（K16-2）が消す。
-- 受け取る前の確認（`upload_guard.py`、CSV の取り込みを含む）と受け取りの DB の読み書きは、スレッドで行う。いまはイベントループの中で待つので、ロックが空くまで、ほかの依頼も止まる。
-- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`。K5-2 が、いまの 2 つの窓口にも入れた）。
-- 保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
-- `keep_arrays=False` の時は、`channel-<番号>.npy` と `labels.npy` を書かず、書いた時と同じハッシュ値だけを計算する。値は同じになる（試作で、`image_info` が一致した）。Web サービスでは、配列は、要る時に元画像から作り直す（K5-1）。
+- 受け取る前の確認（`upload_guard.py`）と、受け取った後の読み書き（CSV の取り込みを含む）は、スレッドで行う。前はイベントループの中で待ったので、画像を読む間とロックを待つ間、ほかの依頼も止まった。始めた登録は、依頼が取り消されても終わりまで進む。
+- `draft.publish()` の戻り値を、`fields.storage` に入れる（PC 版では `null`）。保管先の失敗（`files.STORAGE_FAULTS`）は、読めない画像（422）に替えずに通す（K5-2）。
+- 配列を書かない引数 `keep_arrays` と、行を足す直前に呼ぶ `confirm` は、使う所と一緒に W13-3 が足す。
 
-**手順** 1. いまの 2 つの窓口に、答えと DB の行を固定する試験を足す。2. `registration.py` を作り、`regions.py`、`region_ome.py` の順に替える。3. `keep_arrays=False` を足す。4. ブランチで、基準との比較（E1）と Windows の試験を動かす。
-
-**試験** `tests/test_registration.py`：登録済みの公開画像 2 枚で、`keep_arrays` の 2 通りの `image_info` が同じ。DB-03：25 MB 相当の 18 視野を 18 個のスレッドで登録し、`workspaces.bytes` が合計と 1 バイトも違わず、行が 18。既存の `tests/test_region_upload_idempotency.py`、`tests/test_upload_guard.py`、`tests/test_region_ome.py`。コマンド：`uv run pytest tests/test_registration.py tests/test_region_upload_idempotency.py tests/test_upload_guard.py`
+**試験** `tests/test_registration.py`：登録済みの公開画像 7 通り（8・16 ビット、1 色から 4 色、輪郭、OME、大きさ）で、保存したファイル、ハッシュ値、行。窓口を通した時と、手元のファイルから直接登録した時で同じ。各段の失敗で何も残らず、同じ依頼をやり直せる。同じ依頼を 2 つ同時に送ると 1 件。18 件を同時に登録して、`workspaces.bytes` と `position` が合う。画像を読む間も、ほかの依頼に答える。取り消した依頼が、行だけ、ファイルだけを残さない。既存の `tests/test_region_upload_idempotency.py`、`tests/test_upload_guard.py`、`tests/test_region_ome.py`、`tests/test_files.py`、`tests/test_capacity.py`。SQLite と PostgreSQL の両方で行う。コマンド：`uv run pytest tests/test_registration.py tests/test_region_upload_idempotency.py tests/test_upload_guard.py`
 
 **完了の条件** PC 版の答え、保存するファイル、DB の行が変わらない。
 
 **戻し方** RB-1（PC 版は、直した新しい版を出す）。
 
-### W13-2 送信の受け付けと、一時的な住所
+### W13-2 選んだファイルを保管先へ直接受け取る
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-12 | 中 | K5-1、K7、K23、W06-1、W09-2、W13-1 | なし。`local` では登録しない |
+| 1 | 1-12 | 中 | K5-1、K7、W06-1、R2 | 答えと動きは変わらない。ファイルを置く所を 1 つの部品に分ける |
 
-**目的** 画面が、画像を保管先へ直接送れるようにする。受け付け、続きの確認、取り消しの 3 つの窓口を作る。
+**2026-12-29：[どんな画像も開く設計](../open-any-image/plan.md)の R4 から、画面はどのファイルも取り込みで送る。画像ごとの受け付け（`uploads`、`complete`）は、呼ぶ画面がないので作らない。** 取り込みの窓口を Web サービスでも開き、ファイルの中身だけを保管先へ直接受け取る。読むのは W13-3、画面は W14-2。
 
-**いまの動き** 画像は API を通る（`api/regions.py:167`、`api/region_ome.py:146`）。入口と Cloud Run を通せる本文は 32 MiB までなので、クラウドでは使えない。
+**目的** 研究者が選んだファイルを、形式も大きさも問わず、API を通さずに保管先へ受け取る。
 
-**変えるもの** `api/cloud/uploads.py`（新規）、`api/cloud/app.py`（K7 の `install` で登録）、`api/cloud/maintenance.py`（K23 の `tick`）、`api/app.py`（型の登録）、`api/migrations/versions/0021_uploads.py`（新規。列は[契約 §3.3](contracts.md#33-移行)）、`tests/test_cloud_uploads.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（W09-2。`upload_completed`「この画像は登録済みです。」と、`upload_expired`、`lab_storage_full`）。
+**いまの動き** `PUT …/imports/{iid}/files/{number}?offset=` が、ファイルを 64 MiB ずつ API で受け、`workspaces/<解析>/imports/` に書く（`api/imports.py`）。クラウドでは、入口と Cloud Run を通せる本文が 32 MiB までで、コンテナのディスクも残らない。`POST …/imports` は `REMOVED_ROUTES` にある。
+
+**変えるもの** `api/imports.py`（届いたファイルの置き場所を `Arrivals` に分ける。PC 版の分は `LocalArrivals`）、`api/cloud/arrivals.py`（新規）、`api/cloud/objects.py`（分けて送る形、`incoming_key`）、`api/cloud/files.py` の `connect_files`、`api/cloud/app.py`、`tests/fake_s3.py`、`tests/test_cloud_arrivals.py`（新規）、`tests/route_access_cases.py`、`packages/contracts`、`web/lib/generated.ts`、`web/lib/cloud-messages.ts`（使わない `upload_*` のコードを消す）。移行は足さない。
 
 **仕様**
 
-| 窓口 | 依頼 | 答え |
-|---|---|---|
-| `POST /v1/workspaces/{wid}/uploads` | 下 | 新しい受け付けは 201、同じ依頼は 200 |
-| `GET /v1/workspaces/{wid}/uploads?upload_id=` | — | `{"uploads": [受け付け]}`。期限内で未登録のものだけ |
-| `DELETE /v1/workspaces/{wid}/uploads/{upload_id}` | — | 204。登録済みなら 409 `upload_completed` |
+1. 次の窓口は、PC 版と同じ関数で動き、答えと断り方も同じ：`POST`・`GET …/imports`、`GET`・`DELETE …/imports/{iid}`、`GET`・`POST …/files`、`DELETE …/files/{number}`、`start`、`arrangement`、`PUT …/reading`。`PUT …/files/{number}` は `cloud` では登録しない。量は、いまと同じに、告げた大きさを `workspaces.bytes` に足して `check_room` で比べる。`cloud` では、ディスクの空き（`disk_full`）を見ない。
+2. `cloud` だけの窓口は 2 つ。どちらも、解析の持ち主と、取り込みがその解析のものであることを、いまの窓口と同じ順に確かめる。ファイルが一覧にないか外してあれば 404 `import_file_not_found`。
 
-```json
-{"client_upload_id": "…", "kind": "channels", "specification": {"version": "1.1.0", "channels": [], "display_name": "…"},
- "files": [{"slot": "ch0", "bytes": 8390000, "sha256": "…"}]}
-{"client_upload_id": "…", "kind": "ome", "display_name": "…", "files": [{"slot": "ome", "bytes": 25200000, "sha256": "…"}]}
-```
+   | 窓口 | 依頼 | 答え |
+   |---|---|---|
+   | `POST …/imports/{iid}/addresses` | `{"numbers": [0, 1, …]}`（1 から 100 個） | 200 `[{"number", "received", "url_expires", "parts": [{"offset", "bytes", "url", "headers"}]}]` |
+   | `POST …/imports/{iid}/arrived` | `{"numbers": [0, 1, …]}`（1 から 1,000 個） | 200 `[{"number", "received", "bytes"}]`（いまの `ReceivedView`） |
 
-受け付けの形：`{"upload_id", "client_upload_id", "field_id", "state", "expires", "files": [{"slot", "bytes", "sha256", "sent", "url", "headers", "url_expires"}], "field"}`。`headers` は `{"content-type": "application/octet-stream", "if-none-match": "*"}`。`url` は、まだ送っていないファイルだけに付ける。`field` は、登録済みの時だけ、いまの `RegionFieldView` を入れる。
+   - `parts` は、まだ届いていない分だけ。1 つのファイルにつき、始めの 32 個まで。送り終えたら、また尋ねる。何も残っていなければ空。
+   - 1 回で送る大きさ（取り込みの答えの `piece_bytes`）は、`cloud` では 16 MiB。それ以下のファイルは 1 回の PUT（`if-none-match: *` と `content-type` を付ける）、大きいファイルは、分けて送る形（マルチパート）の 1 つずつ。分けた 1 つの `headers` は空。64 MiB より小さくするのは、遅い回線で進み具合が止まって見えず、切れた時に送り直す分も減るため。
+   - `received` は、届いた大きさ。`arrived` の後に `received` が `bytes` より小さければ、足りない分がある。画面は、もう一度 `addresses` を尋ねる。失敗のコードにはしない。
+   - 同じ依頼は、何度しても同じ答えになる。
+3. 名前は `incoming/<研究室>/<取り込み>/<番号>`。同じ番号のファイルをもう一度送る時（読めなかったファイルの選び直し）は、後ろに `-<何回目か>` を付ける。1 つの名前には 1 回しか書けないため。ファイル名は入れない。
+4. `arrived` がすること。大きいファイルは、部分がそろっていれば 1 つにまとめる。まとまったものの大きさを保管先に尋ね、告げた大きさと同じなら `imports.storage["<番号>"]` に書く：`{"key", "codec": "none", "bytes", "stored_bytes", "sha256": null}`（選び直したものは `"copy"` も）。違えば、保管先から消し、届いていないものとして答える。前に送ったものがあれば、記録を替えた後に消す。1 回の依頼の分を、1 つの取引でまとめて書く。
+   - まとめるのは、大きさを確かめた部分だけ（番号と `ETag` で指す）。その間に部分が替わったか失われれば（R2 は、送り直した部分が途中で切れると、前のものも失う）、保管先が `InvalidPart` で断る。届いていないものとして答え、送った分は残す。
+   - 記録したもの以外は、`received` を `bytes` より小さく答える。保管先が 1 つのファイルだけ断った時（429 など）も同じで、ほかのファイルは記録する。全部断られた時は 503。
+   - `files` と `storage` は、ファイルが 1 万個あると 1.6 MB と 0.9 MB になる。`addresses` と `arrived` は、尋ねられた番号の分だけを SQL の中で取り出し、書き込む。DB から API への量は、1 万個の取り込みで `arrived` 1 回（4 個）が 4.9 MB から 4 kB、`addresses` 1 回（16 個）が 2.4 MB から 4 kB になった（PostgreSQL で測った）。読む仕事（W13-3）も `note()` で書く。
+   - 大きさの違うものを消すのは、保険。消す直前に別の窓が正しいものを送ると、それを消す余地が残る。R2 の `DeleteObject` には条件を付けられないので、閉じ切れない。大きさを署名に含め、確かめた部分だけをまとめるので、違う大きさのものは、ふつうは生まれない。
+   - `sha256` は、読む時（W13-3）に分かる。それまで `null`。
+   - 分けて送る形の番号（`UploadId`）は DB に置かず、保管先に尋ねる。2 つの窓が同時に始めたら、先に始まった方を使う。
+5. 取り込みやファイルを外した時は、保管先のものも消す。消せなくても成功にする（残りは K16-2 が消す）。
+6. `received`（`GET …/files`）は `imports.storage` から答える。16 MiB を超えて届いていないファイルがある時だけ、保管先に、届いた部分を尋ねる。ほかの計算機の窓が、続いているかを見るため。全部の部分が届いていても、`arrived` で記録するまでは `bytes` より小さく答える。最後の部分を送った窓が閉じても、次に同じファイルを選んだ窓が `arrived` を呼べる。
+7. 置き場所の部品（`Arrivals`）が持つのは、場所を用意する、届いた大きさ、もう一度受け取る、外す、全部を消す、の 5 つ。PC 版は、いまのフォルダーをそのまま使う。
 
-受け付けの順番：
-1. 解析の持ち主を確かめる。
-2. 形を確かめる。`specification` は、いまの `RegionFieldInput`。スロットは、`channels` なら `ch0` から順にチャンネルの数だけと、任意の `labels`。`ome` なら `ome` だけ（違えば 422 `region_channel_file_count_mismatch`）。`sha256` は 16 進 64 文字、`bytes` は 1 以上。合計が 256 MiB を超えたら 413 `field_upload_limit`。
-3. 1 つの取引で：同じ `client_upload_id` の画像か受け付けがあり、中身（種類、条件、ファイルの大きさとハッシュ値）が同じならそれを返す。違えば 409 `region_upload_id_conflict`。期限が切れたか取り消した受け付けは、中身が違っても同じ行を使い直し、`id`、`field_id`、期限、中身を新しくする（差し替えた画像は同じ `client_upload_id` で送られてくるため。前に送ったファイルには頼らない）。新しい時は上限を見る。画像の数に上限はない（[F6](units-images.md#f6-枚数色の数容量の上限を見直す)）。量は「`workspaces.bytes` + 期限内の受け付けの合計 + 今回」が、置いた時の `max_upload_bytes` を超えたら、413 `workspace_limit`。種類の違う解析なら 409 `workflow_kind_mismatch`。`id` と `field_id` をここで決めて、行を足す。
-4. 取引の外で、住所を作る（K5-1 の `incoming_key` と `Objects.url`）。名前は `incoming/<研究室>/<受付>/<スロット>.tif`、期限は 15 分（[契約 §5.3](contracts.md#53-一時的な住所)）。受け付けの期限は 24 時間で、延ばさない（K16-2 が、48 時間を過ぎた `incoming/` を消すため）。
+**手順** 1. `Arrivals` に分ける（PC 版の試験を変えずに通す）。2. `fake_s3.py` に分けて送る形。3. `objects.py`。4. 2 つの窓口。5. 型を作り直し、分離の表に 2 行足す。
 
-- `sent` は、保管先に問い合わせ、大きさが申告と同じなら真。問い合わせは同時に 8 件まで。
-- 取り消しは、行を `expired` にし、`incoming/` の自分のファイルを消す。消せなくても成功にする（残りは K16-2 が消す）。
-- 期限の過ぎた受け付けは、10 分ごとの `tick` が、`dispatch` の前の取引で `expired` にする。答えに `uploads_expired`（数）を足す。`tick` が遅れても、上限の計算と `complete` は、いつも `expires` と今の時刻を比べる。
-- 上限の確認は、`api/capacity.py` の `check_room(settings, workspace, added)`（F6 で作った）の 1 か所に置く。研究室の容量（413 `lab_storage_full`）は、W07-1 がここに足す。その時も、期限内の受け付けの分を足して比べる。
-- 依頼と答えの型（`UploadRequest`、`UploadView`、`UploadList`）を `register_contract_schemas` に入れ、`local` で作る OpenAPI にも型だけを出す。
+**試験** `tests/test_cloud_arrivals.py`（SQLite と PostgreSQL）
+- 告げる、住所、PUT、`arrived`、`start` まで。0 バイト、16 MiB ちょうど、それより 1 バイト大きいもの、3 つに分かれるもの。保管先の中身が、送ったものと 1 バイトも違わない。
+- 途中で止め、もう一度尋ねると、届いた分の住所は出ない。同じ `arrived` を 4 つ同時に呼んでも、記録は 1 つ。
+- 大きさの違うものは、届いたことにならず、消える。選び直したファイルは新しい名前になり、前のものは届いた後に消える。
+- TN-03：住所は、その 1 つのファイル（部分）にだけ使え、15 分で切れる。名前に、ファイル名と研究室の名前が入らない。別の研究室の取り込みの住所は出ない。
+- `cloud` に `PUT …/files/{number}` がない。PC 版に 2 つの窓口がない。いまの `tests/test_imports.py` が、変えずに通る。
+- コマンド：`uv run --extra cloud pytest tests/test_cloud_arrivals.py tests/test_imports.py tests/test_cloud_app.py tests/test_route_access.py`
 
-**手順** 1. 移行 `0021_uploads`。2. 受け付けと上限。3. 続きの確認、取り消し、`tick`。4. 型を作り直し（`python3 scripts/dev.py contracts`）、分離の表に 3 行足す。
-
-**試験** `tests/test_cloud_uploads.py`（保管先は K5-1 の `tests/fake_s3.py`）
-- 同じ依頼を 2 回送ると、同じ番号が返る。中身が違えば 409。登録した後に送ると、その画像が返る。
-- 上限まで残り 1 枚の時に 2 件を同時に受け付けると、1 件だけ通る。期限が切れた受け付けは、`tick` の前でも数えない。
-- TN-03：住所はその 1 つのファイルにだけ使え、15 分で切れる。名前にファイル名と研究室の名前が入らない。
-- コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_maintenance.py tests/test_route_access.py`
-
-**完了の条件** 同じ画像を 2 回受け付けても 1 件。住所は、確かめた研究室の人にだけ渡る。
-
-**戻し方** RB-5。表 `uploads` は残す。
-
-### W13-3 東京でハッシュ値を確かめて登録する
-
-| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
-|---|---|---|---|---|
-| 1 | 1-12 | 中 | W13-2、K5-2 | なし |
-
-**目的** 送り終わった画像を東京で読み、ハッシュ値が一致したものだけを登録する。画像は送られた場所に置いたままにし、東京から書き戻さない（圧縮は K5-3 が行う）。 W13 は、画像の取り込みの窓口 `POST /v1/workspaces/{wid}/imports` も Web サービスで開く（選んだファイルは保管先へ直接送り、読み取りは K12 で動く）。
-
-**変えるもの**
-- `api/cloud/uploads.py`、`web/lib/cloud-messages.ts`（`upload_incomplete`「届いていない画像があります。もう一度送ってください。」と `upload_hash_mismatch`）、`scripts/measure_upload_memory.py`（新規）。
-- `api/cloud/app.py`：K7 の外す窓口の一覧に、画像を本文で受ける 3 つを足す（`POST` の `/v1/intake/inspect`、`/v1/workspaces/{wid}/region-fields`、`/v1/workspaces/{wid}/region-fields/ome`）。
-- 画像を読む子プロセスの始めに `give_memory_back()`（`api/cloud/cache.py`、K5-1）を呼ぶ。API のプロセスは、起動の時に呼んでいる。
-- `tests/test_cloud_uploads.py`、`tests/test_cloud_app.py`、`tests/route_access_cases.py`。
-
-**仕様** `POST /v1/workspaces/{wid}/uploads/{upload_id}/complete`。本文は `{}`。
-
-1. 登録済みなら、その画像を 200 で返す。期限切れなら 410 `upload_expired`。
-2. 各ファイルを保管先に問い合わせる。ないものがあれば 409 `upload_incomplete`。
-3. `store.files.taking(1.8 × 申告した合計 + 20 MiB)`（K5-1）の中で、4 と 5 を行う。1 つの台の 256 MiB を、縮小画像を描く依頼などと分け合う。これを超える 1 件は、それだけで通る。誰も進まない時間が 120 秒続けば 503 `busy_try_again`。
-4. 1 つずつ読みながら SHA-256 を計算し、`draft` のフォルダーに書く。大きさか値が申告と違えば、保管先のそのファイルを消し、422 `upload_hash_mismatch`。受け付けは残るので、同じ受け付けで送り直せる（同じ名前には上書きできないので、消してから新しい住所を渡す）。
-5. `store.files.draft(wid, "fields", <field_id>, received={"ch0.tif": "<incoming/ の名前>", …})`（K5-2）と `register_field(…, keep_arrays=False)`。`publish()` は何も書かず、送られた場所を指す `storage` を返す。読めない画像は、いまと同じ 422 のコード。この時は受け付けも取り消す。
-6. 画像の行を足すのと同じ取引で（`register_field` の `confirm`）、受け付けがまだ `reserved` で期限内であることを確かめ、`completed` にする。違えば 410 `upload_expired` で、行を足さない。画像を 201 で返す。`incoming/` のファイルは消さない。
-
-- 5 の画像を読む所は、メモリーと時間に上限のある子プロセスで動かす（`forkserver`。部品を先に読み込み、起こす時間を短くする）。1 つの台で、ほかの研究室の依頼も動いているため。上限を超えたら、読めない画像と同じ 422 にする。上限の値は、下の「メモリー」の試験で測って決める。
-- どこで止まっても、もう一度呼べば続きから終わる。画像は、行が入るまで見えない。6 を 1 つの取引にするのは、登録と取り消しが同時に来た時に、消えたファイルを指す画像を残さないため。
-- 既存の画像が返った時も、受け付けを `completed` にする（同じ取引で。`confirm` は呼ばれないため）。
-- 同じ受け付けが 2 回同時に終わろうとしても、行は 1 つになる（`register_field` の 2 回目の確認）。保管先に書かないので、置き場所の食い違いは起きない。
-- 取り消しは、取引の中で `reserved` の行だけを `expired` にし、確定した後にファイルを消す。`completed` の受け付けのファイルは消さない。
-- 保管先につながらない時は 503 `busy_try_again`。受け付けは残る。
-
-**試験** `tests/test_cloud_uploads.py`
-- OS-03：保管先のファイルの 1 バイトを変えると 422。変えたファイルが消え、送り直すと登録できる。
-- DB-03 を `complete` でもう一度行う：25 MB の視野 18 件を同時に終えて、`workspaces.bytes` が合計と 1 バイトも違わず、行が 18、`position` が 0 から 17 で重ならない。SQLite と PostgreSQL の両方で行う。
-- 同じ `complete` を 4 つ同時に呼ぶと、画像は 1 件。`complete` と取り消しを同時に呼ぶと、画像が開けるか、画像がないかのどちらかになる（50 回くり返す）。
-- 1 から 6 の各段の直後で止め、もう一度呼ぶと、画像が 1 件になる。中途半端な画像が一覧に出ない。
-- 申告したハッシュ値と、中身のハッシュ値が違うファイルは登録できない。
-- `complete` が、保管先に 1 バイトも書かない。
-- 読み取りが上限を超えた 1 件だけが 422 になり、同時に動いているほかの登録は終わる。
-- メモリー：`scripts/measure_upload_memory.py --fields 18 --parallel 18` を、メモリー 1 GiB のコンテナで動かす。手元の試作では、25 MB の視野 18 件を同時に終えて、台の全体で 333〜368 MiB、134 MB の視野 4 件で 398 MiB（始まりは 206 MiB）。大きい配列のメモリーをすぐに返す設定（`give_memory_back` と同じ）がないと、同じ 18 件で 728 MiB になった。
-- コマンド：`uv run --extra cloud pytest tests/test_cloud_uploads.py tests/test_cloud_app.py tests/test_route_access.py`
-
-**完了の条件** 同じ画像を 2 回送っても 1 件。ハッシュ値の違うものは断る。
+**完了の条件** 選んだファイルが、API を通らずに、1 バイトも違わずに保管先に届く。通信が切れても、送り直すのは 1 つの部分まで。
 
 **戻し方** RB-5。
 
+**注意** 画像を本文で受ける 3 つの窓口（`POST` の `/v1/intake/inspect`、`…/region-fields`、`…/region-fields/ome`）は、W13-3 が `cloud` から外した（`api/cloud/app.py` の `REGISTRATION`）。ブラウザーの試験（W09-1）も、画像を本物の道で入れる：`cloud_stack.py` が、保管先（`tests/fake_s3.py`）と、取り込みを読む台を持つ。
+
+### W13-3 取り込みを解析の台で読む
+
+| 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
+|---|---|---|---|---|
+| 1 | 1-12 | 大 | W13-2、K12-3、K5-2 | コードを 2 つに分ける。動きは変わらない |
+
+2026-12-29 に書き直した。前の形（1 視野ずつの受け付けを、東京で読んで登録する）は、取り込み（R4、#424）の前に書いたもので、呼ぶ画面がないので作らない。
+
+**目的** 保管先に届いたファイルを、CPU の台で読み、PC 版と同じ画像にする。読めた画像から、順に画面に出る。
+
+**いまの動き** `worker/imports.py` の `Pass` が、DB の読み書き、画像のファイルの置き場所、ファイルを開くプロセス（`cytellect_analysis.importing`）の見張りを、1 つのクラスで行う。台は DB の住所を持たないので、このままでは動かない。束は種類 `import` を断る（`api/cloud/bundle.py`）。
+
+**変えるもの**
+- 移行 `0021_cloud_imports`：`jobs.run_seconds`（取り込みの 1 回の上限。ほかの仕事では空）と、表 `waiting_fields`（終わりを待つ画像。PC 版では空）。
+- `api/import_book.py`（新規）：`Pass` のうち、DB を知る半分。何を読むかを決める、見つかった画像を足す、進み具合を書く、終わりの入れ替え。
+- `worker/imports.py`：ファイルを開くプロセスを見張る半分が残る。
+- `api/cloud/reading.py`（新規）：台の窓口 `reading` と、画像のファイルの置き場所。`api/cloud/worker_routes.py`、`bundle.py`、`outputs.py`、`job_queue.py`、`objects.py`。
+- `worker/cloud/reading.py`（新規）、`worker/cloud/runner.py`。
+- `analysis/import_words.py`：「このパソコンのメモリー」のように PC 版だけに当てはまる文の、Web サービスの言い方。
+- `tests/test_cloud_reading.py`（新規）と、名前の一覧を持つ試験。
+
+**分け方** 1 つのコードを、両方の版で使う。
+
+| 半分 | すること | PC 版 | Web サービス |
+|---|---|---|---|
+| 帳簿（`Book`） | 決める：読む物の一覧、どの画像がどれと入れ替わるか。書く：取引、画像の行、進み具合、入れ替え、仕事の終わり | 同じプロセス | 決めるのは台、書くのは API |
+| 読み取り（`Pass`） | プロセスを起こす、見張る、上限、時間とメモリーを増やしたやり直し、見えたものを集める | 同じプロセス | 台 |
+
+- 2 つの間を通るのは、JSON にできる値だけ。帳簿は、呼び出しの間に何も覚えない。1 回の読み取りの始めに分かっていたこと（`base`：`revised`、`choices`、`forms`）は、読み取りの側が持ち、終わりに返す。
+- 画像の番号は、読み取りの側が決める（ファイルを送る前に要るため）。戻ってきた画像は、前の番号のまま。帳簿は、番号がその解析の、その取り込みのものかを確かめる。
+- 画像のファイルの置き方だけが、2 つの版で違う。PC 版は、いまのとおり、行を書く直前に置き場所へ動かす。Web サービスは、先に保管先へ送り、届いたことを確かめてから行を書く。
+
+**仕様**
+1. 仕事の種類は `import`、`pool` は `cpu`。1 つの解析では、同時に 1 件だけ渡す（`claim_import` と同じ。新しい画像の色の名前は、前の画像から決まるため）。順番は、その場で頼んだ仕事と同じ。`accept_analysis` が偽でも渡す。
+2. `start` の答えは、ほかの仕事と同じ形で、行は `jobs` と `workspaces` だけ、`files` は空。読む物は `reading` で聞く（[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）。
+3. 台は、届いたファイルを、手元の作業フォルダーへ全部取ってから、プロセスを起こす。プロセスは、どの読み方でも、すべてのファイルの頭を見て、名前と隣のファイルから組を決めるので、一部だけでは、PC 版と違う答えになる。取る間に大きさを確かめ、SHA-256 を測って、次の知らせで伝える（`imports.storage` の `sha256`。もう入っていれば比べ、違えば 500 `stored_file_damaged` と同じに扱う）。
+4. 手元に入り切らないファイルは、一覧の順に入る分だけを読み、残りは、名前と理由（1 回に読める大きさを超えた）を画面に出す。壊れたファイルとは言わない。
+5. 画像が 1 つ見つかるたびに：(1) `outputs` で、ファイルの名前、大きさ、ハッシュ値を伝え、住所をもらう。(2) 送る。(3) `reading` で伝える。API は、全部のファイルが届いていることを確かめ、1 つの取引で行を足す。同じ番号の画像がもうあれば、何も変えない。ほかの画像と入れ替わるものは、`waiting_fields` で終わりを待つ。台が替わっても、読み方と組み合わせが同じなら（ファイルを足しても、外しても）、次の台はそれを使い、読み直しも送り直しもしない。
+6. 進み具合、組ごとに見えたもの、使わなかったものは、PC 版と同じ間隔（0.5、2、15 秒）で伝える。ただし、`cloud` では 0.5 秒を 2 秒にする（1 回ごとに、サービス全体の書き込みの順番を待つため）。
+7. 答えの `continue` が偽なら、台は止まる（取り消した、解析を消した、別の試行に替わった）。`now` の `revised` か `listed` が変わっていれば、PC 版の `_look_out` と同じに決める：やり直しの読み取りは譲り、外されたファイルを読んでいる時は、読み取りを始めからにする。
+8. 終わりは、PC 版の `finish` と同じ中身を 1 つの取引で行い、最後の読み取りなら、同じ取引で仕事も終える（後に来た依頼が、終わった仕事に付かないように）。どの画像がどれと入れ替わるかは、台が先に決め、番号だけを送る。取引の中では、保管先に聞かず、行は DB の中で移す。そのため、費用に使う秒数も、この知らせに入れる。台は、この答えだけを長く待つ（10 分を 5 回）。台は、続けて `finish` を呼び、API は、もう終わっているので `accepted` だけを返す。
+9. 1 回の実行の上限は、取り込みごとに決める：1,500 秒 + 告げた大きさ ÷ 毎秒 10 MB + ファイル 1 つにつき 2 秒。4 時間まで。ほかの仕事の上限は変えない。1,500 秒は、1 つのファイルに、PC 版と同じ時間（2 回目は、応答のないまま 1,200 秒）を渡せるように取った。大きさに比例させるのは、全部のファイルを取り、読み、面を送るため。毎秒 10 MB は、遅い時でも足りるように小さく取った値で、測って直す。値は、仕事を作る時、待つ間にファイルが増えた時、途中で返した時に、`jobs.run_seconds` に入れる（`claim` は、この列だけを読む）。残り 60 秒で、いま開いているものを止め、`finish` に `error: "import_paused"` と `carried`（足りなかったものなど）を入れて返す。仕事は待ち行列へ戻り、回数は数えない。`carried` は `jobs.payload` に置き、次の台が続ける。
+10. 時間が来た時に開いていたファイルを「時間が足りない」とするのは、そのファイルだけで、台の時間の 9 割を使った時だけ（次の台でも同じになる）。そうでなければ印を付けず、次の台が早いうちに読む。続けて 3 台で何も進まないか、ファイルを取り終える前に 2 回続けて時間が来たら、仕事を失敗（`job_time_limit`）にし、分けて選ぶことを文で勧める。保管先につながらない時は、定期処理の試しを待って続け、続けて 20 回（およそ 3 時間）で失敗にし、もう一度読むことを勧める。
+11. ファイルを開くプロセスの上限と、渡す環境変数は、PC 版と同じ決まり。時間とメモリーを増やしたやり直しも、台の 4 GiB の中で行う（計算機の空きメモリーからは決めない。台の中からは、計算機全体の量が見えるため）。
+12. 使わなくなった画像のファイル（PC 版の `_without_pixels`）は、`cloud` では消さない。`labs/` は 14 日間消せず、行がある間は `storage` が指しているので、同じ画像がまた要る時は、そのまま使う。解析を消す時に、一緒に消える。
+
+**止まった時** どれも試験にする。
+
+| 場面 | 起きること |
+|---|---|
+| 台が、2 つの知らせの間に消える | 期限（240 秒）の後、待ち行列へ戻る。足した画像は残り、次の台が続きを読む。送っただけで行のないファイルは、名前のないものとして残り、夜間の掃除が消す |
+| 答えだけが失われ、同じ知らせがもう一度届く | 画像、進み具合、終わりのどれも、1 回分のまま |
+| 読む間に、ファイルを外す | 開いている時は、読み取りを始めからにする。ほかの画像は残る |
+| 読む間に、組み合わせか読み方を変える | 終わりの取引で気づき、`more` を返す。台は、新しい一覧をもらって続ける |
+| 読む間に、解析を消す | 次の知らせで止まる。行は足されない |
+| 1 つの試行に、2 つの台が答える | 2 つ目の `start` は断る（K12-2）。期限が切れた後の古い試行の知らせは 409 で、何も変えない |
+| 保管先につながらない | `storage_unavailable` で戻し、回数は数えない |
+
+**手順** 1. この節と契約。2. `Pass` を分ける。PC 版の試験を変えずに通す。3. API の側（`Book` と窓口）。4. 台の側。5. 試験。
+
+**試験** `tests/test_cloud_reading.py`（保管先は `tests/fake_s3.py`）
+- 登録済みの公開画像（`fixtures/public/formats` の 6 つの形式、TIFF、組になるファイル）を、台のプロセスで読み、PC 版と、行と画素が 1 つも違わない。
+- 上の表のすべての場面。保存した画像のうち、開けないものがない。
+- 台は、束と票のほかに何も持たない。別の研究室の画像の番号を送っても、行は変わらない。
+- PC 版：`tests/test_import_worker.py`、`test_import_steps.py`、`test_import_rules.py`、`test_import_answers.py`、`test_imports.py` を、変えずに通す。
+- コマンド：`uv run --extra cloud pytest tests/test_cloud_reading.py tests/test_import_worker.py tests/test_import_steps.py`
+
+**完了の条件** 同じファイルから、PC 版と同じ画像が、読めた順に出る。どこで止まっても、画像が欠けず、2 つにならず、続きから終わる。
+
+**公開の途中と、記録**
+- 公開は、API を台より前に置く。数分の間は、前の版の台が新しい API に話しかける。台は `start` で、話せる `reading` の版を伝える。版が違う台には取り込みを渡さず、失敗にもしない。定期処理の試しで、新しい台が読む。読んでいる途中で API が替わった時も同じ。
+- 約束（`reading` の依頼と答えの形）を変える時は、`api/cloud/reading.py` の `VERSION` を増やす。
+- 入口がまだ `reading` を通さない時（404）は、保管先につながらない時と同じに待つ。
+- 失敗の理由は、API の記録に、仕事の番号、コード、例外の型、止まったコードの場所で残す。ファイルの名前と例外の文は、台も API も書かない。画像にならなかったファイルは、理由ごとの件数だけを残す（`import_left`）。
+
+**戻し方** RB-5。`("POST", "/v1/workspaces/{wid}/imports")` を `REMOVED_ROUTES` に戻すと、新しい取り込みを受け付けない。
+
 **注意**
-- Cloud Run の一時的な場所はメモリーの上にあり、1 GiB に含まれる。K5-2 の後に、手元の控え（256 MiB）を満たした状態で、もう一度測る。控えの上限と、同時に使うメモリーの上限（256 MiB）は、いつも守られる（K5-1）。最大が 900 MiB を超えたら、`CYTELLECT_FILE_CACHE_BYTES` を半分にする。それでも超えたら、メモリーの上限を 128 MiB にする。
-- 古い 3 つの窓口を外すと、W14-2 が入るまで、Web サービスの画面から画像を足せない。W13-3 と W14-2 は続けてマージする。
-- K16-2 の `incoming/` の掃除（48 時間）は、`fields.storage`（取り込みでは `replaced_fields.storage` と `imports.storage` も）が指す名前を除く。圧縮（K5-3）が遅れた時に、登録した画像を消さないため。
+- 最初の画像は、全部のファイルを取り終えるまで出ない。組ごとに取れば早くなるが、読み取りは、どの読み方でも全部のファイルの頭を見て、隣のファイルも自分で開く。そのためには、頭とハッシュ値を外から渡せるように、`cytellect_analysis.importing` を変える（別の作業）。
+- DB から出る量（手元の PostgreSQL、2026-12-29、合成の 3 色の重ね撮り）：新しい画像は 1 枚に約 8 KB、読み方を変えて全部を読み直すと 1 枚に約 20 KB。10,000 枚の読み直しでは、始めに約 80 MB、終わりに約 77 MB。`ask` の答えは 1 つ 10 MB まで、`end` の依頼は 2.3 MB、API のメモリーは終わりに約 230 MB 増える。入れ替えの取引は 7〜9 秒で、その間、ほかの書き込みは待つ。およそ 2,000 枚までは、だれも気づかない。4,000〜7,000 枚を一度に入れ替えると、ほかの書き込みが 10 秒の待ちの上限に届き、もう一度試すよう答える。検証環境で、1,000 枚の入れ替えの時間を測る。
+- 1 つの取り込みは、組ごとに見えたもの（`seen`、1 組に約 0.8 KB）を 1 回の依頼で送るので、およそ 35,000 組を超えると、本文の上限（30 MiB）で止まる。
+- 台のディスクは、Modal の文書では、指定しなければ 1 台につき 512 GiB まで（[公式の説明](https://modal.com/docs/guide/resources)、2026-12-29 に確かめた）。東京の保管先からの速さは、まだ測っていない。台の側の手間（取りながら SHA-256 を測って書く）は、手元の計算機の中だけの通信で、1 GB に 1〜2 秒だった（2026-12-29、1 GB を 1 つ、125 MB を 8 つ、2 MB を 500）。実際の時間は、ほぼ、保管先からの通信で決まる。
+- 長い取り込みのために、`Cpu` の `timeout` を最長の取り込みに合わせる。ほかの仕事は、台のプログラムが、仕事ごとの上限を 60 秒過ぎたら自分で終わる。止まった仕事が、台を何時間も使わないようにするため。
+- 送られた元のファイルは `incoming/` に残り、K5-3 が圧縮して移す。
 
 ### W14-1 画像の確認をブラウザーで行う
 
@@ -837,49 +885,33 @@ async def receive_field(store, settings, wid, submission, uploads, touch) -> dic
 
 | 段階 | 手順 | 大きさ | 先に必要なもの | PC 版への影響 |
 |---|---|---|---|---|
-| 1 | 1-12 | 大 | W13-3、W14-1、W09-1 | なし。PC 版は 1 視野ずつ API へ送る |
+| 1 | 1-12 | 小 | W13-2、W09-1 | なし。同じ依頼を同じ順に送る |
 
-**2026-12-25：[どんな画像も開く設計](../open-any-image/plan.md)の R4 で、画面の送り方を「取り込み」（`web/lib/workspace/imports.ts`）に替えた。** 下の「いまの動き」と「変えるもの」は前の形なので、始める前に書き直す。続きから送ること、同時に送る数、届いた画像から出すことは、PC 版ではもうできる。
+**2026-12-29：書き直した。** 送る順番、同時の数、続きから送ること、届いた画像から出すこと、読めなかったファイルの説明は、いまの画面（`web/lib/workspace/imports.ts`、R4）にもうある。替えるのは、1 つのファイルの中身を運ぶ所だけ。
 
-**目的** 1 視野目を最初に、その後は同時に 4 枚まで、それぞれ 1 回だけ送り、届いた視野から登録する。
+**目的** いまの画面のまま、Web サービスでは、選んだファイルを保管先へ直接送る。
 
-**いまの動き** `web/lib/workspace/use-workspace-runtime.ts:838-943` の `intakeOnce` が、1 視野ずつ、行の記録（`adapter.registerImport`）、送信（`api-adapter.ts:345-373`）、登録の記録（`settleImport`）、画像の読み込みを繰り返す。採用状態の保存は、登録済みの全部の画像を含まないと 409 になる（`api/workspace_selection.py:203-206`）ので、並べて登録しながら保存すると必ずぶつかる。
+**いまの動き** `imports.ts` の `sendFile` が、ファイルを `piece_bytes` ずつ `PUT …/files/{number}?offset=` へ送り、答えの `received` から続ける。小さいファイルから、同時に 4 つ。答えがなければ、1、2、4、8 秒待って 5 回まで試し、だめなら理由とともに止まり、つながると続きから始める。
 
-**変えるもの**
-- `web/lib/workspace/cloud-upload.ts`、`cloud-upload.test.ts`（新規）：下の `sendFields`。
-- `web/lib/workspace/api-adapter.ts`：`uploads`（W13 の窓口と、`XMLHttpRequest` による PUT）、`registerImports`（まとめて 1 回の保存）、`recordImport` のやり直し。
-- `web/lib/workspace/use-workspace-runtime.ts:886-927`：`cloud` では、`send` の繰り返しの代わりに `sendFields` を 1 回呼ぶ。グループ分け、同じ中身の確認、断る理由、行の番号の決め方は、そのまま使う。
-- `web/components/workspace/review/IntakeList.tsx`：送信の進み具合。
+**変えるもの** `web/lib/workspace/file-ways.ts`、`file-ways.test.ts`、`imports-to-storage.test.ts`（新規）、`web/lib/workspace/imports.ts` の `sendFile` と `sendAll`、`import-service.fixture.ts`、`apps/web/cloud-tests/imports.ts`、`imports.spec.ts`（新規）、`docs/web.md`。
 
 **仕様**
 
-```ts
-sendFields(plans, transport, {field, refused, progress}, signal): Promise<void>
-```
+1. ファイルの中身の運び方を、1 つの関数にする：`carry(file, at, signal) -> 届いた大きさ`。PC 版は、いまの 1 回の PUT。`cloud` は次の 2 から 4。`sendFile` の繰り返し、開けないファイルの扱い、失敗の分け方、進み具合は、そのまま使う。
+2. `cloud`：保管先へ送るのは、いまと同じく同時に 4 つ。ほかに 12 個までのファイルが、住所を尋ねるか、届いたことを伝えている間も、4 つが途切れないようにする。住所は、前の答えを待つ間に要るようになった分をまとめて尋ねる。部分を 1 つ送るたびに、進み具合を足す。
+3. 保管先への PUT の失敗は、理由を読めないことがある（切れた住所への答えには CORS のヘッダーがない）。失敗したら、住所を尋ね直す。届いていれば送らない。届いていなければ、新しい住所ですぐに送る。続けて失敗したら、いまの待ち方（1、2、4、8 秒）で待つ。それでもだめな時に、その間もほかのファイルが届いていれば、そのファイルだけを止める。受け取ってから 14 分を過ぎた住所は、使わずに尋ね直す（遅い回線で、断られるだけの送信をしない）。時間は受け取った時から数え、`url_expires` を手元の時計とは比べない。住所が切れたことは、画面に出さない。412 は「もう届いている」とみなす。
+4. 送り終えたファイルの番号は、ためて `arrived` に渡す（前の `arrived` の答えを待つ間に終わった分をまとめる）。届いたとみなすのは、`arrived` の `received` が `bytes` と同じ時だけ。足りなければ、少し待って（1、2、4、8 秒と延ばす）、足りない分を尋ねて送り直す。続けて足りないファイルは、それだけを止め、ほかは続ける。
+5. 保管先につながらないまま止まった時の文は「画像の保管先に接続できません。通信の状態を確認してください。」（`upload_storage_unreachable`。画面だけのコード）。いまの行に出し、「続ける」で残りを送る。ほかの文は変えない。
 
-1. 始める前に、送る全部の視野の行を `pending` で 1 回だけ保存する。登録に成功した行は、API が `client_upload_id` で自動的に結び付ける（`workspace_selection.py:140-155`）ので、途中では保存しない。
-2. 受け付け（`POST /uploads`）は、これから送る 4 視野までにする。1 視野目の全部のファイルが送信の枠に入ってから、2 視野目を受け付ける。
-3. 送信（PUT）は、全体で同時に 4 つまで。視野の順に並べる。視野の中では、核の染色を先頭にする。
-4. 視野の全部のファイルが届いたら、すぐに `complete` を呼び、画面に出す（いまの `showImported`）。
-5. 送信に失敗したら、理由を問わず、まず受け付けを読み直す。届いていれば送らない。届いていなければ、新しい住所で送り直す（切れた住所への応答は、画面からは読めない。[契約 §5.3](contracts.md#53-一時的な住所)）。それも読めない失敗なら、通信の失敗とみなし、1、2、4、8、15 秒（以後 15 秒）待って同じことを続ける。合計で約 2 分だめなら、追加を止める。走っている解析の追い方（`api-adapter.ts:398-406`）と同じ長さ。
-   401（ログイン切れ）は、通信の失敗と同じに待つ。ログインし直せば続く。約 2 分を過ぎたら追加を止め、受け付けを残す。
-6. 保管先の 412 は「もう届いている」とみなす。中身の確認は `complete` が行う。
-7. `complete` が `upload_hash_mismatch`、`upload_incomplete`、`upload_expired` を返したら、受け付けからもう 1 回だけやり直す。2 回目も同じなら、その視野だけを断りとして記録し、ほかは続ける。403、413、415、422 は、すぐに断りとして記録する。
-8. 断りの記録は、採用状態を読み直してから保存する。409 なら、読み直しを 3 回まで繰り返す。
-9. 「実行を中止」は、送信中の通信をすぐに切り、受け付けを残す。もう一度「追加」を押すと続きから送る。行を「記録から削除」した時と「差し替え」の時は、先に受け付けを取り消す。
-10. 全部終わったら、採用状態を読み、いまと同じ後の処理（`refresh`、`proposeDefinition`、群の割り当て）を行う。
-
-画面：一覧の上に「送信中：{登録した数} / {全部} 視野 · {n}%」（量で数える）。視野の行の状態は「送信待ち」「送信中 {n}%」「確認中」「登録済み」「登録できない」と、理由。通信が切れている間は「送信：再試行中」。
-
-**手順** 1. `cloud-upload.ts` と試験。2. アダプター。3. `intakeOnce` を、送る部分だけ関数に分け、`cloud` の時に差し替える（PC 版の順番と保存の回数を変えない）。4. 進み具合の表示。5. `cloud_stack.py`（W09-1）の上で、公開画像 18 視野を送る。
+**手順** 1. `carry` に分け、PC 版の依頼が前と同じことを、記録と比べる試験で確かめる。2. `cloud` の運び方。3. `cloud_stack.py` の上で、公開画像を送る。
 
 **試験**
-- `web/lib/workspace/cloud-upload.test.ts`（API と保管先の代わりを使う。試作で 5 件とも通った）：18 視野 × 3 枚で PUT が 54 回、同じファイルは 1 回、同時に 4 つまで、最初の 3 つが 1 視野目。期限切れの住所は 1 回で取り直す。届いた後に答えだけが失われた時は、送り直さない。途中で変わったファイルは 1 回だけ送り直し、2 回目は断る。中止。
-- `apps/web/cloud-tests/upload.spec.ts`（新規。公開画像 18 視野）：`/v1/intake/inspect` への依頼が 0 回。採用状態の保存が、断りがなければ 2 回以下。
-- 既存の `apps/web/tests` の取り込みの試験が、PC 版の作り方で変わらず通る。
-- コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud cloud-tests/upload.spec.ts`
+- `file-ways.test.ts`：PC 版の依頼の順番、住所、ヘッダー、本文の大きさが、変える前の記録と同じ。`cloud`：切れた住所、答えだけが失われた時、412、途中で変わったファイル、中止、1,000 個のファイル（`addresses` と `arrived` の回数）。
+- 取り込みの試験（`imports.test.ts`、`import-orders.test.ts`）を、2 つの運び方の両方で動かす（`imports-to-storage.test.ts`）。
+- `apps/web/cloud-tests/imports.spec.ts`：`cloud_stack.py` の保管先（CORS は[契約 §5.3](contracts.md#53-一時的な住所)と同じ）へ、公開画像 18 枚を送り、台が読んで、視野の一覧に 9 枚出る（W13-3）。API への依頼に、画像の本文が 1 つもない。通信を切って画面を開き直し、同じファイルを選ぶと、届いた分を送らない（OS-02）。
+- コマンド：`pnpm --filter @cytellect/web test`、`CYTELLECT_WEB_URL=http://localhost:8970 pnpm --dir apps/web test:cloud`
 
-**完了の条件** 18 視野を、それぞれ 1 回だけ送る。1 視野目の画像が、残りを送っている間に開ける。
+**完了の条件** 同じ画面、同じ文で、選んだファイルが保管先へ 1 回だけ届く。
 
 **戻し方** RB-5。前の版の画面と API を一緒に戻す。
 
@@ -1362,9 +1394,9 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 1. 書き出し（PC 版）：W18 の `workspace-archive` を `local` でも動かす。W18 の ZIP に、取り込みに要る `manifest.json`（形の版、画像と版の番号、すべてのファイルの SHA-256、画像の `image_info` と実験の情報、採用の記録）を足す。AI との会話と、PC の場所は入れない。
 2. 送る（Web の画面）：ZIP をブラウザーで開き、次の順に送る。
    1. `POST /v1/workspaces/imports` に `{"request_id", "title", "manifest"}` を送る。API は `manifest` の形を確かめ、新しい番号の空の解析を作る（201 `{"workspace_id"}`。同じ `request_id` には同じ答え。元の番号は `import_id` に残す）。
-   2. 画像を、その解析の `uploads`（W13）へ 1 枚ずつ送る。
-   3. 残りのファイルを 1 つにまとめ、`uploads` の新しい種類 `import`（スロット `archive`）で送る。
-3. 取り込む（API）：種類 `import` の `complete` が、すべてのハッシュ値と JSON の形を確かめ、版と結果を 1 つの取引で登録する。1 つでも違えば、422 `import_file_mismatch` とし、その解析をゴミ箱に入れる。
+   2. 画像を、その解析の取り込み（W13-2 の `addresses`、PUT、`arrived`）で送る。
+   3. 残りのファイルを 1 つにまとめ、同じ形で送る（終わりを告げる窓口は、始める時に決める）。
+3. 取り込む（API）：終わりを告げる窓口が、すべてのハッシュ値と JSON の形を確かめ、版と結果を 1 つの取引で登録する。1 つでも違えば、422 `import_file_mismatch` とし、その解析をゴミ箱に入れる。
 4. 確かめる：取り込んだ輪郭から測り直し（K12 の仕事）、保存した測定値と比べる。個数と面積が同じ、測定値の相対差が 10⁻¹² 以下（[試験 §1](tests.md)の A と B）。合わない版は「測り直しが必要」とし、採用しない。
 5. 古い形式の解析、完了していない実行、公開デモの解析は写さない。写さなかったものの一覧を出す。
 

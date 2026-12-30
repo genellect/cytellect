@@ -41,6 +41,7 @@ from ..stored_arrays import (
     rebuilding,
     recorded_array,
 )
+from .arrivals import CloudArrivals
 from .cache import AT_ONCE, Cache, Work, give_memory_back
 from .compression import pack, restore, unpacked, unpacking
 from .objects import (
@@ -82,10 +83,15 @@ class CloudFiles:
 
     def __init__(self, store: Store, objects: Objects, cache_bytes: int):
         self._store, self._objects = store, objects
+        self.arrivals = CloudArrivals(store, objects)
         self._local = LocalFiles(store)
         self._cache = Cache(self._local.work("cache"), cache_bytes)
         # Told the workspace and its laboratory when a row names an object of another one (docs/…/contracts.md §9, `lab_mismatch`).
         self.on_lab_mismatch: Callable[[str, str | None], None] = lambda workspace, lab: None
+
+    @property
+    def objects(self) -> Objects:
+        return self._objects
 
     # --- what is asked for. A path that is given out keeps its file here (cache.py, Held): whoever turns it into a text keeps the path. ---
 
@@ -159,6 +165,29 @@ class CloudFiles:
         if found.st_size > LARGEST_ANSWER:
             del answer.headers["content-length"]
         return answer
+
+    def sources(self, files: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
+        """Where a container gets each file of a bundle (bundle.py), given by its place and its name, and what it has to be."""
+        rows: dict[str, Row | None] = {}
+        found = []
+        for place, name in files:
+            if place not in rows:
+                kind = re.fullmatch(r"workspaces/([^/]+)/(fields|tables)/([^/]+)", place)
+                rows[place] = (self._result((place,))[0]() if kind is None else self._image(kind[1], kind[3]) if kind[2] == "fields"
+                               else self._row(tables, tables.c.storage, kind[3], kind[1]))
+            entry = self._recorded(rows[place], name)
+            found.append({"path": f"{place}/{name}", "url": self._objects.url("GET", entry["key"]),
+                          **{what: entry[what] for what in ("codec", "bytes", "sha256", "reader") if what in entry}})
+        return found
+
+    def destinations(self, outputs: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Where a container sends each file that it has declared (outputs.py), and what it has to say of it."""
+        return [{"path": name, "url": self._objects.url("PUT", entry["key"], headers=object_headers(name)),
+                 "headers": {"if-none-match": "*", **object_headers(name)}} for name, entry in outputs.items()]
+
+    def lacks(self, outputs: Mapping[str, Mapping[str, Any]]) -> bool:
+        """Whether the storage has not all of what an attempt declared."""
+        return bool(missing(self._objects, outputs))
 
     def link(self, *parts: str) -> dict[str, Any]:
         """An address from which a browser takes a saved file as it is kept, and when it ends (seconds since 1970)."""

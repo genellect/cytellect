@@ -103,3 +103,26 @@ USER 10001
 ENV CYTELLECT_CELLPOSE_PYTHON=/opt/cellpose-runtime/bin/python CYTELLECT_CELLPOSE_MODEL_DIR=/opt/cellpose-models CYTELLECT_CELLPOSE_ASSETS=/app/engines/cellpose
 RUN /opt/venv/bin/python -c "from cytellect_analysis.cellpose_engine import runtime_status; status=runtime_status(); assert status.get('available'), status"
 CMD ["cytellect-worker"]
+
+# The analysis containers of the Web service (infra/modal_analysis.py): the packages of its API, and Fiji. Neither Torch nor a model of
+# Cellpose: detection on a GPU has an image of its own. Private, as it holds Fiji (docs/oss.md).
+FROM cloud-python AS cloud-worker
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN useradd --uid 10001 --create-home app && install -d -o 10001 -g 10001 /work /work/tmp /work/matplotlib
+WORKDIR /app
+COPY --from=cloud-packages /opt/venv /opt/venv
+COPY --from=fiji-build /opt/fiji /opt/fiji
+COPY engines/fiji engines/fiji
+COPY engines/cellpose engines/cellpose
+COPY scripts/prepare_engine.py scripts/prepare_engine.py
+COPY --chmod=0644 LICENSE NOTICE ./
+ENV CYTELLECT_FIJI_EXECUTABLE=/opt/fiji CYTELLECT_ENGINE_ASSETS=/app/engines/fiji CYTELLECT_CELLPOSE_ASSETS=/app/engines/cellpose
+# The parts of the engine that every start would make again (docs/fiji.md). /opt/fiji belongs to root.
+RUN /opt/venv/bin/python /app/scripts/prepare_engine.py
+ARG CYTELLECT_CODE_REVISION
+# Modal's own part takes `python` and `pip` from PATH: those of the image, as /opt/venv has no pip.
+ENV PATH="/usr/local/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 CYTELLECT_CODE_REVISION=$CYTELLECT_CODE_REVISION \
+    CYTELLECT_DATA_DIR=/work/job TMPDIR=/work/tmp MPLCONFIGDIR=/work/matplotlib HOME=/home/app \
+    CYTELLECT_FAST_PATHS=measurement,engine-start,corrections TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=2
+USER 10001
+ENTRYPOINT []

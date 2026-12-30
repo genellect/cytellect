@@ -18,7 +18,8 @@ const all = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((
 /** Every code with which an image is refused: what the readers name, and what the routes that take one TIFF answer (413, 422,
  * and the conflict of an image sent again). */
 function codes(): string[] {
-  const routes = [["regions", "upload_region_field"], ["region_ome", "upload_ome"], ["intake", "inspect_intake"]].map(([file, name]) => between(api(file), `async def ${name}(`, "finally:"));
+  const routes = [...["upload_region_field", "upload_ome"].map(name => between(api("regions"), `def ${name}(`, "return receive_field(")),
+    between(api("intake"), "async def inspect_intake(", "finally:"), api("registration")];
   return [...new Set([
     ...all(between(api("region_inputs"), "GENERIC_IMAGE_CODE =", "class RegionReadError"), /(?::|=) "([a-z_0-9]+)"/g),
     ...routes.flatMap(route => all(route, /HTTPException\(4(?:13|22), "([a-z_0-9]+)"\)/g)), ...all(api("capacity"), /_refused\("([a-z_0-9]+)"\)/g), "region_upload_id_conflict"])]
