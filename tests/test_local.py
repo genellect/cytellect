@@ -572,6 +572,14 @@ def test_windowless_launcher_configures_its_server_without_standard_streams(monk
     sys.stderr.close()
 
 
+def test_a_connection_stays_open_between_the_requests_of_a_client_that_waits_some_seconds():
+    """uvicorn's 5 seconds did not outlast a standstill between two requests that are 3 seconds apart: the second one was cut off."""
+    async def app(scope, receive, send):
+        pass
+
+    assert local_module.server_config(app, 8765).timeout_keep_alive >= 60
+
+
 @pytest.mark.parametrize(("isolated", "flag"), [(False, "-E"), (True, "-I")])
 def test_isolated_launcher_starts_its_worker_isolated_too(tmp_path, monkeypatch, isolated, flag):
     """The worker must use the same Python isolation as the EXE or MSIX shortcut."""

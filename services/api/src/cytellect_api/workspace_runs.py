@@ -564,6 +564,29 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
         record(step, state="failed", error=code if code in allowed else "analysis_run_settings_invalid")
 
 
+def current_run_at(conn, wid):
+    """The newest run that answers the saved specification and the stains of its fields as they are now, or None."""
+    current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
+    runs, adopted = workspace_analysis_runs.c, None
+    newer: set[str] = set()
+    for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
+                            .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
+        if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
+            continue
+        found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
+        fields_of_run = {step["field_id"] for step in found["steps"]}
+        older = bool(newer & fields_of_run)
+        newer |= fields_of_run
+        # Of an image that a newer run has, an older one counts only while its results can still be adopted.
+        if older:
+            if found["state"] in ("failed", "cancelled"):
+                continue
+            adopted = adopted or selection_at(conn, wid)
+        if same_for_fields(found, adopted if older else None, assignments, conn=conn) is None:
+            return run_view(found, conn)
+    return None
+
+
 def register_workspace_run_routes(api, store, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
 
@@ -589,27 +612,9 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         the list), with the results of its finished steps; null when there is none."""
         workspace(wid, who)
         with store.read() as conn:
-            current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
-            runs, adopted = workspace_analysis_runs.c, None
-            newer: set[str] = set()
-            for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
-                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
-                if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
-                    continue
-                found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
-                fields_of_run = {step["field_id"] for step in found["steps"]}
-                older = bool(newer & fields_of_run)
-                newer |= fields_of_run
-                # Of an image that a newer run has, an older one counts only while its results can still be adopted.
-                if older:
-                    if found["state"] in ("failed", "cancelled"):
-                        continue
-                    adopted = adopted or selection_at(conn, wid)
-                if same_for_fields(found, adopted if older else None, assignments, conn=conn) is None:
-                    view = run_view(found, conn)
-                    # An adopted run's results are the fields' own (`adopted-results`).
-                    return view if view["state"] == "adopted" else with_results(view, conn)
-        return None
+            view = current_run_at(conn, wid)
+            # An adopted run's results are the fields' own (`adopted-results`).
+            return view if view is None or view["state"] == "adopted" else with_results(view, conn)
 
     @api.get("/v1/workspaces/{wid}/runs")
     def list_runs(wid: str, who: Owner):

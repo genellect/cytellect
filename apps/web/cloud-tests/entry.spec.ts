@@ -1,6 +1,6 @@
 /** The entry screens of the Web service on the real entry, relay and API (scripts/cloud_stack.py), with a stand-in for Google. */
 import { expect, test, type Page } from "@playwright/test";
-import { button, choose, drop, enter, expectAccessible, hold, IMAGES, SATO, SECOND_FIELD, signIn, signOut, start, SUZUKI, TANAKA, TWO_FIELDS, YAMADA } from "./screens";
+import { answers, button, choose, drop, enter, expectAccessible, hold, IMAGES, SATO, SECOND_FIELD, signIn, signOut, start, SUZUKI, TANAKA, TWO_FIELDS, YAMADA } from "./screens";
 
 /** The tab of a sign-in beside a waiting screen has done its work and is gone. When it stays, the failure says what it shows. */
 async function closes(tab: Page) {
@@ -262,10 +262,10 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
   await expect(page.getByText("鈴木研究室")).toBeVisible();
   expect(await drop(page)).toBe(true);
   await expect(page).toHaveURL(/\/account\/$/);
-  for (const [path, held, text] of [["/workspace/", "**/v1/auth/web/me", "接続を確認中…"], ["/", "**/v1/workspaces", "読み込み中…"]]) {
+  for (const [path, held] of [["/workspace/", "**/v1/auth/web/me"], ["/", "**/v1/workspaces"]]) {
     const go = await hold(page, held);
     await page.goto(path);
-    await expect(page.getByText(text)).toBeVisible();
+    await expect(start(page)).toBeVisible();
     expect(await drop(page)).toBe(true);
     go();
     await expect(added(page)).toBeVisible();
@@ -385,6 +385,7 @@ test("two analyses behind the list both come to their detection; one without a n
 test("what one person searched is not there for the next one in the same tab", async ({ page }) => {
   await signIn(page, SUZUKI);
   const search = page.getByRole("searchbox");
+  await answers(page);
   await search.fill("EdU");
   await expect(page.getByRole("status")).toHaveText(/件$/);
   expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("EdU");
@@ -496,15 +497,17 @@ test("the analysis screen that cannot be fetched keeps the images, and opens wit
   });
   const go = await hold(page, "**/v1/auth/web/me");
   await page.goto("/workspace/");
-  await expect(page.getByText("接続を確認中…")).toBeVisible();
+  await answers(page);
   cut = true; go();
   await expect(start(page)).toBeVisible();
   await drop(page);
   await expect(page.getByText("サーバーに接続できません。")).toBeVisible();
-  await page.getByRole("button", { name: "再接続" }).click();
+  const again = page.getByRole("button", { name: "再接続" });
+  await again.click();
+  await expect(again).not.toHaveAttribute("aria-disabled");
   await expect(page.getByText("サーバーに接続できません。")).toBeVisible();
   cut = false;
-  await page.getByRole("button", { name: "再接続" }).click();
+  await again.click();
   await expect(added(page)).toBeVisible();
 });
 

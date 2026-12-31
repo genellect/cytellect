@@ -829,8 +829,10 @@ The command prints neither, but pnpm prints the command line. A release whose lo
 `node scripts/assets.mjs` in `services/app-worker` instead. The command adds two things to the export:
 
 - `_headers`, because a static export carries none: the security headers of `next.config.ts`, with the object store in
-  `connect-src`, where the browser sends images directly. No file is marked `immutable`. Cloudflare puts these headers on
-  a 404 too, and one from the seconds in which a release spreads would stay in a browser for a year.
+  `connect-src`, where the browser sends images directly. Nothing here marks a file `immutable`: Cloudflare puts these headers on
+  a 404 too, and one from the seconds in which a release spreads would stay in a browser for a year. The entry marks those whose
+  names change with their content (`/_next/static/`), and only when they are there. The pages and `version.json` are asked for again
+  each time. `app/fonts.css` names the typefaces by their place in the repository, so the build gives them such a name too.
 - The scripts and styles (`/_next/static/`) of earlier versions, for 14 days (UTC) after the release that no longer uses
   them. A page opened before that release can still load what it has not needed yet, such as the reader of chosen images.
   They are fetched from the live version, whose `/_next/static/kept.json` lists every file with its SHA-256 and, for those
@@ -873,6 +875,25 @@ opens. The service returns to `next`, if that is `/workspace/` or `/account/` wi
 not get in returns to `/login/` with the reason behind a `#`, which reaches no server and no log and which the screen takes out
 of the address at once. The entry and the relay do the rest ([Web sign-in](proposal-deployment.md#web-sign-in)).
 
+Someone without a session gets the sign-in in place of `/`, `/workspace/` and `/account/` from the entry itself (302), before a script has
+loaded. The list opens in steps:
+
+1. The exported page holds the bar, 「新しい解析」 and quiet places in the sizes of the cards (`HomeScreen` without `analyses`). It needs no
+   script and no answer to be seen.
+2. Its head asks for `me`, the list and the first 15 cards at once (`<link rel="preload">` in `app/page.cloud.tsx`). The scripts take these
+   answers, so a request there has to be written exactly as in the head. Nothing of a laboratory shows before `me` has said who is there:
+   the entry names the account of each answer, `request` holds one that was asked for earlier until then, and asks again when it is
+   somebody else's.
+3. The names take the places, then what each analysis holds, then its figure. Nothing moves. A menu that was opened, a search that was typed
+   and images that were dropped meanwhile stay.
+
+After five seconds without an answer one line says 「サービスに接続中…」; when it fails, the reason and 「再接続」 stand in the places.
+Whoever acts meanwhile loses nothing when the answer comes: the page is one element from the exported file on, with what was typed; the file
+inputs stand outside of what changes, because files that are chosen for an input that has gone are lost; an open menu stays; a page that was
+scrolled stays there; and 「再接続」 keeps the focus while it asks again. In a laboratory without an analysis the bar keeps its height, and
+whoever was in it goes on at 「フォルダーを選ぶ」. The entry
+also wakes an API that is asleep as soon as one of the screens is asked for, the sign-in too.
+
 A browser has one session for all its tabs, and laboratories share computers. `lib/web-session.ts` keeps a tab to the person it
 was opened for:
 
@@ -896,7 +917,7 @@ analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes t
 one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
 
 A card (`entry/AnalysisCard.tsx`, `lib/analyses.ts`) shows the newest figure, or an empty axis with the names of the groups and, while
-something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come. The order is
+something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come: cards that come near at the same moment are one request (`GET /v1/workspace-cards?ids=…`, at most 24), and each figure one of its own. The order is
 that of `updated` in `GET /v1/workspaces`, which the API works out from the newest image, job, result, run and AI answer, and from the
 end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure
 that is newer than the one this person has seen: `lib/seen-figures.ts` remembers the newest finished figure that the analysis had while

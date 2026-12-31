@@ -3,7 +3,7 @@ import {afterEach, beforeEach, expect, it, vi} from "vitest";
 
 const api = vi.hoisted(() => ({request: vi.fn(), fetchBlob: vi.fn()}));
 vi.mock("./api", async original => ({...await original<typeof import("./api")>(), ...api}));
-const {axisNames, byTime, factsText, listAnalyses, newTitle, placeInTime, readFacts, readProgress, searched} = await import("./analyses");
+const {axisNames, byTime, factsText, listAnalyses, newTitle, placeInTime, readFacts, readFirstCards, readProgress, searched} = await import("./analyses");
 beforeEach(() => {vi.spyOn(URL, "createObjectURL").mockImplementation(blob => `blob:${String(blob)}`);});
 afterEach(() => {vi.resetAllMocks(); vi.restoreAllMocks(); vi.useRealTimers();});
 
@@ -32,39 +32,48 @@ it("finds a name by a part of it, in capitals or not and in full or half width",
   expect([found(" edu "), found("ＦＩＧＵＲＥ"), found("ファイル"), found("x"), found("").length]).toEqual([["阻害剤_EdU"], ["FigureS1"], ["ﾌｧｲﾙ"], [], 3]);
 });
 
-function answers({jobs = [], images = 1, spec = null, run = null, imports = []}: {jobs?: object[]; images?: number; spec?: object | null; run?: object | null; imports?: object[]}) {
-  const given: Record<string, unknown> = {"region-fields": Array(images).fill({}), jobs, "analysis-spec": {version: 1, spec}, "runs/current": run, imports};
-  api.request.mockImplementation(async (path: string) => given[path.replace("/v1/workspaces/w/", "")]);
+const card = (given: object = {}) => ({id: "w", groups: [], runs: 0, animals: false, images: 1, jobs: [], run: null, receiving: false, ...given});
+function answers(given: object) {
+  api.request.mockImplementation(async () => [card(given)]);
   api.fetchBlob.mockImplementation(async (path: string) => path);
 }
 const job = (id: string, kind: string, state: string, created: number) => ({id, kind, state, created});
 
-it("shows the newest finished figure, and names the groups that hold images in the order of the design", async () => {
-  answers({images: 3, jobs: [job("a", "statistics", "succeeded", 1), job("b", "figure-render", "succeeded", 2), job("c", "statistics", "failed", 3), job("d", "analysis", "succeeded", 4)],
-    spec: {experiment: {groups: [{id: "1", label: "DMSO"}, {id: "2", label: "none"}, {id: "3", label: "10 uM"}], fields: {f: {group_id: "3", run_id: "r"}, g: {group_id: "1", run_id: "r"}}}}});
-  expect(await readFacts("w")).toEqual({groups: ["DMSO", "10 uM"], runs: 1, animals: false, images: 3, running: null, state: "", figure: {url: "blob:/v1/jobs/b/files/figure.svg", id: "b", created: 2}, unread: false});
-  // With a figure, and nothing that runs, nothing is asked about a run.
-  expect(api.request).toHaveBeenCalledTimes(3);
+it("shows the newest finished figure, and what the analysis holds before that has come", async () => {
+  const held = {groups: ["DMSO", "10 uM"], runs: 1, animals: false, images: 3};
+  answers({...held, jobs: [job("a", "statistics", "succeeded", 1), job("b", "figure-render", "succeeded", 2), job("c", "statistics", "failed", 3), job("d", "analysis", "succeeded", 4)]});
+  const before = vi.fn(), facts = {...held, running: null, state: "", figure: {url: "blob:/v1/jobs/b/files/figure.svg", id: "b", created: 2}, unread: false};
+  expect(await readFacts("w", null, before)).toEqual(facts);
+  expect(before.mock.calls).toEqual([[{...facts, figure: null, unread: true}]]);
+  // The figure that is on the card already is not fetched again, and stays while a newer one is on its way.
+  expect(await readFacts("w", facts.figure, before)).toEqual(facts);
+  expect([before.mock.calls.length, api.fetchBlob.mock.calls.length]).toEqual([1, 1]);
+  const old = {...facts.figure, id: "a"};
+  await readFacts("w", old, before);
+  expect(before.mock.lastCall![0].figure).toBe(old);
 });
 
-it("shows the figure also where the progress did not come, and asks again", async () => {
-  answers({jobs: [job("a", "statistics", "succeeded", 1), job("b", "analysis", "running", 2)]});
-  const known = api.request.getMockImplementation()!;
-  api.request.mockImplementation(async (path: string) => {if (path.endsWith("/runs/current")) throw {status: 503}; return known(path);});
-  expect(await readFacts("w")).toMatchObject({figure: {id: "a"}, running: null, state: "", unread: true});
+it("asks for the cards of one moment in one request, and in no more than the service takes", async () => {
+  api.request.mockImplementation(async (path: string) => new URLSearchParams(path.split("?")[1]).getAll("ids").filter(id => id !== "gone").map(id => card({id, images: Number(id)})));
+  const read = await Promise.allSettled([...Array.from({length: 30}, (_, id) => String(id)), "gone"].map(id => readFacts(id)));
+  expect(read.slice(0, 30).map(one => one.status === "fulfilled" && one.value.images)).toEqual(Array.from({length: 30}, (_, id) => id));
+  expect(read[30]).toMatchObject({status: "rejected", reason: {status: 404}});
+  expect(api.request.mock.calls.map(([path]) => path.match(/ids=/g).length)).toEqual([24, 7]);
 });
 
-it("counts the groups that were named in 「統計」 too, in the order that was chosen there", async () => {
-  const of = (condition: string | null, experimental_unit: string | null) => ({condition, experimental_unit});
-  const field_metadata = {a: of("10 uM", "0512 · 10 uM"), b: of("10 uM", "0519 · 10 uM"), c: of("1 uM", "0512 · 1 uM"), d: of("DMSO", "0512 · DMSO"), e: of("DMSO", "0512 · DMSO"), f: of(null, null)};
-  answers({spec: {experiment: null, statistics: {conditions: ["DMSO", "1 uM"], field_metadata}}});
-  expect(await readFacts("w")).toMatchObject({groups: ["DMSO", "1 uM", "10 uM"], runs: 2});
-  // Experiment design 2.0.0: animals, and an image of which nothing is known.
-  const place = (group_id: string | null, unit_id: string | null) => ({group_id, level_id: null, unit_id});
-  answers({spec: {experiment: {version: "2.0.0", unit: "animal", groups: [{id: "r", label: "右"}, {id: "l", label: "左"}], fields: {a: place("r", "1"), b: place("l", "1"), c: place("l", "2"), d: place(null, null)}}}});
-  expect(await readFacts("w")).toMatchObject({groups: ["右", "左"], runs: 2, animals: true});
-  answers({spec: {experiment: null, statistics: null}});
-  expect(await readFacts("w")).toMatchObject({groups: [], runs: 0});
+it("takes the first cards from the question that went out with that for the list, each once and soon", async () => {
+  vi.useFakeTimers();
+  const asked = async (images: number) => {const facts = readFacts("w"); await vi.advanceTimersByTimeAsync(20); expect((await facts).images).toBe(images);};
+  api.request.mockImplementation(async (path: string) => [card({images: path.endsWith("newest=15") ? 1 : 2})]);
+  readFirstCards();
+  await asked(1); await asked(2);
+  readFirstCards();
+  await vi.advanceTimersByTimeAsync(10_001);
+  await asked(2);
+  // Without an answer to it the card asks for itself.
+  api.request.mockImplementation(async (path: string) => {if (path.endsWith("newest=15")) throw {status: 503}; return [card({images: 3})];});
+  readFirstCards();
+  await asked(3);
 });
 
 it("says of a figure that did not come that it is unread, and of one that there is not, nothing", async () => {
@@ -80,18 +89,18 @@ it("says how far the stage is that a run is at, in the words of the analysis scr
   answers({jobs: running, run: {state: "running", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "running"), step("h", "nuclei", "queued")]}});
   expect((await readFacts("w")).running).toEqual({step: "核を検出中", done: 1, of: 3});
   answers({jobs: running, run: {state: "running", steps: [step("f", "nuclei", "reused"), step("g", "nuclei", "succeeded"), step("f", "nucleoli", "succeeded"), step("g", "nucleoli", "running")]}});
-  expect(await readProgress("w", 1)).toEqual({step: "核小体を検出中", done: 1, of: 2});
+  expect(await readProgress("w")).toEqual({step: "核小体を検出中", done: 1, of: 2});
   answers({jobs: running, run: {state: "queued", steps: [step("f", "nuclei", "pending")]}});
-  expect(await readProgress("w", 1)).toEqual({step: "核の検出を開始中", done: 0, of: 1});
+  expect(await readProgress("w")).toEqual({step: "核の検出を開始中", done: 0, of: 1});
   answers({jobs: running, run: {state: "cancelled", steps: []}});
-  expect(await readProgress("w", 1)).toBeNull();
+  expect(await readProgress("w")).toBeNull();
   answers({jobs: [job("a", "import", "queued", 1)]});
-  expect(await readProgress("w", 1)).toEqual({step: "画像を読み取り中"});
+  expect(await readProgress("w")).toEqual({step: "画像を読み取り中"});
 });
 
 it("says why there is no figure, as far as the service knows it", async () => {
   const done = job("a", "analysis", "succeeded", 1), step = (field_id: string, target: string, state: string) => ({field_id, target, state});
-  const state = async (given: Parameters<typeof answers>[0]) => {answers({images: 3, ...given}); return (await readFacts("w")).state;};
+  const state = async (given: object) => {answers({images: 3, ...given}); return (await readFacts("w")).state;};
   expect(await state({images: 0})).toBe("画像：なし");
   expect(await state({jobs: [job("i", "import", "succeeded", 1)]})).toBe("核の検出：未実行");
   expect(await state({jobs: [done], run: {state: "adopted", steps: [step("f", "nuclei", "succeeded")]}})).toBe("図：未作成");
@@ -111,7 +120,7 @@ it("says why there is no figure, as far as the service knows it", async () => {
   answers({jobs: [done, job("c", "statistics", "running", 2)]});
   expect(await readFacts("w")).toMatchObject({running: {step: "図を作成中"}, state: ""});
   // Files that are still to come; whether anybody sends them now is not known.
-  answers({images: 0, imports: [{state: "done"}, {state: "receiving"}]});
+  answers({images: 0, receiving: true});
   expect(await readFacts("w")).toMatchObject({running: {step: "画像の取り込み：途中"}, state: ""});
   // A detection that failed after the figure is said beside it; one before, or that was stopped, is not.
   const half = {state: "failed", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "failed")]}, figure = job("c", "statistics", "succeeded", 2);

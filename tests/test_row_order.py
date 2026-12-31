@@ -247,6 +247,7 @@ ANY_ORDER = {
     "db.py claim_import": ["whether there is one"],
     "db.py direct_jobs_waiting": ["their number"],
     "db.py last_used": ["found by their id"],
+    "workspace_cards.py cards": ["a number of each analysis", "one of each analysis", "a set"],
     "db.py rows_by_id": ["put in the order they were asked for"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],

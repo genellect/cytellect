@@ -585,13 +585,19 @@ def _gui(server, url: str, run_server, open_browser: bool, *, request_stop=None,
         thread.join()
 
 
+# How long a connection stays open between two requests. uvicorn's own 5 seconds are close to the pause of a client that asks every few
+# seconds: when this process stands still past that moment, it closes the connection on a request that has already arrived.
+KEEP_ALIVE_SECONDS = 75
+
+
 def server_config(app, port: int):
     import uvicorn
 
     # use_colors=False: uvicorn otherwise asks sys.stdout.isatty(), and the shortcut's
     # windowless pythonw has no stdout, so its logging configuration would fail.
     return uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, proxy_headers=False,
-                          log_level="error", use_colors=False, timeout_graceful_shutdown=5)
+                          log_level="error", use_colors=False, timeout_graceful_shutdown=5,
+                          timeout_keep_alive=KEEP_ALIVE_SECONDS)
 
 
 def revoke_local_sessions(app, settings: Settings) -> None:
