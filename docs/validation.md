@@ -136,7 +136,8 @@ cleared mouse embryo (I17), and one field each of a CZI and a LIF file. 2026-12-
 - Tiles of 1,152 px, as the product makes them: 5,011 and 5,011 nuclei on the seven images; 4,939 the same, 4,961 with
   an IoU of 0.99 or more, 4,998 with 0.9 or more. Three nuclei of the 4th plane of I05 have no counterpart above 0.5.
 - The area of all nuclei together differs by at most 0.3 %. No nucleus was cut in two or counted twice.
-- Pictures beyond 4,096 px have no result of one run to compare with: one run cannot hold them.
+- Pictures beyond 4,096 px have no result of one run to compare with: one run cannot hold them. Parts of the three large
+  images with nuclei ([A16 to A18](varied-images.md#4096-画素を超える核を染めた画像2026-12-31)) were not compared either.
 
 **A field of 10,000 × 10,000 px with four channels** went through the real worker and its supervisor, on a computer with four
 cores that many other programs used at the time (load 20 to 30): a window of a mouse section of S-BIAD1184, 8 bits,
