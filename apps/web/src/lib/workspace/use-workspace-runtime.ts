@@ -946,23 +946,26 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(!state.data?.workspaceId||!("currentRun" in adapter))return;
     // The newest run of these settings. When it was adopted (for example the run of the fields that succeeded after
     // another failed), nothing of it is recovered: an older, failed run's candidates are not shown over adopted results.
-    // What waits in any run is shown whatever became of the newest.
-    const [latest,waiting]=await Promise.all([adapter.currentRun(workspace(),specification.version),"waitingRuns" in adapter?adapter.waitingRuns(workspace()):[]]);
+    // What waits in any run is shown whatever became of the newest. What cannot be read of it holds nothing else up, and is said at the end.
+    const problems:unknown[]=[],waitingRuns=async()=>{try{return "waitingRuns" in adapter?await adapter.waitingRuns(workspace()):[];}catch(error){problems.push(error);return [];}};
+    const [latest,waiting]=await Promise.all([adapter.currentRun(workspace(),specification.version),waitingRuns()]);
     if(left())return;
     const underWay=!!latest&&["queued","running"].includes(latest.state);
     // Its images say from the first moment on that they are looked at.
     publish({looked:new Set([...latest?.steps??[],...waiting.flatMap(run=>run.steps)].map(step=>step.field_id)),...(underWay?{progress:{...state.progress,...fieldProgress(latest)},stages:fieldStages(latest,targetName)}:{})});
     // The older ones first, so that a newer one stands over them. An image that is looked at again says so meanwhile.
-    const readWaiting=async()=>{for(const run of [...waiting].reverse())if(run.id!==latest?.id&&!left()){publish({progress:{...state.progress,...fieldProgress(run),...(underWay?fieldProgress(latest):{})}});await readCandidates(run);}};
-    if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return readWaiting();
+    const readWaiting=async()=>{for(const run of [...waiting].reverse())if(run.id!==latest?.id&&!left()){publish({progress:{...state.progress,...fieldProgress(run),...(underWay?fieldProgress(latest):{})}});try{await readCandidates(run);}catch(error){problems.push(error);}}};
+    if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state)){await readWaiting();if(problems.length)throw problems[0];return;}
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
     const reader=resultReader();
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
     following=underWay;
     try{await readWaiting();if(left())return;
-      const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));if(left())return;following=false;await fetching;if(left())return;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
-    finally{following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
+      const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{if(left())return;reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>{if(!left())publish({operation:`接続：確認中 · 再試行 ${attempt}`});});if(left())return;following=false;await fetching;if(left())return;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    // The opening after one that was left has a run of its own.
+    finally{if(!left()){following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}}
+    if(problems.length)throw problems[0];
   }
   /** The correction of these outlines that is not adopted yet. Nuclei, nucleoli and nucleoplasm are made from one another,
    * so a field has one at a time for them, and one for its cells. */
@@ -1229,7 +1232,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;}
-      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],looked:null}:{})});
+      following=false;activeRunId=null;
+      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",stages:{},...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.

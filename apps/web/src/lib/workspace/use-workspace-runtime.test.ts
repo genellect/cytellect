@@ -1473,6 +1473,38 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     runtime.dispose();read();await opening;
     expect(asked).toEqual(["older-f2"]);expect(follow).not.toHaveBeenCalled();
   });
+  const several=(recipe:Recipe)=>(id:string,state:Run["state"],created:number,...fields:string[]):Run=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state,created,updated:created,steps:fields.map(field=>step(recipe,field,state as "running",{revision_id:state==="running"?null:`${id}-${field}`}))});
+  const unreadable=(adapter:object,...lost:string[])=>{const reads=(adapter as {readResult:ReturnType<typeof vi.fn>}).readResult,whole=reads.getMockImplementation() as unknown as Read;reads.mockImplementation((async(revision,...rest)=>{if(lost.includes(revision))throw new Error(`${revision} は読めません`);return whole(revision,...rest);}) as Read as never);};
+  it.each(["running","succeeded"] as const)("goes on with the newest run, which %s, and with the other older ones where one older run cannot be read, and says so at the end",async newest=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]),run=several(recipe);unreadable(adapter,"older-f2");
+    const follow=vi.fn(async()=>run("new","succeeded",9,"f1"));
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("new",newest,9,"f1")),waitingRuns:vi.fn(async()=>[run("newer","succeeded",8,"f3"),run("older","succeeded",7,"f2")]),waitWorkspaceRun:follow});
+    await expect(runtime.load("w")).rejects.toThrow("older-f2 は読めません");
+    expect(follow).toHaveBeenCalledTimes(newest==="running"?1:0);expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual(["new-f1",undefined,"newer-f3"]);
+    expect(runtime.getSnapshot()).toMatchObject({busy:false,loading:false,error:"older-f2 は読めません"});expect(runtime.getSnapshot().progress.f1).toBe("候補を確認");
+  });
+  it("follows the newest run also where nobody can say which older ones wait",async()=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]),run=several(recipe),follow=vi.fn(async()=>run("new","succeeded",9,"f1"));
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("new","running",9,"f1")),waitingRuns:vi.fn(async()=>{throw new Error("待つ実行を読めません");}),waitWorkspaceRun:follow});
+    await expect(runtime.load("w")).rejects.toThrow("待つ実行を読めません");expect(follow).toHaveBeenCalledTimes(1);
+    expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("new-f1");expect(runtime.getSnapshot()).toMatchObject({busy:false,error:"待つ実行を読めません"});
+  });
+  it("stops the run that the last opening follows, also after the end of one that was left",async()=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]),run=several(recipe),ends:Array<()=>void>=[],says:Array<(run:Run)=>void>=[],cancel=vi.fn(async()=>undefined);
+    let at=0;Object.assign(adapter,{currentRun:vi.fn(async()=>run(`run-${++at}`,"running",at,"f1")),waitingRuns:vi.fn(async()=>[]),cancelWorkspaceRun:cancel,
+      waitWorkspaceRun:vi.fn((_w:string,id:string,onState:(run:Run)=>void)=>new Promise<Run>(done=>{says.push(onState);ends.push(()=>done(run(id,"cancelled",1,"f1")));}))});
+    const first=runtime.load("w");await vi.waitFor(()=>expect(ends).toHaveLength(1));const second=runtime.load("w");await vi.waitFor(()=>expect(ends).toHaveLength(2));
+    // What the run of before still says is no line of this opening.
+    const line=runtime.getSnapshot().operation;says[0](run("run-1","running",1,"f1","f2","f3"));expect(runtime.getSnapshot().operation).toBe(line);expect(runtime.getSnapshot().progress.f2).toBeUndefined();
+    ends[0]();await first;runtime.stop();expect(cancel.mock.calls).toEqual([["w","run-2"]]);
+    ends[1]();await second;expect(runtime.getSnapshot()).toMatchObject({busy:false,loading:false});
+  });
+  it("forgets the run of the opening before as another analysis is opened, which has none",async()=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]),run=several(recipe),cancel=vi.fn(async()=>undefined);
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("run-1","running",1,"f1")),waitingRuns:vi.fn(async()=>[]),cancelWorkspaceRun:cancel,waitWorkspaceRun:vi.fn(()=>new Promise(()=>undefined))});
+    void runtime.load("w");await vi.waitFor(()=>expect(runtime.getSnapshot().loading).toBe(false));
+    Object.assign(adapter,{currentRun:vi.fn(async()=>null)});await runtime.load("w");runtime.stop();expect(cancel).not.toHaveBeenCalled();
+  });
   it("keeps what was found of a region while another one is worked on, as its own and no other region's",async()=>{
     const {runtime,adapter,startWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));await runtime.load("w");await runtime.preview("f1","nuclei");
     await runtime.saveSettings("nucleoli");
