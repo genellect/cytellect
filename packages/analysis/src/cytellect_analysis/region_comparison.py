@@ -317,7 +317,7 @@ def compare_regions(report, config, request):
         snapshot, observations, report, request)
     acquisition, warnings = _acquisition(sources, snapshot, selected, ledger, request)
     saturation = ([] if reads_no_stain(request.selection.metric)
-                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id)))
+                  else by_condition(selected, report["field_tables"], measured_ids(report, request.selection.channel_id, snapshot)))
     warnings.extend(warnings_of(saturation))
     frame = pd.DataFrame(selected)
     field_summary, sample_summary, units = aggregate_unit_observations(frame, "value")

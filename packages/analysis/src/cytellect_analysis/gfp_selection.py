@@ -204,14 +204,14 @@ def mixed_value_types(nuclear, ids, groups):
     return {"value_types_differ": True} if any(map(types_differ, types.values())) else {}
 
 
-def threshold_types(record, sources, report):
+def threshold_types(record, sources, report, snapshot):
     """The type of numbers of every image in the colour of a threshold that was given by hand: it is one number, and has one meaning
     where the images that are compared have one type. None for a threshold that was calculated from the images: it depends on
     all that share it, whether they are compared or not."""
     gate = record["filter"]
     if gate.get("method") != "manual" or not types_of_images():
         return None
-    ids = ids_of(report, gate.get("channel_id") or gate.get("gfp_channel_id"))
+    ids = ids_of(report, gate.get("channel_id") or gate.get("gfp_channel_id"), snapshot)
     return {field["field_id"]: image_type(item["dtype"], field.get("image_info"), item["channel"]["channel_id"]) for field in sources
             for item in field["channel_provenance"] if item["channel"]["channel_id"] == ids.get(field["field_id"])}
 

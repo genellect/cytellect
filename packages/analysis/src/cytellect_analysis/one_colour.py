@@ -291,22 +291,23 @@ def _read(report: Mapping[str, Any], snapshot: Mapping[str, Mapping[str, Any]] |
     return Read({image.id: colour.ids.get(image.id) for image in images}, colour.nuclear, [*others.items()])
 
 
-def read_in(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None = None) -> Read:
-    """What a channel ID stands for in the images of a report: as it was decided for the whole analysis, where a result is calculated."""
+def read_in(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None) -> Read:
+    """What a channel ID stands for in the images of a report: as it was decided for the whole analysis, where a result is calculated.
+    ``snapshot``: the records of the images. Without them (None) only the results speak, which do not hold the names of the files."""
     if channel_id is None:
         return Read({})
     return (report.get(READ) or {}).get(channel_id) or _read(report, snapshot, channel_id)
 
 
-def ids_of(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, str | None]:
+def ids_of(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None) -> dict[str, str | None]:
     """The ID that a colour has in every image; None where the image does not have it."""
     found = dict(read_in(report, channel_id, snapshot).ids)
     return found if channel_id is not None else dict.fromkeys(report.get("field_tables") or snapshot or ())
 
 
-def measured_ids(report: Mapping[str, Any], channel_id: str) -> dict[str, str]:
+def measured_ids(report: Mapping[str, Any], channel_id: str, snapshot: Mapping[str, Mapping[str, Any]] | None) -> dict[str, str]:
     """The same of the images of a result, which all have the colour."""
-    return {fid: own for fid, own in ids_of(report, channel_id).items() if own is not None}
+    return {fid: own for fid, own in ids_of(report, channel_id, snapshot).items() if own is not None}
 
 
 def provenance_of(source: Mapping[str, Any], channel_id: str | None) -> dict[str, Any] | None:
