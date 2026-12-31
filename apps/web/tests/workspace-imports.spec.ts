@@ -278,6 +278,8 @@ test("while another colour is tried the image says which outlines are in use, an
 test("the candidates are read out once when they arrive, and the keyboard goes on after 測定 and after 「この輪郭を使う」",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),candidates=()=>cards(page).filter({hasText:"（候補）"}),said=page.locator("header [role=status]").first();
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(3);await expect(said).toHaveText("検出候補：3 視野");
+  // Opened again, the analysis has them already: nothing has come.
+  await page.reload();await expect(candidates()).toHaveCount(3);await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();await page.waitForTimeout(800);await expect(said).toHaveText("",{timeout:1});
   const measure=page.getByRole("button",{name:"測定",exact:true});await cards(page).nth(1).click();await measure.focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-2")).toBe("c1");await expect(measure).toBeFocused();
   await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).nth(0)).toBeFocused();
   await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(3);await measureAll(page);await expect.poll(()=>inUse(state,"field-1")).toBe("c2");await expect(said).toHaveText("");

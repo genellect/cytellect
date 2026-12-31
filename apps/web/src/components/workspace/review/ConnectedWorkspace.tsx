@@ -667,13 +667,14 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const inUse=(value:ReviewField,of:ReviewTarget)=>{const used=r.inUse(value.id,of),ch=used&&value.channels.find(one=>one.id===used.channel);
     return used?`使用中：${ch?`${channelName(ch)} の`:""}${targets[of]} ${used.regions}${used.corrections?`・修正 ${used.corrections}`:""}`:"";};
   const correctionsOf=(id:string,of:ReviewTarget)=>r.broughtWith(id,of).reduce((sum,[name,count])=>name==="手作業の修正"?sum+count:sum,0);
-  // The candidates that came are read out once, when the work that found them is over.
-  const [readOut,setReadOut]=useState(""),waitingBefore=useRef({target,revisions:""});
+  // The candidates that came are read out once, when the work that found them is over. Those that an analysis is opened with have not just come.
+  const [readOut,setReadOut]=useState(""),waitingBefore=useRef({target,revisions:""}),wasOpening=useRef(false);
   const waitingNow=demo?[]:fields.filter(value=>!value.exclusionReason&&!!r.candidateResult(value.id,target)),waitingKey=waitingNow.map(value=>r.candidateResult(value.id,target)!.revision).join();
-  useEffect(()=>{if(r.busy){setReadOut("");return;}
+  useEffect(()=>{const first=wasOpening.current;wasOpening.current=r.loading;
+    if(r.loading||first||r.busy){if(r.loading||first)waitingBefore.current={target,revisions:waitingKey};setReadOut("");return;}
     const before=waitingBefore.current,known=new Set(before.revisions.split(","));waitingBefore.current={target,revisions:waitingKey};
     const changed=waitingNow.reduce((sum,value)=>sum+correctionsOf(value.id,target),0);
-    setReadOut(waitingKey&&before.target===target&&waitingKey.split(",").some(id=>!known.has(id))?`検出候補：${waitingNow.length} 視野${changed?`・手作業の修正 ${changed}`:""}`:"");},[r.busy,target,waitingKey]);// eslint-disable-line react-hooks/exhaustive-deps
+    setReadOut(waitingKey&&before.target===target&&waitingKey.split(",").some(id=>!known.has(id))?`検出候補：${waitingNow.length} 視野${changed?`・手作業の修正 ${changed}`:""}`:"");},[r.busy,r.loading,target,waitingKey]);// eslint-disable-line react-hooks/exhaustive-deps
   // A button that was pressed is off while it works, or goes: the keyboard goes on from it, or from the image whose outlines are used.
   const measureButton=useRef<HTMLButtonElement>(null),fieldList=useRef<HTMLDivElement>(null),[goesOn,setGoesOn]=useState<"measure"|"card"|null>(null);
   useEffect(()=>{if(!goesOn||actionBusy)return;setGoesOn(null);if(mode!=="image"||document.activeElement!==document.body)return;
