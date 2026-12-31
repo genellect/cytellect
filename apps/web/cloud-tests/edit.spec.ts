@@ -127,6 +127,14 @@ test("a correction goes on while another analysis is opened, and is there on the
   await page.reload(); await expect(outlines(page)).toHaveCount(2);
 });
 
+test("the browser asks before a page is closed on which something is not saved yet, and only then", async ({ page }) => {
+  const asked: string[] = []; page.on("dialog", async dialog => { asked.push(dialog.type()); await dialog.dismiss(); });
+  const go = await hold(page, "**/region-corrections"); await draw(page, 200, 200); await save(page); await expect(sent(page)).toHaveCount(1);
+  await page.close({ runBeforeUnload: true }); await expect.poll(() => asked).toEqual(["beforeunload"]); expect(page.isClosed()).toBe(false);
+  go(); await expect(outlines(page)).toHaveCount(2); await expect(sent(page)).toHaveCount(0);
+  await page.close({ runBeforeUnload: true }); await expect.poll(() => page.isClosed()).toBe(true); expect(asked).toHaveLength(1);
+});
+
 test("an undo and a redo show on the image what they change while they are saved", async ({ page }) => {
   await draw(page, 200, 200); await save(page); await expect(outlines(page)).toHaveCount(2);
   const go = await hold(page, /\/v1\/workspaces\/[^/]+\/selection$/), leaving = page.locator("[data-leaving]").filter({ visible: true });

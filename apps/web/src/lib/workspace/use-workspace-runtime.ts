@@ -1178,7 +1178,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function unreadImages(entries:readonly SelectionEntry[]):UnreadImage[]{
     return entries.filter(entry=>!entry.field_id&&!entry.exclusion_reason).map(entry=>({entry:entry.id,names:entry.intake?.names??[]}));
   }
-  async function reloadSaved(){await refresh(workspace(),true);if(state.drawings.length)publish({drawings:state.drawings.map(one=>one.reload?{...one,reload:false,reason:""}:one)});void followEdits();await recoverRun();}
+  async function reloadSaved(){await refresh(workspace(),true);
+    // What was refused can be saved now. Of a deletion there is nothing to be kept.
+    if(state.drawings.length)publish({drawings:state.drawings.flatMap(one=>one.state!=="refused"?[one]:one.operation==="delete"?[]:[one.reload?{...one,reload:false,reason:""}:one])});void followEdits();await recoverRun();}
   /** Whether a correction is one request that is answered with all that it changes (K13-3); else it is a job, as before. */
   const oneRequest=()=>state.data?.corrections===true&&!recorded(),oneOf=(field:string)=>oneRequest()?field:"";
   /** Shows what the service has just adopted for a field, from its answer: only this field changes, and nothing is read again. */
@@ -1209,21 +1211,33 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const past=history(field,target);past.undo.push(source);past.redo=[];
     await showAdopted(field,Object.fromEntries(made.map(({target,result,recipe})=>[target,{result,recipe}])),complete);
   }
-  // What was drawn is let go of at once, and saved in its turn: the image is free for the next one, and for another image.
-  let drawnBefore=0,drawingLine:Promise<unknown>=Promise.resolve();
+  // What was drawn is let go of at once: the image is free for the next one, and for another image. All that waits is saved as one operation, one
+  // after the other, so that nothing begins between two of them on outlines that are about to change.
+  let drawnBefore=0,savingDrawings=false;
   const drawingIs=(id:number,change:Partial<SentDrawing>|null)=>publish({drawings:state.drawings.flatMap(one=>one.id!==id?[one]:change?[{...one,...change}]:[])});
-  async function saveNext(id:number,place:string|undefined){
-    // Another action that was started meanwhile goes first.
-    while(state.busy&&!detectionRunning&&!closed)await pause(60);
-    const own=state.drawings.find(one=>one.id===id);if(!own||closed||state.data?.workspaceId!==place)return;
-    const {field,target}=own;let refusal:unknown;
-    // Its refusal stands at the drawing, not in the line of the page.
-    try{await exclusive(own.operation==="delete"?"領域を更新中":"領域を保存・再測定中",async()=>{try{
-      drawingIs(id,{state:"saving"});assertNoEditWaits(field,target);const now=bound(field,target);
-      if(!sameOutlinesOn(own.on,now.result.masks.regions))throw new Error("直す領域が、別の輪郭に変わっています。");
-      await correctNow(field,target,now.result.revision,()=>own.operation==="delete"?{operation:"delete",ids:own.ids,polygon:[]}:drawnChange(own.operation,own.polygon,own.region,own.merged));
-      drawingIs(id,null);}catch(error){refusal=error;}},undefined,field);}catch(error){refusal=error;publish({error:""});}
-    if(refusal){const reason=message(refusal);drawingIs(id,{state:"refused",reason,reload:reason.includes("再読み込み")});}
+  // Why one was refused stands at the drawing, not in the line of the page.
+  const refuse=(id:number,error:unknown)=>{const reason=message(error);drawingIs(id,{state:"refused",reason,reload:reason.includes("再読み込み")});};
+  const nextDrawing=()=>state.drawings.find(one=>one.state==="waiting");
+  async function saveDrawings(){
+    if(savingDrawings)return;savingDrawings=true;
+    try{
+      while(nextDrawing()&&!closed){
+        // Another action that was started before goes first.
+        while(state.busy&&!detectionRunning&&!closed)await pause(60);
+        if(closed||!nextDrawing())return;
+        try{await exclusive("領域を保存・再測定中",async()=>{for(let own=nextDrawing();own;own=nextDrawing()){
+          publish({correcting:own.field,changing:null});drawingIs(own.id,{state:"saving"});
+          try{await saveDrawn(own);drawingIs(own.id,null);}catch(error){refuse(own.id,error);}}},undefined,nextDrawing()!.field);}
+        catch(error){for(const {id} of state.drawings.filter(one=>one.state!=="refused"))refuse(id,error);publish({error:""});}
+      }
+    }finally{savingDrawings=false;}
+  }
+  async function saveDrawn({field,target,operation,ids,polygon,region,merged,on}:RuntimeSnapshot["drawings"][number]){
+    assertNoEditWaits(field,target);const now=bound(field,target);
+    // The outlines of an image that left the screen long ago were given back.
+    if(isPartial(now.result))currentTargets.set(field,{...currentTargets.get(field),[target]:{...now,result:await resultOf(now.result.revision,field,now.recipe)}});
+    if(!sameOutlinesOn(on,bound(field,target,now.result.revision).result.masks.regions))throw new Error("直す領域が、別の輪郭に変わっています。");
+    await correctNow(field,target,now.result.revision,()=>operation==="delete"?{operation,ids,polygon:[]}:drawnChange(operation,polygon,region,merged));
   }
   /** The earlier or later result is at hand: adopting it is the one request. */
   async function travelNow(field:string,target:ReviewTarget,direction:"undo"|"redo"){
@@ -1489,9 +1503,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>drawnChange(operation,polygon,region,merged));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));},undefined,oneOf(field));},
     correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>({operation:kind,ids:[region],polygon:[],...(kind==="exclude"?{reason:EXCLUDED_BY_HAND}:{})}));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));},undefined,oneOf(field));},
     /** Saves what was drawn, or a deletion, after those before it. It is in `drawings` until it is there, also when it is refused. */
-    saveDrawing(field:string,target:ReviewTarget,drawing:Drawing){const id=++drawnBefore,place=state.data?.workspaceId,before=drawingLine;
-      publish({drawings:[...state.drawings,{...drawing,id,ids:drawnIds(drawing),field,target,state:"waiting",reason:"",reload:false}]});
-      drawingLine=counted(async()=>{await before;await saveNext(id,place);}).catch(()=>undefined);},
+    saveDrawing(field:string,target:ReviewTarget,drawing:Drawing){
+      publish({drawings:[...state.drawings,{...drawing,id:++drawnBefore,ids:drawnIds(drawing),field,target,state:"waiting",reason:"",reload:false}]});void saveDrawings();},
     dropDrawing(id:number){drawingIs(id,null);},
     /** Whether the numbers of an image are those of outlines that are being changed. */
     updating(field:string){return state.correcting===field||state.drawings.some(one=>one.field===field&&one.state!=="refused");},

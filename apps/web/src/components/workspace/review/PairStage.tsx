@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {channelName,unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
-import {corrections} from "./one-request";
+import {correctable,corrections} from "./one-request";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
 import {progressText} from "@/lib/workspace/run-progress";
 import type {SavedResult} from "@/lib/workspace/api-adapter";
@@ -146,7 +146,7 @@ export function PairStage({away=false,design,fields,runtime:r,target,channelOf,s
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
       const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
       // Outlines are corrected in each pane as in one field (the public demo explains that it does not record corrections).
-      const editable=!!field&&!!value&&!saved&&!candidate&&target!=="nucleoplasm";
+      const editable=!!field&&correctable(r,field.id,target,historical);
       const shown=field&&field.id===selectedField?region:undefined;
       const view=linked?viewport.shared:field?viewport[field.id]:undefined;
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];

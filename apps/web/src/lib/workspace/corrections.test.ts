@@ -260,6 +260,25 @@ describe("a correction as one request (K13-3)", () => {
     expect(runtime.getSnapshot().drawings[0]).toMatchObject({reload: true, reason: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。"});
     await runtime.reload();expect(runtime.getSnapshot().drawings).toEqual([expect.objectContaining({state: "refused", reload: false, reason: "", polygon: drawn})]);
   });
+  it("drops a refused deletion when the analysis is read again: there is nothing of it to be kept", async () => {
+    const saved = service(true), runtime = await open();saved.elsewhere();
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 2, ids: [2], polygon: []}));runtime.saveDrawing("f1", "nuclei", drawing(runtime));
+    await vi.waitFor(() => expect(list(runtime).map(([operation, state]) => [operation, state])).toEqual([["delete", "refused"], ["add", "refused"]]));
+    await runtime.reload();expect(list(runtime)).toEqual([["add", "refused", ""]]);
+  });
+  it("is at work without a gap from the first to the last that waits: nothing starts on the outlines between them", async () => {
+    service(true);const runtime = await open(), seen: string[] = [];
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));runtime.saveDrawing("f1", "cell", drawing(runtime, {}, "cell"));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 1, ids: [1], polygon: []}));
+    runtime.subscribe(() => {const {busy, correcting, drawings} = runtime.getSnapshot();if (busy || seen.length) seen.push(`${busy} ${correcting} ${drawings.length > 0}`);});
+    await vi.waitFor(() => expect(list(runtime)).toEqual([]));await quiet();
+    expect([...new Set(seen)].filter(one => one.endsWith("true"))).toEqual(["true f1 true"]);expect(runtime.getSnapshot().busy).toBe(false);
+  });
+  it("reads the outlines of an image that were given back meanwhile before it compares them", async () => {
+    service(true);const runtime = await open(), wanted = drawing(runtime, {operation: "replace", region: 2, ids: [2]});
+    runtime.showFields(["f2"]);await runtime.reload();await quiet();expect(runtime.currentResult("f1", "nuclei")!.summary).toBeDefined();
+    runtime.saveDrawing("f1", "nuclei", wanted);await vi.waitFor(() => expect(list(runtime)).toEqual([]));await quiet();
+    expect(runtime.currentResult("f1", "nuclei")!.masks.regions.find(({id}) => id === 2)!.points).toEqual(drawn);
+  });
   it("does not correct a region that has become another one meanwhile", async () => {
     const {log} = service(true), runtime = await open();log.length = 0;
     runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 2, ids: [2], polygon: []}));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "replace", region: 2, ids: [2]}));

@@ -38,7 +38,7 @@ import type {RequestedValues} from "./RequestedStrip";
 import {ConnectedPartition} from "./ConnectedPartition";
 import {ConnectedChannelGate} from "./ConnectedChannelGate";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
-import {corrections} from "./one-request";
+import {correctable,corrections} from "./one-request";
 import {channelGateRequest,decisionAgain,recordedChannelGate,type ChannelGateFilter,type ChannelGateResult} from "@/lib/workspace/channel-gate";
 import {PARTITION_DIRECTION,colorByChoices,gateLegendItems,gateStates,nextComparison,shownColorBy,tableHeading,type ColorBy,type GateStatus,type NextComparison} from "@/lib/workspace/color-by";
 import type {RegionClassification} from "./ReviewImageCanvas";
@@ -1106,7 +1106,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{if(signedOut&&CLOUD_MODE){wasOver.current=true;return;}if(!wasOver.current)return;wasOver.current=false;readMissed();},[signedOut]);
   const imageShown=(id:string)=>mode==="image"&&(pairActive?!!pairDisplay?.fields?.includes(id):field?.id===id);
   const imageAway=mode!=="image"||place?.shown===false;
-  const refusedElsewhere=r.drawings.find(one=>one.state==="refused"&&!(imageShown(one.field)&&one.target===target));
+  const refusedElsewhere=r.drawings.find(one=>one.state==="refused"&&!(imageShown(one.field)&&one.target===target&&(pairActive||visible.length===1)&&correctable(r,one.field,target,historical)));
+  // The browser asks before a page is closed on which a correction is not saved yet.
+  const unsaved=r.drawings.length>0;
+  useEffect(()=>{if(!unsaved)return;const ask=(event:BeforeUnloadEvent)=>event.preventDefault();window.addEventListener("beforeunload",ask);return()=>window.removeEventListener("beforeunload",ask);},[unsaved]);
   const failure=[localError,r.error].find(text=>text&&!(CLOUD_MODE&&text===SESSION_ENDED))||"";
   // Images stay with all that was said of their files; an import without any is forgotten with what was sent.
   function putListAway(){const next=putAway(imports.items,told,stains);setTold(next.told);saveTold(next.told);for(const key of next.forget)void act(()=>imports.forget(key));}
@@ -1145,7 +1148,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
       <CloudNotices/>
       <ConnectionNotice onReconnected={()=>{void act(()=>r.reconnected());void imports.reconnected();}}/>
       {/* A drawing that was refused says why on its image. Where that is not on screen, this line leads there. */}
-      {refusedElsewhere&&<div className={styles.error} role="alert">{shortNames.get(refusedElsewhere.field)}：{refusedElsewhere.operation==="delete"?"領域を削除できませんでした。":"輪郭を保存できませんでした。描画は保持しています。"}<button disabled={editing} onClick={()=>{changeMode("image");openField(refusedElsewhere.field);changeTarget(refusedElsewhere.target);}}>開く</button></div>}
+      {refusedElsewhere&&<div className={styles.error} role="alert">{shortNames.get(refusedElsewhere.field)}：{refusedElsewhere.operation==="delete"?"領域を削除できませんでした。":"輪郭を保存できませんでした。描画は保持しています。"}{!r.shownCandidate(refusedElsewhere.field,refusedElsewhere.target)&&<button disabled={editing} onClick={()=>{changeMode("image");openField(refusedElsewhere.field);changeTarget(refusedElsewhere.target);}}>開く</button>}</div>}
       {failure&&connected&&!(notOpened&&mode==="image"&&failure===r.error)&&(isShowcaseNotice(failure)?<div className={`${styles.error} ${showcaseStyles.notice}`} role="status">{failure}<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button></div>:<div className={styles.error} role="alert">{failure}<ContactLink text={failure}/>{(failure===NUCLEAR_STAIN_REQUIRED||failure.includes(NUCLEAR_STAIN_MISSING))&&<button disabled={busy} onClick={showColour}>核の色</button>}{failure===aiStopped||DROP_PROBLEMS.includes(failure)?<button aria-label="案内を閉じる" onClick={()=>{setLocalError("");r.dismissError();}}>閉じる</button>:<button aria-label="保存状態を再読み込み" disabled={data?.corrections?r.busy:busy} onClick={()=>void act(()=>r.reload())}>再読み込み</button>}</div>)}
       {/* One instance for both views: the first save switches to the experiment view (E-01). */}
       <section hidden={!setupShown} className={styles.imageWork}>{setupShown&&setup}</section>
@@ -1350,7 +1353,7 @@ function ImageStage({away,planes,target,fieldId,region,rows,unread,rowsField,onR
       const savedView=historical?.target===target&&historical.result.field===plane.field.id?historical:undefined,old=savedView?.result;
       const nucleus=savedView?.context?.find(outline=>outline.id===savedView.nucleus);
       const candidate=old?undefined:r.shownCandidate(plane.field.id,target),value=old||candidate||r.currentResult(plane.field.id,target),tile=layout.tiles[index];
-      const editable=single&&!!value&&!old&&!candidate&&target!=="nucleoplasm";
+      const editable=single&&correctable(r,plane.field.id,target,historical);
       return <div className={styles.tile} key={plane.key} style={{width:tile.width,height:tile.height}}>
         {!single&&<div className={styles.tileCaption}>{plane.field.label} · {channelName(plane.channel)}</div>}
         {plane.field.previews[plane.channel.id]?<ReviewImageCanvas

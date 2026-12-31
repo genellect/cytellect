@@ -70,6 +70,17 @@ describe("a correction that is being saved", () => {
     const onEditingChange = vi.fn(), own = {onEdit: vi.fn(), onSave: vi.fn(), onEditingChange, drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]};
     draw({...own, away: true});expect(onEditingChange).not.toHaveBeenCalled();draw(own);expect(onEditingChange.mock.calls).toEqual([[true]]);expect(polygon()).toBe(TRIANGLE);
   });
+  it("comes back also after a deletion that was refused, and both are said", async () => {
+    const onDrop = vi.fn(), changed = {state: "refused" as const, reload: true, reason: "再読み込みしてください。"}, gone = waitingFor({...changed, id: 1, operation: "delete", ids: [2]}), own = {onEdit: vi.fn(), onSave: vi.fn(), onDrop, onReload: vi.fn()};
+    draw({...own, drawings: [gone, waitingFor({...changed, id: 2, polygon: triangle})]});
+    expect(polygon()).toBe(TRIANGLE);expect(alert()).toBe("削除できませんでした。保存できませんでした。再読み込みしてください。再読み込み");
+    draw({...own, drawings: [{...gone, reload: false, reason: "ほかの理由。"}, waitingFor({id: 2, state: "refused", reason: "ほかの領域と重なっています。", polygon: triangle})]});expect(alert()).toBe("削除できませんでした。ほかの理由。保存できませんでした。ほかの領域と重なっています。");
+  });
+  it("does not come back on an image that takes no correction now", () => {
+    const onEditingChange = vi.fn(), drawings = [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})];
+    draw({onEditingChange, drawings});expect(onEditingChange).not.toHaveBeenCalled();expect(polygon()).toBeUndefined();expect(alert()).toBeUndefined();
+    draw({onEdit: vi.fn(), onSave: vi.fn(), onEditingChange, drawings});expect(polygon()).toBe(TRIANGLE);
+  });
   it("leaves the drawing that goes on alone when the one before is refused, says so, and brings that one after it", async () => {
     const onSave = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop: vi.fn()}, first = waitingFor({polygon: square(20)});
     draw({...own, drawings: [first]});await press("領域を描画");point(1, 40);point(5, 40);

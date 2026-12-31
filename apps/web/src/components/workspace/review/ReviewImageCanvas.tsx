@@ -205,7 +205,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const drag = useRef<{pointer: number; x: number; y: number; camera: Camera; moved: boolean} | null>(null);
   const suppressClick = useRef(false);
   const source = `${src}:${width}:${height}`;
-  const identity = `${editingKey ?? ""}:${source}`, drawnOn = (operation: EditDraft["operation"]) => onSave && operation !== "background" ? `${place}:${source}` : identity;
+  const identity = `${editingKey ?? ""}:${source}`, drawnOn = (operation: EditDraft["operation"]) => place && operation !== "background" ? `${place}:${source}` : identity;
   const imageSize = {width, height};
   const whole = reviewImageFit(imageSize, available);
   // 画像全体を表示 switches to the whole-image fit, which keeps following viewport size changes.
@@ -222,11 +222,14 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const blocked = interactionBlocked || (editDisabled && draft?.operation !== "background");
   // While a save is in flight the adopted revision changes before the draft closes; that is not a stale edit.
   const stale = !!draft && !saving && (draft.identity !== drawnOn(draft.operation) || !!draft.on && !sameOutlinesOn(draft.on, contours));
-  const underWay = drawings?.filter(one => one.state !== "refused") ?? [], refused = drawings?.find(one => one.state === "refused"), coming = underWay.length ? underWay.flatMap(one => one.polygon.length ? [one.polygon] : []) : changing?.outlines ?? [];
+  // What was refused is drawn on where the image takes corrections now. Of a deletion only the reason is said.
+  const refusals = onSave ? drawings?.filter(one => one.state === "refused") ?? [] : [], refused = refusals.find(one => one.operation !== "delete"), undeleted = refusals.find(one => one.operation === "delete");
+  const underWay = drawings?.filter(one => one.state !== "refused") ?? [], coming = underWay.length ? underWay.flatMap(one => one.polygon.length ? [one.polygon] : []) : changing?.outlines ?? [];
   /** The outlines that the corrections being saved take away or change. */
   const leaving = underWay.length ? underWay.flatMap(one => one.operation === "split" ? [] : one.ids) : changing?.ids ?? [], quiet = underWay.length > 0 || !!changing;
   const selectedExists = selected !== undefined && contours.some(contour => contour.id === selected);
   const canSave = !!draft && !stale && !blocked && (draft.operation === "merge" ? draft.merged.length >= 2 : new Set(draft.polygon.map(point => point.join(","))).size >= 3);
+  const whyNot = [undeleted, refused].flatMap(one => one?.reason ? [[one === undeleted ? "削除できませんでした。" : draft && draft.sent !== one.id ? "前の描画を保存できませんでした。" : "保存できませんでした。", one.reason]] : []);
   const outlines = useMemo(() => contours.map(contour => ({outline: {id: String(contour.id), points: contour.points}, state: "included" as const})), [contours]);
   const regions = useMemo(() => compoundOutlines(outlines), [outlines]);
   const selectedAnchor = useMemo(() => selected === undefined ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === selected))[0], [outlines, selected]);
@@ -354,11 +357,11 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const startEdit = (operation: MaskOperation) => {
     if (blocked || !onEdit || (operation !== "add" && !selectedExists)) return;
     const merged = operation === "merge" && selected !== undefined ? [selected] : [];
-    if (refused?.operation === "delete") onDrop?.(refused.id);
-    setDraft({identity: drawnOn(operation), operation, polygon: [], region: selected, merged, ...(onSave ? {on: outlinesOf(contours, drawnIds({operation, region: selected, merged}))} : {})});
+    if (undeleted) onDrop?.(undeleted.id);
+    setDraft({identity: drawnOn(operation), operation, polygon: [], region: selected, merged, ...(place ? {on: outlinesOf(contours, drawnIds({operation, region: selected, merged}))} : {})});
     setError(""); onEditingChange?.(true);
   };
-  // One that was refused is drawn on, when nothing else is: a deletion only says why.
+  // One that was refused is drawn on, when nothing else is.
   const comesBack = useEffectEvent(() => {
     if (away || draft || !refused || refused.operation === "delete") return;
     const {id, operation, polygon, region, merged, on} = refused;
@@ -414,7 +417,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const deleteSelected = () => {
     if (selected === undefined || !onDelete || blocked) return;
     if (!onSave) {void runAction(() => onDelete(selected)); return;}
-    if (refused?.operation === "delete") onDrop?.(refused.id);
+    if (undeleted) onDrop?.(undeleted.id);
     if (!leaving.includes(selected)) onSave({operation: "delete", polygon: [], region: selected, merged: [], on: outlinesOf(contours, [selected])});
   };
   const chooseRegion = (id: number) => {
@@ -520,8 +523,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
         return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
-      {(error || stale || !!refused?.reason) && <p className={styles.error} role="alert" onPointerDown={event => event.stopPropagation()}>{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : refused?.reason ? `${refused.operation === "delete" ? "削除できませんでした。" : draft && draft.sent !== refused.id ? "前の描画を保存できませんでした。" : "保存できませんでした。"}${refused.reason}` : error}
-        {!stale && refused?.reload && onReload && <button type="button" onClick={onReload}>再読み込み</button>}</p>}
+      {(error || stale || whyNot.length > 0) && <p className={styles.error} role="alert" onPointerDown={event => event.stopPropagation()}>{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : whyNot.map(([what, why], index) => `${what}${why === whyNot[index + 1]?.[1] ? "" : why}`).join("") || error}
+        {!stale && [undeleted, refused].some(one => one?.reload) && onReload && <button type="button" onClick={onReload}>再読み込み</button>}</p>}
     </div>
     <div ref={toolbarRef} className={[styles.toolbar, margin >= CONTROL_COLUMN && available.height >= VIEW_COLUMN ? styles.beside : ""].join(" ")} role="toolbar" aria-label={`${label}の表示操作`}>
       <button type="button" title="縮小" aria-label="縮小" disabled={!measured || camera.scale <= whole.scale} onClick={() => changeZoom(1 / 1.5)}>−</button>
