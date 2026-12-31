@@ -266,8 +266,7 @@ the image has a small mark at its corner, with their share on it (「核の 63% 
 stands on it. A card of the list has the mark without the share. A result saved by an earlier version gives the mark
 without a number until its image is on the screen. The mark asks nothing and holds nothing back.
 The limit itself and where it was found stand below the image in the item of the acquisition, which takes no line more for it
-(「撮影設定：明るさの上限 4,095（画素の値から）」; in short, 「上限 4,095」, on a narrow screen and beside the line that says how the image was
-read). A file of 16 bits that neither records the bits of its detector nor has a region at its limit shows none: the
+(「撮影設定：明るさの上限 4,095（画素の値から）」, 「上限 4,095」 where that would make the row higher, and in the title alone where this does, too). A file of 16 bits that neither records the bits of its detector nor has a region at its limit shows none: the
 end of the file, 65,535, need not be that of the detector. The counts for each group stand at the comparison and in the legend.
 
 ### What the screen reads

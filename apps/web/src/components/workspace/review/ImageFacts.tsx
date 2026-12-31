@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {fieldsText,pixelSizeText,settingsLine,type AcquisitionOverview} from "@/lib/workspace/acquisition";
 import type {LimitText} from "@/lib/workspace/saturation";
 import {unusedText,type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
@@ -32,7 +32,6 @@ export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled
   const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
   const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null),own=fields.find(field=>field.id===selected);
   useEffect(()=>{if(open)input.current?.select();},[open]);
-  // The limit of the brightness takes no line of its own: it stands in this item, in short where the line is full already.
   const settings=overview&&settingsLine(overview.settings,ids=>fieldsText(ids,groupOf));
   // Pixels that are not square keep two sizes; the others need one.
   const size=Number(value),sizeY=valueY===null?size:Number(valueY),usable=(text:string)=>!!text.trim()&&Number(text)>0&&Number(text)<1e6,valid=usable(value)&&(valueY===null||usable(valueY));
@@ -41,8 +40,7 @@ export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled
   return <div className={styles.imageFacts}>
     {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
-    {overview&&(limit?<span title={`明るさの上限 ${limit.limit}${limit.from?`（${limit.from}）`:""}`} data-brief={!!own?.read?.lines.length||undefined}>
-      {overview.settings.state==="absent"?"撮影設定：":`${settings}、`}<span className={styles.limitMore}>明るさの</span>上限 {limit.limit}{limit.from&&<span className={styles.limitMore}>（{limit.from}）</span>}</span>:<span>{settings}</span>)}
+    {overview&&(limit?<LimitItem settings={overview.settings} line={settings!} limit={limit}/>:<span>{settings}</span>)}
     {(placed||unused.length>0)&&<span>{placed?<>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"}{unused.length>0&&`（${unusedText(unused)}）`}</>:unusedText(unused)} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>{placed?"変える":"群と実験回を変える"}</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
       <label>画素の大きさ{valueY===null?"":"（横）"} <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>
@@ -52,4 +50,20 @@ export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled
       <div><button type="submit" className={styles.primary} disabled={!valid||disabled}>変える</button><button type="button" onClick={close}>閉じる</button></div>
     </form>}
   </div>;
+}
+
+const ITEM="撮影設定：";
+/** What the files say of the acquisition, with the limit of the brightness, which takes no line from the image: the row below it is
+ * measured, and as much of 「明るさの上限 4,095（画素の値から）」 is shown as makes it no higher: all, 「上限 4,095」, or nothing. The whole
+ * stands in the title and is read out. It takes the place of 「記録なし」. */
+function LimitItem({settings,line,limit}:{settings:AcquisitionOverview["settings"];line:string;limit:LimitText}){
+  const item=useRef<HTMLSpanElement>(null),blank=settings.state==="absent"||settings.state==="partial"&&!settings.recorded_field_ids.length;
+  useLayoutEffect(()=>{
+    const own=item.current,row=own?.parentElement?.parentElement;if(!own||!row)return;
+    const fit=()=>{const height=(room:string)=>{own.dataset.room=room;return row.offsetHeight;},least=height("0");if(height("2")>least&&height("1")>least)height("0");};
+    fit();const observer=new ResizeObserver(fit);observer.observe(row);return()=>observer.disconnect();
+  });
+  const words=`明るさの上限 ${limit.limit}${limit.from?`（${limit.from}）`:""}`;
+  return <span ref={item} className={styles.limitItem} title={blank?words:`${line}、${words}`}>{ITEM}<span data-blank={blank||undefined}>{line.slice(ITEM.length)}<span data-part="1">、</span></span>
+    <span data-part="2">明るさの</span><span data-part="1">上限 {limit.limit}</span>{limit.from&&<span data-part="2">（{limit.from}）</span>}</span>;
 }
