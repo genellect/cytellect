@@ -364,3 +364,17 @@ test("where no result can be read, only the first of them are asked for", async 
   // Twenty at a time, each once more by itself.
   expect(asked.filter(name => name === "result")).toHaveLength(40);
 });
+
+test("a list of the stains that hangs says that it is waited for, and is asked for again after a while", async ({ page }) => {
+  const { asked, hold, written } = await analysis(page, { "/analysis-spec": pair, "/jobs": [] }), free = hold("/colours");
+  await page.goto(`/workspace/?id=${ID}&step=statistics`);
+  const results = page.getByRole("region", statistics), said = results.getByRole("status").filter({ hasText: "読み込み中…" }), again = said.getByRole("button", { name: "再読み込み" });
+  await expect(results.getByRole("button", { name: "計算", exact: true }).first()).toBeDisabled();
+  await expect(said).toHaveCount(1);
+  await expect(again).toHaveCount(0);
+  await expect(again).toBeVisible({ timeout: 18_000 });
+  expect(written).toEqual([]);
+  free();
+  await expect(said).toHaveCount(0);
+  expect(asked.filter(name => name === "/colours").length).toBeGreaterThan(0);
+});

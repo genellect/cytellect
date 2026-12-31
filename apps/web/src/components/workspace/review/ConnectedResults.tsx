@@ -261,7 +261,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // screen itself, until it is read. `turn`: the last asking for it that ended.
   const [historyLost,setHistoryLost]=useState({reason:"",turn:-1}),[historyTurn,setHistoryTurn]=useState(0),historyAsked=historyLost.turn!==historyTurn;
   // Pressed 「再読み込み」, and it did not come again: what cannot be read for good keeps the researcher from no calculation of their own.
-  const [historyPressed,setHistoryPressed]=useState(Infinity),historyTried=!!historyLost.reason&&historyLost.turn>=historyPressed;
+  const [historyPressed,setHistoryPressed]=useState(Infinity),historyTried=!!historyLost.reason&&!historyAsked&&historyLost.turn>=historyPressed;
   // One entry per saved result, with its latest figure: a setting redrawn on its own is not another saved figure.
   const savedResults=history.filter((entry,index)=>history.findIndex(other=>other.job===entry.job)===index);
   const receivedSpec=useRef(""),savedDraft=useRef("");
@@ -893,7 +893,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
               :`p 値：あり（n = ${runCount} 回）`}/>}
           {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
-        {ledgerLost&&<OnItsWay className={styles.current} lost={`核小体の対応を読み込めません。${reasonOf(ledgerError)}`} asking={ledgerAsked} onAgain={readLedger}/>}
+        {!demo&&!waitsForResults&&!ledgerReady&&(ledgerLost||pending)&&<OnItsWay className={styles.current} text="読み込み中…" lost={ledgerLost?`核小体の対応を読み込めません。${reasonOf(ledgerError)}`:""} asking={ledgerAsked} onAgain={readLedger}/>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
@@ -939,7 +939,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
-      {!unreadResults&&!!colourList?.lost&&stainUnknown&&<OnItsWay className={`${styles.current} ${styles.unread}`} lost="どの染色がどれかを読み込めません。" asking={colourList.asking} onAgain={colourList.again}/>}
+      {!waitsForResults&&stainUnknown&&!!colourList&&(colourList.lost||pending)&&<OnItsWay className={`${styles.current} ${styles.unread}`} text="読み込み中…" lost={colourList.lost?"どの染色がどれかを読み込めません。":""} asking={colourList.asking} onAgain={colourList.again}/>}
       {(waitsForResults?shown:!demo&&!!historyLost.reason)&&<OnItsWay className={`${styles.current} ${styles.unread}`} text="読み込み中…" lost={historyLost.reason} asking={historyAsked} onAgain={readPressed}/>}
       {waitsForResults?null:pending?<>
         {recorded.length>0&&savedChips}
