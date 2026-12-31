@@ -238,7 +238,7 @@ def main() -> None:
         storage.origin = address
         configure(folder, port, storage.endpoint)
         (folder / "seed.sql").write_text(seed(), encoding="utf-8")
-        os.environ.setdefault("CYTELLECT_FAST_PATHS", "corrections")
+        os.environ.setdefault("CYTELLECT_FAST_PATHS", "measurement,corrections")  # As the service, but for the engine that its image has prepared.
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("CLOUDFLARE_", "CF_"))}
         environment |= {**QUIET, "WRANGLER_LOG_PATH": str(folder / "logs"), "WRANGLER_REGISTRY_PATH": str(folder / "registry")}
         wrangler = ["node", str(ENTRY / "node_modules/wrangler/bin/wrangler.js")]
