@@ -244,6 +244,22 @@ def test_corrected_nuclei_drop_what_was_made_from_them(page):
     assert [result["target"] for result in said["results"]] == ["nuclei"] and page.entry()["target_revisions"] == page.at
 
 
+@pytest.mark.parametrize("target", ["nuclei", "nucleoli"])
+def test_an_undo_gives_back_what_was_made_from_the_outlines(target, page):
+    """The screen saves what was adopted before the correction, all of it at once (docs/drafts/cloud-migration/units-web.md, K13-3)."""
+    def travel(rid, targets):
+        selection = page.selection()
+        next(entry for entry in selection["entries"] if entry["field_id"] == page.fid).update(revision_id=rid, target_revisions=targets)
+        page.space.post(f"workspaces/{page.space.id}/selection", 200, json=selection)
+        assert page.entry()["target_revisions"] == targets
+    before = dict(page.at)
+    page.correct(target, *replacing(page, target))
+    after = dict(page.at)
+    assert after != before
+    travel(before[target], before)
+    travel(after[target], after)
+
+
 def test_corrected_cells_stay_adopted_and_so_do_cells_beside_corrected_nuclei(image, tmp_path):
     """Cells that Cellpose found (here they are given the outlines of the nuclei)."""
     page = Page(Workspace(tmp_path), image, targets=("nuclei", "cell"))

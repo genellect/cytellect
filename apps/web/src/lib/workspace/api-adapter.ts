@@ -501,8 +501,12 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       });
       return {made, complete: made.length === answer.results.length};
     },
-    /** Adopts a result that is at hand, in one request: the service refuses it when something else was saved meanwhile. */
-    adoptHeld: adopt,
+    /** Adopts a result that is at hand, in one request, with what is made from it: the service refuses it when something else was saved
+     * meanwhile. `targets`: the results of these regions, or that none is adopted. */
+    async adoptHeld(workspace: string, result: SavedResult, targets: Partial<Record<string, string>>) {
+      await saveSelection(workspace, selection!.entries.map(entry => entry.field_id !== result.field ? entry : {...entry, revision_id: result.revision,
+        target_revisions: Object.fromEntries(Object.entries({...entry.target_revisions, ...targets}).filter((one): one is [string, string] => !!one[1]))}));
+    },
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);
     },

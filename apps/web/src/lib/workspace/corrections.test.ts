@@ -95,7 +95,14 @@ function service(corrections?: boolean) {
     if (path === "/v1/workspaces/w/current") return {};
     if (path === "/v1/workspaces/w/selection") {
       const wanted = body as typeof selection;if (wanted.version !== selection.version) refuse("workspace_selection_changed");
-      for (const entry of wanted.entries) {const own = selection.entries.find(({id}) => id === entry.id)!;if (entry.revision_id !== own.revision_id) adopt(own, revisions.get(entry.revision_id!)!);}
+      for (const entry of wanted.entries) {
+        const own = selection.entries.find(({id}) => id === entry.id)!, target = revisions.get(entry.revision_id!)!.target, used: Record<string, string> = {...entry.target_revisions, [target]: entry.revision_id!};
+        // What was made from another nucleus or nucleolus is let go (update_target_adoption).
+        const from = (child: string) => used[child] ? revisions.get(used[child])!.recipe as Recipe & {nuclear_revision_id?: string; nucleolar_revision_id?: string} : undefined;
+        for (const child of ["nucleoli", "nucleoplasm"]) if (from(child) && from(child)!.nuclear_revision_id !== used.nuclei) delete used[child];
+        if (from("nucleoplasm") && from("nucleoplasm")!.nucleolar_revision_id !== used.nucleoli) delete used.nucleoplasm;
+        own.target_revisions = used;own.revision_id = entry.revision_id;
+      }
       return selection = {...selection, version: selection.version + 1};
     }
     if (revision?.[2] === "region-corrections") return correct(revision[1], body as Change);
@@ -170,11 +177,37 @@ describe("a correction as one request (K13-3)", () => {
     await edit.add(runtime, "nuclei");const first = numbers(runtime);await edit.delete(runtime, "nuclei");const second = numbers(runtime);log.length = 0;
     await runtime.undo("f1", "nuclei");expect(numbers(runtime)).toEqual(first);
     await runtime.undo("f1", "nuclei");expect(revisionOf(runtime, "nuclei")).toBe("a-nuclei");expect(runtime.canUndo("f1", "nuclei")).toBe(false);
-    // The nucleoli and nucleoplasm of these nuclei were let go by the correction, and do not come back by themselves.
-    expect(runtime.currentResult("f1", "nucleoli")).toBeUndefined();expect(runtime.currentResult("f1", "cell")).toBeDefined();
+    // The nucleoli and nucleoplasm of these nuclei were let go by the correction, and come back with them.
+    expect((["nucleoli", "nucleoplasm", "cell"] as const).map(target => runtime.currentResult("f1", target)?.revision)).toEqual(["a-nucleoli", "a-nucleoplasm", "a-cell"]);
     await runtime.redo("f1", "nuclei");await runtime.redo("f1", "nuclei");expect(numbers(runtime)).toEqual(second);expect(runtime.canRedo("f1", "nuclei")).toBe(false);
     await quiet();expect(log).toEqual(Array(4).fill("POST /v1/workspaces/w/selection"));
     const now = shown(runtime);await runtime.reload();expect(shown(runtime)).toEqual(now);
+  });
+  it.each(["nuclei", "nucleoli", "nucleoplasm", "cell"] as const)("gives back with an undo, and again with a redo, all that was there: %s", async target => {
+    const {log} = service(true), runtime = await open(), all = ["nuclei", "nucleoli", "nucleoplasm", "cell"] as const, there = () => all.map(one => runtime.currentResult("f1", one)?.revision);
+    const before = there(), first = numbers(runtime);await edit.exclude(runtime, target);const after = there(), second = numbers(runtime);expect(after).not.toEqual(before);log.length = 0;
+    await runtime.undo("f1", target);expect(there()).toEqual(before);expect(numbers(runtime)).toEqual(first);
+    await runtime.redo("f1", target);expect(there()).toEqual(after);expect(numbers(runtime)).toEqual(second);
+    await runtime.undo("f1", target);await quiet();expect(log).toEqual(Array(3).fill("POST /v1/workspaces/w/selection"));
+    // As it is saved.
+    const now = shown(runtime);await runtime.reload();expect(there()).toEqual(before);expect(shown(runtime)).toEqual(now);
+  });
+  it("names the regions that change, and their new outlines, while a correction, an undo or a redo is saved", async () => {
+    service(true);const runtime = await open(), seen: unknown[] = [];
+    runtime.subscribe(() => {const {changing} = runtime.getSnapshot();if (changing && seen.at(-1) !== changing) seen.push(changing);});
+    const was = triangle(8);
+    await edit.replace(runtime, "nuclei");await runtime.undo("f1", "nuclei");await runtime.redo("f1", "nuclei");await edit.delete(runtime, "nuclei");await runtime.undo("f1", "nuclei");
+    expect(seen).toEqual([{target: "nuclei", ids: [2], outlines: [drawn]}, {target: "nuclei", ids: [2], outlines: [was]}, {target: "nuclei", ids: [2], outlines: [drawn]}, {target: "nuclei", ids: [2], outlines: []}, {target: "nuclei", ids: [], outlines: [drawn]}]);
+    expect(runtime.getSnapshot().changing).toBeNull();
+  });
+  it("does not take its own correction for a change of another tab when the look at what is saved is late", async () => {
+    const saved = service(true), runtime = await open(), answered = api.request.getMockImplementation()!;
+    let go = () => {};const held = new Promise<void>(resolve => {go = resolve;});
+    // Read before the correction was saved, and there after it.
+    api.request.mockImplementation(async (path: string) => {const value = await answered(path);if (path.endsWith("/selection")) await held;return value;});
+    const looked = runtime.lookAgain();await edit.add(runtime, "nuclei");go();expect(await looked).toBe(false);
+    expect(runtime.canUndo("f1", "nuclei")).toBe(true);
+    api.request.mockImplementation(answered);saved.elsewhere();expect(await runtime.lookAgain()).toBe(true);
   });
   it("takes one at a time: a second one that starts meanwhile is refused, and nothing of it is sent", async () => {
     const {log} = service(true), runtime = await open();log.length = 0;

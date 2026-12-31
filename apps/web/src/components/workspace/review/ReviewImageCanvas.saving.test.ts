@@ -56,6 +56,16 @@ describe("a correction that is being saved", () => {
     const deleted = answer();draw({onDelete: deleted.save});await press("選択領域を削除");expect(deleted.save).toHaveBeenCalledWith(1);expect(leaving()).toEqual(["1"]);
     await deleted.no();expect(leaving()).toEqual([]);expect(host.querySelector("[role=alert]")!.textContent).toBe("操作を完了できませんでした。");
   });
+  it("shows what an undo or a redo changes, also on an image that is opened again meanwhile, and no value of before", async () => {
+    const values = {label: "核の面積", text: (id: number) => `${id}00`}, named = () => [...host.querySelectorAll("[data-region]")].map(node => node.getAttribute("aria-label"));
+    const own = {values, changing: null};draw(own);expect(named()[0]).toBe("領域 1 · 核の面積：100");
+    draw({...own, changing: {ids: [2], outlines: [square(40)]}});
+    expect(leaving()).toEqual(["2"]);expect(sent()).toBe("40,0 50,0 50,10 40,10");expect(named()).toEqual(["領域 1", "領域 2"]);
+    draw(own);expect(leaving()).toEqual([]);expect(sent()).toBeUndefined();expect(named()[1]).toBe("領域 2 · 核の面積：200");
+    // The one that is drawn here is not shown twice.
+    const {save, yes} = answer();draw({...own, onEdit: save});await outline("領域を描画");await press("描画を保存");draw({...own, onEdit: save, changing: {ids: [], outlines: [[[30, 30], [40, 30], [40, 40]]]}});
+    expect(host.querySelectorAll("[data-sent]")).toHaveLength(1);await yes();
+  });
   it("looks as before where a correction is a job", async () => {
     const {save} = answer();draw({onEdit: save, shownAtOnce: false});await outline("領域を描画");const drawing = () => host.querySelector("polygon")!.outerHTML, before = drawing();
     await press("描画を保存");expect(drawing()).toBe(before);expect(leaving()).toEqual([]);

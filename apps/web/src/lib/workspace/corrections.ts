@@ -30,6 +30,13 @@ export function correctedMasks(before: readonly Outline[], {changed, removed_ids
   return {regions: [...before.filter(({id}) => !touched.has(id)), ...changed].sort((one, other) => one.id - other.id), metadata};
 }
 
+/** What another adopted result changes on the image: the regions of before that go or look otherwise, and how those look that come. */
+export function outlineChange(before: readonly Outline[], after: readonly Outline[]): {ids: number[]; outlines: Point[][]} {
+  const by = (regions: readonly Outline[]) => {const all = new Map<number, Point[][]>();for (const {id, points} of regions) all.set(id, [...all.get(id) ?? [], points]);return all;};
+  const one = by(before), other = by(after), same = (id: number) => JSON.stringify(one.get(id)) === JSON.stringify(other.get(id));
+  return {ids: [...one.keys()].filter(id => !same(id)), outlines: [...other].flatMap(([id, points]) => same(id) ? [] : points)};
+}
+
 /** Of a field's results, those that the saved selection uses. What was made from outlines that changed is not among them. */
 export function stillAdopted<T extends {result: {revision: string}}>(results: Partial<Record<string, T>>, selection: WorkspaceSelection | null, field: string): Partial<Record<string, T>> {
   const entry = selection?.entries.find(value => value.field_id === field), used = new Set([entry?.revision_id, ...Object.values(entry?.target_revisions ?? {})]);

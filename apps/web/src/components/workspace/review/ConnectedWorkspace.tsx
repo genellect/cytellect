@@ -907,11 +907,11 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const [overview,setOverview]=useState<{key:string;value:AcquisitionOverview}|null>(null);
   const overviewKey=!demo&&!r.loading&&data?.workspaceId&&fields.length?`${data.workspaceId}:${fields.map(value=>value.id).sort().join()}`:"";
   const readOverview=r.adapter.acquisition;
-  // (A correction of outlines changes nothing of it.)
-  const working=r.busy&&!r.detecting&&!r.correcting;
-  useEffect(()=>{if(!overviewKey||adding||working)return;let live=true;const key=overviewKey;
+  // (A correction that is one request changes nothing of it.)
+  const working=r.busy&&!r.correcting;
+  useEffect(()=>{if(!overviewKey||adding||working&&!r.detecting)return;let live=true;const key=overviewKey;
     readOverview(key.slice(0,key.indexOf(":"))).then(value=>{if(live)setOverview({key,value});},()=>{/* The images are used without the line. */});
-    return()=>{live=false;};},[overviewKey,adding,working,readOverview]);
+    return()=>{live=false;};},[overviewKey,adding,working,r.detecting,readOverview]);
   const groupOf=(id:string)=>experiment?.groups.find(group=>group.id===experiment.fields?.[id]?.group_id)?.label;
   // Images that were added to a cell stand there as soon as they come; they are saved with what the names say, or with the
   // researcher's next change of the experiment.
@@ -1352,7 +1352,7 @@ function ImageStage({planes,target,fieldId,region,rows,unread,rowsField,onRegion
           contours={value?.masks.regions||[]} classification={old||candidate?undefined:states(plane.field.id)} colorBy={colorBy} legend={old||candidate?undefined:legend(plane.field.id)} fills={old||candidate?undefined:fills(plane.field.id)} selected={plane.field.id===fieldId?region:undefined}
           label={`${plane.field.label} ${channelName(plane.channel)}`}
           onSelect={n=>onSelect(plane.field.id,plane.channel.id,n)} onOpen={!single?()=>onOpen(plane.field.id,plane.channel.id):undefined}
-          editingKey={`${plane.field.id}:${target}:${value?.revision||"none"}`} editDisabled={r.busy||!editable||!!r.waitingEdit(plane.field.id,target)} shownAtOnce={r.data?.corrections} newOutlineKey={r.data?.corrections?`${plane.field.id}:${target}`:undefined}
+          editingKey={`${plane.field.id}:${target}:${value?.revision||"none"}`} editDisabled={r.busy||!editable||!!r.waitingEdit(plane.field.id,target)} shownAtOnce={r.data?.corrections} changing={r.correcting===plane.field.id&&r.changing?.target===target?r.changing:null} newOutlineKey={r.data?.corrections?`${plane.field.id}:${target}`:undefined}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(plane.field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(plane.field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(plane.field.id,target):undefined} onRedo={editable?()=>r.redo(plane.field.id,target):undefined}

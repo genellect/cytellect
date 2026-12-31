@@ -198,7 +198,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`}
           onSelect={select} editingKey={`${field.id}:${target}:${value?.revision||"none"}`}
-          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)} shownAtOnce={r.data?.corrections} newOutlineKey={r.data?.corrections?`${field.id}:${target}`:undefined}
+          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)} shownAtOnce={r.data?.corrections} changing={r.correcting===field.id&&r.changing?.target===target?r.changing:null} newOutlineKey={r.data?.corrections?`${field.id}:${target}`:undefined}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(field.id,target):undefined} onRedo={editable?()=>r.redo(field.id,target):undefined}
