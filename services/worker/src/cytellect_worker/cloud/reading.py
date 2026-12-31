@@ -29,6 +29,7 @@ from cytellect_api.stored_arrays import kept_files
 
 from ..imports import AskedMeanwhile, Carried, DiskFull, TimeOver, read_all
 from . import bundle_store
+from .originals import Original
 from .run import settings_of
 
 AT_ONCE = 8  # files
@@ -85,6 +86,7 @@ class RemoteBook:
         self._infos: dict[tuple[str, str], dict[str, Any]] = {}  # of the images that were told: that part of an image does not change but here
         self._here: dict[str, tuple[int, int]] = {}  # The files that are there: which, and which copy, by their places.
         self._now: tuple[float, dict[str, Any]] = (0.0, {})
+        self._sent: set[tuple[int, int]] = set()  # which files, and copies, came as the browser sent them
         self._hashes: list[dict[str, Any]] = []
         self._ends = 0
         self._request = ""  # how images are to be read now (cytellect_api.cloud.reading, request_of), and what waits here since it is so
@@ -232,6 +234,8 @@ class RemoteBook:
             if address is None:
                 raise AskedMeanwhile from None
             digest = self._written(address, target, stopped)
+        if address["codec"] == "none":
+            self._sent.add((file["number"], file["copy"]))
         if address["sha256"] is None:
             self._hashes.append({"number": file["number"], "copy": file["copy"], "sha256": digest})
         self._here[file["mark"]] = file["number"], file["copy"]
@@ -257,6 +261,12 @@ class RemoteBook:
                 if pause is None or isinstance(error, bundle_store.AddressRefused) or stopped.wait(pause):
                     raise
         raise AssertionError
+
+    def originals(self) -> list[Original]:
+        """The chosen files that are here, and are not packed in the storage."""
+        found = {number: Original(number, copy, path, path.stat().st_size) for mark, (number, copy) in self._here.items()
+                 if (number, copy) in self._sent and (path := self._place(mark)).is_file()}
+        return [found[number] for number in sorted(found)]
 
     def _tell_hashes(self) -> None:
         hashes, self._hashes = self._hashes, []
@@ -371,6 +381,7 @@ class Read:
     error: str | None
     carried: dict[str, Any] | None = None
     trouble: dict[str, Any] | None = None
+    originals: Sequence[Original] = ()  # The folder stays while there are any: whoever takes them deletes it.
 
 
 def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Path, cancel: threading.Event, end: float, begun: float, waits: Sequence[float],
@@ -382,12 +393,14 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
     (folder / "files").mkdir(parents=True)
     settings = settings_of(folder, work["run_seconds"], memory_mb)
     store = Store(folder, database_url=settings.database_url)  # Only asked for the room on the disk.
+    read: Read | None = None
     book, carried, unfetched = RemoteBook(service, folder, attempt, cancel, end, waits, begun), Carried(), 0
     try:
         carried, unfetched = book.begin()
         book.take_over(carried)
         read_all(store, settings, {"id": work["job"]}, folder / "attempt", cancel.is_set, None, carried, book)
-        return Read(None)
+        read = Read(None, originals=book.originals())
+        return read
     except TimeOver:
         unfetched = unfetched + 1 if book.fetching else 0
         # Neither one that cannot be fetched in time nor one of which nothing comes goes on for ever.
@@ -410,4 +423,5 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
             return Read("stored_file_damaged", trouble=described(problem))
         return Read("disk_full" if ended_by_full_disk(store, problem) else "import_failed", trouble=described(problem))
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        if read is None or not read.originals:
+            shutil.rmtree(folder, ignore_errors=True)

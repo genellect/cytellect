@@ -521,8 +521,6 @@ DIRECT_JOBS_WAITING = 10
 """Queued and running jobs a direct request is refused behind (`queue_full`)."""
 BUDGET_JOBS_WAITING = 100
 """Direct jobs of a laboratory that the month's budget of the Web service keeps back, behind which the next one is refused."""
-# Makes the originals of a workspace smaller in the Web service, which starts it on its own: nobody waits for it or behind it.
-ORIGINALS_COMPRESS = "originals-compress"
 
 
 def direct_jobs_waiting(conn, workspace_id=None):
@@ -535,7 +533,7 @@ def direct_jobs_waiting(conn, workspace_id=None):
     lab = conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar()
     if lab is not None:
         return conn.execute(select(func.count()).where(
-            live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None), jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+            live, jobs.c.lab_id == lab, jobs.c.run_created.is_(None))).scalar_one()
     return sum(1 for (payload,) in conn.execute(select(jobs.c.payload).where(live)).all() if run_step(payload) is None)
 
 
@@ -546,8 +544,7 @@ def direct_refusal(conn, workspace_id) -> str | None:
         return "queue_full"
     lab = select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id).scalar_subquery()
     held = conn.execute(select(func.count()).where(
-        jobs.c.state == "queued", jobs.c.waiting == "budget", jobs.c.lab_id.is_not_distinct_from(lab), jobs.c.run_created.is_(None),
-        jobs.c.kind != ORIGINALS_COMPRESS)).scalar_one()
+        jobs.c.state == "queued", jobs.c.waiting == "budget", jobs.c.lab_id.is_not_distinct_from(lab), jobs.c.run_created.is_(None))).scalar_one()
     return "service_budget_exhausted" if held >= BUDGET_JOBS_WAITING else None
 
 

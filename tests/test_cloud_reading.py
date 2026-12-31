@@ -416,13 +416,26 @@ def test_a_file_that_was_opened_shortly_before_the_end_is_read_by_the_next_conta
 
 def test_a_file_that_takes_all_the_time_of_a_container_is_given_up_though_it_goes_on(web, monkeypatch):
     """It is not silent. The next container would come no further with it."""
-    short(monkeypatch, 8)
-    monkeypatch.setattr(reading, "NEARLY", 0.4)
-    alive = """[(time.sleep(0.2), print('{"alive": true}', flush=True)) for _ in range(300 if path.name.startswith('long') else 0)]"""
-    program(monkeypatch, alive)
+    short(monkeypatch, 120)
+    program(monkeypatch, """[(time.sleep(0.2), print('{"alive": true}', flush=True)) for _ in range(9000 if path.name.startswith('long') else 0)]""")
+    run, goes_on, passes = worker.Pass.run, reading.RemoteBook.goes_on, []
+
+    def remembered(self, *how):
+        passes.append(self)
+        return run(self, *how)
+
+    def over(self):
+        """The time is over once the file has been open for a second, and that was all of it: however long the start took."""
+        what, since = passes[-1]._holding if passes and passes[-1].book is self else ("", 0.0)  # not that of the container before
+        if "long" in what and time.monotonic() - since >= 1.0:
+            self._whole, self.end = 1.0, 0.0
+        return goes_on(self)
+
+    monkeypatch.setattr(worker.Pass, "run", remembered)
+    monkeypatch.setattr(reading.RemoteBook, "goes_on", over)
     ends, view = to_the_end(web, web.choose([("a.tif", tiff(16, 16)[0]), ("long.tif", tiff(16, 18)[0])]))
     assert view["state"] == "done" and [one["name"] for one in view["fields"]] == ["a"] and [one["why"] for one in view["without_picture"]] == ["time"]
-    assert len(ends) <= 4
+    assert ends == ["failed", "failed", "ok"]
 
 
 def test_containers_of_whose_time_nothing_comes_are_not_followed_by_others_for_ever(web, monkeypatch):
@@ -951,8 +964,8 @@ def test_each_job_has_the_time_after_which_its_container_gives_up(web, monkeypat
 
     monkeypatch.setattr(runner.threading, "Timer", timer)
     web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
-    [(seconds, one)] = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
-    assert seconds == 1502 + runner.OVER_SECONDS and one.finished.is_set()
+    (seconds, one), (packing, other) = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
+    assert seconds == 1502 + runner.OVER_SECONDS and packing == runner.PACKING_SECONDS + runner.OVER_SECONDS and one.finished.is_set() and other.finished.is_set()
 
 
 def test_the_words_are_those_of_the_web_service(web, monkeypatch):
