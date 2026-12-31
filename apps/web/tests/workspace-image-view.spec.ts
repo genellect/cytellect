@@ -465,7 +465,7 @@ test("while the added images are being detected, the confirmation before the fir
   await scope.getByRole("button",{name:"キャンセル"}).click();
   await expect(scope).toHaveCount(0);await expect(box).toHaveValue("核小体の面積を比べたい");
   await expect(status).toContainText("核を検出中");expect(proposals).toEqual([]);
-  finish();await expect(status).toHaveText("");
+  finish();await expect(status).toHaveText("検出候補：1 視野");
 });
 
 test("statistics open on the latest saved comparison, the saved comparisons switch, and ?step= opens a tab",async({page,context})=>{
