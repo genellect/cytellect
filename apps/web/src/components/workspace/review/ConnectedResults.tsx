@@ -5,7 +5,7 @@
 import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {noteFigures} from "@/lib/seen-figures";
-import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
+import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,knownMessage,post,request} from "@/lib/api";
 import {noRegionsLabel} from "@/lib/region-types";
 import {formatValue,type Job} from "@/lib/types";
 import {plainFigureLegend} from "@/lib/figure-legend";
@@ -15,8 +15,9 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
-import {askedTwice,unanswered as noAnswer} from "@/lib/unanswered";
-import {useAnswer} from "@/lib/use-answer";
+import {askedTwice,thereIsNone} from "@/lib/unanswered";
+import {useAnswer,useSignedInAgain} from "@/lib/use-answer";
+import type {ColourList} from "@/lib/workspace/use-colours";
 import {read} from "@/lib/workspace/early-reads";
 import {comparisonPollDelay,followJob,resultPath} from "@/lib/workspace/api-adapter";
 import {isPartial,measuredChannels} from "@/lib/workspace/result-regions";
@@ -26,7 +27,7 @@ import {OUTCOME_ROLE_LABELS,declaredAfterResults,outcomeRole,type OutcomeRole,ty
 import {requestedMetric,type RequestedMetric} from "@/lib/workspace/requested-metric";
 import {associationAxes,associationSupported,checkedPlot,chosenSize,comparisonKind,defaultPlot,draftComposition,type SavedFigureDraft,exploratoryPositivity,figurePages,pagePng,regionsAtLimit,resultAtLimit,atLimitLine,type Saturation,emptyMetadata,pageSize,restoredMetric,savedResultJobs,resultRequest,resultSeries,runTable,seriesOrder,withMaskCorrections,type MaskCorrectionRow,type ResultDesign,type ResultOperation,type RenderPlot} from "./connected-results-model";
 import styles from "./connected-results.module.css";
-import {ContactLink} from "./ContactLink";
+
 import {SESSION_ENDED} from "@/lib/cloud-messages";
 import {useSteps,type Step} from "./held-steps";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
@@ -79,7 +80,7 @@ export interface ConnectedResultsProps {
   /** Once the image on the screen has come: the saved results are read behind it while nobody looks at them. */
   behind?:()=>Promise<void>;
   /** It is known what was saved, and with it which measure the view opens on. */
-  /** Whether it is known which stain of one image is which of another. */coloursRead?:boolean;
+  /** Which stain of one image is which of another, as far as it is known. */colourList?:Pick<ColourList,"read"|"lost"|"asking"|"again">;
   onRead?:()=>void;
   /** What was saved stands on the screen, or there is nothing that could: the images may be read now. */
   onSettled?:()=>void;
@@ -136,6 +137,10 @@ interface SavedSource {field_id:string;measured_channel_id?:string;region_set?:{
 interface SavedChannel {channel_id:string;label?:string;stain?:string|null}
 interface SavedRegion {region_set_id?:string;label?:string}
 interface SavedSelection {metric?:string;channel_id?:string|null;source?:string;region_set_id?:string}
+/** Why something did not come, where there are words for it; the end of the session is said above the screen. */
+const reasonOf=(cause:unknown)=>{const known=cause instanceof ApiError?knownMessage(cause.code):cause instanceof TypeError?fail(cause):"";return !known||known===SESSION_ENDED?"":known;};
+/** An answer that this screen cannot show, for example of an older format. */
+const UNREADABLE="result_unreadable";
 interface ResultPayload {other_stains?:Array<{stain:string|null;unnamed?:boolean;unpaired?:boolean;field_ids:string[]}>;acquisition?:ResultAcquisition|null;stratum?:{label:string;levels:Array<{factor:string;level:string}>;declared_stratum_count?:number;field_ids:string[];analysed_field_ids:string[];excluded_fields:Array<{field_id:string;reason:string|null}>};selection?:{saturation?:Saturation[];channel_gate?:{channel?:{channel_id:string;label?:string;stain?:string|null}}};revision_id:string;analysis_kind?:string;source_kind?:string;source_job_id?:string;/** How many rows the figure is drawn from, when they are not in the result (`observations=false`). */observations?:number;source_fields?:SavedSource[];x_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null};y_source?:{acquisition?:ResultAcquisition|null;source_fields?:SavedSource[];metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;plot_data?:Record<string,unknown>[]};figure:{source_files:string[];status?:string;forms?:FigureForm[];presentation?:Presentation;images_missing?:boolean;legend_gaps?:string[];style?:{width_mm?:number};compositions?:Composition[]};metric?:string;channel?:SavedChannel|null;region?:SavedRegion|null;spec?:{plot?:Record<string,unknown>;conditions?:string[];test?:string;method?:string;design?:{kind?:string;runs?:string};selection?:{metric:string;channel_id?:string|null;source?:string;region_set_id?:string;positivity?:{channel_id?:string;gfp_channel_id?:string}|null};x_selection?:SavedSelection;y_selection?:SavedSelection};field_summary?:Record<string,unknown>[];comparisons?:Record<string,unknown>[];associations?:Record<string,unknown>[];counts?:unknown;omnibus?:Record<string,unknown>|null;warnings?:string[];plot_data?:Record<string,unknown>[];estimates?:ComparisonEstimates|null;unit?:string;source_field_ledger?:FieldLedgerRow[];compartment_missing?:MissingSummary|null;mask_corrections?:{fields:MaskCorrectionRow[]}|null}
 type MissingSummary=components["schemas"]["CompartmentMissingSummary"];
 /** A form the saved result supports (common-statistics figure 2.0.0), as the analysis package lists it (FQ-02). */
@@ -201,7 +206,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,coloursRead=true,reread=0,measured=0,compareRequest=0,onCompared,onRead,onSettled,behind,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,colourList,reread=0,measured=0,compareRequest=0,onCompared,onRead,onSettled,behind,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -286,16 +291,19 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const lookedAt=useRef<()=>void>(undefined),waitForPicture=useEffectEvent(async()=>{if(!shown)await Promise.race([behind?.(),new Promise<void>(go=>{lookedAt.current=go;})]);});
   useEffect(()=>{if(shown)lookedAt.current?.();},[shown]);
   const stands=useEffectEvent(()=>onSettled?.());
-  useEffect(()=>{if(!workspace)return;let live=true;let missed:unknown;const ended=()=>setHistoryLost({reason:missed?`保存した結果を読み込めません。${fail(missed)}`:"",turn:historyTurn});
+  useEffect(()=>{if(!workspace)return;let live=true;let missed:unknown;const ended=()=>setHistoryLost({reason:missed?`保存した結果を読み込めません。${reasonOf(missed)}`:"",turn:historyTurn});
     void waitForPicture().then(()=>askedTwice(()=>read<Job[]>(`/v1/workspaces/${workspace}/jobs`))).then(async jobs=>{
     noteFigures(workspace,jobs);
     // One entry per result: a result redrawn many times does not push the others out, and is read once.
     const completed=savedResultJobs(jobs).slice(0,200);
-    const resultOf=async(job:Job):Promise<Saved|null>=>{const result=await askedTwice(()=>request<ResultPayload>(resultPath(job.id)));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
+    const resultOf=async(job:Job):Promise<Saved|null>=>{const result=await askedTwice(()=>request<ResultPayload>(resultPath(job.id)));if(!result.source_kind||!result.figure)throw new Error(UNREADABLE);if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
     // A drawing that cannot be read does not hide its result: whether a declaration came first is judged by its time.
-    const load=async(shown:Job[]):Promise<Saved|null>=>{let lost:unknown;for(const job of shown)try{return await resultOf(job);}catch(cause){if(noAnswer(cause))lost=cause;/* the drawing before it, or the statistics */}missed??=lost;return null;};
+    let answered=true;
+    const load=async(shown:Job[]):Promise<Saved|null>=>{let lost:unknown;for(const job of shown)try{const entry=await resultOf(job);answered=true;return entry;}catch(cause){if(thereIsNone(cause)||cause instanceof Error&&cause.message===UNREADABLE)answered=true;else lost=cause;/* the drawing before it, or the statistics */}missed??=lost;return null;};
     const records:Saved[]=[];
-    for(let start=0;start<completed.length&&records.length<40&&live;start+=20){
+    // Where a whole group gets no answer, the next one is not asked for: the service has more to do than it can.
+    for(let start=0;start<completed.length&&records.length<40&&live&&answered;start+=20){
+      answered=false;
       for(const entry of await Promise.all(completed.slice(start,start+20).map(load)))if(entry&&records.length<40&&!records.some(value=>value.job===entry.job))records.push(entry);
     }
     if(live){setHistory(previous=>[...previous,...records.filter(value=>!previous.some(old=>old.figureJob===value.figureJob||old.job===value.job))]);setHistoryLoaded(true);ended();}
@@ -319,16 +327,10 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // ledger read here is sent as it is with the calculation, and the result counts them in its n (decision 11).
   const compartment=regionSet==="nucleoli"||regionSet==="nucleoplasm";
   const ledgerKey=compartment?JSON.stringify(sources.map(source=>[source.field,source.revision])):"";
-  const [ledger,setLedger]=useState<{key:string;fields:Record<string,CompartmentLedgerEntry>;error:string}|null>(null);
-  useEffect(()=>{if(!ledgerKey)return;let live=true;
-    void Promise.all(sources.map(source=>comparison.compartmentLedger(source.revision,source.field)))
-      .then(values=>{if(live)setLedger({key:ledgerKey,fields:Object.assign({},...values),error:""});})
-      .catch(cause=>{if(live)setLedger({key:ledgerKey,fields:{},error:fail(cause)});});
-    return()=>{live=false;};},[ledgerKey]);// eslint-disable-line react-hooks/exhaustive-deps
-  const currentLedger=ledger?.key===ledgerKey?ledger:null;
-  const unresolvedFields=Object.fromEntries(Object.entries(currentLedger?.fields??{}).filter(([,entry])=>Object.keys(entry.missing).length>0).map(([fid,entry])=>[fid,entry.missing]));
+  const {value:ledger,lost:ledgerLost,error:ledgerError,asking:ledgerAsked,again:readLedger}=useAnswer(ledgerKey||null,async()=>Object.assign({},...await Promise.all(sources.map(source=>comparison.compartmentLedger(source.revision,source.field)))) as Record<string,CompartmentLedgerEntry>);
+  const unresolvedFields=Object.fromEntries(Object.entries(ledger??{}).filter(([,entry])=>Object.keys(entry.missing).length>0).map(([fid,entry])=>[fid,entry.missing]));
   const unresolved=Object.keys(unresolvedFields).length>0;
-  const ledgerReady=!compartment||(!!currentLedger&&!currentLedger.error);
+  const ledgerReady=!compartment||!!ledger;
   // A result answers the measurements and metadata it was calculated from; the adoption record's own version is not
   // part of it (calculating another region writes that record again).
   // An area in µm² or a density also answers the pixel size it was calculated with (#337).
@@ -445,7 +447,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const excludedCount=items.filter(item=>item.excluded).length;
   // What is asked for these images and choices waits for the Web service: it is not asked again, and all else is free.
   const waitingHere=beside[inputsKey]??"",doing=busy||waitingHere;
-  const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&!waitingHere&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
+  // A value of a stain waits until it is known what each image calls that stain: another one could be measured in its place.
+  const stainUnknown=!!colourList&&!colourList.read&&(metricUsesChannel(metric)||nucleusPositivity(metric)||operation==="association"&&metricUsesChannel(xMetric)||!!channelGate);
+  const ready=!stainUnknown&&(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&!waitingHere&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
   const svgFiles=figurePages(saved?.figure.source_files||[]);
   const fieldCheck=!!saved?.figure.source_files.includes("fields.svg");
   // Publication figures list their forms; the saved presentation tells which one is drawn.
@@ -713,7 +717,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const before=resultMode&&!demo&&!loading&&inputsChanged&&!otherChoice&&!stale;
   const pending=resultMode&&!before&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||otherChoice);
   // What was saved is still on its way: nothing is said of the images or of a result yet, and nothing can be pressed that would make one anew.
-  const unreadResults=!demo&&!busy&&!saved&&(workspace?!historyLoaded||!!history.length&&!opened:loading);
+  const unreadResults=!demo&&!busy&&!saved&&(workspace?!historyLoaded||(history.length?!opened:!!historyLost.reason):loading);
   const unanswered=pending||before&&outdatedOpening;
   // Regions whose brightness was cut off are counted beside the choice (F9): those that the shown result analysed, as the service says;
   // before there is one, those of the measured fields, once all of them are read. With a filter of the nuclei it is not known here
@@ -767,11 +771,13 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
   // On グラフ it stands once its drawing is there (EditableFigure says so).
-  const readHistory=()=>setHistoryTurn(value=>value+1),nothingToWaitFor=historyLoaded&&(mode!=="figure"||!history.length);
+  const readHistory=()=>setHistoryTurn(value=>value+1);
+  useSignedInAgain(!demo&&!!historyLost.reason,readHistory);
+  const nothingToWaitFor=historyLoaded&&(mode!=="figure"||!history.length);
   useEffect(()=>{if(nothingToWaitFor)stands();},[nothingToWaitFor]);
   const known=useEffectEvent(()=>onRead?.());
   useEffect(()=>{if(historyLoaded)known();},[historyLoaded]);
-  const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&!historyLost.reason&&coloursRead&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
+  const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&!historyLost.reason&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
   // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
   // identity leaves the declarations out, so whether the design determines the test is part of the key: a choice
@@ -884,7 +890,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
               :`p 値：あり（n = ${runCount} 回）`}/>}
           {!demo&&exploratory&&<p className={styles.figureHint}>検定には、陰性対照に基づくしきい値が必要です。</p>}
         </>}
-        {compartment&&currentLedger?.error&&currentLedger.error!==SESSION_ENDED&&<p role="alert">{currentLedger.error}<ContactLink text={currentLedger.error}/></p>}
+        {ledgerLost&&<OnItsWay className={styles.current} lost={`核小体の対応を読み込めません。${reasonOf(ledgerError)}`} asking={ledgerAsked} onAgain={readLedger}/>}
         {/* Without a result, 計算 is on the condition's card; with one, here (to test or calculate again). Work left in an
             earlier screen takes its place (decision 11). */}
         {/* With the result of this condition on screen, calculating again is a secondary action (#326 U24). */}
@@ -930,6 +936,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       {noticesAbove&&(stale&&!pending||!!error)&&<div className={styles.noticesAbove}>{notices}</div>}
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
+      {!unreadResults&&!!colourList?.lost&&stainUnknown&&<OnItsWay className={`${styles.current} ${styles.unread}`} lost="どの染色がどれかを読み込めません。" asking={colourList.asking} onAgain={colourList.again}/>}
       {!demo&&!unreadResults&&!!historyLost.reason&&<OnItsWay className={`${styles.current} ${styles.unread}`} lost={historyLost.reason} asking={historyAsked} onAgain={readHistory}/>}
       {loading&&!demo&&saved?.historical||unreadResults?shown&&<OnItsWay className={styles.current} text="読み込み中…" lost={historyLost.reason} asking={historyAsked} onAgain={readHistory}/>:pending?<>
         {recorded.length>0&&savedChips}

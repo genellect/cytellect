@@ -35,14 +35,14 @@ const pair = { version: 1, spec: { schema_version: "1.0.0", channel_assignment_v
   groups: [{ id: "c", label: "Control" }, { id: "t", label: "Treated" }], runs: [{ id: "r1", label: "Run1", performed_on: null, acquired_on: null }],
   fields: { a: { group_id: "c", run_id: "r1", sample: null, acquired_on: null }, b: { group_id: "t", run_id: "r1", sample: null, acquired_on: null } } } } };
 /** The analysis of these records. `asked`: what was asked for, in this order. `hold(part)`: that waits until the function that it returns is called.
- * `lost`: what cannot be read, `once`: only the first time. `written`: what the page has written or started. */
+ * `lost`: what cannot be read, `once`: only the first time, `over`: as the session is over, and from then on everything. `written`: what the page has written or started. */
 async function analysis(page: Page, more: Record<string, unknown> = {}) {
   const answers = { ...records, ...more };
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   const { user, lab } = await (await page.request.get("/v1/auth/web/me")).json(), headers = { "X-Cytellect-Account": `${user}.${lab.id}` };
-  const asked: string[] = [], held = new Map<string, Promise<void>>(), lost = new Set<string>(), once = new Set<string>(), written: string[] = [];
-  const failed = (name: string) => once.delete(name) || lost.has(name), busy = { status: 503, headers, json: { detail: "busy_try_again" } };
+  const asked: string[] = [], held = new Map<string, Promise<void>>(), lost = new Set<string>(), over = new Set<string>(), once = new Set<string>(), written: string[] = [];
+  const ended = { status: 401, headers, json: { detail: "session_required" } }, gone = (name: string) => over.has("*") || over.has(name) && !!over.add("*"), failed = (name: string) => once.delete(name) || lost.has(name), busy = { status: 503, headers, json: { detail: "busy_try_again" } };
   page.on("request", request => { const part = new URL(request.url()).pathname; if (request.method() !== "GET" && /^\/v1\/(workspaces|revisions|jobs|region)/.test(part)) written.push(`${request.method()} ${part}`); });
   const hold = (part: string) => { let go!: () => void; held.set(part, new Promise<void>(done => { go = done; })); return () => { held.delete(part); go(); }; };
   const note = async (name: string) => { asked.push(name); for (const [part, free] of held) if (name.includes(part)) await free; };
@@ -50,6 +50,7 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
   await page.route(url => url.pathname.startsWith(`/v1/workspaces/${ID}`), async route => {
     const part = new URL(route.request().url()).pathname.replace(`/v1/workspaces/${ID}`, "");
     await note(part || "analysis");
+    if (gone(part)) { await route.fulfill(ended); return; }
     if (failed(part)) { await route.fulfill(busy); return; }
     await (route.request().method() !== "GET" ? route.fulfill({ status: 204, headers }) : part in answers ? route.fulfill({ headers, json: answers[part] }) : route.fulfill({ status: 404, headers, json: { detail: "not_found" } }));
   });
@@ -70,15 +71,16 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
       masks: { regions, metadata: { mask_revision_id: `r-${field}` } }, config: { recipe, measurement, backgrounds: {}, confirmed_channel_ids: [] } } }
       : what === "nucleus-table" ? { headers, json: nucleusTableFixture({ fieldId: field, revision: `r-${field}`, channels, nuclei: [1, 2, 3] }) } : { headers, json: { entries: [] } });
   });
-  await page.route("**/v1/jobs/drawn/**", async route => {
+  await page.route("**/v1/jobs/drawn*/**", async route => {
     const file = new URL(route.request().url()).pathname.split("/").pop()!;
     await note(file);
+    if (gone(file)) { await route.fulfill(ended); return; }
     if (failed(file)) { await route.fulfill(busy); return; }
     await route.fulfill(file === "result" ? { headers, json: { revision_id: "cohort", source_kind: "region-2d", analysis_kind: "region-comparison", region_comparison_version: "2.0.0", spec: {}, estimates, comparisons: [], counts: [], warnings: [], source_fields: [],
       figure: { source_files: ["figure.svg"], forms: [], compositions: ["quantification"], style: { width_mm: 89 } } } }
       : { headers, contentType: "image/svg+xml", body: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"200\"><text x=\"9\" y=\"90\">Saved figure</text></svg>" });
   });
-  return { asked, hold, lost, once, written };
+  return { asked, hold, lost, over, once, written };
 }
 
 test("all that opens an analysis is asked for at once, and its names and its first picture do not wait for the rest", async ({ page }) => {
@@ -175,14 +177,15 @@ test("a stain that cannot be read leaves the other one on the screen, says so wh
   const picture = (stain: string) => page.locator(`main svg[aria-label='field a ${stain}']`), stains = page.getByRole("group", { name: "染色" });
   await expect(picture("DAPI")).toBeVisible();
   await expect(stains.getByRole("button", { name: "重ねて表示" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("status").filter({ hasText: "GFP：画像プレビューを読み込めません。" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "GFP：画像を読み込めません。" })).toBeVisible();
   await stains.getByRole("button", { name: "GFP" }).click();
-  const said = page.getByRole("status").filter({ hasText: "画像プレビューを読み込めません。" });
+  const said = page.getByRole("status").filter({ hasText: "画像を読み込めません。" });
   await expect(said).toBeVisible();
   await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
   lost.clear();
   await said.getByRole("button", { name: "再読み込み" }).click();
   await expect(picture("GFP")).toBeVisible();
+  await expect(page.locator("[aria-label='field a GFPの画像操作']")).toBeFocused();
   await expect(said).toHaveCount(0);
 });
 
@@ -209,6 +212,7 @@ for (const [part, step] of [["/jobs", "statistics"], ["/jobs", "figure"], ["resu
     // Longer than the screen takes to calculate a choice that has no result.
     await page.waitForTimeout(3000);
     expect(written).toEqual([]);
+    await expect(results.getByRole("button", { name: "計算", exact: true })).toHaveCount(0);
     // The button stays under the keyboard while it is asked again.
     await again.focus();
     await page.keyboard.press("Enter");
@@ -216,8 +220,9 @@ for (const [part, step] of [["/jobs", "statistics"], ["/jobs", "figure"], ["resu
     await expect(again).toBeFocused();
     await expect(again).not.toHaveAttribute("aria-disabled");
     lost.clear();
-    await again.click();
+    await page.keyboard.press("Enter");
     await expect(again).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false);
     await expect(step === "figure" ? results.getByText("Saved figure") : results.getByRole("region", { name: "結果のまとめ" })).toBeVisible();
   });
 
@@ -244,6 +249,7 @@ test("a figure that cannot be read says so and is read again", async ({ page }) 
   lost.clear();
   await said.getByRole("button", { name: "再読み込み" }).click();
   await expect(page.getByText("Saved figure")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^グラフを選択/ })).toBeFocused();
 });
 
 test("the results that somebody opens are asked for at once, though the picture hangs", async ({ page }) => {
@@ -289,7 +295,7 @@ test("a merge without a stain that cannot be read names it, and stays the choice
   const { lost } = await analysis(page);
   lost.add("image a npm1");
   await page.goto(`/workspace/?id=${ID}`);
-  const merge = page.getByRole("button", { name: "重ねて表示" }), said = page.getByRole("status").filter({ hasText: "NPM1：画像プレビューを読み込めません。" });
+  const merge = page.getByRole("button", { name: "重ねて表示" }), said = page.getByRole("status").filter({ hasText: "NPM1：画像を読み込めません。" });
   await merge.click();
   await page.locator("summary[aria-label=重ねる染色]").click();
   await page.getByRole("group", { name: "重ねる染色" }).getByRole("checkbox", { name: "GFP" }).check();
@@ -299,7 +305,7 @@ test("a merge without a stain that cannot be read names it, and stays the choice
   await page.reload();
   await merge.click();
   await expect(merge).toHaveAttribute("aria-pressed", "true");
-  const both = page.getByRole("status").filter({ hasText: "GFP、NPM1：画像プレビューを読み込めません。" }), again = both.getByRole("button", { name: "再読み込み" });
+  const both = page.getByRole("status").filter({ hasText: "GFP、NPM1：画像を読み込めません。" }), again = both.getByRole("button", { name: "再読み込み" });
   await expect(page.locator("main svg[aria-label='field a DAPI']")).toBeVisible();
   await again.focus();
   await page.keyboard.press("Enter");
@@ -309,4 +315,46 @@ test("a merge without a stain that cannot be read names it, and stays the choice
   await again.click();
   await expect(both).toHaveCount(0);
   await expect(merge).toHaveAttribute("aria-pressed", "true");
+});
+
+test("what a value belongs to is not guessed: without the list of the stains nothing is calculated, and it says so", async ({ page }) => {
+  const { lost, written } = await analysis(page, { "/analysis-spec": pair, "/jobs": [] });
+  lost.add("/colours");
+  await page.goto(`/workspace/?id=${ID}&step=statistics`);
+  const results = page.getByRole("region", statistics), said = results.getByRole("status").filter({ hasText: "どの染色がどれかを読み込めません。" });
+  await expect(said).toBeVisible();
+  await expect(results.getByRole("button", { name: "計算", exact: true }).first()).toBeDisabled();
+  await page.waitForTimeout(2000);
+  expect(written).toEqual([]);
+  lost.clear();
+  await said.getByRole("button", { name: "再読み込み" }).click();
+  await expect(said).toHaveCount(0);
+  // Now the choice is calculated, as always.
+  await expect.poll(() => written.length).toBeGreaterThan(0);
+});
+
+for (const part of ["/colours", "result"])
+  test(`the end of a session is no empty answer, and what it kept away is read after the next sign-in (${part})`, async ({ page }) => {
+    const { asked, over, written } = await analysis(page, { "/analysis-spec": pair, ...(part === "/colours" ? { "/jobs": [] } : {}) });
+    over.add(part);
+    await page.goto(`/workspace/?id=${ID}&step=statistics`);
+    await expect.poll(() => asked).toContain(part);
+    await page.waitForTimeout(3000);
+    expect(written).toEqual([]);
+    over.clear();
+    const before = asked.length;
+    // The next answer says that somebody is signed in again.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => asked.slice(before)).toContain(part);
+    await expect(page.getByRole("region", statistics).getByRole("button", { name: "再読み込み" })).toHaveCount(0);
+  });
+
+test("where no result can be read, only the first of them are asked for", async ({ page }) => {
+  const { asked, lost } = await analysis(page, { "/jobs": Array.from({ length: 60 }, (_, at) => ({ id: `drawn${at}`, kind: "statistics", state: "succeeded", revision_id: `cohort${at}`, created: at })) });
+  lost.add("result");
+  await page.goto(`/workspace/?id=${ID}&step=statistics`);
+  await expect(page.getByRole("region", statistics).getByRole("button", { name: "再読み込み" })).toBeVisible();
+  await page.waitForTimeout(1500);
+  // Twenty at a time, each once more by itself.
+  expect(asked.filter(name => name === "result")).toHaveLength(40);
 });

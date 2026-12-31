@@ -15,3 +15,5 @@ export async function askedTwice<T>(ask: () => Promise<T>): Promise<T> {
   try {return await ask();}
   catch (error) {if (!unanswered(error)) throw error; await new Promise(done => setTimeout(done, AGAIN_MS)); return ask();}
 }
+/** Only this answer says that there is none. Every other failure, a session that is over among them, leaves open what there is. */
+export const thereIsNone = (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 404;

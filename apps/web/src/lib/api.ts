@@ -495,7 +495,7 @@ export const messages:Record<string,string> = {
 const providerHttpMessage = (code:string) => /^proposal_provider_http_[45]\d{2}$/.test(code) ? `AI のモデル提供元が HTTP ${code.slice(-3)} を返しました。管理者がサービス設定と接続状態を確認してください。` : undefined;
 /** The text of a known code. `date`: when a limit lifts, which only the Web service's texts name. Why an image was not taken
  * by a route for one TIFF, and what to do next, is in a table of its own. */
-const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || refusalMessage(code) || providerHttpMessage(code);
+export const knownMessage = (code:string, date?:string) => cloudMessage(code, date) || messages[code] || refusalMessage(code) || providerHttpMessage(code);
 export const errorCodeMessage = (code:string):string => knownMessage(code) || code;
 /** Japanese date of a reset or request, in the PC's time zone unless one is given (tests). */
 export function formatDate(value: string | number | null | undefined, timeZone?: string, withTime = false): string {

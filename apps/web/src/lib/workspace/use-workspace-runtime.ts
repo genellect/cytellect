@@ -792,17 +792,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,blank:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
-  type Stain={channel:string;url:string;display:DisplayReceipt}|{channel:string;url:null};
+  type Stain={channel:string;url:string;display:DisplayReceipt}|{channel:string;url:null;/** Another asking for it began since. */older:boolean};
+  const newest=new Map<string,object>();
   /** Reads the image of a stain, once at a time. */
   async function readStain(id:string,channel:string):Promise<Stain>{
-    const key=`${id}\u0000stain\u0000${channel}`;reading.add(key);
-    try{return {channel,...await askedTwice(()=>readPreview(id,channel))};}catch{unread.add(key);return {channel,url:null};}finally{reading.delete(key);}
+    const key=`${id}\u0000stain\u0000${channel}`,own={},last=()=>newest.get(key)===own;reading.add(key);newest.set(key,own);
+    try{return {channel,...await askedTwice(()=>readPreview(id,channel))};}catch{if(last())unread.add(key);return {channel,url:null,older:!last()};}
+    finally{if(last()){reading.delete(key);newest.delete(key);}}
   }
   /** The stains of a field without an image, which nobody reads and which can be read. */
   const lacking=(field:ReviewField)=>field.channels.map(({id})=>id).filter(channel=>{const key=`${field.id}\u0000stain\u0000${channel}`;return !hasPreview(field,channel)&&!reading.has(key)&&!unread.has(key);});
   /** Gives a field the images that came, all in one step. One that it has by now stays, and the second copy goes. */
-  function giveImages(id:string,came:readonly Stain[]){
-    const field=fieldOf(id),given=came.filter(stain=>stain.url!==null),used=closed||!field?[]:given.filter(stain=>!hasPreview(field,stain.channel));
+  function giveImages(id:string,all:readonly Stain[]){
+    // What an older asking could not get says nothing of a stain that is there, or is asked for anew.
+    const field=fieldOf(id),came=all.filter(stain=>stain.url!==null||!stain.older&&!(field&&hasPreview(field,stain.channel))),given=came.filter(stain=>stain.url!==null),used=closed||!field?[]:given.filter(stain=>!hasPreview(field,stain.channel));
     for(const stain of given)if(!used.includes(stain))URL.revokeObjectURL(stain.url);
     if(closed||!field||!came.length)return;
     changeFields(new Set([id]),value=>{

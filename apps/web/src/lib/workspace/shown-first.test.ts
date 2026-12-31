@@ -145,3 +145,23 @@ it("does not take a result that does not come now for none when the analysis is 
   changed = true;await runtime.reload();
   expect([runtime.hasAnalysis("a"), now().results.nuclei?.revision]).toEqual([true, "r-c"]);
 });
+
+it("keeps an image that came with the second asking when the first one fails after it", async () => {
+  const {runtime, now, images} = await open();
+  runtime.showFields(["a"], {a: ["dapi"]});await vi.waitFor(() => expect(asked).toHaveLength(2));
+  const first = waiting.get("a dapi")!, outlines = waiting.get("a regions")!;
+  waiting.clear();runtime.readMissed(true);await vi.waitFor(() => expect([...waiting.keys()].sort()).toEqual(["a dapi", "a regions"]));
+  await give("a dapi");await give("a regions");expect(images()).toEqual(["dapi"]);
+  first(true);outlines();await new Promise(done => setTimeout(done, 20));
+  expect([images(), now().missing, now().error]).toEqual([["dapi"], undefined, undefined]);
+});
+
+it("does not call an image lost that is asked for anew when the older asking fails", async () => {
+  const {runtime, now, images} = await open();
+  runtime.showFields(["a"], {a: ["dapi"]});await vi.waitFor(() => expect(asked).toHaveLength(2));
+  const first = waiting.get("a dapi")!, outlines = waiting.get("a regions")!;
+  waiting.clear();runtime.readMissed(true);await vi.waitFor(() => expect(waiting.size).toBe(2));
+  first(true);outlines();await new Promise(done => setTimeout(done, 20));
+  expect(now().missing).toBeUndefined();
+  await give("a dapi");await give("a regions");expect(images()).toEqual(["dapi"]);
+});

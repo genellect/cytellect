@@ -1,7 +1,8 @@
 /** The colours of all images together. Which colour of one image is which of another is decided by the service alone, for the results and for
  * this list (one_colour.py): images can hold one stain under several IDs, and one ID can be the nuclei here and another stain there. */
 import {useEffect, useMemo, useState} from "react";
-import {askedTwice, unanswered} from "../unanswered";
+import {askedTwice, thereIsNone} from "../unanswered";
+import {useSignedInAgain} from "../use-answer";
 import type {WorkspaceColour} from "./api-adapter";
 import type {ReviewField} from "./review-preview";
 
@@ -29,18 +30,21 @@ export const askedColour = (colours: readonly WorkspaceColour[], chosen: ChosenS
 const NONE: WorkspaceColour[] = [];
 const WAIT_MS = 250;  // while images come one by one
 
-/** `read`: false while it is not known which stain of one image is which of another; no result is asked for by itself then. */
-export function useColours(get: ((workspace: string) => Promise<WorkspaceColour[]>) | undefined, workspace: string | undefined, fields: readonly ReviewField[]): {colours: WorkspaceColour[]; read: boolean} {
-  const [found, setFound] = useState<{workspace: string; colours: WorkspaceColour[]} | null>(null);
+/** `read`: false while it is not known which stain of one image is which of another; nothing that needs a stain is calculated then. `lost`: the
+ * list did not come, also while it is asked for again (`asking`, `again`). */
+export interface ColourList {colours: WorkspaceColour[]; read: boolean; lost: boolean; asking: boolean; again: () => void}
+export function useColours(get: ((workspace: string) => Promise<WorkspaceColour[]>) | undefined, workspace: string | undefined, fields: readonly ReviewField[]): ColourList {
+  const [found, setFound] = useState<{workspace: string; colours: WorkspaceColour[] | null; turn: number} | null>(null), [turn, setTurn] = useState(0);
   const said = useMemo(() => JSON.stringify(fields.map(({id, channels, nuclearChannelId, exclusionReason}) => [id, nuclearChannelId, !!exclusionReason, channels.map(({id, stain, label, role}) => [id, stain, label, role])])), [fields]);
   useEffect(() => {
     if (!get || !workspace || said === "[]") return;
     let gone = false;
     // Without an answer the channels of the image on the screen are offered.
-    const wait = setTimeout(() => void askedTwice(() => get(workspace)).then(colours => {if (!gone) setFound({workspace, colours});},
-      error => {if (!gone && !unanswered(error)) setFound({workspace, colours: []});}), WAIT_MS);
+    const wait = setTimeout(() => void askedTwice(() => get(workspace)).then(colours => {if (!gone) setFound({workspace, colours, turn});},
+      error => {if (!gone) setFound({workspace, colours: thereIsNone(error) ? [] : null, turn});}), WAIT_MS);
     return () => {gone = true;clearTimeout(wait);};
-  }, [get, workspace, said]);
-  const own = found && found.workspace === workspace ? found.colours : null;
-  return {colours: own ?? NONE, read: !get || !!own};
+  }, [get, workspace, said, turn]);
+  const own = found && found.workspace === workspace ? found : null, lost = !!own && !own.colours, again = () => setTurn(before => before + 1);
+  useSignedInAgain(lost, again);
+  return {colours: own?.colours ?? NONE, read: !get || !!own?.colours, lost, asking: own?.turn !== turn, again};
 }

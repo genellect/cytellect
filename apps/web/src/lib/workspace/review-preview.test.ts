@@ -113,7 +113,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(data.fields[0].results).toEqual({});
     expect(data.fields[0].nuclearChannelId).toBeUndefined();
     expect(data.fields[0].error).toContain("採用した領域または測定値を読み込めません");
-    if (demo) expect(data.fields[0].error).toContain("画像プレビューを読み込めません");
+    if (demo) expect(data.fields[0].error).toContain("画像を読み込めません");
     expect(data.fields[0].error).not.toContain("private");
     expect(calls.post).not.toHaveBeenCalled();
   });

@@ -158,7 +158,7 @@ async function readPreviews(field: Pick<ReviewField, "id" | "channels" | "previe
   return !field.missing;
 }
 export const hasPreview = (field: Pick<ReviewField, "previews" | "previewDisplay">, channel: string) => !!field.previews[channel] && field.previewDisplay?.[channel] !== undefined;
-export const PREVIEW_FAILED = "画像プレビューを読み込めません。", RESULTS_FAILED = "採用した領域または測定値を読み込めません。";
+export const PREVIEW_FAILED = "画像を読み込めません。", RESULTS_FAILED = "採用した領域または測定値を読み込めません。";
 /** What a field says is wrong, with `reason` while it holds and without it once it does not. */
 export function withReason(error: string | undefined, reason: string, holds: boolean): string | undefined {
   if (!!error?.includes(reason) === holds) return error;
