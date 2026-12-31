@@ -1463,6 +1463,15 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     read();await vi.waitFor(()=>expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("older-f2"));expect(runtime.getSnapshot().progress.f1).toBe(busy);
     end();await opening;expect(["f1","f2"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual(["new-f1","older-f2"]);expect(runtime.getSnapshot()).toMatchObject({loading:false,busy:false});
   });
+  it("follows a run without the images whose outlines were changed since it began: the service leaves them out of it",async()=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]);
+    const run=(state:"running"|"succeeded",...fields:string[]):Run=>({id:"new",workspace_id:"w",spec_version:1,target:"nuclei",state,created:9,updated:9,steps:fields.map(field=>step(recipe,field,state,{revision_id:state==="running"?null:`new-${field}`}))});
+    const said:string[]=[];runtime.subscribe(()=>{said.push(runtime.getSnapshot().progress.f1??"");});
+    // f1 was corrected in another tab. f3 takes the place of an image while the run goes on, and belongs to it.
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("running","f2")),waitingRuns:vi.fn(async()=>[]),waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState:(run:Run)=>void)=>{onState(run("running","f1","f2"));const end=run("succeeded","f1","f2","f3");onState(end);return end;})});
+    await runtime.load("w");
+    expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual([undefined,"new-f2","new-f3"]);expect(new Set(said)).toEqual(new Set([""]));
+  });
   it("reads no further run, and follows none, for an opening that was left while it read what waits",async()=>{
     const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]);let read!:()=>void;const held=new Promise<void>(done=>{read=done;}),asked:string[]=[];
     const run=(id:string,state:"running"|"succeeded",created:number,field:string):Run=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state,created,updated:created,steps:[step(recipe,field,state,{revision_id:state==="running"?null:`${id}-${field}`})]});

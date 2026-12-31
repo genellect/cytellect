@@ -259,10 +259,13 @@ def test_a_result_that_was_deleted_since_is_found_anew(growing):
     assert found != one and corrections is None
 
 
-@pytest.mark.parametrize("end", ["failed", "cancelled"])
-def test_what_a_run_without_success_found_does_not_stand_over_a_correction_made_since(growing, monkeypatch, end):
+@pytest.mark.parametrize("end", ["failed", "cancelled", "running"])
+def test_what_a_run_found_does_not_stand_over_a_correction_used_since_however_the_run_goes(growing, monkeypatch, end):
     growing.add(4, 5, 6)
     growing.found(4, 5, 6, use=True)
+    before = growing.used(4)
+    corrected = growing.correct(4)
+    growing.use(4, before)
     detect = regions.detect_nuclei
 
     def once(image, *args, **kwargs):
@@ -275,11 +278,12 @@ def test_what_a_run_without_success_found_does_not_stand_over_a_correction_made_
     if end == "failed":
         growing.finish()
     else:
-        for _ in range(2):  # Two images are found, and then it is stopped.
+        for _ in range(2):  # Two images are found, and the third is still to come.
             advance_workspace_runs(growing.app.state.store, growing.settings)
             finish_analysis(growing.app, growing.settings)
             advance_workspace_runs(growing.app.state.store, growing.settings)
-        growing.ask("POST", f"runs/{run}/cancel")
+        if end == "cancelled":
+            growing.ask("POST", f"runs/{run}/cancel")
     names = {fid: width for width, fid in growing.fields.items()}
 
     def shown():
@@ -287,9 +291,7 @@ def test_what_a_run_without_success_found_does_not_stand_over_a_correction_made_
         assert (view["id"], view["state"]) == (run, end)
         return {names[step["field_id"]]: step["state"] in ("succeeded", "reused") for step in view["steps"]}
 
-    before = shown()
-    assert before == {4: True, 5: True, 6: False}
-    corrected = growing.correct(4)
-    # The image that was corrected keeps what is in use of it; the others say what was found of them, and that the last one was not.
+    assert shown() == {4: True, 5: True, 6: False}
+    # In another tab, the correction is made anew. The others say what was found of them, and that the last one was not.
+    growing.use(4, corrected)
     assert shown() == {5: True, 6: False}
-    assert growing.used(4) == corrected
