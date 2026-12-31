@@ -1,6 +1,6 @@
 /** Sending that was cut off goes on with the files that are chosen again (docs/drafts/cloud-migration/units-web.md, W14-3; OS-02). */
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -59,26 +59,26 @@ test("18 fields that were cut off after the 20th file go on when the folder is c
   await expect(goOn(page)).toHaveCount(0);
 });
 
-test("the files are known by what they hold: a copy of the folder goes on, though it and one file are called something else", async ({ page }) => {
-  const before = await cutOff(page, 20), copy = join(HOME, "backup");
-  cpSync(DAY, copy, { recursive: true }); // copied just now: no time of change is that of before
-  expect(statSync(join(copy, NAMES[0])).mtimeMs).not.toBe(statSync(join(DAY, NAMES[0])).mtimeMs);
-  renameSync(join(copy, basename(before[0])), join(copy, "first.tif"));
-  await chooseFolder(page, copy);
+test("a copy that keeps its times goes on, too, chosen with the folder above it", async ({ page }) => {
+  await cutOff(page, 20);
+  const above = join(HOME, "backup");
+  cpSync(DAY, join(above, basename(DAY)), { recursive: true, preserveTimestamps: true });
+  await chooseFolder(page, above);
   await expect(images(page)).toHaveCount(18, { timeout: 120_000 });
   expect(sorted(storage.puts.map(path => basename(path)))).toEqual(sorted(NAMES)); expect(sorted(storage.hashes)).toEqual(sorted(hashes));
 });
 
-test("a file with one other byte is another one, though its name, its size and its time are the same", async ({ page }) => {
+test("a folder that has the same names and is not the same is new as a whole: nothing of it takes a missing place", async ({ page }) => {
   const before = await cutOff(page, 20), changed = join(HOME, "changed", basename(DAY)), name = basename(before[0]);
   cpSync(DAY, changed, { recursive: true, preserveTimestamps: true });
+  // One other byte in one file that had come: its name, its size and its time are the same.
   const content = readFileSync(join(changed, name)); content[content.length - 1] = 99;
   writeFileSync(join(changed, name), content); utimesSync(join(changed, name), WHEN, WHEN);
   expect(statSync(join(changed, name)).mtimeMs).toBe(statSync(join(DAY, name)).mtimeMs);
   await chooseFolder(page, changed);
-  await expect(images(page)).toHaveCount(19, { timeout: 120_000 });
-  // It is an image of its own, and that of before stays as it was sent.
-  expect(sorted(storage.hashes)).toEqual(sorted([...hashes, hashOf(join(changed, name))]));
+  await expect(images(page)).toHaveCount(18, { timeout: 120_000 });
+  expect(sorted(storage.hashes.slice(20))).toEqual(sorted(NAMES.map(name => hashOf(join(changed, name)))));
+  await expect(page.getByRole("button", { name: /^取込 \d+件/ })).toBeVisible();
 });
 
 test("when all files had arrived before the page was closed, they are read without a question", async ({ page, context }) => {
