@@ -2,7 +2,8 @@
 (cytellect_worker.imports), but for the database, which only the service knows. It is asked and told (cytellect_api.cloud.reading).
 
 All chosen files are fetched before any is opened: which of them belong together is seen by their names and by the beginning of each. The
-files of an image are sent as soon as it was read, and only then the service hears of it. When the time of the job is nearly over, the
+files of an image are sent as soon as it was read, those of a few images at the same time while the next one is read, and only then the
+service hears of it, of each image in its turn. When the time of the job is nearly over, the
 reading stops, and says what the next container needs to go on.
 """
 
@@ -12,8 +13,9 @@ import json
 import shutil
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -32,6 +34,8 @@ from . import bundle_store
 from .run import settings_of
 
 AT_ONCE = 8  # files
+IMAGES_AT_ONCE = 4  # that are sent while the next one is read
+SENDING_BYTES = 256 * 1024**2  # that these may take together, of the disk above all; a larger image is sent alone
 ASKED_BYTES = 1024**3  # addresses are asked for so much at a time: they are good for some minutes only
 NEWS_SECONDS = 2.0  # between two words of the progress: each takes its turn among all that is written in the service
 LOOK_SECONDS = 5.0  # after which it is asked whether something else is wanted by now, when there was nothing to tell
@@ -72,6 +76,14 @@ def slim(row: Mapping[str, Any], names: Sequence[str] = OF_THE_READING) -> dict[
     return {**{name: row[name] for name in ("id", "display_name", "import_id", "import_key", "made_of")}, "image_info": told_info(row["image_info"], names)}
 
 
+@dataclasses.dataclass
+class _Sent:
+    """An image that was read, while its files are on their way."""
+    size: int
+    files: Future[None] | None  # None for one that brings none
+    tell: Callable[[], None] = lambda: None
+
+
 class RemoteBook:
     """What Pass asks (import_book.Book): decided here with what the service has told, and written there."""
 
@@ -89,6 +101,9 @@ class RemoteBook:
         self._ends = 0
         self._request = ""  # how images are to be read now (cytellect_api.cloud.reading, request_of), and what waits here since it is so
         self._carried = Carried()
+        self._sender = ThreadPoolExecutor(IMAGES_AT_ONCE)
+        self._sending: deque[_Sent] = deque()  # in the order in which they were read, and in which the service hears of them
+        self._any_told = False
 
     def _ask(self, seconds: float | None = None, waits: Sequence[float] | None = None, **asked: Any) -> dict[str, Any]:
         answer = self.service.ask("reading", asked, seconds, waits)
@@ -147,6 +162,7 @@ class RemoteBook:
         """It is asked each time (base)."""
 
     def base(self) -> dict[str, Any]:
+        self._all_sent()
         told, self._told = self._told or self._record(), None
         record = told["record"]
         if told["request"] != self._request:  # The service has forgotten the images that wait: they were read in another way.
@@ -270,6 +286,7 @@ class RemoteBook:
             return False
         if time.monotonic() >= self.end:
             raise TimeOver
+        self._those_sent()
         return True
 
     def changes(self) -> dict[str, Any]:
@@ -282,51 +299,101 @@ class RemoteBook:
         return self._whole is not None and seconds >= NEARLY * self._whole
 
     def save(self, read: int | None, now: str | None = None, **values: Any) -> None:
-        """A long list is told less often: it is written anew as a whole."""
+        """A long list is told less often: it is written anew as a whole. It says what became of the files, and so comes after their images."""
+        if values:
+            self._all_sent()
         for name, value in values.items():
             self.pauses[name] = len(json.dumps(value)) / LIST_BYTES_PER_SECOND
         self._seen = values.get("seen", self._seen)
         self._ask(news={**values, **({} if read is None else {"progress": {"read": read, "now": now}})})
 
     def bring(self, found: dict[str, Any], folder: Path | None) -> None:
-        """The files of an image to the storage. They are not needed here any more."""
+        """The files of an image go to the storage, beside those of the images before it and while the next one is read."""
+        kept = [*kept_files(found["image_info"])] if folder is not None else []
+        size = sum((folder / name).stat().st_size for name in kept) if folder is not None else 0
+        while self._sending and (len(self._sending) >= IMAGES_AT_ONCE or size + sum(one.size for one in self._sending) > SENDING_BYTES):
+            self._first_sent()
+        self._sending.append(_Sent(size, self._sender.submit(self._send, found, folder, kept) if folder is not None else None))
+
+    def _send(self, found: dict[str, Any], folder: Path, kept: Sequence[str]) -> None:
+        """They are not needed here any more."""
         from .runner import send
 
-        if folder is None:
-            return
-        info, packed = found["image_info"], self.folder / "packed"
-        shutil.rmtree(packed, ignore_errors=True)
-        packed.mkdir()
-        ready = {name: (packed / str(number), pack(folder / name, packed / str(number))) for number, name in enumerate(kept_files(info))}
-        shutil.rmtree(folder)
-        found["attempt"] = self.attempt
-        found["files"] = [{"path": name, **{what: record[what] for what in ("bytes", "sha256", "stored_bytes")}} for name, (_, record) in ready.items()]
-        uploads = self.service.ask("outputs", {"field": {"id": found["id"], "back": found["back"], "channels": [one["channel_id"] for one in info["channels"]]}, "files": found["files"]})["uploads"]
-        with ThreadPoolExecutor(AT_ONCE) as threads:
-            for task in [threads.submit(send, upload, ready[upload["path"]][0], tuple(self.waits)) for upload in uploads]:
-                task.result()
-        shutil.rmtree(packed)
+        info, packed = found["image_info"], self.folder / "packed" / found["id"]
+        packed.mkdir(parents=True)
+        try:
+            ready = {name: (packed / str(number), pack(folder / name, packed / str(number))) for number, name in enumerate(kept)}
+            shutil.rmtree(folder)
+            found["attempt"] = self.attempt
+            found["files"] = [{"path": name, **{what: record[what] for what in ("bytes", "sha256", "stored_bytes")}} for name, (_, record) in ready.items()]
+            uploads = self.service.ask("outputs", {"field": {"id": found["id"], "back": found["back"], "channels": [one["channel_id"] for one in info["channels"]]}, "files": found["files"]})["uploads"]
+            with ThreadPoolExecutor(AT_ONCE) as threads:
+                for task in [threads.submit(send, upload, ready[upload["path"]][0], tuple(self.waits)) for upload in uploads]:
+                    task.result()
+        finally:
+            shutil.rmtree(packed, ignore_errors=True)
+
+    def _first_sent(self) -> None:
+        """The first of the images that are sent is there, and the service hears of it. That it was read is not lost when the time is over."""
+        one = self._sending[0]
+        while one.files is not None and wait([one.files], timeout=0.5).not_done:
+            if self.cancel.is_set():
+                raise GivenBack
+        self._sending.popleft()
+        if one.files is not None:
+            one.files.result()
+        one.tell()
+
+    def _all_sent(self) -> None:
+        while self._sending:
+            self._first_sent()
+
+    def close(self) -> None:
+        """What was not told of is not there."""
+        self._sending.clear()
+        self._sender.shutdown(wait=True, cancel_futures=True)
 
     def wait(self, found: dict[str, Any]) -> None:
-        """An image that takes the place of another at the end is told now, and nothing of it is needed here but what decides about others."""
-        row = self._far.row(found)
-        self._ask(news={"field": found, "request": self._request})
-        found["row"] = slim(row, (*OF_THE_READING, *OF_THE_PIXELS))
-        for name in ("image_info", "files", "made_of"):
-            found.pop(name, None)
+        """An image that takes the place of another at the end is told once it is there, and nothing of it is needed here but what decides
+        about others."""
+        def tell() -> None:
+            row = self._far.row(found)
+            self._ask(news={"field": found, "request": self._request})
+            found["row"] = slim(row, (*OF_THE_READING, *OF_THE_PIXELS))
+            for name in ("image_info", "files", "made_of"):
+                found.pop(name, None)
+
+        self._told_with(tell)
 
     def forget(self, found: Mapping[str, Any]) -> None:
         """Nothing of it lies here."""
 
     def add(self, found: Mapping[str, Any], read: int, now: str | None) -> None:
-        self._ask(news={"field": found, "progress": {"read": read, "now": now}})
-        row = slim(self._far.row(found))
-        self._infos["rows", row["id"]] = row["image_info"]
-        self._far.rows.append(row)
+        def tell() -> None:
+            self._ask(news={"field": found, "progress": {"read": read, "now": now}})
+            row = slim(self._far.row(found))
+            self._infos["rows", row["id"]] = row["image_info"]
+            self._far.rows.append(row)
+
+        self._told_with(tell)
+
+    def _told_with(self, tell: Callable[[], None]) -> None:
+        """Said of the image that was read last. The first one of a container is waited for: somebody looks at the screen."""
+        self._sending[-1].tell = tell
+        if not self._any_told:
+            self._any_told = True
+            self._all_sent()
+        self._those_sent()
+
+    def _those_sent(self) -> None:
+        """Tells of the images that are there by now."""
+        while self._sending and (self._sending[0].files is None or self._sending[0].files.done()):
+            self._first_sent()
 
     def finish(self, end: Mapping[str, Any], alive: Callable[[], object]) -> bool:
         """What was seen goes ahead, for it can be as long as all the rest. The number says which end it is, when the answer is lost and it
         is asked again. The exchange of many images takes its time: a try that comes meanwhile is told to come later."""
+        self._all_sent()
         if end["seen"] != self._seen:
             self.save(None, seen=end["seen"])
         plan = {name: value for name, value in self._far.planned(end).items() if name != "seen"}
@@ -410,4 +477,5 @@ def read_import(service: Any, work: Mapping[str, Any], attempt: str, folder: Pat
             return Read("stored_file_damaged", trouble=described(problem))
         return Read("disk_full" if ended_by_full_disk(store, problem) else "import_failed", trouble=described(problem))
     finally:
+        book.close()
         shutil.rmtree(folder, ignore_errors=True)

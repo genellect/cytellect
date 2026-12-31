@@ -447,9 +447,14 @@ def test_the_end_of_a_reading_that_does_not_come_through_is_no_reason_to_read_ag
     monkeypatch.setattr(job_queue, "RETURNS", 2)
     view, before = another_height(web)
     real, brought, bring = reading.RemoteBook.finish, [], reading.RemoteBook.bring
+
+    def unheard(book, *_arguments):
+        book._all_sent()  # as the end begins
+        raise runner.StorageError("no_answer")
+
     monkeypatch.setattr(reading.RemoteBook, "bring", lambda book, found, folder: brought.append(found["key"]) or bring(book, found, folder))
     with monkeypatch.context() as patched:
-        patched.setattr(reading.RemoteBook, "finish", lambda *_arguments: (_ for _ in ()).throw(runner.StorageError("no_answer")))
+        patched.setattr(reading.RemoteBook, "finish", unheard)
         states = []
         for _ in range(3):
             assert web.container() == "failed"
@@ -962,3 +967,90 @@ def test_the_words_are_those_of_the_web_service(web, monkeypatch):
         [on_the_web], [there] = (without_picture({"without": [{"why": why, "path": "a", "numbers": [0]}]}, web=one) for one in (True, False))
         assert "このパソコン" not in on_the_web["reason"] + on_the_web["next"] and "アプリを閉じ" not in on_the_web["next"] and on_the_web != there
     assert asked.MOST_ADDRESSES == 100
+
+
+# Several images on their way at the same time
+
+def on_their_way(web, monkeypatch, seconds=0.4):
+    """How many images send at once, at the most, when each takes so long; and the order in which the service heard of them."""
+    lock, now, most, heard, send, ask = threading.Lock(), [0], [0], [], reading.RemoteBook._send, runner.Service.ask
+
+    def slowly(book, found, folder, kept):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        try:
+            time.sleep(seconds if len(heard) % 2 else seconds / 4)  # Those that began later can be there first.
+            return send(book, found, folder, kept)
+        finally:
+            with lock:
+                now[0] -= 1
+
+    def listened(service, route, body, *rest):
+        if route == "reading" and (found := (body.get("news") or {}).get("field")):
+            heard.append(found["name"] if "name" in found else found["id"])
+        return ask(service, route, body, *rest)
+
+    monkeypatch.setattr(reading.RemoteBook, "_send", slowly)
+    monkeypatch.setattr(runner.Service, "ask", listened)
+    return most, heard
+
+
+def nine(web):
+    return web.choose([(f"{number}.tif", tiff(16 + number, 16)[0]) for number in range(9)])
+
+
+def in_order(web):
+    return [row["image_info"]["shape"][0] for row in sorted(web.store.rows(fields, workspace_id=web.wid), key=lambda row: row["position"])]
+
+
+@pytest.mark.parametrize("room, at_once", [(reading.SENDING_BYTES, reading.IMAGES_AT_ONCE), (1, 1)])
+def test_images_are_sent_beside_each_other_and_told_of_in_their_order(web, monkeypatch, room, at_once):
+    """A large image is sent alone, as its packed copy takes room beside it."""
+    monkeypatch.setattr(reading, "SENDING_BYTES", room)
+    most, heard = on_their_way(web, monkeypatch)
+    view = web.read(nine(web)["id"])
+    assert view["state"] == "done" and most[0] == at_once and len(heard) == 9
+    assert in_order(web) == [*range(16, 25)] and web.whole() == 9
+
+
+def test_an_image_whose_files_do_not_come_leaves_those_before_it_and_is_read_again(web, monkeypatch):
+    view, send = nine(web), runner.send
+
+    def lost(upload, path, waits):
+        if number_of[path.parent] == 4:
+            raise runner.StorageError("no_answer")
+        send(upload, path, waits)
+
+    number_of, own = {}, reading.RemoteBook._send
+
+    def numbered(book, found, folder, kept):
+        number_of[book.folder / "packed" / found["id"]] = found["image_info"]["shape"][0] - 16
+        return own(book, found, folder, kept)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(reading.RemoteBook, "_send", numbered)
+        patched.setattr(runner, "send", lost)
+        assert web.container() == "failed"
+    assert (web.job(view["id"])["state"], web.job(view["id"])["waiting"]) == ("queued", "storage") and in_order(web) == [16, 17, 18, 19] and web.whole() == 4
+    dispatch(web.store, web.client.app.state.settings, web.tickets, probe=True)
+    assert web.read(view["id"])["state"] == "done" and in_order(web) == [*range(16, 25)] and web.whole() == 9
+
+
+def test_an_import_that_is_called_off_while_its_images_are_sent_ends_soon(web, monkeypatch):
+    view, begun, own = nine(web), threading.Event(), reading.RemoteBook._send
+
+    def slowly(book, found, folder, kept):
+        if found["image_info"]["shape"][0] > 17:
+            begun.set()
+            time.sleep(3)
+        return own(book, found, folder, kept)
+
+    monkeypatch.setattr(reading.RemoteBook, "_send", slowly)
+    monkeypatch.setattr(worker_routes, "HEARTBEAT_SECONDS", 0.2)
+    calling = threading.Thread(target=lambda: begun.wait(60) and web.client.post(f"/v1/jobs/{view['job_id']}/cancel"))
+    calling.start()
+    since = time.monotonic()
+    web.container()
+    calling.join()
+    assert time.monotonic() - since < 30 and web.job(view["id"])["state"] == "cancelled" and in_order(web) in ([16], [16, 17]) and web.whole() == len(in_order(web))
