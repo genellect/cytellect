@@ -185,7 +185,8 @@ def test_the_database_is_not_asked_for_a_ticket_that_is_not_ours(web, monkeypatc
     web.analysis()
     (ticket,) = web.tickets.asked
     monkeypatch.setattr(Store, "now", lambda *_arguments: pytest.fail("asked"))
-    for wrong in ("v1.a.b", ticket[:-2] + "AA", ""):
+    other = "BB" if ticket.endswith("AA") else "AA"  # One signature in 1,024 ends like the first.
+    for wrong in ("v1.a.b", ticket[:-2] + other, ""):
         for route in ("start", "heartbeat", "outputs", "finish"):
             assert web.ask(route, wrong, 401) == {"detail": "ticket_invalid"}
 
