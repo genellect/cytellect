@@ -13052,6 +13052,22 @@
             "title": "Saturated",
             "description": "The channels with a saturated pixel in a region that is not excluded"
           },
+          "saturated_regions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Saturated Regions",
+            "description": "How many regions those are, by channel; empty where an earlier version saved the result"
+          },
+          "saturation_unknown_regions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Saturation Unknown Regions",
+            "description": "Of how many others nobody can know whether they have such a pixel, by channel"
+          },
           "channel_provenance": {
             "items": {
               "additionalProperties": true,

@@ -79,8 +79,11 @@ export interface SavedResult {
 /** A measured channel's provenance in a region table (and in a result's source fields): protocol 1.0.0 names the
  * confirmed background ROI by its mask, pixel count and median; later protocols keep a `background` record. */
 export interface MeasuredChannelProvenance {
-  channel?: {channel_id?: string} | null;
+  channel?: {channel_id?: string; acquisition_saturation_value?: number | null} | null;
   background?: unknown;
+  /** The end of the type of its values, and the limit of their brightness where that is another one (saturation/1.0.0). */
+  storage_maximum?: number;
+  saturation?: {limit: number | null; found_by: "type" | "recorded_bits" | "values" | null; of_added_planes?: boolean} | null;
   background_mask_sha256?: string; background_pixel_count?: number; background_median?: number;
 }
 /** Raw values (3.0.0) or raw values plus an automatic, unconfirmed background candidate (4.0.0). */

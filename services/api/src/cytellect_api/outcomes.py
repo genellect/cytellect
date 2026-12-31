@@ -10,7 +10,10 @@ Database access).
 """
 import threading
 import time
+from collections import Counter
 
+from cytellect_analysis.regions import LIMIT_UNKNOWN
+from cytellect_analysis.saturation import saturated as reaches_limit
 from cytellect_analysis.saved_report import read_report
 from sqlalchemy import and_, or_, select, update
 
@@ -39,20 +42,25 @@ def analysis_outcome(report) -> dict:
 
 def _field_summaries(report) -> dict:
     """Each measured field without its rows: how many regions it has, the channels measured, those with a saturated pixel
-    in a region that is not excluded, and what each channel was measured from."""
+    in a region that is not excluded and how many such regions, of how many nobody can know it, and what each channel was measured from."""
     excluded = {(item.get("field_id"), item.get("region_id")) for item in report.get("exclusions", [])}
     summaries = {}
     for fid, table in report.get("field_tables", {}).items():
-        regions, channels, saturated = set(), dict[str, None](), set()
+        regions, channels, saturated, unknown = set(), dict[str, None](), Counter[str](), Counter[str]()
         for row in table.get("rows", []):  # once: the rows of a large field are read from its file
             regions.add(row["region_id"])
             channels[row["channel_id"]] = None
-            if (fid, row["region_id"]) not in excluded and (
-                    (row.get("storage_limit_fraction") or 0) > 0 or (row.get("acquisition_saturation_fraction") or 0) > 0):
-                saturated.add(row["channel_id"])
+            if (fid, row["region_id"]) in excluded:
+                continue
+            if (state := reaches_limit(row)) is True:
+                saturated[row["channel_id"]] += 1
+            elif state is None and row.get("storage_limit_missing_reason") == LIMIT_UNKNOWN:
+                unknown[row["channel_id"]] += 1
         summaries[fid] = {"regions": len(regions),
                           "channels": list(channels),
                           "saturated": sorted(saturated),
+                          "saturated_regions": dict(sorted(saturated.items())),
+                          "saturation_unknown_regions": dict(sorted(unknown.items())),
                           "provenance": [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
                                          for source in table.get("channel_provenance", [])]}
     return summaries

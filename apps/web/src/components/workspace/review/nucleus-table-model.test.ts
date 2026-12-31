@@ -63,7 +63,7 @@ describe("nucleus table view",()=>{
     expect(second[4].title).toBe("核小体の候補なし");
     expect(second[9].text).toBe("核小体の候補なし");
     expect(view.rows[2].cells.at(-1)?.text).toBe("除外：mitotic");
-    expect(view.ledger).toBe("核 3 個 · 除外 1 · 核小体を確定 1 · 欠測 1（核小体の候補なし 1） · NPM1の飽和画素を含む核 1");
+    expect(view.ledger).toBe("核 3 個 · 除外 1 · 核小体を確定 1 · 欠測 1（核小体の候補なし 1） · NPM1の飽和した画素を含む核 1");
   });
   it("names a whole-field exclusion and its reason on every nucleus",()=>{
     const excluded={...missing("nucleus_excluded"),status:"not_measured" as const};
@@ -82,13 +82,13 @@ describe("nucleus table view",()=>{
     expect(view.columns.find(column=>column.key==="union")?.label).toBe("核小体の面積 / px²");
     expect(view.rows[0].cells[5].text).toBe("5");
     expect(view.rows[1].cells.at(-1)?.text).toBe("候補の確認待ち");
-    expect(view.ledger).toBe("核 2 個（採用前の候補） · 核小体を確定 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+    expect(view.ledger).toBe("核 2 個（採用前の候補） · 核小体を確定 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和した画素を含む核 1");
   });
   it("counts nucleoli not adopted yet as candidates, not as missing observations (#326 U18)",()=>{
     const pending=missing("nucleolar_revision_not_adopted");
-    expect(nucleusTableView({...table,rows:[row(1,pending),row(2,pending)]},channels).ledger).toBe("核 2 個 · 核小体は採用前の候補 2 · NPM1の飽和画素を含む核 1");
+    expect(nucleusTableView({...table,rows:[row(1,pending),row(2,pending)]},channels).ledger).toBe("核 2 個 · 核小体は採用前の候補 2 · NPM1の飽和した画素を含む核 1");
     expect(nucleusTableView({...table,rows:[row(1,measured),row(2,pending),row(3,missing("review_required"))]},channels).ledger)
-      .toBe("核 3 個 · 核小体を確定 1 · 核小体は採用前の候補 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和画素を含む核 1");
+      .toBe("核 3 個 · 核小体を確定 1 · 核小体は採用前の候補 1 · 欠測 1（候補の確認待ち 1） · NPM1の飽和した画素を含む核 1");
   });
   it("shows the values of candidate nucleoli and names them as candidates, with the same numbers as once adopted (1.1.0)",()=>{
     const candidates={...table,nucleolar_source:{...table.nucleolar_source!,adopted:false}},view=nucleusTableView(candidates,channels),adopted=nucleusTableView(table,channels);
@@ -115,7 +115,7 @@ describe("nucleus table view",()=>{
     const capped={...values("npm1","measure",40,1000,30),acquisition_saturation_fraction:null,acquisition_saturation_missing_reason:"acquisition_limit_unknown",storage_limit_fraction:0.02};
     const view=nucleusTableView({...table,backgrounds:[{channel_id:"npm1",source:"automatic_candidate",confirmed_by_researcher:false,median:8}],
       rows:[row(1,measured,{channels:[values("dna","nuclear_stain",100,2500,null),capped]})]},channels);
-    expect(view.ledger).toBe("核 1 個 · 核小体を確定 1 · NPM1の飽和画素を含む核 1 · NPM1の補正値は自動推定の背景（未確認）");
+    expect(view.ledger).toBe("核 1 個 · 核小体を確定 1 · NPM1の飽和した画素を含む核 1 · NPM1の補正値は自動推定の背景（未確認）");
   });
   it("names nucleoli that could not be read for the field, and why confirmed nucleoli have no µm²",()=>{
     const unread=nucleusTableView({...table,nucleolar_source:null,rows:[row(1,{...missing("nucleolar_revision_unavailable"),status:"not_measured"})]},channels);
