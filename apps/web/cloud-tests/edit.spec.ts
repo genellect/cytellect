@@ -190,8 +190,8 @@ test("nothing moves under a press when a correction begins or ends to be saved",
       const before = await places(); expect(Object.keys(before)).toEqual(expect.arrayContaining(["この視野を除外"]));
       await button(page, change).click(); await page.waitForTimeout(400); expect.soft(moved(before, await places()), `${change} ${width}, table ${table}: while it is saved`).toEqual([]);
       go(); await expect(outlines(page)).toHaveCount(undo ? 1 : 0); await expect(page.getByText("更新中").filter({ visible: true })).toHaveCount(0); await page.waitForTimeout(400);
-      // A table under the image that has a row more is higher.
-      const after = await places(); if (table) for (const own of [before, after]) for (const place of Object.values(own)) place[1] = 0;
+      // A table under the image is higher with a row more, and goes to the chosen row, also sideways: there the buttons count.
+      const after = await places(); if (table) for (const own of [before, after]) for (const [name, place] of Object.entries(own)) { if (place.length < 4) delete own[name]; place[1] = 0; }
       expect.soft(moved(before, after), `${change} ${width}, table ${table}: saved`).toEqual([]);
     }
   }
