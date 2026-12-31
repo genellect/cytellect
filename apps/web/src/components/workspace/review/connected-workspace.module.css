@@ -86,8 +86,11 @@
 .workspace button[data-primary]{background:var(--accent);color:#fff;border-color:var(--accent);padding:4px 12px;border-radius:5px}
 
 /* An image of the list with regions at the limit of the brightness. */
-.fieldCard{position:relative}.fieldCard .atLimit{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:18px;height:18px;border-radius:4px;background:#24272bcc;color:#e6e9ed}
-@media(max-width:620px){.fieldCard .atLimit{top:5px;right:5px}}
+.fieldCard{position:relative}.fieldCard .cardUpdating{position:absolute;top:10px;left:10px;padding:2px 5px;border-radius:4px;background:#24272bcc;color:#e6e9ed;font-size:11px;font-style:normal;line-height:14px}.fieldCard .atLimit{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:18px;height:18px;border-radius:4px;background:#24272bcc;color:#e6e9ed}
+@media(max-width:620px){.fieldCard .atLimit{top:5px;right:5px}.fieldCard .cardUpdating{top:25px;left:5px}}
+/* The places of 「更新中」 and of the number of regions are kept: nothing beside them moves. */
+.workspace small.updating{flex:none;color:#65707d;font-size:13px;white-space:nowrap}.updating[data-now=false]{visibility:hidden}
+.workspace .valuesAnd>button[aria-expanded]{min-width:6.6em;text-align:left;font-variant-numeric:tabular-nums}
 /* What the files say, below the images (genellect/cytellect#337). */
 .measureToggle .imageFacts{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:2px 20px;margin:0;font-size:13px;color:#3b4656}.imageFacts>span{margin:0!important}
 .workspace .imageFacts>span>button,.workspace .imageReading>span>button{border:0;background:none;min-height:24px;padding:2px 4px;color:#1757b6;text-decoration:underline;text-underline-offset:3px;font-size:13px}

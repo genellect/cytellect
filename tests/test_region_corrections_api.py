@@ -1,6 +1,7 @@
 """One request corrects an outline, measures it and adopts it, or leaves nothing (cytellect_api/region_corrections.py).
 
 The image is a registered public one (BBBC013) with the outlines that were saved for it. What a detector would find is given."""
+import gc
 import json
 import threading
 import time
@@ -243,6 +244,22 @@ def test_corrected_nuclei_drop_what_was_made_from_them(page):
     assert [result["target"] for result in said["results"]] == ["nuclei"] and page.entry()["target_revisions"] == page.at
 
 
+@pytest.mark.parametrize("target", ["nuclei", "nucleoli"])
+def test_an_undo_gives_back_what_was_made_from_the_outlines(target, page):
+    """The screen saves what was adopted before the correction, all of it at once (docs/drafts/cloud-migration/units-web.md, K13-3)."""
+    def travel(rid, targets):
+        selection = page.selection()
+        next(entry for entry in selection["entries"] if entry["field_id"] == page.fid).update(revision_id=rid, target_revisions=targets)
+        page.space.post(f"workspaces/{page.space.id}/selection", 200, json=selection)
+        assert page.entry()["target_revisions"] == targets
+    before = dict(page.at)
+    page.correct(target, *replacing(page, target))
+    after = dict(page.at)
+    assert after != before
+    travel(before[target], before)
+    travel(after[target], after)
+
+
 def test_corrected_cells_stay_adopted_and_so_do_cells_beside_corrected_nuclei(image, tmp_path):
     """Cells that Cellpose found (here they are given the outlines of the nuclei)."""
     page = Page(Workspace(tmp_path), image, targets=("nuclei", "cell"))
@@ -326,6 +343,23 @@ def test_every_refusal_leaves_nothing_behind(page, image):
     ]:
         refused(page, target, body, status, code)
     page.shows(page.send("nuclei", good).json())  # All that was wrong is told above.
+
+
+def test_an_image_that_is_left_out_can_be_corrected_and_stays_out(nuclei):
+    def leave(reason):
+        selection = nuclei.selection()
+        next(entry for entry in selection["entries"] if entry["field_id"] == nuclei.fid)["exclusion_reason"] = reason
+        nuclei.space.post(f"workspaces/{nuclei.space.id}/selection", 200, json=selection)
+        return nuclei.selection()["version"]
+
+    behind, now = nuclei.request("nuclei", *replacing(nuclei)), leave("blurred")
+    refused(nuclei, "nuclei", behind, 409, "workspace_selection_changed")
+    nuclei.version = now
+    nuclei.correct("nuclei", *replacing(nuclei))
+    assert (nuclei.entry()["exclusion_reason"], nuclei.entry()["revision_id"]) == ("blurred", nuclei.at["nuclei"])
+    nuclei.version = leave(None)
+    assert (nuclei.entry()["exclusion_reason"], nuclei.entry()["revision_id"]) == (None, nuclei.at["nuclei"])
+    nuclei.correct("nuclei", *replacing(nuclei, number=1))
 
 
 def test_a_result_that_is_no_longer_adopted_is_not_corrected(nuclei):
@@ -613,6 +647,21 @@ def test_the_web_service_gives_the_result_of_a_pc(web):
     assert there.store.one(attempts, id=first["lease"])["outputs"].keys() == {"measurements.json", "provenance.json", f"{there.fid}/labels.npy"}
     stranger = there.space.entered(lab="b0000000-0000-4000-8000-00000000000b")
     assert there.send("nuclei", there.request("nuclei", *replacing(there)), stranger).status_code == 404
+
+
+@pytest.mark.parametrize("switch", SWITCHES)
+def test_a_correction_keeps_no_file_of_the_web_service_after_it(switch, web, monkeypatch):
+    """The files that a request has read make room for those of others. One that stays in use for ever takes its room for ever: after some
+    corrections nothing could be read any more (services/api/src/cytellect_api/cloud/cache.py)."""
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", switch)
+    _, there = web
+    for target in ("nucleoli", "nuclei"):
+        there.correct(target, *replacing(there, target))
+    gc.collect()
+    cache = there.store.files._cache
+    with cache._changed:
+        cache._settle()
+        assert {path.name for hand in cache._hands.values() for path in hand} == set()
 
 
 def test_a_storage_that_does_not_answer_costs_nothing_but_time(web, monkeypatch):

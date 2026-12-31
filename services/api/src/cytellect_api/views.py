@@ -3,6 +3,7 @@
 from typing import Annotated, Any, Literal
 
 from cytellect_analysis.contracts import FieldMetadata
+from cytellect_analysis.options import fast
 from cytellect_analysis.plan_adoption import AdoptedPlan
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,6 +13,8 @@ class SessionView(BaseModel):
     retention_mode: Literal["ttl", "manual"]
     retention_hours: float | None
     mode: Literal["local"] | None = None
+    corrections: bool = Field(default_factory=lambda: fast("corrections"),
+                              description="Whether the screen sends a correction as one request (region-corrections)")
 
 
 class LocalSetupView(BaseModel):

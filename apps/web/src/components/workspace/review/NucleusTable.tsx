@@ -9,7 +9,7 @@ import styles from "./nucleus-table.module.css";
 /** Every nucleus of one field in one row: area, each stain's signal and the nucleus's confirmed nucleoli.
  * The values come from the API; a row selects the nucleus on the image, and a nucleus chosen on the
  * image brings its row into view. Missing values show their reason, never a zero. */
-export function NucleusTable({table,channels,gate,request,candidates,selected,onSelect,onSave,aside}:{table:NucleusTableData;channels:NucleusTableChannel[];gate?:NucleusTableGate;selected?:number;onSelect:(n:number)=>void;onSave?:()=>Promise<void>;
+export function NucleusTable({table,updating,channels,gate,request,candidates,selected,onSelect,onSave,aside}:{table:NucleusTableData;/** Its values are of the outlines before a correction. */updating?:boolean;channels:NucleusTableChannel[];gate?:NucleusTableGate;selected?:number;onSelect:(n:number)=>void;onSave?:()=>Promise<void>;
   /** The requested measure of each candidate nucleus (nucleusTableView). */candidates?:ReadonlyMap<number,{value:number|null;text:string}>;
   /** The measure asked for (#317 B6): its column comes first. */request?:RequestedMetric|null;
   /** A control that shares the summary line (the next step), so the rows keep their room. */aside?:ReactNode}){
@@ -21,7 +21,7 @@ export function NucleusTable({table,channels,gate,request,candidates,selected,on
   return <>
     {/* The ledger accounts for every nucleus; it is one line that opens to its full text, beside the ZIP of the saved
         table (CSV with each column's unit and definition, and the JSON it was copied from), so the rows keep their room. */}
-    <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{view.ledger}</summary><p>{view.ledger}</p></details>
+    <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{updating&&<span className={styles.now}>更新中 · </span>}{view.ledger}{updating!==undefined&&<span className={styles.nowOpened} data-now={updating}> · 更新中</span>}</summary><p>{view.ledger}</p></details>
       {onSave&&<button type="button" className={styles.save} disabled={!!saving} onClick={()=>void save()} title="核ごとの表（CSV）、列の単位と定義（CSV）、元の値（JSON）を ZIP で保存">{saving||"CSV を保存"}</button>}{aside}</div>
     {saveError&&<p role="alert">保存できませんでした（{saveError}）。</p>}
     <table aria-label="核ごとの表" className={[styles.cells,view.nucleolarFirst?styles.nucleolarFirst:""].join(" ")}><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:column.key==="state"?styles.state:undefined}>{headerParts(column.label).map((part,index)=><Fragment key={part}>{index>0&&<wbr/>}<span className={/^[/（]/.test(part)?styles.qualifier:undefined}>{part}</span></Fragment>)}</th>)}</tr></thead>
@@ -66,9 +66,10 @@ export function useNucleusTables(load:TableLoader,sources:NucleusTableRequest[])
 }
 
 /** Loads the nucleus table of the adopted nuclei (and nucleoli, when adopted) of one field. */
-export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolarRevision,exclusion,adoption,channels,gate,request,candidates,selected,onSelect,aside}:{
+export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolarRevision,exclusion,adoption,channels,gate,request,candidates,selected,onSelect,aside,updating=false,follows=false}:{
   load:(revision:string,field:string,nucleolarRevision?:string)=>Promise<NucleusTableData>;save?:(revision:string,field:string,nucleolarRevision?:string)=>Promise<void>;
   field:string;nuclearRevision?:string;nucleolarRevision?:string;
+  /** The outlines are being corrected. */updating?:boolean;/** The rows stay, and say so, until those of the corrected outlines are read. */follows?:boolean;
   /** The field's exclusion on the workspace's selection screen (its reason, or none). The table repeats
    * it, and excluding or restoring a field changes no revision, so it is part of what the table shows. */
   exclusion?:string|null;
@@ -90,9 +91,10 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   if(!nuclearRevision)return <p>核ごとの表には、核の検出と採用が必要です。</p>;
   // The rows of the same nuclei stay while their nucleoli (or their adoption) are read into the table.
   const sameNuclei=state.table?.field_id===field&&state.table.nuclear_revision_id===nuclearRevision&&(state.exclusion||null)===(exclusion||null);
-  if(state.key!==key&&!sameNuclei)return <p>核ごとの表を読み込み中…</p>;
+  const earlier=follows&&state.key!==key&&state.table?.field_id===field&&(state.exclusion||null)===(exclusion||null);
+  if(state.key!==key&&!sameNuclei&&!earlier)return <p>核ごとの表を読み込み中…</p>;
   if(state.error)return <p role="alert">核ごとの表を読み込めませんでした（{state.error}）。</p>;
-  return <NucleusTable table={state.table!} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
+  return <NucleusTable table={state.table!} updating={follows?updating||earlier:undefined} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
     onSave={save?()=>save(nuclearRevision,field,nucleolarRevision):undefined}/>;
 }
 

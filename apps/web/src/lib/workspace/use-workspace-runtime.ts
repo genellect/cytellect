@@ -5,7 +5,8 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {NOT_MEASURED, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {contentChanged, drawnChange, drawnIds, isStep, outlineChange, said, sameOutlinesOn, stillAdopted, whyRefused, type CorrectionChange, type Drawing, type SentDrawing} from "./corrections";
+import {EXCLUDED_BY_HAND, NOT_MEASURED, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {decidedBy,effectiveChannelAssignments,standsBehind} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -43,6 +44,10 @@ export interface RuntimeSnapshot {
   /** True while fields and saved results load (nothing to stop; analyses wait). */
   loading: boolean;
   activeTarget: ReviewTarget; settings: RuntimeSettings; proposal: ValidatedProposal | null; processing: ProposalProcessing | null;
+  /** The field whose outlines are being changed in one request: its numbers are of the outlines before. */
+  correcting: string; changing: ChangingOutlines | null;
+  /** Corrections, each one request, that were drawn and are on their way, in their turn; and those that were refused. */
+  drawings: Array<SentDrawing & {field: string; target: ReviewTarget}>;
   /** Images that an import has registered are being read, to be shown. */
   arriving: boolean;
   /** The detection after registration was asked for, and the service has not taken it yet: from then on it goes on by itself. */
@@ -100,6 +105,12 @@ export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFing
  * server refuses each). `blocking` names the fields concerned: failed, waiting for their background, or excluded since. */
 export interface CandidateAdoption {fields:string[];state:"ready"|"running"|"failed"|"background"|"changed";blocking:string[]}
 type RuntimeTargets = Partial<Record<ReviewTarget, TargetResult>>;
+/** The regions that are made from another one, and go with it. */
+const childTargets:Partial<Record<ReviewTarget,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
+/** What was in use before a change; `made`: what was made from it and was in use with it. */
+type Earlier = TargetResult & {made?: RuntimeTargets};
+/** What a correction, an undo or a redo changes on the image while it is saved: the regions that go or change, and the outlines that come. */
+export interface ChangingOutlines {target: ReviewTarget; ids: number[]; outlines: Point[][]}
 /** The fields a run covers: one, a list, or (undefined) every included field. */
 type FieldChoice = string | readonly string[];
 const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof choice==="string" ? id===choice : choice.includes(id));
@@ -209,7 +220,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A screen that is closed follows its run no longer: the service goes on with it.
   const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
+  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,correcting:"",changing:null,drawings:[],arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -341,7 +352,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const candidateStore=new Map<string,Partial<Record<ReviewTarget,RuntimeCandidate>>>();
   // The fields each run read here could not analyse (failed or blocked steps), by run.
   const runFailures=new Map<string,string[]>();
-  const histories=new Map<string,{undo:TargetResult[];redo:TargetResult[]}>(),listeners=new Set<()=>void>();
+  const histories=new Map<string,{undo:Earlier[];redo:Earlier[]}>(),listeners=new Set<()=>void>();
   function publish(patch:Partial<RuntimeSnapshot>){if(closed)return;state={...state,...patch};for(const listener of listeners)listener();}
   function replaceData(data:ReviewData){const previous=state.data;publish({data});if(previous && previous!==data)releasePreview(previous,data);}
   const workspace=()=>{if(!state.data?.workspaceId)throw new Error("画像を追加してください。");return state.data.workspaceId;};
@@ -426,6 +437,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         if(source&&targets.get(edit.field_id)?.[target]?.result.revision===edit.revision_id){history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];value.source=undefined;}}
       delete next.source;
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,unread:unreadImages(saved.selection?.entries??[])});replaceData(next);
+      // An image that is not there any more has nothing to be corrected.
+      if(state.drawings.some(one=>!registered.has(one.field)&&!isStep(one.operation)))publish({drawings:state.drawings.filter(one=>registered.has(one.field)||isStep(one.operation))});
     }catch(error){releasePreview(next,state.data);throw error;}
     // What came on the screen while this was read, or was read beside it, is not in it.
     unread.clear();lost=new Set(next.fields.filter(field=>field.error?.includes(RESULTS_FAILED)).map(field=>field.id));readShown();readCards();
@@ -484,15 +497,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. The detection behind the work is none. */
   let going=0;
   async function counted<T>(task:()=>Promise<T>):Promise<T>{going++;publish({});try{return await task();}finally{going--;publish({});}}
-  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way));
-  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
+  /** `correcting`: the image whose correction it is, when it is one request. */
+  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way,correcting=""):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way,correcting));
+  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way,correcting=""):Promise<T>{
     // What the page itself is saving is waited for by all that are pressed meanwhile, one after the other: without a turn of its own the
     // second one would find the first one running, and be lost.
-    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn",correcting),analyses(operation));
     // So it is with several that wait for the detection: the second one would be refused while the first one runs.
     if(detectionRunning&&operation!==BACKGROUND_DETECTION&&!way){
-      if(state.waiting)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
-      const before=line,own=oneAtATime(operation,task,"turn");line=Promise.all([before,own.catch(()=>undefined)]);return own;
+      if(state.waiting)return afterSetUp(()=>oneAtATime(operation,task,"turn",correcting),analyses(operation));
+      const before=line,own=oneAtATime(operation,task,"turn",correcting);line=Promise.all([before,own.catch(()=>undefined)]);return own;
     }
     const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
@@ -511,10 +525,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(stops!==pressed&&analyses(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
-    pressedBefore=stops;publish({busy:true,error:errorAt(way),operation});
+    pressedBefore=stops;publish({busy:true,error:errorAt(way),operation,correcting});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
-    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
+    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:"",correcting:"",changing:null});saveDeferredRequest();}
   }
   /** Leaves images out, or takes them back (`null`), one press after the other. `chosen`: asked when its turn has come, of the selection as it
    * is saved then. The images are not read again: nothing else of them changes. */
@@ -759,7 +773,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       await refresh(workspace());return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
-    for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
+    for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key]&&inUse(field,key);const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
     dropCandidates(field,target);const progress={...state.progress};delete progress[field];publish({progress});return true;
   }
   async function runField(field:string,target:ReviewTarget,preview=false){
@@ -774,7 +788,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(!input!.image_info.channels.some(value=>value.channel_id===recipe.defining_channel_id))throw new Error("検出用チャンネルの画像がありません。");
       const result=await adapter.run(workspace(),field,recipe,progress(labels[kind]),state.settings.background==="automatic"?automaticBackground:rawMeasurement,{adopt:!preview});
       if(preview){const values={...candidateStore.get(field)};if(kind==="nuclei"){delete values.nucleoli;delete values.nucleoplasm;}if(kind==="nucleoli")delete values.nucleoplasm;values[kind]={result,recipe,settingsFingerprint:signature};candidateStore.set(field,values);publish({});}
-      else {const previous=currentTargets.get(field)?.[kind];if(previous){history(field,kind).undo.push(previous);history(field,kind).redo=[];}adopted(field,kind,result,recipe);}
+      else {const previous=currentTargets.get(field)?.[kind]&&inUse(field,kind);if(previous){history(field,kind).undo.push(previous);history(field,kind).redo=[];}adopted(field,kind,result,recipe);}
       if(kind==="nuclei"){delete targets.nucleoli;delete targets.nucleoplasm;}if(kind==="nucleoli")delete targets.nucleoplasm;targets[kind]={result,recipe};
     }
     if(target==="cell"){const recipe=runtimeRecipe("cell",channel,state.settings,targets,state.processing);if(!targets.cell||!sameRuntimeRecipe(targets.cell.recipe,recipe))await perform("cell",recipe);return;}
@@ -791,11 +805,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const resultCache=new Map<string,Promise<SavedResult>>();
   function resultOf(revision:string,field:string,recipe?:Recipe){
     const key=`${revision}\u0000${field}`;let value=resultCache.get(key);
-    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});
-      // The oldest results leave first; one read again is read from the API.
-      while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
+    if(!value){value=adapter.readResult(revision,field,recipe);keep(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});}
     return value;
   }
+  /** The oldest results leave first; one read again is read from the API. */
+  function keep(key:string,value:Promise<SavedResult>){resultCache.set(key,value);while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
   // The fields on screen: their results are read first while a run goes on (#317 A2), and with their regions; the cards
   // in view, whose images are read; the fields that hold either, in the order they were seen.
   let displayed:ReadonlySet<string>=new Set(),cards:ReadonlySet<string>=new Set(),seen:string[]=[];
@@ -870,7 +884,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
   }
   type RunStep=WorkspaceRun["steps"][number];
-  const childTargets:Partial<Record<ReviewTarget,ReviewTarget[]>>={nuclei:["nucleoli","nucleoplasm"],nucleoli:["nucleoplasm"]};
   /** Reads the results of a run's finished steps as candidates while it goes on (#317 A2): each time the run is read,
    * the steps finished since are read, the fields on screen first, at most READ_LIMIT at a time, and shown at once.
    * Nothing is read twice; `settle` reads what is left once the run has ended and gives each candidate its final state. */
@@ -918,7 +931,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     }
     return {offer,settle};
   }
-  function rememberRunAdoption(run:WorkspaceRun,own:(field:string)=>boolean=()=>true){for(const step of run.steps)if(own(step.field_id)){const previous=currentTargets.get(step.field_id)?.[step.target];if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
+  function rememberRunAdoption(run:WorkspaceRun,own:(field:string)=>boolean=()=>true){for(const step of run.steps)if(own(step.field_id)){const previous=currentTargets.get(step.field_id)?.[step.target]&&inUse(step.field_id,step.target);if(previous&&previous.result.revision!==step.revision_id){history(step.field_id,step.target).undo.push(previous);history(step.field_id,step.target).redo=[];}}}
   async function readCandidates(run:WorkspaceRun,signatures?:Map<string,string>,reader=resultReader(signatures)){
     await reader.settle(run);
     runFailures.set(run.id,run.steps.filter(step=>step.state==="failed"||step.state==="blocked").map(step=>step.field_id).filter((id,index,all)=>all.indexOf(id)===index));
@@ -1203,8 +1216,97 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function unreadImages(entries:readonly SelectionEntry[]):UnreadImage[]{
     return entries.filter(entry=>!entry.field_id&&!entry.exclusion_reason).map(entry=>({entry:entry.id,names:entry.intake?.names??[]}));
   }
-  async function reloadSaved(){await refresh(workspace(),true);void followEdits();await recoverRun();}
-  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());});}
+  async function reloadSaved(){await refresh(workspace(),true);
+    // What was refused can be saved now. Of a deletion there is nothing to be kept.
+    if(state.drawings.length)publish({drawings:state.drawings.flatMap(one=>one.state!=="refused"?[one]:one.operation==="delete"?[]:[one.reload?{...one,reload:false,reason:""}:one])});void followEdits();await recoverRun();}
+  /** Whether a correction is one request that is answered with all that it changes (K13-3); else it is a job, as before. */
+  const oneRequest=()=>state.data?.corrections===true&&!recorded(),oneOf=(field:string)=>oneRequest()?field:"";
+  /** Shows what the service has just adopted for a field, from its answer: only this field changes, and nothing is read again. */
+  async function showAdopted(field:string,made:RuntimeTargets,complete=true){
+    const targets:RuntimeTargets=stillAdopted({...currentTargets.get(field),...made},adapter.selection(),field),used=targets.nuclei?.recipe.defining_channel_id;
+    for(const {result} of Object.values(made))keep(`${result.revision}\u0000${field}`,Promise.resolve(result));
+    currentTargets.set(field,targets);
+    changeFields(new Set([field]),value=>({...value,nuclearChannelId:value.channels.some(channel=>channel.id===used)?used:undefined,results:Object.fromEntries(Object.entries(targets).map(([key,value])=>[key,value!.result]))}));
+    // A result that the screen did not have whole.
+    if(!complete)await refresh(workspace()).catch(error=>publish({error:message(error)}));
+  }
+  /** Sends what names the saved state on screen. Where that changed by nothing but corrections that waited and that the service has adopted
+   * since, it is read again and the change is sent for it; any other change is said, whoever made it. */
+  async function overSaved<T>(send:()=>Promise<T>):Promise<T>{
+    try{return await send();}catch(error){if(!known.size||!contentChanged(error))throw said(error);}
+    await checkCurrent();try{return await send();}catch(error){throw said(error);}
+  }
+  /** What is in use of a region, with what is made from it: an undo gives back all that was there. */
+  function inUse(field:string,target:ReviewTarget):Earlier{
+    const own=currentTargets.get(field)??{},made=Object.fromEntries((childTargets[target]??[]).flatMap(child=>own[child]?[[child,own[child]]]:[]));
+    return {...bound(field,target),made};
+  }
+  async function correctNow(field:string,target:ReviewTarget,expectedRevision:string,change:()=>CorrectionChange){
+    const sent=change();bound(field,target,expectedRevision);let source=inUse(field,target);
+    publish({changing:{target,ids:sent.operation==="exclude"?[]:sent.ids,outlines:sent.polygon.length?[sent.polygon as Point[]]:[]}});
+    const {made,complete}=await overSaved(()=>{bound(field,target,expectedRevision);source=inUse(field,target);
+      return adapter.correctRegions(source.result,source.recipe,sent,state.assignments.version,Object.fromEntries(Object.entries(currentTargets.get(field)!).map(([key,value])=>[key,value!.result])));});
+    const past=history(field,target);past.undo.push(source);past.redo=[];
+    await showAdopted(field,Object.fromEntries(made.map(({target,result,recipe})=>[target,{result,recipe}])),complete);
+  }
+  // What was drawn is let go of at once: the image is free for the next one, and for another image. All that waits is saved as one operation, one
+  // after the other, so that nothing begins between two of them on outlines that are about to change.
+  let drawnBefore=0,savingDrawings=false;
+  const drawingIs=(id:number,change:Partial<SentDrawing>|null)=>publish({drawings:state.drawings.flatMap(one=>one.id!==id?[one]:change?[{...one,...change}]:[])});
+  // Why one was refused stands at the drawing, not in the line of the page.
+  const refuse=(id:number,error:unknown)=>drawingIs(id,{state:"refused",...whyRefused(error,message(error))});
+  // An undo or a redo that is refused is said there: nothing of it is kept, nor of the steps after it.
+  const steps=new Map<number,{done:()=>void;failed:(error:unknown)=>void}>();
+  function endSteps(error?:unknown,only?:number){
+    const ended=state.drawings.filter(one=>isStep(one.operation)&&(only===undefined||one.id===only));
+    publish({drawings:state.drawings.filter(one=>!ended.includes(one)),...(error===undefined?{}:{error:message(error)})});
+    for(const {id} of ended){const step=steps.get(id);steps.delete(id);if(error===undefined)step?.done();else step?.failed(error);}
+  }
+  /** What is left to go back or forth, after the steps that wait. */
+  function stepsLeft(field:string,target:ReviewTarget){
+    const stack=history(field,target),waiting=(kind:"undo"|"redo")=>state.drawings.filter(one=>one.operation===kind&&one.field===field&&one.target===target).length,back=waiting("undo")-waiting("redo");
+    return {undo:stack.undo.length-back,redo:stack.redo.length+back};
+  }
+  function step(field:string,target:ReviewTarget,operation:"undo"|"redo"){
+    if(stepsLeft(field,target)[operation]<1)return Promise.resolve();
+    const id=++drawnBefore;publish({drawings:[...state.drawings,{operation,polygon:[],merged:[],on:{},id,ids:[],field,target,state:"waiting",reason:"",reload:false}]});
+    const ended=new Promise<void>((done,failed)=>{steps.set(id,{done,failed});});void saveDrawings();return ended;
+  }
+  const nextDrawing=()=>state.drawings.find(one=>one.state==="waiting");
+  async function saveDrawings(){
+    if(savingDrawings)return;savingDrawings=true;
+    try{
+      while(nextDrawing()&&!closed){
+        // Another action that was started before goes first.
+        while(state.busy&&!detectionRunning&&!closed)await pause(60);
+        if(closed||!nextDrawing())return;
+        try{await exclusive("領域を保存・再測定中",async()=>{for(let own=nextDrawing();own;own=nextDrawing()){
+          const back=isStep(own.operation);publish({correcting:own.field,changing:null,operation:!back?"領域を保存・再測定中":own.operation==="undo"?"前の版に戻しています":"次の版を採用しています"});drawingIs(own.id,{state:"saving"});
+          try{await saveDrawn(own);if(back)endSteps(undefined,own.id);else drawingIs(own.id,null);}catch(error){if(back)endSteps(error);else refuse(own.id,error);}}},undefined,nextDrawing()!.field);}
+        catch(error){publish({error:""});for(const {id} of state.drawings.filter(one=>one.state!=="refused"&&!isStep(one.operation)))refuse(id,error);if(state.drawings.some(one=>isStep(one.operation)))endSteps(error);}
+      }
+    }finally{savingDrawings=false;}
+  }
+  async function saveDrawn({field,target,operation,ids,polygon,region,merged,on}:RuntimeSnapshot["drawings"][number]){
+    assertNoEditWaits(field,target);if(isStep(operation))return travelNow(field,target,operation);
+    const now=bound(field,target);
+    // The outlines of an image that left the screen long ago were given back.
+    if(isPartial(now.result))currentTargets.set(field,{...currentTargets.get(field),[target]:{...now,result:await resultOf(now.result.revision,field,now.recipe)}});
+    if(!sameOutlinesOn(on,bound(field,target,now.result.revision).result.masks.regions))throw new Error("直す領域が、別の輪郭に変わっています。");
+    await correctNow(field,target,now.result.revision,()=>operation==="delete"?{operation,ids,polygon:[]}:drawnChange(operation,polygon,region,merged));
+  }
+  /** The earlier or later result is at hand: adopting it is the one request. */
+  async function travelNow(field:string,target:ReviewTarget,direction:"undo"|"redo"){
+    const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;
+    const previous=inUse(field,target),wanted=Object.entries({[target]:destination,...destination.made}).map(async([key,{result,recipe}])=>[key,{result:await resultOf(result.revision,field,recipe),recipe}] as const);
+    const back:RuntimeTargets=Object.fromEntries(await Promise.all(wanted));
+    publish({changing:{target,...outlineChange(previous.result.masks.regions,back[target]!.result.masks.regions)}});
+    await overSaved(()=>{bound(field,target,previous.result.revision);
+      return adapter.adoptHeld(workspace(),back[target]!.result,Object.fromEntries([target,...childTargets[target]??[]].map(key=>[key,back[key as ReviewTarget]?.result.revision])));});
+    stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);await showAdopted(field,back);
+  }
+  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){if(oneRequest()){assertNoEditWaits(field,target);return step(field,target,direction);}
+    return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());});}
   const runtime={
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;warmedAt=0;
@@ -1213,7 +1315,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;}
-      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],looked:null}:{})});
+      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],drawings:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
@@ -1228,10 +1330,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     async lookAgain():Promise<boolean>{
       const id=state.data?.workspaceId,free=()=>!state.busy&&!savingMeasure&&!closed&&state.data?.workspaceId===id;
       if(!id||!free())return false;
-      const version=state.assignments.version,saved=specification.version;
+      const version=state.assignments.version,saved=specification.version,adopted=adapter.selection?.()?.version;
       const [same,assignments,recorded]=await Promise.all([adapter.isSelectionCurrent(id),adapter.getChannelAssignments(id),readSpecification(id)]);
       // What this tab saved meanwhile is no change of another one.
-      if(!free()||state.assignments.version!==version||specification.version!==saved||same&&assignments.version===version&&recorded.version===saved)return false;
+      if(!free()||state.assignments.version!==version||specification.version!==saved||adapter.selection?.()?.version!==adopted||same&&assignments.version===version&&recorded.version===saved)return false;
       await exclusive("保存結果を再読み込み中",reloadSaved);return true;
     },
     /** The local service answers again (#284 W9): re-read the rows and fields. A row whose upload reached the API shows as
@@ -1249,7 +1351,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
     /** Something that was asked for, or that the screen saves of the images, is not done yet, and would not be done without this page. A detection
      * behind the work, one that is followed since the opening, and an opening are none: the service goes on with them, or they can be left. */
-    unfinished():boolean{return going>0||!!state.waiting;},
+    unfinished():boolean{return going>0||!!state.waiting||state.drawings.length>0;},
     /** What one press begins is one thing until its end, also between its steps. */
     together<T>(task:()=>Promise<T>){return counted(task);},
     /** The screen is closed. A measure that waits for the end of a detection is saved now. */
@@ -1456,8 +1558,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(unread)await refresh(workspace());}));},
     /** 「もう一度実行」 (#326 D4): new candidates on the run's fields that are still included, for a run that cannot be adopted. */
     rerun(target:ReviewTarget){return exclusive(`${labels[target]}を解析中`,async()=>{const value=adoptionOf(target);if(!value)throw new Error("採用できる候補がありません。");await runInternal(target,[...value.fields,...value.blocking],true);});},
-    editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));});},
-    correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));});},
+    editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>drawnChange(operation,polygon,region,merged));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));},undefined,oneOf(field));},
+    correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>({operation:kind,ids:[region],polygon:[],...(kind==="exclude"?{reason:EXCLUDED_BY_HAND}:{})}));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));},undefined,oneOf(field));},
+    /** Saves what was drawn, or a deletion, after those before it. It is in `drawings` until it is there, also when it is refused. */
+    saveDrawing(field:string,target:ReviewTarget,drawing:Drawing){
+      publish({drawings:[...state.drawings,{...drawing,id:++drawnBefore,ids:drawnIds(drawing),field,target,state:"waiting",reason:"",reload:false}]});void saveDrawings();},
+    stepsLeft,dropDrawing(id:number){drawingIs(id,null);},
+    /** Whether the numbers of an image are those of outlines that are being changed. */
+    updating(field:string){return !oneRequest()?undefined:state.correcting===field||state.drawings.some(one=>one.field===field&&one.state!=="refused");},
     waitingEdit,
     /** The correction that was measured and kept, while what it corrects is still adopted: that of these outlines, else of those that are
      * made from one another with them. A correction of nuclei is kept because nucleoli were adopted, and nucleoli are then on screen. */

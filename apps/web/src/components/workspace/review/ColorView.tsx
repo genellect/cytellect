@@ -20,10 +20,13 @@ export interface ColorView {
   next:NextAction|null;
 }
 
+/** The values are of the outlines before the correction that is being saved. Its place is kept, so that no button moves under a press
+ * when a saving begins or ends; without `now` (nothing is saved like this here) there is none. */
+export const Updating=({now}:{now?:boolean})=>now===undefined?null:<small className={styles.updating} data-now={now}>更新中</small>;
 /** A table's heading, naming per what, which stain and which values (MV-06), with the next step on its right (MV-09).
  * Controls of the table itself (its views) sit on the same row, so the rows keep their readable height (V-04). */
-export function TableHeading({heading,next,short,children}:{heading:string;next?:NextAction|null;short?:boolean;children?:ReactNode}){
-  return <div className={styles.tableHeading}><h3>{heading}</h3>{children}{next&&<NextStep next={next} short={short}/>}</div>;
+export function TableHeading({heading,updating,next,short,children}:{heading:string;updating?:boolean;next?:NextAction|null;short?:boolean;children?:ReactNode}){
+  return <div className={styles.tableHeading}><h3>{heading}</h3><Updating now={updating}/>{children}{next&&<NextStep next={next} short={short}/>}</div>;
 }
 /** The next step (MV-09). Before judging the compared fields again it says so, beside the button. `short`: where the
  * rows need the height, one line beside the heading; the measure stays in its name and title. */

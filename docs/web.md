@@ -974,8 +974,8 @@ uv run --extra cloud python scripts/cloud_stack.py      # http://localhost:8970;
 pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the stack itself when none runs
 ```
 
-`cloud_stack.py` joins the screens, the entry, the relay, the API, an object store and what reads the chosen images, with two invented
-laboratories. The analyses wait in it, unless `--analyses <number of containers>` runs them on this computer; `--session-file <outside the
+`cloud_stack.py` joins the screens, the entry, the relay, the API, an object store and what reads the chosen images, with three invented
+laboratories. An image is measured in it whose outlines are drawn by hand, and a correction of outlines is one request; the other analyses wait, unless `--analyses <number of containers>` runs them on this computer; `--session-file <outside the
 checkout>` keeps the session of the first of these made-up people there, for [the tools that take images through the service](varied-images.md#画像を取る動かすくじで選ぶ). It needs no account and no
 network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
 cookie without HTTPS.

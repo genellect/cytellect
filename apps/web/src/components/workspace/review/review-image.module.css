@@ -20,7 +20,7 @@
 .toolbar button{display:grid;place-items:center;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:4px;color:inherit;background:transparent;font:inherit;font-size:19px;line-height:1;cursor:pointer}
 .toolbar button:hover{background:#ffffff1c}
 .toolbar button[aria-pressed=true]{background:#ffffff22}
-.toolbar button:disabled{color:#8c9094;cursor:default}
+.toolbar button:is(:disabled,[aria-disabled=true]){color:#8c9094;cursor:default}
 .toolbar button:focus-visible{outline:2px solid #9bcaff;outline-offset:1px}
 .toolbar .valueToggle{display:inline-flex;align-items:center;gap:4px;width:auto;min-width:30px;padding:0 6px;font-size:13px;font-weight:600;white-space:nowrap}
 .valueCount{font:11px/1 ui-monospace,SFMono-Regular,monospace;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap;color:#d5d8dc}
@@ -33,14 +33,14 @@
 /* Off the image they are the screen's own quiet controls, not a dark panel on white (#347, owner 2026-12-24). On the image
    (drawing, one image, no room beside it) they keep the dark ground that sets them apart from the pixels. */
 .toolbar:is(.beside,.besideSecond,.besideBelow){border-color:transparent;background:none;box-shadow:none;color:#4b5563}
-.toolbar:is(.beside,.besideSecond,.besideBelow) button:hover:not(:disabled){background:#eef1f5}
+.toolbar:is(.beside,.besideSecond,.besideBelow) button:hover:not(:disabled,[aria-disabled=true]){background:#eef1f5}
 .toolbar:is(.beside,.besideSecond,.besideBelow) button[aria-pressed=true]:not(:disabled){background:#e8f0fc;color:#1757b6}
-.toolbar:is(.beside,.besideSecond,.besideBelow) button:disabled{background:none;color:#b4bac3}
+.toolbar:is(.beside,.besideSecond,.besideBelow) button:is(:disabled,[aria-disabled=true]){background:none;color:#b4bac3}
 .toolbar:is(.beside,.besideSecond,.besideBelow) button:focus-visible{outline-color:#1757b6}
 .toolbar:is(.beside,.besideSecond,.besideBelow) .valueCount{color:inherit}
 .beside .zoom{min-width:0;font-size:11px;padding:3px 0}.toolbar.beside .valueToggle{flex-direction:column;gap:1px;width:30px;height:auto;min-height:30px;padding:3px 0}
 .mode{font-size:12px;padding:0 5px;line-height:1.4;color:#fff}
-.error{position:absolute;left:12px;right:12px;bottom:52px;margin:0;padding:8px;background:#24272bed;border-radius:4px;color:#fff;font-size:13px}
+.error{position:absolute;left:12px;right:12px;bottom:52px;margin:0;padding:8px;background:#24272bed;border-radius:4px;color:#fff;font-size:13px;pointer-events:none}.error button{pointer-events:auto;margin-left:8px;min-height:32px;padding:0 10px;border:1px solid #ffffff80;border-radius:4px;background:transparent;color:#fff;font:inherit}
 .notice{position:absolute;z-index:2;left:12px;bottom:52px;max-width:calc(100% - 24px);margin:0;padding:6px 10px;background:#24272bed;border-radius:4px;color:#fff;font-size:13px;line-height:1.4;pointer-events:none}
 .notice:empty{display:none}
 /* Saturated regions: at the corner that no control uses, above the tools of the outlines where both do not fit in one line. It lies over the
@@ -48,7 +48,7 @@
 .atLimit{position:absolute;z-index:1;right:8px;bottom:8px;display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;background:#24272bcc;color:#e6e9ed;font-size:12px;line-height:1.5;white-space:nowrap;pointer-events:none}
 .atLimit>span{display:flex}.atLimit svg{flex:none;margin:3px 0}.atLimit b{max-width:6em;overflow:hidden;text-overflow:ellipsis;font-weight:400}
 .frame:has(.atLimit){container-type:inline-size}
-@container (max-width:500px){.frame:has(.editToolbar:not(.besideSecond,.besideBelow)) .atLimit{bottom:48px}}
+@container (max-width:500px){.frame:has(.editToolbar:not(.besideSecond,.besideBelow)) .atLimit{bottom:48px}.frame:has(.editToolbar:not(.besideSecond,.besideBelow)) .atLimit~.error{bottom:74px}}
 @container (max-width:260px){.atLimit[data-at-limit=stain]>span{display:none}}
 @container (max-width:180px){.atLimit>span{display:none}}
 @media(max-width:600px){.toolbar:not(.editToolbar){top:5px;right:5px}.editToolbar{bottom:5px;left:5px}.toolbar button{width:28px;height:28px}}
@@ -86,3 +86,6 @@
 /* A correction that waits to be measured. */
 .pending{fill:none;stroke:#ffe16c;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
 .frame .outline[data-pending],.frame .selected[data-pending]{stroke-dasharray:5 4;stroke-width:2}
+/* A correction that is being saved: what was drawn, apart from the outlines that are adopted, and what it takes away. */
+.sent{fill:#ffda4218;stroke:#ffe16c;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+.frame .outline[data-leaving],.frame .selected[data-leaving]{opacity:.35}

@@ -133,16 +133,17 @@ def _stored(has: Callable[..., bool], find: Callable[..., Path], *parts: str) ->
 
 
 @lru_cache(maxsize=1024)
-def _hash_of(path: Path, *_state: int) -> str:
-    """The SHA-256 of a file, calculated once by this process while nothing about the file changes."""
-    return sha256(path)
+def _hash_of(name: str, *_state: int) -> str:
+    """The SHA-256 of a file, calculated once by this process while nothing about the file changes. By its name alone: a path that is kept
+    here would keep the file in use for as long, and its room in the Web service (cytellect_api/cloud/cache.py)."""
+    return sha256(Path(name))
 
 
 def _verify_file(path: Path, record: RegionStoredFile) -> None:
     state = path.stat()
     if state.st_size != record.bytes:
         raise ValueError("region_input_file_size_mismatch")
-    known = _hash_of(path, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns) if fast("corrections") else sha256(path)
+    known = _hash_of(str(path), state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns) if fast("corrections") else sha256(path)
     if known != record.sha256:
         raise ValueError("region_input_file_hash_mismatch")
 

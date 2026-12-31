@@ -198,6 +198,13 @@ type Imported=Awaited<ReturnType<typeof importWorkspace>>;
 const inUse=(state:Imported,id:string)=>state.entries.find(entry=>entry.field_id===id)?.revision_id?.split("_")[1];
 const measureAll=async(page:Page)=>{await page.getByRole("combobox",{name:"測定する視野",exact:true}).selectOption({label:"全視野"});await page.getByRole("button",{name:"測定",exact:true}).click();};
 
+test("what the files record of the acquisition is read again when the detection behind the work ends",async({page,context})=>{
+  await importWorkspace(page,context,{existing:true,find:()=>stained});let read=0,free:()=>void=()=>undefined;const held=new Promise<void>(resolve=>{free=resolve;});
+  page.on("request",request=>{if(request.url().endsWith("/acquisition"))read++;});await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(page.locator("header").getByRole("status").first()).toContainText("検出");
+  await page.waitForTimeout(500);const before=read;expect(before).toBeGreaterThan(0);free();await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);await expect.poll(()=>read).toBeGreaterThan(before);
+});
+
 test("a guess says that it is one until a person picks a colour, also the same one",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="named.czi"?{channels:["DAPI","GFP","NPM1"].map((stain,at)=>({channel_id:`n${at}`,label:stain,stain}))}:unnamedColours("c2")});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("x.czi"),chosenFile("named.czi")]);

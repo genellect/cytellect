@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {channelName,unreadRows,type ReviewField,type ReviewTarget} from "@/lib/workspace/review-preview";
+import {correctable,corrections} from "./one-request";
 import {NUCLEOLUS_CONTEXT} from "@/lib/workspace/context-pick";
 import {progressText} from "@/lib/workspace/run-progress";
 import type {SavedResult} from "@/lib/workspace/api-adapter";
@@ -79,8 +80,8 @@ export const pairRuns=(design:ExperimentDesign)=>(design.runs??[]).filter(run=>d
  * that version's structures, with its nucleus (`nucleus`) outlined among the nuclei of the same analysis (`context`). */
 export interface Historical {target:ReviewTarget;result:SavedResult;context?:SavedResult["masks"]["regions"];nucleus?:number}
 
-export function PairStage({design,fields,runtime:r,target,channelOf,stains:named,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=()=>null,demo=false,requested,shortName=value=>value.label,onControl,controlDisabled=false,onTarget,
-  colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView){
+export function PairStage({away=false,design,fields,runtime:r,target,channelOf,stains:named,selectedField,region,historical,onSelect,onEditing,runId,linked,tables,onDisplay,composite=false,overlay=()=>null,demo=false,requested,shortName=value=>value.label,onControl,controlDisabled=false,onTarget,
+  colorBy,states,legend,fills,gateTable,heading,next,partition}:Props&ColorView&{/** It is not on the screen. */away?:boolean}){
   const runs=pairRuns(design);
   const run=runs.find(value=>value.id===runId)??runs[0];
   const [chosen,setChosen]=useState<Record<string,string>>({});
@@ -114,6 +115,8 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
       stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels.filter(item=>named.of(pane.field!.id,item.id)===value.channel)??[])[0]??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
+  // The panes on which something is being drawn: the page waits until none is.
+  const drawing=useRef(new Set<number>());
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
@@ -146,7 +149,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
       const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
       // Outlines are corrected in each pane as in one field (the public demo explains that it does not record corrections).
-      const editable=!!field&&!!value&&!saved&&!candidate&&target!=="nucleoplasm";
+      const editable=!!field&&correctable(r,field.id,target,historical);
       const shown=field&&field.id===selectedField?region:undefined;
       const view=linked?viewport.shared:field?viewport[field.id]:undefined;
       const rows=value?.rows.filter(row=>row.channel_id===channel)??[];
@@ -199,11 +202,11 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`} atLimit={atLimitMark(value,shownStains(field,channel,merged&&compositeLayers(field).length>1?layersOf(field,index):undefined),targets[target])}
           onSelect={select} editingKey={`${field.id}:${target}:${value?.revision||"none"}`}
-          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)}
+          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} {...corrections(r,field.id,target,!!editable)} away={away}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(field.id,target):undefined} onRedo={editable?()=>r.redo(field.id,target):undefined}
-          canUndo={!r.busy&&!r.waitingEdit(field.id,target)&&r.canUndo(field.id,target)} canRedo={!r.busy&&!r.waitingEdit(field.id,target)&&r.canRedo(field.id,target)} onEditingChange={onEditing}
+          onEditingChange={open=>{if(open)drawing.current.add(index);else drawing.current.delete(index);onEditing(drawing.current.size>0);}}
           viewport={view??null} onViewportChange={next=>setViewport(previous=>linked?{...previous,shared:next}:{...previous,[field.id]:next})}
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}
           // The whole field at the scale both panes share (V-01), so neither view is chosen by its content.
@@ -215,12 +218,12 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
-          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows,field.id)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
+          <TableHeading updating={nuclear&&(nucleusView||colorBy==="positivity")?undefined:r.updating(field.id)} heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows,field.id)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
-          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
+          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable updating={r.updating(field.id)} follows={r.data?.corrections} load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
             aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
           :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{unreadRows(value,field.error)??(value?"この染色の測定値はありません。":"未測定")}</p>}</>}</div>}
