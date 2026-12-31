@@ -221,10 +221,15 @@ if ($UpdateInstaller) {
 
     function Wait-UpdateState([string]$Current, [string]$State) {
         # The launcher stops and another starts in between; ask again with a new session each time.
+        # An open page keeps its connection between two requests, so one is there when the launcher stops:
+        # the next version must be able to take the same port at once.
+        $page = [Net.Http.HttpClient]::new([Net.Http.SocketsHttpHandler]@{ UseProxy = $false })
+        $page.Timeout = [TimeSpan]::FromSeconds(10)
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $last = ''
         while ($watch.Elapsed.TotalSeconds -lt 1200) {
             try {
+                $null = $page.GetStringAsync("$Origin/v1/local/setup").GetAwaiter().GetResult()
                 $status = Invoke-RestMethod -NoProxy -TimeoutSec 10 -Uri "$Origin/v1/app/update" -WebSession (New-Session)
                 $observed = $status.current + ' ' + $status.state + ' ' + $status.error
                 if ($observed -cne $last) { Write-Host ('update status: ' + $observed); $last = $observed }
