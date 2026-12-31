@@ -224,7 +224,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const gone = async () => crashed || page.isClosed() ? "ページが落ちた" : Promise.race([page.evaluate(() => null).catch(() => "ページが落ちた"), new Promise(done => {setTimeout(done, 30_000, "ページが固まった");})]);
   const picture = name => task.picture ? page.screenshot({path: `${task.picture}-${name}.png`}) : null;
   const until = began + task.minutes * 60_000, {record, screen} = await research(task, async act => {
-    const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, act, until});
+    const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, account: task.account, act, until});
     if (own) await context.storageState({path: task.state});
     return side;
   }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until, gone});

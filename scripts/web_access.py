@@ -3,7 +3,9 @@ straight to the storage, as those of the screens do (apps/web/src/lib/workspace/
 
 The test environment is entered with --session-added, as the check person alone (`check-person` of scripts/cloud_setup.py). No program
 here has that session: the proxy of the development environment adds it to every request for that one host (a network secret, the header
-Cookie), after the request has left this computer. Whose it is, is asked before anything else, and with any other the tool stops.
+Cookie), after the request has left this computer, and whether or not a tool speaks of one: so this is the only way to any address that is
+not this computer. Whose it is, is asked before anything else, and with any other the tool stops. Every request then names that account, and
+the entry refuses it once the session is another one's.
 
 The stack of this computer (scripts/cloud_stack.py) writes a session of its made-up people into a file outside the checkout. It comes from
 there or from the variable CYTELLECT_WEB_SESSION, never from the command line, which other programs see. It is sent to this computer alone,
@@ -27,6 +29,7 @@ from cytellect_showcase import build
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIABLE, COOKIE = "CYTELLECT_WEB_SESSION", "__Host-cytellect-session"
+ACCOUNT = "x-cytellect-account"  # whom a request is meant for: the entry answers 409 where the session is another one's (services/app-worker/src/index.ts)
 ADDED = "CYTELLECT_WEB_SESSION_ADDED"  # tells the browser of flow-researcher.mjs that the session comes on the way
 HERE = ("localhost", "127.0.0.1")
 TRIES, WAITS = 5, (1, 2, 4, 8)  # seconds
@@ -40,6 +43,10 @@ HELD = {"budget", "paused", "lab_images"}  # why jobs wait for longer than their
 class Away(Exception):
     """The service does not answer, does not know the session any more, or holds its jobs back: that says nothing of an image, and the
     run ends there. It can be started again and goes on with the next one."""
+
+
+class Replaced(Away):
+    """The service has another version now. What this one has begun cannot go on in the same folder."""
 
 
 class Silent(Away):
@@ -97,7 +104,8 @@ class Session(httpx.Auth):
 
 
 def given(origin: str, file: Path | None, added: bool = False) -> Session | None:
-    """The session from outside, or None where nobody speaks of one. Programs that are started later do not get the variable."""
+    """The session from outside, or None where nobody speaks of one, on this computer alone. Programs that are started later do not get the
+    variable."""
     value = os.environ.pop(VARIABLE, None)
     if added:
         if value is not None or file is not None:
@@ -108,12 +116,10 @@ def given(origin: str, file: Path | None, added: bool = False) -> Session | None
         if file.is_relative_to(ROOT):
             raise SystemExit("The file of the session must be outside the checkout")
         value = file.read_text(encoding="utf-8")
-    if value is None:
-        return None
     if urlsplit(origin).hostname not in HERE:
-        raise SystemExit("The value of a session goes to the stack of this computer alone (scripts/cloud_stack.py). The test environment is entered "
-                         "with --session-added, as the check person")
-    return Session(origin, value.strip())  # an empty one is a mistake, and is refused
+        raise SystemExit("Without --session-added the tool goes to a Cytellect of this computer alone. The test environment is entered with "
+                         "--session-added, as the check person")
+    return None if value is None else Session(origin, value.strip())  # an empty one is a mistake, and is refused
 
 
 # --- what a run asks of the service --------------------------------------------------------------------------------------
@@ -187,8 +193,20 @@ class WebApi(build.Api):
         client = counted(httpx.Client(base_url=session.origin, auth=session, timeout=300, trust_env=not here))
         super().__init__(client, None, None, session.origin)
         self.storage = counted(httpx.Client(timeout=600, trust_env=not here))  # has no session
+        self.account = ""
+        client.event_hooks = {**client.event_hooks, "response": [*client.event_hooks["response"], self._still]}
         self.client_get = client.get
         client.get = self._asked  # type: ignore[method-assign]
+
+    @staticmethod
+    def _still(answer: httpx.Response) -> None:
+        if answer.status_code == 409 and "account_changed" in answer.text:
+            raise Away("the session is that of somebody else now, and nothing more is sent")
+
+    def who(self) -> str:
+        """The account that is signed in now, as the header names it."""
+        me = self.get("/v1/auth/web/me")
+        return f"{me['user']}.{me['lab']['id']}"
 
     def _asked(self, *given: Any, **named: Any) -> httpx.Response:
         for wait in (*WAITS, None):
@@ -305,6 +323,7 @@ def web_api(session: Session) -> WebApi:
     if session.added and (me.get("email"), (me.get("lab") or {}).get("name")) != CHECK_PERSON:  # and who it is is not said
         raise SystemExit("The session that is added is not that of the check person in its own laboratory. Nothing was changed. Make one with "
                          "`cloud_setup.py check-person` (docs/varied-images.md)")
+    api.account = api.client.headers[ACCOUNT] = f"{me['user']}.{me['lab']['id']}"
     return api
 
 

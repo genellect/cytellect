@@ -72,10 +72,16 @@ def test_the_value_of_a_session_goes_to_this_computer_alone(monkeypatch, tmp_pat
     monkeypatch.setenv(web_access.VARIABLE, VALUE)
     with pytest.raises(SystemExit, match="this computer alone"):
         web_access.given(origin, None)
+    # Nor without any: the proxy of the environment adds the session whether or not a tool speaks of it.
+    with pytest.raises(SystemExit, match="--session-added"):
+        web_access.given(origin, None)
+    with pytest.raises(SystemExit, match="--session-added"), variety_run.product(variety_run.arguments(here=False, api=origin, invite="code", output=tmp_path)):
+        pass
 
 
 EMAIL, LAB = web_access.CHECK_PERSON
-OTHERS = [{"email": "somebody@example.org", "lab": {"name": LAB}}, {"email": EMAIL, "lab": {"name": "検証"}}, {"email": EMAIL, "lab": None}, {}]
+ME = {"user": "u1", "email": EMAIL, "lab": {"id": "l1", "name": LAB}}
+OTHERS = [{**ME, "email": "somebody@example.org"}, {**ME, "lab": {"id": "l1", "name": "検証"}}, {**ME, "lab": None}, {}]
 
 
 def entered(monkeypatch, me, session) -> list[str]:
@@ -101,11 +107,49 @@ def entered(monkeypatch, me, session) -> list[str]:
 
 def test_a_session_that_is_added_is_that_of_the_check_person_alone(monkeypatch):
     added = web_access.given(ORIGIN, None, added=True)
-    assert entered(monkeypatch, {"email": EMAIL, "lab": {"name": LAB}}, added) == ["GET /v1/auth/web/me"]
+    assert entered(monkeypatch, ME, added) == ["GET /v1/auth/web/me"]
     for me in OTHERS:
         asked, refusal = entered(monkeypatch, me, added)
         assert asked == "GET /v1/auth/web/me" and "Nothing was changed" in refusal and "somebody" not in refusal
-    assert entered(monkeypatch, OTHERS[0], web_access.Session(LOCAL, VALUE)) == ["GET /v1/auth/web/me"]  # the made-up people of the local stack
+    assert entered(monkeypatch, {**ME, "email": "yamada@example.ac.jp"}, web_access.Session(LOCAL, VALUE)) == ["GET /v1/auth/web/me"]  # the made-up people of the local stack
+
+
+def test_every_request_names_the_account_and_one_that_has_changed_ends_the_run(monkeypatch, tmp_path):
+    """As the entry does it (services/app-worker/src/index.ts, forwardAs)."""
+    now, asked, real = {"account": "u1.l1"}, [], web_access.WebApi
+
+    def answer(request):
+        if request.url.path == "/v1/auth/web/me":
+            return httpx.Response(200, json=ME)
+        asked.append((request.method, request.headers.get("x-cytellect-account")))
+        meant = request.headers.get("x-cytellect-account")
+        return httpx.Response(409, json={"detail": "account_changed"}) if meant not in (None, now["account"]) else httpx.Response(404 if request.method == "DELETE" else 200, json={"id": "w"})
+
+    def made(session):
+        api = real(session)
+        api.client._transport, api.client._mounts = httpx.MockTransport(answer), {}
+        return api
+
+    monkeypatch.setattr(web_access, "WebApi", made)
+    api = web_access.web_api(web_access.given(ORIGIN, None, added=True))
+    assert api.account == "u1.l1"
+    tries = [lambda: api.get("/v1/workspaces"), lambda: api.post("/v1/workspaces", {}), lambda: api.put("/v1/workspaces/w/x", {}),
+             lambda: api.client.delete("/v1/workspaces/w", headers={"x-cytellect-request": "1"})]
+    for one in tries:
+        one()
+    assert {account for _, account in asked} == {"u1.l1"} and {method for method, _ in asked} == {"GET", "POST", "PUT", "DELETE"}
+    now["account"] = "u2.l2"
+    for one in tries:
+        with pytest.raises(web_access.Away, match="somebody else"):
+            one()
+    (tmp_path / "w").touch()
+    with pytest.raises(web_access.Away, match="somebody else"):
+        variety_run.left_behind(api, tmp_path)
+    assert (tmp_path / "w").is_file()  # it was not deleted
+    assert "x-cytellect-account" not in api.storage.headers
+    # Another conflict is an answer like any other.
+    api.client._transport = httpx.MockTransport(lambda request: httpx.Response(409, json={"detail": "run_open"}))
+    assert api.client.get("/v1/workspaces").status_code == 409
 
 
 def test_the_check_person_is_that_of_the_setup():
@@ -185,7 +229,7 @@ def test_the_wait_for_the_jobs_ends_so_too(monkeypatch, tmp_path):
         monkeypatch.setattr(web_access.build, name, getattr(web_access.build, name))
     jobs = [{"id": "j", "kind": "analysis", "state": "queued", "waiting": "workers"}]
     monkeypatch.setattr(variety_run, "JOB_SECONDS", -1)
-    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=lambda: "1" * 40, get=lambda path: jobs if path.endswith("jobs") else []))
+    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(account="u1.l1", version=lambda: "1" * 40, get=lambda path: jobs if path.endswith("jobs") else []))
     with variety_run.product(variety_run.arguments(here=False, api=ORIGIN, session_added=True, output=tmp_path)) as api:
         with pytest.raises(web_access.Away, match="workers"):
             web_access.build.drain(api, "w")
@@ -569,3 +613,35 @@ def test_the_next_run_leaves_the_kept_analyses_alone(many, monkeypatch, tmp_path
     monkeypatch.setattr(variety_run.Way, "go", keeping)
     variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out", keep=True, again=True), [{"id": "T1", "files": [{"name": "a"}]}])
     assert not [*opened.iterdir()] and many.state.deleted == [] and variety_run.newest(many.results)["T1"]["analysis"] == "w-T1"
+
+
+def test_a_change_of_the_version_leaves_no_analysis_that_no_record_names(many, monkeypatch, tmp_path, capsys):
+    many(lambda name: None, keep=True)  # puts the stand-in in place
+    capsys.readouterr()
+    go, opened = variety_run.Way.go, tmp_path / "out/open"
+
+    def replaced(way):
+        opened.mkdir(exist_ok=True)
+        (opened / f"w-{way.id}").touch()
+        many.state.version = "2" * 40
+        return {**go(way), "analysis": f"w-{way.id}"}
+
+    monkeypatch.setattr(variety_run.Way, "go", replaced)
+    before = many.results.read_text(encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out", keep=True, again=True), [{"id": "T1", "files": [{"name": "a"}]}])
+    assert "another folder" in str(stopped.value) and "The same command" not in str(stopped.value) and "could not be deleted" not in capsys.readouterr().out
+    assert many.state.deleted == ["/v1/workspaces/w-T1"] and not [*opened.iterdir()] and many.results.read_text(encoding="utf-8") == before
+
+
+def test_what_a_record_names_is_not_cleared_away(many):
+    many(lambda name: None)
+    with many.results.open("a", encoding="utf-8") as results:
+        for number in ("w1", "w2"):  # of one image that ran twice: both are named
+            results.write(json.dumps({"id": "T0", "answer": "outline", "failures": [], "unchecked": [], "nuclei": [], "analysis": number}) + "\n")
+    opened = many.results.parent / "open"
+    opened.mkdir(exist_ok=True)
+    for number in ("w1", "w2", "w3"):  # the run ended after the record was written, and before its number was taken away here
+        (opened / number).touch()
+    many(lambda name: None)
+    assert many.state.deleted == ["/v1/workspaces/w3"] and not [*opened.iterdir()]

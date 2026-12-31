@@ -261,17 +261,19 @@ def product(args) -> Iterator[Any]:
         if not args.here:
             if (session := web_access.given(args.api, args.session_file, args.session_added)) is not None:
                 api = web_access.web_api(session)
-                now = api.version
+                now, whose = api.version, api.account
             else:
                 import baseline  # beside this file
 
                 api, version = baseline.open_server(args, Path(work))
                 web_access.counted(api.client)
 
+                whose = ""
+
                 def now() -> str:
                     return version  # an edition says no more of itself
 
-            place = hashlib.sha256(args.api.encode()).hexdigest()[:12]
+            place = hashlib.sha256(f"{args.api} {whose}".strip().encode()).hexdigest()[:12]  # The analyses of another laboratory are not there.
             api.failed, api.engine, api.ending, api.version_now = [], True, threading.Event(), lambda: f"{now()} at {place}"
             yield api
             return
@@ -890,6 +892,7 @@ def run(args, images: list[dict]) -> int:
     warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
 
     def one(api, image: dict, alone: bool = False) -> None:
+        record: dict[str, Any] = {}
         if api.ending.is_set():
             return
         files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
@@ -924,9 +927,11 @@ def run(args, images: list[dict]) -> int:
             if api.failed:
                 raise api.failed[0]
             if api.version_now() != version:
-                raise web_access.Away("the service has another version now: give another folder")
+                raise web_access.Replaced("the service has another version now: give another folder")
         except BaseException:
             api.ending.set()  # the others under way end, too, and none is begun
+            if kept := record.get("analysis"):  # Nothing will name it.
+                left_behind(api, args.output / "open", kept)
             raise
         with turn:
             note(results, record)
@@ -943,6 +948,11 @@ def run(args, images: list[dict]) -> int:
     with alone(args.output), product(args) as api:
         version, opened = api.version_now(), args.output / "open"
         kept = state.read_text(encoding="utf-8") if state.is_file() else ""
+        # Those that a record names are to stay. The run ended before their numbers were taken away here.
+        named = {record.get("analysis") for record in map(json.loads, results.read_text(encoding="utf-8").splitlines())} if results.is_file() else set()
+        for path in [*opened.glob("*")]:
+            if path.name in named:
+                path.unlink()
         if any(opened.glob("*")) and kept.partition(" ")[2] != version.partition(" ")[2]:
             raise SystemExit("The output folder names analyses that are still open at another address: run there once more, or give another folder")
         left_behind(api, opened)  # also those of an earlier version
@@ -957,6 +967,8 @@ def run(args, images: list[dict]) -> int:
                     together.submit(one, api, image, True).result()
                 for own in [together.submit(one, api, image) for image in left_over if image not in suspects]:
                     own.result()
+            except web_access.Replaced as away:
+                raise SystemExit(f"Stopped: {away}") from None
             except web_access.Away as away:
                 raise SystemExit(f"Stopped: {away}. The same command goes on with the images that have no record yet") from None
             finally:

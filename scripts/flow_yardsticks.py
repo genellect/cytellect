@@ -217,7 +217,7 @@ def version() -> str:
     return f"{head}+{hashlib.sha256(edited).hexdigest()[:8]}" if edited else head
 
 
-def play(listed: dict, experiment: dict, args: argparse.Namespace, cache: Path, session=None) -> dict:
+def play(listed: dict, experiment: dict, args: argparse.Namespace, cache: Path, session=None, account: str | None = None) -> dict:
     """Builds the files, lets the researcher work in the browser, and takes the files away again."""
     from flow_files import build
 
@@ -238,7 +238,7 @@ def play(listed: dict, experiment: dict, args: argparse.Namespace, cache: Path, 
             raise SystemExit(f"{name}: files with the same bytes cannot be told apart: {twice}")
         task = {"origin": args.origin.rstrip("/"), "invitation": args.invitation, "state": (cache / "session.json").as_posix(),
                 "view": args.view, "folder": root.as_posix() if experiment.get("folder") else None, "keep": args.keep,
-                "minutes": args.minutes, "picture": (records / name).as_posix(),
+                "minutes": args.minutes, "account": account, "picture": (records / name).as_posix(),
                 "experiment": {**{key: value for key, value in experiment.items() if key != "forms"}, "files": files}}
         task_file.write_text(json.dumps(task, ensure_ascii=False), encoding="utf-8")
         # The researcher ends by himself when the time is over. He is ended only when that fails, too.
@@ -320,7 +320,9 @@ def main(arguments: list[str] | None = None) -> int:
             print(experiment["id"], len(made), "files", f"{sum(path.stat().st_size for path, _ in made) / 1e6:.0f} MB", flush=True)
         return 0
     # What takes a session with it needs the environment of the product, and nothing else here does.
-    session = None
+    session, local = None, urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
+    if not local and not args.session_added:  # The proxy of the environment would add the session all the same, and nobody would have asked whose it is.
+        raise SystemExit("Without --session-added the tool goes to a Cytellect of this computer alone. The test environment is entered with --session-added, as the check person")
     if args.session_added or args.session_file or "CYTELLECT_WEB_SESSION" in os.environ:
         import web_access
 
@@ -342,16 +344,28 @@ def main(arguments: list[str] | None = None) -> int:
         if not web_access.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
             args.version = f"{says} ({datetime.datetime.now().isoformat(timespec='seconds')})"
     else:
-        local = urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
         try:  # A local address is never asked through a proxy.
-            urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else [])).open(args.origin, timeout=60).close()
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(args.origin, timeout=60).close()
         except OSError as error:
             raise SystemExit(f"No Cytellect answers at the address of --origin ({type(error).__name__}); start one first, see CONTRIBUTING.md") from None
+
+    def changed() -> str | None:
+        """Why nothing more may be asked of the service, or None."""
+        try:
+            return "The session is that of somebody else now. Nothing more is sent" if service is not None and service.who() != service.account else None
+        except web_access.Away as problem:
+            return f"Stopped: {problem}"
+
     for experiment in chosen:
-        record = play(listed, experiment, args, cache, session)
+        if why := changed():
+            raise SystemExit(why)
+        record = play(listed, experiment, args, cache, session, service and service.account)
         if service is not None and (then := now()) != says:
             (cache / "records" / args.view / f"{experiment['id']}.json").unlink(missing_ok=True)
             raise SystemExit(f"The service {'does not answer' if then is None else 'has another version now'}: {experiment['id']} is not recorded. Run it again")
+        if why := changed():
+            (cache / "records" / args.view / f"{experiment['id']}.json").unlink(missing_ok=True)
+            raise SystemExit(f"{why}. {experiment['id']} is not recorded")
         print(json.dumps(judged([experiment], {experiment["id"]: record})[0], ensure_ascii=False), flush=True)
     print(table(results(listed, cache, args.view, args.version), listed))
     return 0
