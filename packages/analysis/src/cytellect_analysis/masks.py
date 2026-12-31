@@ -3,8 +3,6 @@ from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
-from scipy import ndimage as ndi
-from skimage import measure
 
 from .contracts import MaskEdit
 from .field_bands import band_rows, label_areas, let_go, scratch_plane
@@ -53,6 +51,8 @@ def region_boxes(labels: np.ndarray, only: Collection[int] | None = None) -> dic
     ``labels[box] == label`` selects the same pixels in the same (row) order as ``labels == label``, so every value read
     through it is the same, without reading the whole field once per region.
     """
+    from scipy import ndimage as ndi
+
     boxes: dict[int, tuple[slice, slice]] = {}
     for rows in band_rows(labels.shape):
         # Saved labels can be large and sparse, so they are compacted for find_objects.
@@ -106,6 +106,8 @@ def label_pairs(labels: np.ndarray, under: np.ndarray) -> dict[int, dict[int, in
 def contours(labels, every: int = 1, only: Collection[int] | None = None):
     """The outline of every region, or of those of ``only``. Of its corners, about one for each pixel along the line, every second,
     third ... can be kept, but not fewer than eight: the outline then stays within half as many pixels."""
+    from skimage import measure
+
     result = []
     validate_label_array(labels)
     for label, box in region_boxes(labels, only).items():

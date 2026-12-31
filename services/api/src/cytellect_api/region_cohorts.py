@@ -15,7 +15,14 @@ from cytellect_analysis.experiment_design import parse_design
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
 from cytellect_analysis.experiment_strata import CohortStratum, Digest64, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
-from cytellect_analysis.one_colour import Image, colours_of, common_nuclear, nuclear_channel, nuclei_in
+from cytellect_analysis.one_colour import (
+    Image,
+    channels_of,
+    colours_of,
+    common_nuclear,
+    nuclear_channel,
+    nuclei_in,
+)
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldMetadata,
@@ -103,7 +110,7 @@ def one_definition(images: list[Image], defining: dict[str, str | None]) -> bool
 
 
 def images_of(order: list[str], snapshot: dict, nuclei: dict[str, str | None]) -> list[Image]:
-    return [Image(fid, snapshot[fid]["image_info"]["channels"], nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
+    return [Image(fid, channels_of(snapshot[fid]["image_info"]), nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
 
 
 def how_shown(order: list[str], nuclei: dict[str, str | None], recipe: dict | None) -> dict:

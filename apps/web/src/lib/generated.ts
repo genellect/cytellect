@@ -1443,6 +1443,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Cards
+         * @description Of the analyses with these numbers, else of the `newest` last used. One that is gone or another's is left out, as if there were
+         *     none; where none of them is there, the answer is that for a single one.
+         */
+        get: operations["workspace_cards_v1_workspace_cards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/field-links": {
         parameters: {
             query?: never;
@@ -2571,6 +2592,35 @@ export interface components {
              */
             source: "ome_metadata" | "imagej_metadata" | "metamorph_metadata";
         };
+        /** CardJob */
+        CardJob: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** State */
+            state: string;
+            /** Created */
+            created: number;
+        };
+        /** CardRun */
+        CardRun: {
+            /** State */
+            state: string;
+            /** Steps */
+            steps: components["schemas"]["CardStep"][];
+        };
+        /** CardStep */
+        CardStep: {
+            /** Field Id */
+            field_id: string;
+            /** Target */
+            target: string;
+            /** State */
+            state: string;
+            /** Waiting */
+            waiting?: string | null;
+        };
         /** CellDefinitionDraft */
         CellDefinitionDraft: {
             /**
@@ -3043,6 +3093,13 @@ export interface components {
              * @enum {string}
              */
             matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            /** Of File */
+            of_file?: string | null;
+            /**
+             * Apart
+             * @default false
+             */
+            apart: boolean;
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -4375,6 +4432,7 @@ export interface components {
             form: string;
             /** Colours */
             colours: components["schemas"]["ColourRead"][];
+            resolution?: components["schemas"]["ResolutionRead"] | null;
             heights?: components["schemas"]["HeightsRead"] | null;
             times?: components["schemas"]["TimesRead"] | null;
             /**
@@ -8832,6 +8890,16 @@ export interface components {
             exclusions?: components["schemas"]["Exclusion"][] | null;
             plan_resolution?: components["schemas"]["PlanResolution"] | null;
         };
+        /**
+         * ResolutionRead
+         * @description What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used.
+         */
+        ResolutionRead: {
+            /** Size */
+            size: number;
+            /** Unit */
+            unit?: string | null;
+        };
         /** ReviewInput */
         ReviewInput: {
             /** Accept Invalidated Fields */
@@ -9691,6 +9759,24 @@ export interface components {
             pixel_size_y_um: number;
             /** Field Ids */
             field_ids: string[];
+        };
+        /** WorkspaceCard */
+        WorkspaceCard: {
+            /** Id */
+            id: string;
+            /** Groups */
+            groups: string[];
+            /** Runs */
+            runs: number;
+            /** Animals */
+            animals: boolean;
+            /** Images */
+            images: number;
+            /** Jobs */
+            jobs: components["schemas"]["CardJob"][];
+            run: components["schemas"]["CardRun"] | null;
+            /** Receiving */
+            receiving: boolean;
         };
         /**
          * WorkspaceColour
@@ -13200,6 +13286,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_cards_v1_workspace_cards_get: {
+        parameters: {
+            query?: {
+                ids?: string[] | null;
+                newest?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceCard"][];
                 };
             };
             /** @description Validation Error */

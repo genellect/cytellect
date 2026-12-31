@@ -2,8 +2,10 @@
 call: jobs whose containers have gone wait again, and those that wait are handed over (docs/drafts/cloud-migration/units-database.md, K23)."""
 
 import base64
+import importlib
 import json
 import random
+import threading
 import time
 from collections.abc import Sequence
 
@@ -16,6 +18,7 @@ from ..db import Store, jobs, workspaces
 from ..purge import purge_workspace, rows_after_purge
 from . import job_queue
 from .dispatch import dispatch
+from .files import CloudFiles
 from .logs import described, log
 
 AT_ONCE = 5  # Workspaces that one call removes.
@@ -65,7 +68,27 @@ def remove_expired(store: Store, failures: list[Exception]) -> int:
     return removed
 
 
+# What the start of the API leaves to the function that uses it (tests/test_cloud_app.py), by who needs it first: the comparison beside the
+# images, the check of a figure's settings, the outlines of an image.
+LATE = (("cytellect_analysis.experiment_comparison_result", "compare_source"), ("cytellect_analysis.figures", "figure_settings"),
+        ("skimage.measure", "find_contours"))
+
+
+def load_late(store: Store) -> None:
+    """Loads it before anybody needs it. A container gets computing time only while it answers, and this call is an answer for which nobody
+    waits. When it fails, the first who needs a library loads it, as without this."""
+    try:
+        for module, name in LATE:
+            getattr(importlib.import_module(module), name)
+        if isinstance(store.files, CloudFiles):
+            store.files.objects.prepare()
+    except Exception as error:
+        log("process_error", "ERROR", **described(error))
+
+
 def connect_maintenance(api: FastAPI, settings: Settings, store: Store) -> None:
+    loaded = threading.Lock()  # Never released: once in a container.
+
     @api.post("/v1/internal/maintenance/tick", include_in_schema=False)
     def tick(request: Request) -> dict[str, int]:
         if caller(request.headers) not in settings.maintenance_callers:
@@ -80,6 +103,8 @@ def connect_maintenance(api: FastAPI, settings: Settings, store: Store) -> None:
                                 for state in ("running", "queued"))
         done = {"returned": returned, "handed": handed, "expired": expired, "running": running, "waiting": waiting}
         log("tick", "ERROR" if failures else "INFO", **done)
+        if loaded.acquire(blocking=False):
+            load_late(store)
         if failures:
             raise HTTPException(500, "maintenance_incomplete")
         return done

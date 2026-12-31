@@ -144,14 +144,14 @@ def read_source(report, config, request: RegionComparisonRequestV3, observed) ->
     metric, channel = selection.metric, judged.channel_id if judged is not None else getattr(selection, "channel_id", None)
     excluded = {row["field_id"]: row["reason"] for row in report.get("exclusions", []) if row.get("region_id") is None}
     failures = {row["field_id"]: row["reason"] for row in report.get("excluded_failed_fields", [])}
-    ids = {} if channel is None else measured_ids(report, channel)
+    ids = {} if channel is None else measured_ids(report, channel, snapshot)
     source = Source(
         report["revision_id"], source_fingerprint(report, config), config, snapshot, observations, sources, unit, failed, gate, {**excluded, **failures},
         {(fid, row["region_id"]) for fid, table in tables.items() for row in table["rows"] if row.get("touches_border")} if metric in CUT_BY_EDGE else set(),
         None if channel is None or judged is None and reads_no_stain(metric) else {
             fid: {"rows": [{name: row.get(name) for name in ("region_id", "channel_id", "storage_limit_fraction", "acquisition_saturation_fraction")}
                            for row in table["rows"] if row["channel_id"] == ids[fid]]} for fid, table in tables.items()},
-        brightnesses.measured_pixels(tables, ids) if metric == "integrated" and channel is not None else None, ids, None if gate is None else threshold_types(gate, sources, report))
+        brightnesses.measured_pixels(tables, ids) if metric == "integrated" and channel is not None else None, ids, None if gate is None else threshold_types(gate, sources, report, snapshot))
     if judged is None:
         return source
     # The control without the first antibody is no group of the comparison, and its nuclei say how bright negative ones are.

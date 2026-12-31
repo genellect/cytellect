@@ -6,7 +6,7 @@
 import {createContext, useEffect, useRef, useState} from "react";
 import {flushSync} from "react-dom";
 import {cloudMessage} from "./cloud-messages";
-import {closeForAll, forgetWork, noteAnswer, noteRefusal, onSessionChange, openFor, sessionTrouble} from "./web-session";
+import {closeForAll, forgetWork, noteAnswer, noteRefusal, onSessionChange, openFor, sessionTrouble, unknown} from "./web-session";
 
 export type Role = "owner" | "admin" | "member";
 export type WebAccount = {state: "allowed"; user: string; email: string; role: Role; lab: {id: string; name: string}; environment: "staging" | "production"};
@@ -89,7 +89,7 @@ export const SignedIn = createContext<WebAccount | null>(null);
  */
 export function useSignedIn() {
   const [account, setAccount] = useState<WebAccount | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), [failures, setFailures] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const shown = useRef("");
   useEffect(() => {
@@ -97,7 +97,7 @@ export function useSignedIn() {
     /** Takes the screen away and opens another address in its place: 「戻る」 does not lead back to it. */
     const leave = (address: string) => {
       if (!current) return;
-      current = false; shown.current = ""; setAccount(null); setError("");
+      current = false; shown.current = ""; unknown(); setAccount(null); setError("");
       window.location.replace(address);
     };
     const signIn = () => leave(withReturn("/login/", currentPath()));
@@ -106,12 +106,12 @@ export function useSignedIn() {
       const key = accountKey(value);
       if (!first && key === shown.current) {noteAnswer(); return;}
       if (shown.current && key !== shown.current) {leave("/"); return;}
-      shown.current = key; openFor(key); setAccount(value);
+      shown.current = key; openFor(key); setAccount(value); setError("");
     }, (failure: unknown) => {
       if (!current) return;
       if (failure instanceof SignInError && failure.status === 401) {if (first) signIn(); else noteRefusal(401, "session_required");}
       // A screen that is open stays while the connection is gone: it is still the same person's.
-      else if (first) setError(signInMessage(failure));
+      else if (first) {setError(signInMessage(failure)); setFailures(count => count + 1);}
     });
     void check(true);
     const visible = () => {if (document.visibilityState === "visible" && shown.current) void check(false);};
@@ -129,11 +129,11 @@ export function useSignedIn() {
     const root = document.documentElement;
     const hidden = (event: PageTransitionEvent) => {if (event.persisted) root.style.visibility = "hidden";};
     const back = (event: PageTransitionEvent) => {
-      if (event.persisted) {shown.current = ""; flushSync(() => {setAccount(null); setError(""); setAttempt(value => value + 1);});}
+      if (event.persisted) {shown.current = ""; unknown(); flushSync(() => {setAccount(null); setError(""); setAttempt(value => value + 1);});}
       root.style.visibility = "";
     };
     window.addEventListener("pagehide", hidden); window.addEventListener("pageshow", back);
     return () => {window.removeEventListener("pagehide", hidden); window.removeEventListener("pageshow", back);};
   }, []);
-  return {account, error, retry: () => {setError(""); setAttempt(value => value + 1);}};
+  return {account, error, failures, retry: () => setAttempt(value => value + 1)};
 }

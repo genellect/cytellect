@@ -172,7 +172,7 @@
 | `cloud-api` | `/opt/venv` と、`/app` に `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.txt`、`runtime-entrypoint.py`。利用者 10001。設定は `CYTELLECT_RUNTIME=cloud`、`CYTELLECT_DATA_DIR=/tmp/cytellect`（`TMPDIR` と `MPLCONFIGDIR` もその中）、`CYTELLECT_CODE_REVISION`。版は `--build-arg CYTELLECT_CODE_REVISION=<40 桁>` で渡し、なければ組み立てが止まる。`cytellect serve --host 0.0.0.0 --port 8080` で動く |
 | `cloud-check` | `cloud-api` に、試験が読み込む pytest と httpx（版は `uv.lock`）、`tests/`、`fixtures/public/`、`scripts/cloud_measure.py` |
 
-- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 2.3 秒、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機。Cloud Run では測っていない）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
+- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 1.6 秒（2026-12-31 に減らした。Cloud Run での起動は[下](#w20-1-api-のイメージとテスト環境の土台)の「起動を軽く保つ」）、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
 - 同じコミットからは、いつ組み立てても同じファイルになる。ファイルの時刻もそろえると、digest まで同じになる（組み立て方は [W20-2](#w20-2-テスト環境への自動の反映)）。時刻を書き残す所（`uv` の導入の記録、コンパイルしたファイル、利用者の行）は、書かないか、時刻によらない形にしてある。
 - 動かすファイルは、どれも利用者 10001 には書き換えられない。書くのは `/tmp` だけ。
 - 本番の DB の住所は、イメージの `/etc/ssl/certs/ca-certificates.crt` を指す（K7）。土台のイメージに入っている。
@@ -199,20 +199,31 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 同時の数、最小、最大 | 40、0、3（サービスと版の両方に書く） | `taskCount` は 1。`parallelism` は書かない | 同左 |
 | 時間切れ | 900 秒 | 600 秒 | 3,600 秒 |
 | やり直し | — | 0 回 | 1 回 |
-| そのほか | 起動時の CPU の増強。`ingress: all`。起動の確認は `/v1/health` を 2 秒ごとに 60 回まで | 引数を替えて、上の表の `cloud` のコマンドにも使う | — |
+| そのほか | 起動時の CPU の増強。`ingress: all`。起動の確認は `/v1/health` を 1 秒ごとに 120 回まで（1 秒は、[指定できる最小](https://docs.cloud.google.com/run/docs/configuring/healthchecks)） | 引数を替えて、上の表の `cloud` のコマンドにも使う | — |
 | 秘密 | `cytellect-api` | `cytellect-api` と `cytellect-jobs` | 同左 |
 
+- **起動を軽く保つ**（2026-12-31。目標は [PF-10](tests.md#速さ)）。Cloud Run では、手元で 3 秒の起動に 12〜18 秒かかっていた。イメージのファイルは、読む時に初めて運ばれ、システムコールも手元より遅い。効くのはイメージの大きさではなく（[説明](https://docs.cloud.google.com/run/docs/tips/general)）、起動が開くファイルの数なので、最初の答えに要らないものは、使う関数の中で読み込む：matplotlib、scipy、scikit-image、pandas、保管先の道具（boto3）。エラーの知らせ先の道具（sentry_sdk）は、住所がある時だけ、これまでどおり起動の時に読み込む（手元で約 0.07 秒。先送りすると、読み込みの途中のエラーと停止の扱いが複雑になるため）。`tests/test_cloud_app.py` が、設定をそろえた起動で、どれも読み込まないことを確かめる。
+
+  | 手元で、イメージと同じ形に入れて測った値（中央値） | 前 | 後 |
+  |---|---|---|
+  | 起動から `/v1/health` まで。ファイルがメモリーにある時 | 2.9 秒 | 1.5〜2.0 秒 |
+  | 同じ。ファイルをディスクから読む時 | 3.9〜4.5 秒 | 1.8〜2.2 秒 |
+  | 起動に使う計算 | 3.0 秒 | 1.5〜1.8 秒 |
+  | 開くファイル、ファイルのシステムコール、ディスクから読む量 | 2,653、約 31,000 回、135 MB | 1,193、約 9,700 回、59 MB |
+  | 起動の直後の `/v1/workspaces`（DB まで往復 5 ms、TLS）。0.5 秒後 | 156 ms、156 ms | 118 ms、55 ms |
+
+  先送りした分は、台ごとに 1 回、初めて使う依頼が払う（手元で、画像の横の比較 1.23 秒、図の描き直し 0.73 秒、輪郭 0.17 秒、保管先の最初のファイル約 0.5 秒。Cloud Run では、その数倍かもしれない）。研究者に待たせないため、台が受けた最初の定期処理が、仕事の後にまとめて読み込む（[K23](units-database.md#k23-定期処理の窓口)）。人が起こした台では、次の定期処理が来るまで（最長 10 分）、初めて使う人が待つ。起動の直後に別のスレッドで読み込む形は、最初の名前を遅らせ、依頼がない間は計算の時間をもらえないので、採らなかった。最初のエラーの知らせも別のスレッドで行い、依頼を待たせない。DB への最初の接続は、起動の終わりに、待たずに開いておく。DB が答えなくても、起動は止まらない。Cloud Run での値は、置いた後に測る。
 - 起動の確認に `/v1/ready` を使わない。DB が一時的に止まった時に、台が起動できなくなるため。
 - `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、テスト環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録する。記録と違う値の API は、DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
 - 秘密は `latest` の版を指す。前の版の API へ戻した時も、いまの鍵で動く。
 - `traffic` は `render` が書く。いま通信を受けている版の名前を `CLOUD_SERVING` で渡し、すべての通信をその版に残す。最初の 1 回だけ `none` を渡し、新しい版に向ける。空なら止める（渡し忘れて、試していない版に向けないため）。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。
 
-検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、テスト環境の研究室とメンバーは、`scripts/cloud_setup.py person` が SQL（`services/proposal-worker/scripts/join-lab.sql`、`leave-lab.sql`）で足し、外す（[手順書](runbooks.md#1-テスト環境を用意する)の 20 の後）。自動の利用の研究室は W23 の `create-web-session.mjs` で足す。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
+検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、テスト環境の研究室とメンバーは、`scripts/cloud_setup.py person` が SQL（`services/proposal-worker/scripts/join-lab.sql`、`leave-lab.sql`）で足し、外す（[手順書](runbooks.md#1-テスト環境を用意する)の 20 の後）。確認用の研究室「確認用 A」は、同じ道具の `check-person` で足す（[W23](#w23-2-つの研究室での通しの試験)）。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
 
 入口の設定。リポジトリにあるのは、テスト環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
-`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` と `/v1/internal` がどちらも 503 `busy_try_again` であることを確かめる。`/v1/ready` だけでは、開いた入口の API が答えない時と区別できない。`/v1/internal` は、開いた入口なら 404 になる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、どれも Cloud Run が断ることを確かめる。
+`cloud_check.py` が確かめること。`page --origin <住所> [--commit <40 桁>] [--worker-version <入口の版>] [--tries 3] [--closed]`：最初の画面（`/`。ログインの印があれば画面、なければ `/login/` への移動。移動は、それより前の版に戻した時のために、画面でもよい）、その中のスクリプト 1 つ、`/version.json`、`/v1/ready`。`--commit` がある時だけ `/version.json` と比べる。API の版とは比べない（公開と切り戻しの間は、違うのが正しい）。`--worker-version` は `--commit` と一緒に使う。Cloudflare は、公開の中にない版の番号を無視して、ほかの版で答えるため。`--closed` は、入口を閉じている間に使い、`/v1/ready` と `/v1/internal` がどちらも 503 `busy_try_again` であることを確かめる。`/v1/ready` だけでは、開いた入口の API が答えない時と区別できない。`/v1/internal` は、開いた入口なら 404 になる。`closed --api <住所>`（TN-12）：API の住所を、トークンなし、でたらめなトークン、でたらめな身元の書類、定期処理の道、でたらめな票での台の窓口の 5 通りで直接呼び、どれも Cloud Run が断ることを確かめる。
 
 「閉じている」と数えるのは、閉じた扉の答えだけにする。
 
@@ -310,7 +321,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 2 | `api` | 新しい版を、名前を付けて通信なしで置き、動いたら、その名前に全部の通信を向ける。いま通信を受けている版を読めなければ、置かずに止まる | 戻す |
 | 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`）、仕事の渡し方（`CYTELLECT_DISPATCH_MODE`）を渡す。台の数と渡し方は、API と同じ値。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | テスト環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
-| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
+| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。置いたことが Cloudflare の各地に届くまでは、番号を指定しても前の版が答えるので、20 秒おきに 12 回まで待つ。版を指定しなくても新しい版が答えるまで、同じだけ待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
 | 6 | 確認 | `cloud_check.py closed` と、変数 `CHECK_LEVEL` の確認 | 戻す |
 
 - 置く版のファイル（設定、入口、台）は、そのコミットから取り出したものを使う。動かす手順（`cloud_place.sh` など）は、`main` の先頭のもの。戻す時も、直した手順で動く。
@@ -502,7 +513,8 @@ DB-07 の試験。変更が移行のファイルを含む時だけ動く。1 つ
 
 **変えるもの**
 - `apps/web/cloud-tests/two-labs.spec.ts`、`session.ts`（新規）。設定 `playwright.cloud.config.ts` と `test:cloud` は W09-1 が作る。`CYTELLECT_WEB_URL` が手元の住所でない時は、`workers: 1`、`retries: 0` にし、記録の画像と動画を切る。`CHECK_SESSION_A` と `CHECK_SESSION_B` がない時、手元では飛ばし、仕事 `labs` では失敗にする。
-- `services/proposal-worker/scripts/create-web-session.mjs`（新規）：試験用のログイン状態を作る SQL を書き出す。
+- テスト環境の「確認用 A」のログイン状態は、`scripts/cloud_setup.py check-person` が作る（済み。[手順書](runbooks.md#1-テスト環境を用意する)の 21 の後）。
+- `services/proposal-worker/scripts/create-web-session.mjs`（新規）：残りの、「確認用 B」と本番の試験用のログイン状態を作る SQL を書き出す。
 - `cloud-staging.yml`：置いた後に、この試験を動かす仕事 `labs` を足す。
 - `scripts/cloud_check.py`：`cpu` を足す（呼ぶ順番は K20-3 の節）。ここからは、`CHECK_LEVEL` を `cpu` にする。
 - `scripts/cloud_routes.py`（新規）：W06 の窓口の表（TN-01）を、動いている環境に向けて流す。
@@ -512,12 +524,14 @@ DB-07 の試験。変更が移行のファイルを含む時だけ動く。1 つ
 Google を通らないログイン。製品のコードに抜け道を作らない。W05 のログイン状態の表 `web_sessions` に、行を 1 つ直接足す。
 
 ```sh
-node scripts/create-web-session.mjs --label check-a --sql /dev/shm/check-a.sql | gh secret set CHECK_SESSION_A --env cloud-staging
-pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/check-a.sql
+python3 scripts/cloud_setup.py check-person                      # テスト環境の「確認用 A」。値は、端末に 1 回だけ表示する
+node scripts/create-web-session.mjs --label check-b --sql /dev/shm/check-b.sql | gh secret set CHECK_SESSION_B --env cloud-staging
+pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/check-b.sql
 ```
 
-- スクリプトは 32 バイトの乱数を作り、標準出力へは値だけ、SQL へは SHA-256 だけを書く。利用者 `check-a@cytellect.invalid`、研究室「確認用 A」、代表の役割の行も、なければ足す。`.invalid` は、使われないことが決まっている名前なので、メールは誰にも届かない。
-- 期限は 90 日。使うたびに延びるので、試験が動いている間は切れない。止める時は、`revoked_at` を書く SQL を `--revoke` で作る。
+- どちらも 32 バイトの乱数を作り、SQL へは SHA-256 だけを書く。`create-web-session.mjs` は、標準出力へ値だけを出す。利用者（`check-a@cytellect.invalid`、`check-b@cytellect.invalid`）、研究室（「確認用 A」、「確認用 B」）、代表の役割の行も、なければ足す。`.invalid` は、使われないことが決まっている名前なので、メールは誰にも届かない。
+- 期限は 90 日。使うたびに延びるので、試験が動いている間は切れない。止める時は、`--revoke` で `revoked_at` を書く。
+- 「確認用 A」の生きている値は 1 つだけで、開発用の Claude も使う。仕事 `labs` を足す時は、`check-person` で作り直した値を、Claude の環境の Network secrets と、シークレット `CHECK_SESSION_A` の両方に入れる。
 - 試験では、`context.addCookies` に `__Host-cytellect-session` を渡す（`url` に環境の住所、`secure`、`httpOnly`、`sameSite: "Strict"`）。Playwright 1.63 と Chromium で、この名前の Cookie が送られることを手元で確かめた。
 
 試験の流れ（`two-labs.spec.ts`）。画像は 2 組。数を基準と比べる組は E1 の 18 視野。もう 1 組は、E2-1 の幅広い画像から、置くたびに違う 3 点を番号の順に選び、期待した答え（[試験 §1.1](tests.md#11-試す画像の決まり)）と比べる。
@@ -540,11 +554,11 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 
 **試験**
 - テスト環境：`CYTELLECT_WEB_URL=https://<検証の住所> pnpm --dir apps/web test:cloud`。TN-01、TN-03（一時的な住所を、期限の後と、別のファイル名で開いて断られる）、TN-04（同じ住所を A、B の順に続けて開き、B は 404）、EQ-05。
-- `services/proposal-worker/scripts/create-web-session.test.mjs`（新規）：値が SQL に出ない。2 回動かしても、利用者と研究室は 1 つ。
+- `services/proposal-worker/scripts/create-web-session.test.mjs`（新規）：値が SQL に出ない。2 回動かしても、利用者と研究室は 1 つ。`check-person` の試験は、`tests/test_cloud_setup.py` と `tests/test_route_access.py`、中継サービスと入口の側は `web-sessions.test.ts` と `index.test.ts`（済み）。
 
 **完了の条件** 画像から図まで通り、ほかの研究室の番号は 1 件も通らない。本番へ出す前に、毎回動く。
 
-**戻し方** 仕事 `labs` を外す。確認用の研究室は、`--revoke` の SQL と画面からの削除で消す。
+**戻し方** 仕事 `labs` を外す。確認用の研究室は、`--revoke` と画面からの削除で消す。
 
 **注意**
 - 確認用の研究室は、バックアップの対象から外す：2 つの番号を `CYTELLECT_BACKUP_SKIP_LABS`（K19-1）に入れる（[手順書](runbooks.md#2-本番環境を用意する)）。写した画像は 365 日分の保管料がかかるため。

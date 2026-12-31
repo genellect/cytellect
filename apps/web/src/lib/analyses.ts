@@ -1,5 +1,7 @@
 /** The analyses of a laboratory as its first screen shows them: the last used first, each with its figure, groups and images. */
-import {fetchBlob, request} from "./api";
+import {ApiError, fetchBlob, request} from "./api";
+import {FIRST_CARDS} from "./first-cards";
+import type {components} from "./generated";
 import {drawsFigure, newestFigure, newestOf} from "./seen-figures";
 import type {WorkspaceRun} from "./workspace/api-adapter";
 import {intakePath} from "./workspace/dropped-files";
@@ -8,14 +10,9 @@ import {progressLine} from "./workspace/run-progress";
 /** `used`: when it was last worked in, in seconds since 1970. */
 export interface Analysis {id: string; title: string; used: number}
 interface Listed {id: string; title: string; created: number; updated?: number | null; deleted: boolean}
-interface Label {id: string; label: string}
-interface Saved {spec: {
-  /** The design of 「実験」. Its version 2.0.0 has units, which can be animals, in place of runs, and leaves open what is not known. */
-  experiment?: {groups: Label[]; unit?: "run" | "animal"; fields?: Record<string, {group_id: string | null; run_id?: string; unit_id?: string | null}>} | null;
-  /** The groups that were named in 「統計」, of any number. */
-  statistics?: {conditions?: string[]; field_metadata?: Record<string, {condition?: string | null; experimental_unit?: string | null}>} | null;
-} | null}
-interface ListedJob {id: string; kind: string; state: string; created: number}
+/** What the service says of an analysis in the list. Its `jobs` are the newest of each kind and state, and `run` is there where they do not say enough. */
+type Card = components["schemas"]["WorkspaceCard"];
+type ListedJob = Card["jobs"][number];
 
 export async function listAnalyses(): Promise<Analysis[]> {
   const listed = await request<Listed[]>("/v1/workspaces");
@@ -60,8 +57,8 @@ const DONE = ["succeeded", "reused"];
 const named = (target: string) => TARGETS[target] ?? target;
 
 /** How far the detection is; else, where it has not left what a figure is made from, how it ended. */
-async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progress | null; state: string}> {
-  const run = await request<WorkspaceRun | null>(`/v1/workspaces/${id}/runs/current`), ended = (state: string) => ({running: null, state});
+function detection(run: Card["run"], jobs: ListedJob[]): {running: Progress | null; state: string} {
+  const ended = (state: string) => ({running: null, state});
   if (!run && !jobs.length) return ended("核の検出：未実行");
   // No run belongs to the settings as they are now, or it was made in another way.
   if (!run) return ended(jobs.some(job => job.state === "succeeded") ? "" : jobs.some(job => job.state === "failed") ? "検出：失敗" : "検出：中止");
@@ -69,7 +66,7 @@ async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progr
   if (run.state === "queued" || run.state === "running") {
     // The stage that a worker is on, else the first that is not through.
     const at = open.find(step => step.state === "running") ?? open[0], steps = run.steps.filter(step => step.target === at?.target);
-    return at ? {running: {step: progressLine({state: run.state, steps}, () => "", named).split(" · ")[0], done: steps.length - open.filter(step => step.target === at.target).length, of: steps.length}, state: ""} : ended("");
+    return at ? {running: {step: progressLine({state: run.state, steps} as WorkspaceRun, () => "", named).split(" · ")[0], done: steps.length - open.filter(step => step.target === at.target).length, of: steps.length}, state: ""} : ended("");
   }
   const failed = open.filter(step => step.state === "failed"), [first] = failed;
   if (run.state === "failed" && first) {
@@ -79,52 +76,58 @@ async function detection(id: string, jobs: ListedJob[]): Promise<{running: Progr
   if (run.state === "cancelled" && open.length) return ended(`${named(open[0].target)}の検出：中止`);
   return ended(run.state === "succeeded" && run.steps.length ? `${named(run.steps[0].target)}：未採用` : "");
 }
-/** Files are still to come, from this browser or another: whether anybody sends them now, the service does not know. */
-const receiving = async (id: string) => (await request<{state: string}[]>(`/v1/workspaces/${id}/imports`)).some(({state}) => state === "receiving");
-/** What is under way, or `state`: why there is no figure. Where one is `drawn`, it says only that a later detection failed. */
-async function standing(id: string, jobs: ListedJob[], images: number, drawn: ListedJob | undefined): Promise<{running: Progress | null; state: string}> {
-  const detections = jobs.filter(job => job.kind === "analysis"), drawing = newestOf(jobs.filter(drawsFigure));
+/** What is under way, or `state`: why there is no figure. Where there is one, it says only that a later detection failed. */
+function standing({jobs, images, run, receiving}: Card): {running: Progress | null; state: string} {
+  const drawn = newestFigure(jobs), detections = jobs.filter(job => job.kind === "analysis"), drawing = newestOf(jobs.filter(drawsFigure));
   const later = !!drawn && detections.some(job => job.state === "failed" && job.created > drawn.created);
-  const found = detections.some(active) || images && !drawn || later ? await detection(id, detections) : null;
+  const found = detections.some(active) || images && !drawn || later ? detection(run ?? null, detections) : null;
   if (found?.running) return found;
   if (jobs.some(job => job.kind === "import" && active(job))) return {running: {step: "画像を読み取り中"}, state: ""};
   if (drawing && active(drawing)) return {running: {step: "図を作成中"}, state: ""};
-  if (!images && await receiving(id)) return {running: {step: "画像の取り込み：途中"}, state: ""};
+  // Whether anybody sends the files now, this browser or another, the service does not know.
+  if (!images && receiving) return {running: {step: "画像の取り込み：途中"}, state: ""};
   const last = newestOf(detections);
   return {running: null, state: drawn ? later && found?.state.includes("失敗") ? found.state : "" : !images ? "画像：なし" : found?.state || (drawing?.state === "failed" && drawing.created >= (last?.created ?? 0) ? "図の作成：失敗" : "図：未作成")};
 }
-const readJobs = (id: string) => request<ListedJob[]>(`/v1/workspaces/${id}/jobs`);
-/** `images`: how many there were. */
-export async function readProgress(id: string, images: number): Promise<Progress | null> {
-  const jobs = await readJobs(id);
-  return (await standing(id, jobs, images, newestFigure(jobs))).running;
-}
 
-/** Asks for the images, the jobs and the saved settings, then for the figure, and for the run while one is under way or there is no figure. */
-export async function readFacts(id: string): Promise<AnalysisFacts> {
-  const [fields, jobs, saved] = await Promise.all([request<unknown[]>(`/v1/workspaces/${id}/region-fields`), readJobs(id), request<Saved>(`/v1/workspaces/${id}/analysis-spec`)]);
-  const drawing = newestFigure(jobs);
-  let unread = false;
-  // What does not come keeps nothing else back.
-  const lost = (failure: unknown) => {unread ||= !gone(failure);};
-  const draw = async ({id: job, created}: ListedJob) => {
-    try {return {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${job}/files/figure.svg`)), id: job, created};} catch (failure) {lost(failure); return null;}
-  };
-  const [{running, state}, figure] = await Promise.all([standing(id, jobs, fields.length, drawing).catch(failure => {lost(failure); return {running: null, state: ""};}), drawing ? draw(drawing) : null]);
-  return {...arrangement(saved.spec), images: fields.length, running, state: drawing && !figure && !unread && !running ? "図：なし" : state, figure, unread};
+const readCards = async (path: string) => new Map((await request<Card[]>(path)).map(card => [card.id, card]));
+/** The most that the service takes in one question, and for how long it is put together, in milliseconds. */
+const MOST = 24, GATHER_MS = 10;
+let first: {cards: Promise<Map<string, Card>>; until: number} | null = null;
+/** Asks for the cards of the last used, together with the list and before their numbers are known. Each is good for one reading soon after. */
+export function readFirstCards() {
+  const asked = {cards: readCards(FIRST_CARDS).catch(() => new Map<string, Card>()), until: Infinity};
+  void asked.cards.then(() => {asked.until = Date.now() + 10_000;});
+  first = asked;
 }
-/** The names of the groups that hold images, in their order, and the number of runs. */
-function arrangement(spec: Saved["spec"]): Pick<AnalysisFacts, "groups" | "runs" | "animals"> {
-  const design = spec?.experiment, placed = Object.values(design?.fields ?? {});
-  if (design && placed.length) {
-    const held = new Set(placed.map(field => field.group_id)), units = new Set(placed.flatMap(field => field.run_id ?? field.unit_id ?? []));
-    return {groups: design.groups.filter(group => held.has(group.id)).map(group => group.label), runs: units.size, animals: design.unit === "animal"};
+let gathering: {ids: string[]; cards: Promise<Map<string, Card>>} | null = null;
+/** The card of an analysis. What is asked for at the same moment is one request. */
+async function readCard(id: string): Promise<Card> {
+  const early = first && first.until > Date.now() ? await first.cards : null, known = early?.get(id);
+  if (known) {early!.delete(id); return known;}
+  if (!gathering || gathering.ids.length === MOST) {
+    const ids: string[] = [], mine = {ids, cards: new Promise(done => setTimeout(done, GATHER_MS)).then(() => {
+      if (gathering === mine) gathering = null;
+      return readCards(`/v1/workspace-cards?${ids.map(id => `ids=${encodeURIComponent(id)}`).join("&")}`);
+    })};
+    gathering = mine;
   }
-  const units = new Map<string, Set<string>>();
-  for (const {condition, experimental_unit: unit} of Object.values(spec?.statistics?.field_metadata ?? {})) if (condition) units.set(condition, (units.get(condition) ?? new Set()).add(unit ?? ""));
-  const order = spec?.statistics?.conditions ?? [], at = (name: string) => order.includes(name) ? order.indexOf(name) : order.length;
-  // A run may have a name of its own in each group.
-  return {groups: [...units.keys()].sort((a, b) => at(a) - at(b)), runs: Math.max(0, ...[...units.values()].map(own => own.size)), animals: false};
+  gathering.ids.push(id);
+  const card = (await gathering.cards).get(id);
+  if (!card) throw new ApiError("workspace_not_found", 404);
+  return card;
+}
+export const readProgress = async (id: string): Promise<Progress | null> => standing(await readCard(id)).running;
+
+/** What a card shows. `before`: the figure that it has, which is not fetched again. `onFacts` hears of the rest before a new figure has come. */
+export async function readFacts(id: string, before: AnalysisFacts["figure"] = null, onFacts?: (facts: AnalysisFacts) => void): Promise<AnalysisFacts> {
+  const card = await readCard(id), {groups, runs, animals, images} = card, drawn = newestFigure(card.jobs), {running, state} = standing(card);
+  const facts = {groups, runs, animals, images, running, state, figure: null, unread: false};
+  if (!drawn) return facts;
+  if (before?.id === drawn.id) return {...facts, figure: before};
+  onFacts?.({...facts, figure: before, unread: true});
+  try {return {...facts, figure: {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${drawn.id}/files/figure.svg`)), id: drawn.id, created: drawn.created}};}
+  catch (failure) {return gone(failure) ? {...facts, state: running ? state : "図：なし"} : {...facts, unread: true};}
 }
 export const factsText = ({groups, runs, animals, images}: Pick<AnalysisFacts, "groups" | "runs" | "animals" | "images">) =>
   !images ? "" : [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");

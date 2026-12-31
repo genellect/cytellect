@@ -29,8 +29,8 @@ const isPart = ([name, part]) => isName(name) && /^[0-9a-f]{64}$/.test(part?.sha
 
 /**
  * The values of the other builds (apps/web/next.config.ts), with the object store, to which the browser sends images directly.
- * The parts get no `immutable`. Cloudflare puts these headers on a 404 too, and one from the seconds in which a release spreads
- * would stay in a browser for a year.
+ * That a browser may keep a part for good stands not here: Cloudflare puts these headers on a 404 too, and one from the seconds in
+ * which a release spreads would stay for a year. The entry says it (src/index.ts, `file`).
  */
 const headers = (objectOrigin) => `/*
   Referrer-Policy: no-referrer

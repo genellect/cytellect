@@ -21,7 +21,6 @@ from urllib.parse import urlsplit
 
 import numpy as np
 from pydantic import Field, FiniteFloat, model_validator
-from scipy import ndimage as ndi
 
 from .field_bands import band_rows, label_areas, let_go
 from .field_tiles import JoinedNuclei, tiles
@@ -505,6 +504,8 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
     candidates still go through the independent parent binder. Raw labels stay
     available as an artifact; a rejected nucleus does not imply absent nucleoli.
     """
+    from scipy import ndimage as ndi
+
     validate_label_array(raw)
     validate_label_array(nuclei)
     if raw.shape != nuclei.shape:
@@ -535,6 +536,8 @@ def exclude_nuclear_scale_candidates(raw: np.ndarray, nuclei: np.ndarray, maximu
 
 def bind_nucleolar_candidates(raw: np.ndarray, nuclei: np.ndarray) -> tuple[np.ndarray, dict]:
     """Reject ambiguous/boundary objects whole, retaining raw masks for review."""
+    from scipy import ndimage as ndi
+
     validate_label_array(raw)
     validate_label_array(nuclei)
     if raw.shape != nuclei.shape:

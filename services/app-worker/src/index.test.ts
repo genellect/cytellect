@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
 import { sha256 } from "../../proposal-worker/src/http";
-import { fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
+import { CHECK_PERSON, checkPerson, fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { BODY_LIMIT, route, type SignIn } from "./route";
 
@@ -216,7 +216,66 @@ describe("the token of Cloud Run", () => {
   });
 });
 
+describe("a file of the screens", () => {
+  const files = (status = 200) => ({ ASSETS: { fetch: async () => new Response(status === 304 ? null : "text", { status, headers: { "cache-control": "public, max-age=0, must-revalidate", etag: "1" } }) } });
+
+  it("is the sign-in in place of a screen, before any script has loaded, where nothing speaks of a session", async () => {
+    const t = await entry(), to = async (path: string, cookie?: string) => {
+      const answer = await t.ask(path, cookie ? { headers: { cookie } } : {});
+      return [answer.status, answer.headers.get("location"), answer.headers.get("cache-control")];
+    };
+    expect(await to("/")).toEqual([302, "/login/?next=%2F", "no-store"]);
+    expect(await to("/workspace/?id=a&b=1")).toEqual([302, "/login/?next=%2Fworkspace%2F%3Fid%3Da%26b%3D1", "no-store"]);
+    expect(await to("/account/", "other=1")).toEqual([302, "/login/?next=%2Faccount%2F", "no-store"]);
+    expect([t.sent, t.relay.me.mock.calls, t.relay.identity.mock.calls]).toEqual([[], [], []]);
+    // With a session, whether or not it still lasts, and by a link of another site, on which only its hash comes along.
+    for (const cookie of [`${NAME}=${A}`, `${HERE}=${await sha256(A)}`]) {
+      for (const path of ["/", "/workspace/?id=a", "/account/"]) expect((await to(path, cookie))[0]).toBe(200);
+    }
+    for (const path of ["/login/", "/login/?next=%2F", "/icon.svg", "/version.json", "/nothing"]) expect((await to(path))[0]).toBe(200);
+    await Promise.all(t.kept);
+  });
+
+  it("wakes the API for whoever opens a screen, without waiting for it, and not while the way to it is closed", async () => {
+    let answer!: (value: Response) => void;
+    const t = await entry({ api: () => new Promise<Response>((done) => { answer = done; }) });
+    for (const path of ["/login/", "/icon.svg", "/", "/version.json"]) expect((await t.as(A, path)).status).toBe(200);
+    await vi.waitFor(() => expect(t.sent.map(({ url }) => url)).toEqual([`${API}/v1/ready`]));
+    answer(Response.json({ status: "ready" }));
+    await Promise.all(t.kept);
+    const closed = await entry({ env: { GOOGLE_SERVICE_ACCOUNT_KEY: "{}" } });
+    expect([(await closed.ask("/login/")).status, closed.sent, closed.kept]).toEqual([200, [], []]);
+    const broken = await entry({ google: () => html(500) });
+    expect((await broken.ask("/login/")).status).toBe(200);
+    await Promise.all(broken.kept);
+  });
+
+  it("stays in the browser for good where its name changes with its content, unless it is missing", async () => {
+    const kept = "public, max-age=31536000, immutable", asked = "public, max-age=0, must-revalidate";
+    const said = async (path: string, status = 200) => {
+      const t = await entry({ env: files(status) }), answer = await t.as(A, path);
+      await Promise.all(t.kept);
+      return [answer.status, answer.headers.get("cache-control"), answer.headers.get("etag"), status === 304 || await answer.text() === "text"];
+    };
+    for (const path of ["/_next/static/chunks/1a.js", "/_next/static/media/a.1b.woff2"]) {
+      expect([path, await said(path)]).toEqual([path, [200, kept, "1", true]]);
+      expect([path, await said(path, 404)]).toEqual([path, [404, asked, "1", true]]);
+    }
+    expect((await said("/_next/static/chunks/1a.js", 304))[1]).toBe(kept);
+    for (const path of ["/", "/login/", "/version.json", "/_next/static/kept.json", "/_next/static/development/_buildManifest.js", "/fonts/Inter-LICENSE.txt"]) {
+      expect([path, (await said(path))[1]]).toEqual([path, asked]);
+    }
+  });
+});
+
 describe("a request to the API", () => {
+  it("is answered with the account that it is about, whatever the API says of one", async () => {
+    const t = await entry({ relay: { identity: async (value) => ({ statement: `h.${btoa(JSON.stringify({ sub: value === A ? "p" : "q", lab: "l" }))}.s`, expires_at: in5Minutes() }) },
+      api: () => Response.json([], { headers: { "x-cytellect-account": "of the API" } }) });
+    expect((await t.as(A, "/v1/workspaces")).headers.get("x-cytellect-account")).toBe("p.l");
+    expect((await t.as(B, "/v1/workspaces")).headers.get("x-cytellect-account")).toBe("q.l");
+  });
+
   it("carries the statement of its own session: two people on one address in turn (TN-04)", async () => {
     const shared = { headers: { "cache-control": "public, max-age=600" } };
     const t = await entry({ api: (sent) => Response.json({ who: sent.headers.get("x-cytellect-identity") }, shared) });
@@ -480,7 +539,7 @@ describe("a key that cannot be used", () => {
       expect((await t.back()).headers.getSetCookie()).toContain(written(A));
       expect((await t.as(A, "/v1/auth/web/me")).status).toBe(200);
       expect((await t.post("/v1/auth/web/logout", {}, A)).status).toBe(204);
-      expect(await (await t.ask("/workspace/?id=1")).text()).toBe("file /workspace/");
+      expect(await (await t.as(A, "/workspace/?id=1")).text()).toBe("file /workspace/");
     }
   });
 });
@@ -778,6 +837,35 @@ describe("route", () => {
 });
 
 describe("with the relay's own entrypoint", () => {
+  it.each(["--revoke", "a second check-person"])("the test-only person of staging reaches the API for less than four minutes after %s", async (how) => {
+    const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const { kty, crv, x, d } = await crypto.subtle.exportKey("jwk", keys.privateKey);
+    const db = await sqliteDatabase(), check = checkPerson(db), relay = new WebSessions({ waitUntil() {} }, {
+      DB: db, OWNER_EMAIL: "owner@example.org", ADMIN_SIGNING_KEY: "s".repeat(48), WEB_ENVIRONMENT: "staging", IDENTITY_SIGNING_KEY: JSON.stringify({ kty, crv, kid: "test-1", x, d }),
+    });
+    const world = { relay: { me: relay.me.bind(relay), identity: relay.identity.bind(relay) } };
+    const t = await entry(world), value = await check.begin();
+    const open = async (session = value) => (await t.as(session, "/v1/workspaces")).status;
+    expect(await open()).toBe(200);
+    const said = claims(t.sent.at(-1)!.headers.get("x-cytellect-identity")!.split(".")[1]);
+    expect(said).toMatchObject({ lab: CHECK_PERSON.lab, role: "owner", exp: START / SECOND + 300 });
+    // At once: no statement can be younger when the command comes.
+    const next = how === "--revoke" ? check.revoke() : await check.begin();
+    await pass(4 * MINUTE - 1);
+    expect(await open()).toBe(200);
+    expect(claims(t.sent.at(-1)!.headers.get("x-cytellect-identity")!.split(".")[1])).toEqual(said);
+    const asked = t.sent.length;
+    await pass(1);
+    for (const wait of [0, MINUTE, 60 * MINUTE]) {
+      await pass(wait);
+      expect([await open(), (await t.as(value, "/v1/auth/web/me")).status, t.sent.length]).toEqual([401, 401, asked]);
+    }
+    if (next) expect(await open(next)).toBe(200);
+    // Where the entry remembers nothing of it, it is refused from the first request on.
+    const elsewhere = await entry(world);
+    expect([(await elsewhere.as(value, "/v1/workspaces")).status, elsewhere.sent]).toEqual([401, []]);
+  });
+
   it("a Google account opens the API with a statement signed by the relay, until the logout", async () => {
     vi.useRealTimers();
     const LAB = "11111111-1111-4111-8111-111111111111", USER = "researcher@gmail.com", STRANGER = "new.person@gmail.com";

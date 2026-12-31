@@ -1,5 +1,5 @@
 """Every route of the API in the Web service, asked by four: the person who made the work, a colleague, someone of another laboratory, and
-someone who does not say who they are. route_access_cases.py holds what is sent and says how a route is added.
+someone who does not say who they are. The first and the third represent their laboratories (`owner`): nobody may do more. route_access_cases.py holds what is sent and says how a route is added.
 
 The analyses are of registered public images: BBBC039 with its published outlines, which stand in for the detection of nuclei, and
 BBBC013. The groups and cultures of their comparison are made up (合成), as are the numbers of the results of the first releases, which
@@ -9,6 +9,7 @@ hold none: nothing here says anything about detection or biology.
 import json
 import re
 import shutil
+import sys
 import time
 from collections import Counter
 from pathlib import Path
@@ -60,6 +61,7 @@ from route_access_cases import (
 from sqlalchemy import delete, insert, select
 from statements import COLLEAGUE, LAB, OTHER_LAB, PERSON, STRANGER
 from test_cloud_app import HEADERS, ORIGIN, answers, operations, service, signed_in
+from test_cloud_setup import as_somebody, first, let_in, placed, setup, value_of  # noqa: F401
 from test_public_bbbc039 import benchmark
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,13 +126,13 @@ class Laboratories:
             shutil.copytree(part, self.saved / part.relative_to(self.store.root))
 
     def person(self):
-        return signed_in(self.app)
+        return signed_in(self.app, role="owner")
 
     def colleague(self):
         return signed_in(self.app, user=COLLEAGUE)
 
     def stranger(self):
-        return signed_in(self.app, user=STRANGER, lab=OTHER_LAB)
+        return signed_in(self.app, user=STRANGER, lab=OTHER_LAB, role="owner")
 
     def nobody(self):
         return TestClient(self.app, base_url=ORIGIN, headers=HEADERS)
@@ -199,7 +201,7 @@ class Laboratories:
             nucleoli = run(f"workspaces/{wid}/region-analyses", json={**ANALYSIS, "field_ids": images[:1], "recipe": filled(NUCLEOLI, {"single": single})})["revision_id"]
             measured = run(f"workspaces/{wid}/region-analyses", json={**ANALYSIS, "field_ids": images})["revision_id"]
         post(f"revisions/{measured}/review", 200, json={})
-        first = run(f"revisions/{measured}/region-comparisons", json=FIRST_COMPARISON)["job_id"]
+        compared = run(f"revisions/{measured}/region-comparisons", json=FIRST_COMPARISON)["job_id"]
         comparison = run(f"revisions/{measured}/common-statistics?figure=screen", json=COMPARISON)["job_id"]
         figure = run(f"jobs/{comparison}/figure-render", json={"request_id": "1", "plot": {"y_label": "DNA"}})["job_id"]
         export = run(f"revisions/{measured}/export")["job_id"]
@@ -215,7 +217,7 @@ class Laboratories:
             conn.execute(result_discussions.insert().values(id=uid(), workspace_id=wid, job_id=comparison, cache_key="1", request_id="1", state="complete", created=now, lease_until=0.0,
                                                                 discussion=discussion))
         return {"workspace": wid, **dict(zip(("field", "second", "third", "fourth"), images, strict=True)), "fields": images, "revision": measured, "single": single, "nucleoli": nucleoli, "chosen": chosen, "job": comparison,
-                "first_comparison": first, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, by, wid, images[3])}
+                "first_comparison": compared, "figure": figure, "export": export, "table": table, "run": begun, "message": message, **self.early(post, by, wid, images[3])}
 
     def on_a_pc(self):
         """For what nothing makes in the Web service (REMOVED_ROUTES of cloud/app.py): the same person at the API of a PC, on the same data."""
@@ -450,7 +452,7 @@ def test_ids_in_bodies_answer_like_unknown_ids(labs, route, name):
 
     def sent(number):
         labs.back()
-        return ask(person, *route, CASES[route], labs.mine, of=at.of, given=filled(at.given, {**labs.mine, HERE[1:-1]: number}))
+        return ask(person, *route, CASES[route] if route in CASES else OPEN[route].case, labs.mine, of=at.of, given=filled(at.given, {**labs.mine, HERE[1:-1]: number}))
 
     def said(response):
         return response.status_code, response.is_success or response.json()["detail"]
@@ -486,3 +488,35 @@ def test_a_job_takes_no_nucleoli_of_another_laboratory_that_fit_in_every_other_p
             conn.execute(insert(revisions).values(copy))
         ends.append(labs.ended(ask(labs.person(), *route, CASES[route], labs.mine, given=filled(FOREIGN[route][name].given, {**labs.mine, HERE[1:-1]: copy["id"]}))))
     assert ends == [("succeeded", None, {}), ("succeeded", None, {labs.mine["field"]: "compartment_nucleolar_source_invalid"})]
+
+
+# The test-only person of staging, from the owner's command to the API
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the setup runs in Google's Cloud Shell, which is Linux")
+def test_the_check_person_reaches_nothing_of_the_laboratory_of_a_person(labs, placed, monkeypatch):  # noqa: F811
+    """scripts/cloud_setup.py registers both. What the relay finds behind the session that is shown goes into the statement: that the relay
+    writes this and no more is in services/proposal-worker/src/web-sessions.test.ts."""
+    as_somebody(placed, "researcher@example.ac.jp")
+    with monkeypatch.context() as patch:
+        patch.setattr(placed.tool.uuid, "uuid4", lambda: LAB)  # Theirs is the laboratory of the work here.
+        assert placed.run("person") == 0, placed.words
+    assert placed.run("check-person") == 0, placed.words
+    _, user, _, role, lab, _ = let_in(placed, value_of(placed))
+    assert role == "owner" and lab not in (LAB, OTHER_LAB)
+    checker, given = signed_in(labs.app, user=user, lab=lab, role=role), []
+    # The addresses with which a browser gets a file from the storage, and sends one there.
+    monkeypatch.setattr(labs.store.files, "link", lambda *parts: given.append(parts))
+    monkeypatch.setattr(Arrivals, "addresses", lambda *asked: given.append(asked))
+    for route, case in CASES.items():
+        answer = ask(checker, *route, case, labs.mine)
+        assert answer.status_code == 404 and re.fullmatch(r"[a-z]+(_[a-z]+)*_not_found", answer.json()["detail"]), (route, answer.text)
+    assert labs.now() == labs.rows and not given and checker.get("/v1/workspaces").json() == []
+
+    # Beside work of their own, which is as closed to the others.
+    own = checker.post("/v1/workspaces", json={"title": "確認"}).json()["id"]
+    rows = labs.now()
+    for route, name in behind_the_first().values():
+        answer = ask(checker, *route, CASES[route], {**labs.mine, "workspace": own})
+        assert answer.status_code == 404, (route, name, answer.text)
+    assert labs.now() == rows and not given and [one["id"] for one in checker.get("/v1/workspaces").json()] == [own]
+    assert [client.get(f"/v1/workspaces/{own}").status_code for client in (checker, labs.person(), labs.stranger())] == [200, 404, 404]
