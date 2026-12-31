@@ -65,10 +65,10 @@ test("the first screen of the Web service still has the buttons by which it is k
 });
 
 /** As much of a page as openScreen needs: the first screen of the Web service, or an analysis without a number yet, over the text of `main`. */
-function pageOf(text) {
+function pageOf(text, request = {get: async () => ({ok: () => true, json: async () => []})}, url = () => "https://app.example/workspace/") {
   const shown = there => {const one = {count: async () => there ? 1 : 0, isVisible: async () => there, first: () => one, innerText: async () => text, setInputFiles: async () => {}, getByRole: () => shown(false), getByText: () => shown(false),
     or: other => shown(there || other.there), there, waitFor: async () => {if (!there) throw new Error("not there");}};return one;};
-  return {on() {}, goto: async () => {}, url: () => "https://app.example/workspace/", waitForTimeout: () => new Promise(done => {setTimeout(done, 1);}), request: {get: async () => ({ok: () => true, json: async () => []})},
+  return {on() {}, goto: async () => {}, url, waitForTimeout: () => new Promise(done => {setTimeout(done, 1);}), request,
     getByLabel: () => shown(false), locator: () => shown(true), getByRole: (role, {name} = {}) => shown(role === "main" || name === HOME)};
 }
 test("what goes on in the other analyses of the laboratory keeps nobody waiting; what goes on in the own one does", async () => {
@@ -76,4 +76,21 @@ test("what goes on in the other analyses of the laboratory keeps nobody waiting;
     const screen = await openScreen(pageOf(others), {origin: "https://app.example", act: (what, name, does) => does(), until: Date.now() + 300});
     await assert.rejects(screen.choose(["a.tif"]), NeverAtRest);
   }
+});
+test("the tool keeps to the account that it asked for, and does not take a refusal for a deletion", async () => {
+  const asked = [], now = {account: {user: "u1", lab: {id: "l1"}}}, given = {origin: "https://app.example", account: "u1.l1", act: (what, name, does) => does(), until: Date.now() + 300};
+  const refused = headers => headers["x-cytellect-account"] !== `${now.account.user}.${now.account.lab.id}`;
+  const request = {
+    get: async (url, {headers = {}} = {}) => {asked.push([url, headers]);return {ok: () => true, json: async () => url.endsWith("/me") ? now.account : []};},
+    delete: async (url, {headers}) => ({status: () => refused(headers) ? 409 : 404}),
+  };
+  let id = "";
+  const screen = await openScreen(pageOf("解析", request, () => `https://app.example/workspace/${id}`), given);
+  id = "?id=w";await screen.fields();
+  assert.ok(asked.filter(([url]) => !url.endsWith("/me")).every(([, headers]) => headers["x-cytellect-account"] === "u1.l1"));
+  now.account = {user: "u2", lab: {id: "l2"}};
+  await assert.rejects(openScreen(pageOf("解析", request), given), /somebody else/);
+  assert.deepEqual(await screen.leave(), ["w"]);  // Without the account it would be a 404 there, as if it were gone.
+  now.account = {user: "u1", lab: {id: "l1"}};
+  assert.deepEqual(await screen.leave(), []);
 });

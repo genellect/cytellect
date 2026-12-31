@@ -261,17 +261,19 @@ def product(args) -> Iterator[Any]:
         if not args.here:
             if (session := web_access.given(args.api, args.session_file, args.session_added)) is not None:
                 api = web_access.web_api(session)
-                now = api.version
+                now, whose = api.version, api.account
             else:
                 import baseline  # beside this file
 
                 api, version = baseline.open_server(args, Path(work))
                 web_access.counted(api.client)
 
+                whose = ""
+
                 def now() -> str:
                     return version  # an edition says no more of itself
 
-            place = hashlib.sha256(args.api.encode()).hexdigest()[:12]
+            place = hashlib.sha256(f"{args.api} {whose}".strip().encode()).hexdigest()[:12]  # The analyses of another laboratory are not there.
             api.failed, api.engine, api.ending, api.version_now = [], True, threading.Event(), lambda: f"{now()} at {place}"
             yield api
             return
@@ -455,7 +457,7 @@ class Way:
     """One image on its way through the product."""
 
     def __init__(self, api, image: dict, files: list[tuple[str, Path]], output: Path):
-        self.api, self.image, self.files, self.output = api, image, files, output
+        self.api, self.image, self.files, self.output, self.keep = api, image, files, output, False
         self.failures: list[dict[str, str]] = []
         self.unchecked: list[str] = []
         self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
@@ -466,21 +468,24 @@ class Way:
             self.failures.append({"kind": kind, "said": said})
 
     def go(self) -> dict:
-        started, wid, meter = time.monotonic(), None, web_access.new_meter()
+        started, wid, meter, stays = time.monotonic(), None, web_access.new_meter(), self.keep
         opened = self.output / "open"
         try:
             wid = self.api.post("/v1/workspaces", {"title": self.image["id"]})["id"]
             opened.mkdir(exist_ok=True)
             (opened / wid).touch()
             self.through(wid)
-        except web_access.Away:
+        except (web_access.Away, KeyboardInterrupt):
+            stays = False  # there is no record that names it
             raise
         except Broken as end:
             self.fails(end.kind, str(end))
         except Exception as error:  # noqa: BLE001 (the other images follow)
             self.fails("stopped", f"{type(error).__name__}: {str(error)[:300]}")
         finally:
-            if wid is not None:
+            if wid is not None and stays:
+                self.record["analysis"] = wid
+            elif wid is not None:
                 left_behind(self.api, opened, wid)
         return {**self.said(started), "asked_of_service": meter.said()}
 
@@ -886,7 +891,14 @@ def run(args, images: list[dict]) -> int:
     before = {*silent.read_text(encoding="utf-8").split()} if silent.is_file() else set[str]()
     warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
 
+    first: list[BaseException] = []  # why the run ends. The others under way are stopped by it, and say no more than that.
+
+    def ends(api, problem: BaseException) -> None:
+        first.append(problem)
+        api.ending.set()
+
     def one(api, image: dict, alone: bool = False) -> None:
+        record: dict[str, Any] = {}
         if api.ending.is_set():
             return
         files = [(file.get("path", file["name"]), args.images / image["id"] / file["name"]) for file in image["files"]]
@@ -903,6 +915,7 @@ def run(args, images: list[dict]) -> int:
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
             way, started = Way(api, image, files, args.output), time.monotonic()
+            way.keep = args.keep
             with turn:
                 under_way.add(image["id"])
             try:
@@ -911,7 +924,7 @@ def run(args, images: list[dict]) -> int:
                 if not alone:
                     with turn:
                         if not api.ending.is_set():  # else those that were under way are noted
-                            api.ending.set()
+                            ends(api, problem)
                             silent.write_text("\n".join(sorted(before | under_way)), encoding="utf-8")
                     raise
                 time.sleep(READY_SECONDS)  # and if the service is away, version_now() ends the run
@@ -920,12 +933,16 @@ def run(args, images: list[dict]) -> int:
             if api.failed:
                 raise api.failed[0]
             if api.version_now() != version:
-                raise web_access.Away("the service has another version now: give another folder")
-        except BaseException:
-            api.ending.set()  # the others under way end, too, and none is begun
+                raise web_access.Replaced("the service has another version now: give another folder")
+        except BaseException as problem:
+            ends(api, problem)  # the others under way end, too, and none is begun
+            if kept := record.get("analysis"):  # Nothing will name it.
+                left_behind(api, args.output / "open", kept)
             raise
         with turn:
             note(results, record)
+            if kept := record.get("analysis"):
+                (args.output / "open" / kept).unlink(missing_ok=True)  # else the next run would delete it
             under_way.discard(image["id"])
             if image["id"] in before:
                 before.remove(image["id"])
@@ -937,6 +954,11 @@ def run(args, images: list[dict]) -> int:
     with alone(args.output), product(args) as api:
         version, opened = api.version_now(), args.output / "open"
         kept = state.read_text(encoding="utf-8") if state.is_file() else ""
+        # Those that a record names are to stay. The run ended before their numbers were taken away here.
+        named = {record.get("analysis") for record in map(json.loads, results.read_text(encoding="utf-8").splitlines())} if results.is_file() else set()
+        for path in [*opened.glob("*")]:
+            if path.name in named:
+                path.unlink()
         if any(opened.glob("*")) and kept.partition(" ")[2] != version.partition(" ")[2]:
             raise SystemExit("The output folder names analyses that are still open at another address: run there once more, or give another folder")
         left_behind(api, opened)  # also those of an earlier version
@@ -951,8 +973,11 @@ def run(args, images: list[dict]) -> int:
                     together.submit(one, api, image, True).result()
                 for own in [together.submit(one, api, image) for image in left_over if image not in suspects]:
                     own.result()
-            except web_access.Away as away:
-                raise SystemExit(f"Stopped: {away}. The same command goes on with the images that have no record yet") from None
+            except web_access.Away:
+                if not isinstance(first[0], web_access.Away):
+                    raise first[0] from None
+                raise SystemExit(f"Stopped: {first[0]}" + (
+                    "" if isinstance(first[0], web_access.Replaced) else ". The same command goes on with the images that have no record yet")) from None
             finally:
                 if sys.exc_info()[0] is not None:
                     api.ending.set()
@@ -1047,4 +1072,4 @@ def estimate(catalog: dict, output: Path) -> str:
 
 def arguments(**given) -> SimpleNamespace:
     """What `run` needs of the command line, for the tests."""
-    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "session_added": False, "at_once": 1, "again": False, **given})
+    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "session_added": False, "at_once": 1, "again": False, "keep": False, **given})
