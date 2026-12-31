@@ -1594,15 +1594,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   return runtime;
 }
 
-/** The analysis that the screen shows: the one that the address names, or one that was begun here (`beginNew`). `title`: the name of the
- * analysis, if this workspace is a new one that already has a name. `count`: how many were begun here. */
+/** The analysis that the screen shows: the one that the address names, or one that was begun or gone back to here. `title`: the name of the
+ * analysis, if this workspace is a new one that already has a name. `count`: how many times it changed here; `begun`: it began here, empty. */
 export function useWorkspaceRuntime(address?:string,title?:string){
   const [screen]=useState(()=>createWorkspaceScreen(begun=>createWorkspaceRuntime(begun?{begun}:{title})));
-  const {runtime,count}=useSyncExternalStore(screen.subscribe,screen.getSnapshot,screen.getSnapshot);
+  const {runtime,count,begun}=useSyncExternalStore(screen.subscribe,screen.getSnapshot,screen.getSnapshot);
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
   useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
   useEffect(()=>{screen.visit(address);},[screen,address]);
-  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,beginNew:()=>screen.beginNew(address),takeFields:screen.takeFields,
+  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,begun,beginNew:screen.beginNew,goTo:screen.goTo,takeFields:screen.takeFields,
     /** False for what an analysis that was left still had to do. */
     isShown:()=>screen.getSnapshot().runtime===runtime};
 }

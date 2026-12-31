@@ -906,6 +906,38 @@ test("新しいワークスペース is pressed while the colour is saved that �
   await expect(button).not.toHaveAttribute("aria-disabled");await expect(start).toHaveCount(0);await expect(cards(page)).toHaveCount(2);none();
 });
 
+/** Files for this workspace wait on their way until `send`. */
+async function heldFiles(page:Page,id:string){
+  let send!:()=>void;const free=new Promise<void>(done=>{send=done;}),told={send:()=>send(),asked:0};
+  await page.route(`**/v1/workspaces/${id}/imports/*/files/**`,async route=>{if(route.request().method()==="PUT"){told.asked++;await free;}await route.fallback();});
+  return told;
+}
+test("「戻る」 while files are still being sent: the analysis is shown again, and all files of both arrive",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context),first=await heldFiles(page,"w"),second=await heldFiles(page,"next");let pages=0;
+  await open(page,"/workspace?id=w");page.on("load",()=>pages++);await choose("A.czi","B.czi");await expect.poll(()=>first.asked).toBeGreaterThan(0);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect.poll(()=>second.asked).toBeGreaterThan(0);await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(page.getByText("ファイルを取り込み中").first()).toBeVisible();await expect(page.getByText("途中で止まっている")).toHaveCount(0);
+  first.send();await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");
+  // The other one goes on behind it, and nothing of it is shown here.
+  second.send();await expect.poll(()=>next.service.fields.length).toBe(1);await page.waitForTimeout(500);await expect(cards(page)).toHaveCount(2);await choose("C.czi");await expect(cards(page)).toHaveCount(3);
+  await page.goForward();await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  expect(state.service.sent()).toEqual(["A.czi","B.czi","C.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(pages).toBe(0);none();
+});
+
+test("「戻る」 brings back the newest analysis, whose ID was not in the address yet; 「進む」 leads to the empty one",async({page,context})=>{
+  const {button,start,choose,none}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  // It is still being opened, and the address is written after that.
+  let end!:()=>void;const ended=new Promise<void>(done=>{end=done;});await page.route("**/v1/workspaces/w/runs",async route=>{await ended;await route.fallback();});
+  await page.goto("about:blank");await page.goto("/workspace");await expect(cards(page)).toHaveCount(1);await expect(page).not.toHaveURL(/[?&]id=/);
+  await button.click();await expect(start).toBeVisible();
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page)).toHaveCount(1);
+  await page.goForward();await expect(page).not.toHaveURL(/[?&]id=/);await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await page.waitForTimeout(500);await expect(cards(page)).toHaveCount(0);
+  await page.goBack();end();await expect(cards(page).first()).toContainText("（候補）");
+  // So it is after the page was read anew.
+  await page.reload();await expect(cards(page)).toHaveCount(1);await page.goForward();await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);await choose("new.czi");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);none();
+});
+
 test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{
   const {next,button,start,choose,none,state}=await beside(page,context);
   await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");

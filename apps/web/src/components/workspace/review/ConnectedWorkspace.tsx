@@ -144,13 +144,16 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   // So does the cell of the experiment that images were added to: they go there, before what their names say.
   const [places,setPlaces]=useState<Places>(savedPlaces);
   useEffect(()=>savePlaces(places),[places]);
-  // True from 「戻る」 on until the page is read anew: the address belongs to the other analysis by now.
-  const leavingPage=useRef(false);
+  // The ID in the address as this screen knows it. After a step of 「戻る」 the page can be drawn before the screen has heard
+  // of it: the analysis that is still shown does not write its ID into the address of the other one.
+  const known=useRef<string|undefined>(undefined),addressed=()=>new URLSearchParams(window.location.search).get("id")||undefined;
+  useEffect(()=>{known.current=addressed();},[]);
   const record=useEffectEvent((workspaceId:string)=>{
-    if(leavingPage.current)return;
     // (An analysis that was left a moment ago does not write its ID over the new one.)
     if(!runtime.isShown())return;
     if(onId){onId(workspaceId);return;}
+    if(known.current!==addressed())return;
+    known.current=workspaceId;
     const url=new URL(window.location.href);
     url.searchParams.set("id",workspaceId);
     window.history.replaceState(window.history.state,"",url);
@@ -160,14 +163,16 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   useEffect(()=>{if(unwritten&&runtime.workspaceId&&!runtime.busy)record(runtime.workspaceId);},[unwritten,runtime.workspaceId,runtime.busy,onId]);
   /** A new analysis from this moment: what is chosen next is for it. Nothing of the one before is left on the screen or can reach it. */
   function beginNew(){
-    imports.beginNew(runtime.beginNew().workspaceForImages);
-    // 「戻る」 brings back the one before. (One without an ID in the address has nothing to come back to.)
-    const url=new URL(window.location.href);if(!url.searchParams.has("id"))return;
+    known.current=undefined;imports.beginNew(runtime.beginNew().workspaceForImages);
+    // 「戻る」 brings back the one before, also when its ID was not written yet. (One that has none has nothing to come back to.)
+    const url=new URL(window.location.href);if(runtime.workspaceId){url.searchParams.set("id",runtime.workspaceId);window.history.replaceState(window.history.state,"",url);}
+    if(!url.searchParams.has("id"))return;
     url.searchParams.delete("id");window.history.pushState(window.history.state,"",url);
   }
-  // 「戻る」 and 「進む」 between analyses read the page anew, as from a link: nothing of the one that is left can come into the other.
-  const travel=useEffectEvent(()=>{const wanted=new URLSearchParams(window.location.search).get("id")||undefined;
-    if(!place&&!showcase.enabled&&wanted!==runtime.workspaceId){leavingPage.current=true;window.location.reload();}});
+  // 「戻る」 and 「進む」 between analyses: the other one is read anew, and what this page still sends for any of them goes on. (The Web service
+  // has its own way, and the demo no analyses.)
+  const travel=useEffectEvent(()=>{const wanted=known.current=addressed();
+    if(!place&&!showcase.enabled&&!(runtime.data&&wanted===runtime.workspaceId))imports.beginNew(runtime.goTo(wanted).workspaceForImages);});
   useEffect(()=>{const moved=()=>travel();window.addEventListener("popstate",moved);return()=>window.removeEventListener("popstate",moved);},[]);
   // The tab has the name of its analysis.
   const name=!showcase.enabled&&runtime.data?.workspaceId&&place?.shown!==false?runtime.data.title:"";
@@ -507,7 +512,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     else if(!rest){setLeaving(null);begin();}});
   useEffect(()=>{if(leaving)leave();});
   // The keyboard stays at the button that began this analysis.
-  const newButton=useRef<HTMLButtonElement>(null),begun=r.count>0;
+  const newButton=useRef<HTMLButtonElement>(null),begun=r.begun;
   useEffect(()=>{if(begun&&document.activeElement===document.body)newButton.current?.focus();},[begun]);
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
