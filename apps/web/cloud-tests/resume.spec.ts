@@ -111,19 +111,24 @@ test("a second tab sends nothing while the first one does, and goes on once that
   expect(storage.puts.slice(0, before.length)).toEqual(before); expect(new Set(storage.puts).size).toBe(storage.puts.length); await expect(goOn(other)).toHaveCount(0);
 });
 
-test("files that belong to nothing that is missing are images of their own, and the missing ones are still asked for", async ({ page }) => {
+// The service names a file as missing until it has heard of it. When the page is closed before that, those that lie in the storage are named, too.
+for (const heard of [true, false]) test(`files that belong to nothing that is missing are images of their own, and the missing ones are still asked for${heard ? "" : ", also those of which the service has not heard"}`, async ({ page, context }) => {
+  const told = /\/imports\/[^/]+\/arrived$/;
+  if (!heard) await context.route(told, route => route.abort("connectionreset"));
   // The two files of the first field come.
   await storage.meanwhile(route => /\/[01]\?/.test(route.request().url()) ? route.continue() : route.abort("connectionreset"));
   await chooseFiles(page, NAMES.slice(0, 6).map(name => join(DAY, name)));
   await expect.poll(() => storage.puts.length, { timeout: 60_000 }).toBe(2);
+  await expect.poll(() => storage.noted.size).toBe(heard ? 2 : 0);
   const looked = missing(page);
-  await page.reload(); await looked; await storage.free();
+  await page.reload(); await looked; await storage.free(); await context.unroute(told);
   await expect(goOn(page)).toBeVisible();
   await chooseFiles(page, NAMES.slice(6, 8).map(name => join(DAY, name)));
-  // The two that had come are a field, too.
-  await expect(images(page)).toHaveCount(2, { timeout: 60_000 });
-  expect(storage.puts).toHaveLength(4); await expect(page.getByRole("button", { name: "取込 4件" })).toBeVisible();
+  // The two that had come are a field, too, once the service knows of them.
+  await expect(images(page)).toHaveCount(heard ? 2 : 1, { timeout: 60_000 });
+  expect(storage.puts).toHaveLength(4); await expect(page.getByRole("button", { name: `取込 ${heard ? 4 : 6}件` })).toBeVisible();
   await chooseFiles(page, NAMES.slice(0, 6).map(name => join(DAY, name)));
   await expect(images(page)).toHaveCount(4, { timeout: 60_000 });
+  // Nothing that lies in the storage is sent again, and nothing is missing any more.
   expect(storage.puts).toHaveLength(8); await expect(page.getByRole("button", { name: /^取込 \d+件/ })).toHaveCount(0);
 });
