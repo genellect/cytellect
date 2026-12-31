@@ -42,7 +42,7 @@ def analysis_outcome(report) -> dict:
 
 def _field_summaries(report) -> dict:
     """Each measured field without its rows: how many regions it has, the channels measured, those with a saturated pixel
-    in a region that is not excluded how many such regions, of how many nobody can know it, and what each channel was measured from."""
+    in a region that is not excluded and how many such regions, of how many nobody can know it, and what each channel was measured from."""
     excluded = {(item.get("field_id"), item.get("region_id")) for item in report.get("exclusions", [])}
     summaries = {}
     for fid, table in report.get("field_tables", {}).items():

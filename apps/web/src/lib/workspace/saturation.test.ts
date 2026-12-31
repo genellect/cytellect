@@ -25,6 +25,9 @@ describe("the regions of an image that reach the largest brightness it can hold"
     for (const result of [calculated, withoutRegions(calculated)]) {
       expect(atLimitIn(result, "gfp")).toEqual({count: 3, unknown: 7, of: 10});
       expect(atLimitMark(result, [{id: "gfp", name: "GFP"}], "核")).toEqual({stain: null, text: "飽和した核あり", said: "飽和（明るさが上限）した画素を含む核：3 個（30%）と不明 7 個（70%）"});
+      // Of a merge the stain that is cut off most is named, also where some of its regions are unknown.
+      const also = {...result, ...(result.summary ? {summary: {...result.summary, saturated: ["gfp", "npm1"], saturatedRegions: {gfp: 3, npm1: 1}}} : {rows: [...calculated.rows, ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id => row(id, "npm1", id < 2 ? 0.1 : 0))]})} as unknown as SavedResult;
+      expect(atLimitMark(also, [{id: "npm1", name: "NPM1"}, {id: "gfp", name: "GFP"}], "核")).toMatchObject({stain: "GFP", text: "飽和した核あり"});
     }
   });
   it("counts the rows of a result once, however often the list is drawn", () => {

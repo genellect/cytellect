@@ -38,14 +38,14 @@ export function limitText(result: SavedResult | undefined, channel: string | und
 
 /** `stain`: which stain of a colour merge `text` speaks of. `said`: the whole, for a screen reader. */
 export interface AtLimitMark {stain: string | null; text: string; said: string}
-/** The mark at the corner of an image: 「核の 63% が飽和」, of a colour merge for the stain with the largest share. Where nobody can know of some
+/** The mark at the corner of an image: 「核の 63% が飽和」, of a colour merge for the stain with the largest share (at least that, where some regions are unknown). Where nobody can know of some
  * regions there is no share: it would count them as free of such pixels. Null below 1% of the regions, and where a result does not say how
  * many they are: images of 8 bits are often stretched until their brightest pixels reach 255, so that nearly each of them has a nucleus or two
  * with such pixels, and a mark on every image says nothing. The number stands above the table and at the comparison all the same. */
 export function atLimitMark(result: SavedResult | undefined, stains: ReadonlyArray<{id: string; name: string}>, region: string): AtLimitMark | null {
   const found = stains.flatMap(({id, name}) => {
     const at = atLimitIn(result, id);
-    return at?.count && at.count * 100 >= at.of ? [{name, count: at.count, unknown: at.unknown, of: at.of, share: at.unknown ? -1 : at.count / at.of}] : [];
+    return at?.count && at.count * 100 >= at.of ? [{name, count: at.count, unknown: at.unknown, of: at.of, share: at.count / at.of}] : [];
   });
   if (!found.length) return null;
   const most = found.reduce((one, other) => other.share > one.share ? other : one), own = region.replace("ROI", ""), several = stains.length > 1;
