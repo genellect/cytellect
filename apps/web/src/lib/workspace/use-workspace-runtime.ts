@@ -593,7 +593,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(left.length)candidateStore.set(field,Object.fromEntries(left));else candidateStore.delete(field);
   }
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
+  /** Whether outlines of an image are being looked for, or will be as soon as the detection comes to it: it has no measurement yet, which is
+   * no reason to leave it out. (What a run that was stopped had not begun keeps its last word: that counts only while something runs.) */
+  function expectsOutlines(id:string){
+    const value=state.progress[id],runs=background!==null||state.busy||following;
+    return value==="準備中"||value==="採用中"||runs&&(value==="待機"||value==="検出中")||background!==null&&value===undefined&&!!confirmedNuclear(id);
+  }
   function withoutMeasurement(id:string){
+    if(expectsOutlines(id))return false;
     const entry=adapter.selection()?.entries.find(value=>value.field_id===id);
     return !!entry&&!entry.exclusion_reason&&!entry.revision_id&&!Object.values(entry.target_revisions??{}).some(Boolean)&&!Object.values(candidateStore.get(id)??{}).some(Boolean);
   }
@@ -1266,8 +1273,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return taking??=(async()=>{
         publish({arriving:true});
         for(let tries=0;fieldsWanted&&!closed&&state.data?.workspaceId;){
-          // A detection saves its conditions as it starts; from then on it changes nothing that is read here.
-          if(refreshing||state.loading||state.busy&&!following&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
+          // A detection saves its conditions as it starts; from then on it changes nothing that is read here. What the researcher saves
+          // beside it does (the design, which images are left out): that is written first, and then read.
+          if(refreshing||arranging||state.loading||state.busy&&!following&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
           fieldsWanted=false;
           // The stains of the first images settle what a nucleolus is, unless something has settled it before.
           if(!registered.size&&definitionUntouched())definitionOpen=true;
@@ -1390,7 +1398,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
 /** Saved at once, also while nuclei are detected: no outline depends on which images are left out (workspace_runs.same_for_fields). */
     excludeField(field:string|readonly string[],reason:string|null){return leaveOut(()=>[field].flat(),reason);},
-    /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted. */
+    /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted,
+     * and none is being looked for. */
     withoutMeasurement,
     /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
     leaveOutUnmeasured(ids:readonly string[]){return leaveOut(()=>ids.filter(withoutMeasurement),NOT_MEASURED);},

@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {defaultNucleolarMarker, nextNucleolarBasis, nucleolarBasis, nucleolarDetectorV2} from "./nucleolar-definition";
+import {defaultNucleolarMarker, markerOf, nextNucleolarBasis, nucleolarBasis, nucleolarDetectorV2} from "./nucleolar-definition";
 
 describe("nucleolar definition", () => {
   it("uses pixel defaults without a pixel size and DAPI-poor as the default source", () => {
@@ -17,6 +17,9 @@ describe("nucleolar definition", () => {
     expect(defaultNucleolarMarker([field(["DAPI", "Fibrillarin"])])).toBe("c2");
     // None, or not the same one everywhere: the DNA-poor region stays. NCL has its own method and is never chosen here.
     expect(defaultNucleolarMarker([])).toBe("");
+    // A slide's record writes the dye behind the marker (tests/test_colour_identity.py has the same names).
+    expect(["NCL (Opal 570)", "FBL (Opal 570)", " npm1 ", "CD8", "(Opal 520)", null].map(markerOf)).toEqual(["ncl", "fbl", "npm1", "cd8", "", ""]);
+    expect(defaultNucleolarMarker([field(["DAPI", "FBL (Opal 570)"])])).toBe("c2");
     expect(defaultNucleolarMarker([field(["DAPI", "GFP", null])])).toBe("");
     expect(defaultNucleolarMarker([field(["DAPI", "NCL"])])).toBe("");
     expect(defaultNucleolarMarker([field(["DAPI", "UBF", "FBL"])])).toBe("");

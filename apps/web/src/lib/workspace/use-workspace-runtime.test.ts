@@ -221,11 +221,11 @@ describe("functional workspace runtime",()=>{
   });
   describe("the experiment design while the nuclei are being detected",()=>{
     const design=(label:string)=>({version:"1.0.0",layout:"single",groups:[{id:"g",label}],control_group_id:null,runs:[],fields:{}} as unknown as import("./experiment-design").ExperimentDesign);
-    async function detecting(){
+    async function detecting(begins:"succeeded"|"running"="succeeded"){
       const context=fixture(false),{adapter,recipe,runtime,writeSpecification}=context;
       const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
       let begin:()=>void=()=>undefined,finish:()=>void=()=>undefined;const begun=new Promise<void>(resolve=>{begin=resolve;}),finished=new Promise<void>(resolve=>{finish=resolve;});
-      const startWorkspaceRun=vi.fn(async()=>{await begun;return run;}),acceptWorkspaceRun=vi.fn();
+      const startWorkspaceRun=vi.fn(async()=>{await begun;return {...run,state:begins,steps:run.steps.map(value=>({...value,state:begins}))};}),acceptWorkspaceRun=vi.fn();
       Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
       await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
       await vi.waitFor(()=>expect(startWorkspaceRun).toHaveBeenCalled());
@@ -254,6 +254,20 @@ describe("functional workspace runtime",()=>{
       expect(runtime.getSnapshot().data?.fields[0].exclusionReason).toBeUndefined();
       finish();await detection;expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
       await runtime.acceptRun("nuclei");
+    });
+    it("does not forget an image that is left out while added images are read, and calls no image that is being looked at unmeasured",async()=>{
+      const {runtime,adapter,loadPreview,detection,begin,finish}=await detecting("running");
+      let left:string|null=null,answer:()=>void=()=>undefined;const read=loadPreview.getMockImplementation()!;
+      loadPreview.mockImplementation(async()=>{const now=left,value=await read();return {...value,fields:value.fields.map(field=>({...field,...(now?{exclusionReason:now}:{})}))};});
+      Object.assign(adapter,{selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:left}]})});
+      adapter.excludeField.mockImplementation(async(_workspace:string,_ids:string|readonly string[],reason:string|null)=>{await new Promise<void>(resolve=>{answer=resolve;});left=reason;});
+      expect(runtime.withoutMeasurement("f1")).toBe(false);begin();await vi.waitFor(()=>expect(runtime.getSnapshot().progress.f1).toBe("検出中"));
+      expect(runtime.withoutMeasurement("f1")).toBe(false);await runtime.leaveOutUnmeasured(["f1"]);expect(adapter.excludeField).not.toHaveBeenCalled();
+      const reads=loadPreview.mock.calls.length,press=runtime.excludeField("f1","blurred");await vi.waitFor(()=>expect(adapter.excludeField).toHaveBeenCalled());
+      const taken=runtime.takeFields();await new Promise(resolve=>setTimeout(resolve,150));expect(loadPreview).toHaveBeenCalledTimes(reads);
+      answer();await press;await taken;
+      expect(loadPreview.mock.calls.length).toBeGreaterThan(reads);expect(runtime.getSnapshot().data?.fields[0].exclusionReason).toBe("blurred");
+      finish();await detection;
     });
     it("実行を中止 ends an analysis that was chosen while a design is saved beside the detection",async()=>{
       const {runtime,adapter,detection,begin,finish,startWorkspaceRun,writeSpecification,written}=await detecting();begin();
