@@ -1,8 +1,10 @@
 """What the Web service changes in the API of create_app, which calls install() where the runtime is `cloud`."""
 
 import asyncio
+import contextlib
 import functools
 import re
+import threading
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -140,6 +142,12 @@ def readiness(settings: Settings, store: Store) -> tuple[str | None, str | None]
         return "database_unreachable", None
 
 
+def connect_early(store: Store) -> None:
+    """Opens the first connection to the database, for which the first who asks would wait. When it fails, that request opens one."""
+    with contextlib.suppress(HTTPException, SQLAlchemyError), postgres.patience(ANSWER_SECONDS), store.read() as conn:
+        conn.exec_driver_sql("SELECT 1")
+
+
 def install(api: FastAPI, settings: Settings, store: Store) -> None:
     """Makes the API of create_app that of the Web service."""
     for method, path in REMOVED_ROUTES:
@@ -176,6 +184,9 @@ def install(api: FastAPI, settings: Settings, store: Store) -> None:
             raise HTTPException(503, refused)
         return {"status": "ready", "version": settings.code_revision, "schema": schema}
 
+    if settings.database_url:
+        # In a thread: a database that does not answer holds no start up.
+        api.router.on_startup.append(lambda: threading.Thread(target=connect_early, args=(store,), daemon=True).start())
     api.state.spawner = spawner_of(settings)
     connect_maintenance(api, settings, store)
     connect_worker_routes(api, settings, store)

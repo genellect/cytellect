@@ -127,6 +127,53 @@ def answers(response):
     return response.status_code, response.json()["detail"]
 
 
+# The start
+
+LATE = ("matplotlib", "scipy", "skimage", "pandas", "statsmodels", "boto3", "sentry_sdk", "modal", "cytellect_worker")
+START = f"""
+import sys, uvicorn
+from cytellect_api import cli
+
+def run(application, **options):
+    from fastapi.testclient import TestClient
+    config = uvicorn.Config(application, factory=options["factory"])
+    config.load()
+    with TestClient(config.loaded_app) as client:  # With what it does once it has started.
+        assert client.get("/v1/health").status_code == 200
+
+uvicorn.run = run
+sys.argv = ["cytellect", "serve"]
+cli.main()
+print(*sorted({{*{LATE}}} & {{*sys.modules}}))
+"""
+
+
+def test_the_start_takes_along_nothing_that_the_first_answer_does_not_need(tmp_path):
+    """While no container runs, everyone who comes waits for the start. In Cloud Run each file that it reads costs far more than on this
+    computer, and these are thousands. Whoever draws, measures, detects or asks the object storage imports them in the function that does it."""
+    pytest.importorskip("psycopg")
+    values = {**configured("staging", tmp_path), "MODAL_TOKEN_ID": "a", "MODAL_TOKEN_SECRET": "b"}
+    ended = subprocess.run([sys.executable, "-c", START], capture_output=True, text=True, cwd=ROOT, env={**without_ours(), **values})
+    assert (ended.returncode, ended.stdout.splitlines()[-1:]) == (0, [""]), (ended.stdout, ended.stderr)
+
+
+def connected(pool):
+    """Once the start has opened its connection to the database, which it does in a thread."""
+    until = time.monotonic() + 10
+    while not pool.checkedin() and time.monotonic() < until:
+        time.sleep(0.02)
+    return pool.checkedin() == 1 and not pool.checkedout()
+
+
+@postgres_store.on_postgres
+def test_the_connection_to_the_database_is_there_before_the_first_request(tmp_path):
+    app = service(tmp_path)
+    engine = app.state.store.engine
+    engine.dispose()
+    with TestClient(app, base_url=ORIGIN):
+        assert connected(engine.pool)
+
+
 # The settings
 
 @pytest.mark.parametrize("environment", RETENTION)
@@ -496,7 +543,7 @@ def test_a_connection_that_fell_silent_is_given_up(tmp_path, monkeypatch, line):
     pool = app.state.store.engine.pool
     with TestClient(app, base_url=ORIGIN) as client:
         try:
-            assert client.get("/v1/ready").status_code == 200 and pool.checkedin() == 1
+            assert connected(pool) and client.get("/v1/ready").status_code == 200 and pool.checkedin() == 1
             line.fall_silent()
             # The database has another machine: a new connection reaches it, in the same request.
             assert within(20, lambda: client.get("/v1/ready")).status_code == 200

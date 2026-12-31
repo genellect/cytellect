@@ -9,9 +9,6 @@ from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import Field, FiniteFloat, model_validator
-from scipy import ndimage as ndi
-from skimage.measure import regionprops
-from skimage.morphology import closing, disk, opening, remove_small_holes
 
 from .masks import region_boxes, validate_label_array
 from .pixel_values import Brightness, extremes, is_plane
@@ -58,6 +55,10 @@ class NclObjectDetector(RegionModel):
 
 def detect_ncl_objects(signal, parameters: NclObjectDetector, *, nuclei=None, valid=None):
     """Shared trial core. Without nuclei it is not a product analysis recipe."""
+    from scipy import ndimage as ndi
+    from skimage.measure import regionprops
+    from skimage.morphology import closing, disk, opening, remove_small_holes
+
     p = NclObjectDetector.model_validate(parameters)
     if not is_plane(signal):
         raise ValueError("compartment_source_shape_or_dtype_invalid")
