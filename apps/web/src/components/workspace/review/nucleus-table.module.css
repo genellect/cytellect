@@ -4,6 +4,8 @@
 .ledger{flex:1 1 0;min-width:9em;font-size:12px;color:#4b5563}
 .ledger summary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
 .ledger[open] summary{white-space:normal}
+/* On its one line it stands first; opened, at the end, where its place is kept: nothing below moves when a saving begins or ends. */
+.ledger[open] .now,.ledger:not([open]) .nowOpened{display:none}.nowOpened{white-space:nowrap}.nowOpened[data-now=false]{visibility:hidden}
 .ledger p{display:none}
 .ledgerRow .save{flex:none;font-size:12px;padding:1px 8px;min-height:24px;line-height:1.5;border:1px solid #d5dbe3;border-radius:5px;background:#fff}
 /* The next step takes a line of its own where it does not fit beside the ledger: never cut off (#326). */

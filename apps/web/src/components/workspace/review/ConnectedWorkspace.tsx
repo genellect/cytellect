@@ -1266,7 +1266,7 @@ const CANDIDATE_SUMMARY:Record<string,{value:(row:CompartmentSummaryRow)=>number
 /** One field of the list: its image, its short name and its state, or how many regions it has. */
 const FieldCard=memo(function FieldCard({id,label,name,image,text,count,updating,atLimit,candidate,disabled,selected,shown,onOpen}:{id:string;label:string;name:string;image?:string;text:string;count:string;updating?:boolean;atLimit?:string;candidate:boolean;disabled:boolean;selected:boolean;shown:boolean;onOpen:(id:string)=>void}){
   return <button className={styles.fieldCard} disabled={disabled} aria-pressed={selected} data-shown={shown} onClick={()=>onOpen(id)} title={label}><FieldImage id={id} src={image} alt={label}/>
-    <span className={styles.fieldName}>{name.split(/(?<=_)/).map((part,index)=><Fragment key={index}>{index>0&&<wbr/>}{part}</Fragment>)}</span><small>{text||<>{count}{candidate&&<><wbr/>（候補）</>}</>}</small>{updating&&<i className={styles.cardUpdating}>更新中</i>}{atLimit&&<i className={styles.atLimit} role="img" aria-label={atLimit}><AtLimitIcon/></i>}</button>;
+    <span className={styles.fieldName}>{name.split(/(?<=_)/).map((part,index)=><Fragment key={index}>{index>0&&<wbr/>}{part}</Fragment>)}</span><small>{text||<>{count}{candidate&&<><wbr/>（候補）</>}</>}</small>{updating&&<i className={styles.cardUpdating}>更新中</i>}{atLimit&&!updating&&<i className={styles.atLimit} role="img" aria-label={atLimit}><AtLimitIcon/></i>}</button>;
 });
 
 function useCandidateSummaries(load:(revision:string,field:string)=>Promise<CompartmentSummaryFile>,sources:Array<{field:string;revision:string}>){

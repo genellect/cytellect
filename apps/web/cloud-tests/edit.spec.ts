@@ -132,6 +132,17 @@ test("a correction goes on while another analysis is opened, and is there on the
   await page.reload(); await expect(outlines(page)).toHaveCount(2);
 });
 
+test("a drawing that is refused while its analysis is left is there again on the way back", async ({ page }) => {
+  const go = await hold(page, "**/region-corrections"), left = page.url(), points = () => page.locator("svg polygon").filter({ visible: true }).last().getAttribute("points"), why = page.getByRole("alert").filter({ hasText: /./ });
+  // The first lies over the outline that is there, the second does not and waits behind it.
+  await draw(page, 60, 60); const drawn = await points(); await save(page); await draw(page, 200, 200); await save(page); await expect(sent(page)).toHaveCount(2);
+  await button(page, "新しいワークスペース").click(); await expect(page).not.toHaveURL(left); await expect(outlines(page)).toHaveCount(0);
+  go(); await page.waitForTimeout(2000); await expect(why).toHaveCount(0);
+  await page.goBack(); await expect(page).toHaveURL(left); await expect(outlines(page)).toHaveCount(2); await expect(why).toHaveText("保存できませんでした。ほかの領域と重なっています。");
+  expect(await points()).toBe(drawn); await expect(button(page, "描画を保存")).toBeEnabled();
+  await button(page, "描画の取り消し").click(); await expect(why).toHaveCount(0); await expect(outlines(page)).toHaveCount(2); await expect(button(page, "領域を描画")).toBeEnabled();
+});
+
 test("the browser asks before a page is closed on which something is not saved yet, and only then", async ({ page }) => {
   const asked: string[] = []; page.on("dialog", async dialog => { asked.push(dialog.type()); await dialog.dismiss(); });
   const go = await hold(page, "**/region-corrections"); await draw(page, 200, 200); await save(page); await expect(sent(page)).toHaveCount(1);

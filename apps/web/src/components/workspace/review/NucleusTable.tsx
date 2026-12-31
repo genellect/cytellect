@@ -21,7 +21,7 @@ export function NucleusTable({table,updating,channels,gate,request,candidates,se
   return <>
     {/* The ledger accounts for every nucleus; it is one line that opens to its full text, beside the ZIP of the saved
         table (CSV with each column's unit and definition, and the JSON it was copied from), so the rows keep their room. */}
-    <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{updating&&"更新中 · "}{view.ledger}</summary><p>{view.ledger}</p></details>
+    <div className={styles.ledgerRow}><details className={styles.ledger}><summary aria-live="polite" title={view.ledger}>{updating&&<span className={styles.now}>更新中 · </span>}{view.ledger}{updating!==undefined&&<span className={styles.nowOpened} data-now={updating}> · 更新中</span>}</summary><p>{view.ledger}</p></details>
       {onSave&&<button type="button" className={styles.save} disabled={!!saving} onClick={()=>void save()} title="核ごとの表（CSV）、列の単位と定義（CSV）、元の値（JSON）を ZIP で保存">{saving||"CSV を保存"}</button>}{aside}</div>
     {saveError&&<p role="alert">保存できませんでした（{saveError}）。</p>}
     <table aria-label="核ごとの表" className={[styles.cells,view.nucleolarFirst?styles.nucleolarFirst:""].join(" ")}><thead><tr>{view.columns.map(column=><th key={column.key} title={column.requested?`頼んだ指標${column.title?`：${column.title}`:""}`:column.title} className={column.requested?styles.requested:column.key==="state"?styles.state:undefined}>{headerParts(column.label).map((part,index)=><Fragment key={part}>{index>0&&<wbr/>}<span className={/^[/（]/.test(part)?styles.qualifier:undefined}>{part}</span></Fragment>)}</th>)}</tr></thead>
@@ -94,7 +94,7 @@ export function ConnectedNucleusTable({load,save,field,nuclearRevision,nucleolar
   const earlier=follows&&state.key!==key&&state.table?.field_id===field&&(state.exclusion||null)===(exclusion||null);
   if(state.key!==key&&!sameNuclei&&!earlier)return <p>核ごとの表を読み込み中…</p>;
   if(state.error)return <p role="alert">核ごとの表を読み込めませんでした（{state.error}）。</p>;
-  return <NucleusTable table={state.table!} updating={updating||earlier} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
+  return <NucleusTable table={state.table!} updating={follows?updating||earlier:undefined} channels={channels} gate={gate} request={request} candidates={candidates} aside={aside} selected={selected} onSelect={onSelect}
     onSave={save?()=>save(nuclearRevision,field,nucleolarRevision):undefined}/>;
 }
 

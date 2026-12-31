@@ -9,7 +9,7 @@ import {expect,test,type BrowserContext,type Locator,type Page} from "@playwrigh
  * NPM1, with adopted nuclei and nucleoli; optionally a two-group design (`pair`), two saved comparisons
  * (`saved`), and images that are added, named f3, f4 …; `read`: what of the reading of the images changes their brightness.
  * Transport and display only; the fixed records and display pixels are not microscopy acceptance. */
-async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;/** A second run of the two groups, and corrections as one request each. */again?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string;/** So many nuclei and nucleoli in each image, in rows of twenty. */many?:number}={}){
+async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;/** A second run of the two groups, and corrections as one request each. */again?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string;/** So many nuclei and nucleoli in each image, in rows of twenty. */many?:number;/** Every region has pixels at the limit of the brightness. */limit?:boolean}={}){
   const unexpected:string[]=[],discussions:Record<string,unknown>[]=[];
   const checks:Record<string,unknown>[]=[];
   const fieldIds=options.again?["f1","f2","f3","f4"]:["f1","f2"];
@@ -91,7 +91,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const figure=saved.find(value=>path===`/v1/jobs/${value.job}/files/figure.svg`);
     if(figure)return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><text x="20" y="40">Saved figure ${figure.job}</text></svg>`});
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
-    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:numbers.flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:numbers.flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10,...(options.limit?{storage_limit_fraction:.1}:{})})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
     if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
       return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
     if(path.endsWith("/region-measurements"))return json(measured(path));
@@ -363,6 +363,40 @@ test("side by side, a refused drawing comes back on its own image, also when ano
   const other=page.getByRole("region",{name:/^対照/}),measure=page.getByRole("button",{name:"測定",exact:true});await other.getByRole("button",{name:"領域を描画",exact:true}).click();
   await pane.getByRole("button",{name:"描画の取り消し",exact:true}).click();await expect(pane.getByRole("button",{name:"領域を描画",exact:true})).toBeEnabled();await expect(run).toBeDisabled();await expect(measure).toBeDisabled();
   await other.getByRole("button",{name:"描画の取り消し",exact:true}).click();await expect(run).toBeEnabled();await expect(measure).toBeEnabled();
+});
+
+test("the share of regions at the limit of the brightness goes while they are saved, and does not lie on the reason of a refusal",async({page,context})=>{
+  await imageWorkspace(context,page,{limit:true});let free=()=>{};const headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"});
+  await page.route("**/v1/session",route=>route.fulfill({contentType:"application/json",headers:headers(),body:JSON.stringify({authenticated:true,retention_hours:24,corrections:true})}));
+  const share=page.locator("[data-at-limit]").filter({visible:true}),card=page.getByRole("complementary",{name:"視野一覧"}).locator("button[aria-pressed=true]").getByRole("img",{name:/飽和/}),why=page.getByRole("alert").filter({hasText:/重なっています/}),view=page.getByLabel(/の画像操作$/).filter({visible:true});
+  for(const width of [1440,390]){
+    const held=new Promise<void>(done=>{free=done;});await page.unroute("**/region-corrections");
+    await page.route("**/region-corrections",async route=>{await held;await route.fulfill({status:422,contentType:"application/json",headers:headers(),body:'{"detail":"overlap_requires_explicit_merge"}'});});
+    await page.setViewportSize({width,height:844});await page.goto("/workspace?id=w");await expect(share).toHaveCount(1);await expect(card).toHaveCount(1);
+    await page.getByRole("button",{name:"領域を描画",exact:true}).click();const box=(await view.boundingBox())!;for(const [x,y] of [[.3,.3],[.6,.3],[.6,.5]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+    await page.getByRole("button",{name:"描画を保存",exact:true}).click();await expect(page.locator("[data-sent]")).toHaveCount(1);
+    await expect.soft(share).toHaveCount(0,{timeout:1000});await expect.soft(card).toHaveCount(0,{timeout:1000});
+    free();await expect(why).toBeVisible();await expect(share).toHaveCount(1);await expect(card).toHaveCount(1);
+    const [mark,reason]=[(await share.boundingBox())!,(await why.boundingBox())!];
+    expect.soft(mark.y>=reason.y+reason.height||mark.y+mark.height<=reason.y||mark.x>=reason.x+reason.width,`${width}: ${JSON.stringify([mark,reason])}`).toBe(true);
+  }
+});
+
+test("what is said above the table of nuclei while a correction is saved moves nothing below it, also where the line is opened",async({page,context})=>{
+  await imageWorkspace(context,page,{pair:true,again:true});let free=()=>{};const held=new Promise<void>(done=>{free=done;}),headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"});
+  await page.route("**/v1/session",route=>route.fulfill({contentType:"application/json",headers:headers(),body:JSON.stringify({authenticated:true,retention_hours:24,corrections:true})}));
+  await page.route("**/region-corrections",async route=>{await held;await route.fulfill({status:422,contentType:"application/json",headers:headers(),body:'{"detail":"overlap_requires_explicit_merge"}'});});
+  await page.goto("/workspace?id=w");const pane=page.getByRole("region",{name:"処理",exact:true}),view=pane.getByLabel(/の画像操作$/),line=pane.locator("details[class*=ledger] summary");
+  await line.click();
+  const places=async()=>{const all:Record<string,number[]>={};
+    // Each width as it is once the page has come to rest in it.
+    for(let width=1440;width>=1060;width-=20){await page.setViewportSize({width,height:900});let last="";await expect.poll(async()=>{const now=JSON.stringify(all[width]=await pane.evaluate(own=>[...own.querySelectorAll("[class*=ledgerRow] button,table")].map(one=>one.getBoundingClientRect()).flatMap(({x,y})=>[Math.round(x),Math.round(y)]))),rests=now===last;last=now;return rests;},{intervals:[60]}).toBe(true);}
+    await page.setViewportSize({width:1440,height:900});return all;};
+  const before=await places();
+  await pane.getByRole("button",{name:"領域を描画",exact:true}).click();const box=(await view.boundingBox())!;for(const [x,y] of [[.3,.3],[.6,.3],[.6,.6]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+  await pane.getByRole("button",{name:"描画を保存",exact:true}).click();await expect(line.getByText("更新中").filter({visible:true})).toBeVisible();
+  expect(await places()).toEqual(before);
+  await line.click();await expect(line.getByText("更新中").filter({visible:true})).toBeInViewport();free();await expect(pane.getByRole("alert").filter({hasText:"重なっています"})).toBeVisible();await expect(line.getByText("更新中").filter({visible:true})).toHaveCount(0);
 });
 
 test("a drawing takes its keys from the start and gives the focus back at its end",async({page,context})=>{

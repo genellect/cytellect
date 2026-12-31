@@ -45,14 +45,15 @@ describe("a correction that is being saved", () => {
     expect(sent()).toBeUndefined();expect(polygon()).toBe("10,30 20,30 20,40");await press("描画を保存");expect(onSave).toHaveBeenCalledTimes(2);
   });
   it("fades what is taken away, and holds no value of before", () => {
-    const values = {label: "核の面積", text: (id: number) => `${id}00`}, named = () => [...host.querySelectorAll("[data-region]")].map(node => node.getAttribute("aria-label")), own = {values, onEdit: vi.fn(), onSave: vi.fn()};
-    draw(own);expect(named()).toEqual(["領域 1 · 核の面積：100", "領域 2 · 核の面積：200"]);
+    const atLimit = {stain: null, text: "核の 50% が飽和", said: "飽和（明るさが上限）した画素を含む核：1 個（50%）"}, share = () => host.querySelectorAll("[data-at-limit]").length;
+    const values = {label: "核の面積", text: (id: number) => `${id}00`}, named = () => [...host.querySelectorAll("[data-region]")].map(node => node.getAttribute("aria-label")), own = {values, atLimit, onEdit: vi.fn(), onSave: vi.fn()};
+    draw(own);expect(share()).toBe(1);expect(named()).toEqual(["領域 1 · 核の面積：100", "領域 2 · 核の面積：200"]);
     const taking: Array<[Partial<Sent>, string[]]> = [[{operation: "replace", ids: [1], polygon: triangle}, ["1"]], [{operation: "merge", ids: [1, 2], merged: [1, 2]}, ["1", "2"]], [{operation: "delete", ids: [2]}, ["2"]]];
     for (const [drawing, gone] of taking) {
-      draw({...own, drawings: [waitingFor(drawing)]});expect(leaving()).toEqual(gone);expect(named()).toEqual(["領域 1", "領域 2"]);}
+      draw({...own, drawings: [waitingFor(drawing)]});expect(leaving()).toEqual(gone);expect(named()).toEqual(["領域 1", "領域 2"]);expect(share()).toBe(0);}
     // An undo and a redo.
-    draw({...own, drawings: [], changing: {ids: [2], outlines: [square(40)]}});expect(leaving()).toEqual(["2"]);expect(sent()).toBe("40,0 50,0 50,10 40,10");expect(named()[0]).toBe("領域 1");
-    draw(own);expect(leaving()).toEqual([]);expect(named()[1]).toBe("領域 2 · 核の面積：200");
+    draw({...own, drawings: [], changing: {ids: [2], outlines: [square(40)]}});expect(leaving()).toEqual(["2"]);expect(sent()).toBe("40,0 50,0 50,10 40,10");expect(named()[0]).toBe("領域 1");expect(share()).toBe(0);
+    draw(own);expect(leaving()).toEqual([]);expect(named()[1]).toBe("領域 2 · 核の面積：200");expect(share()).toBe(1);
   });
   it("comes back with its reason when it is refused, with the keys of a drawing, and can be saved again or given up", async () => {
     const onSave = vi.fn(), onDrop = vi.fn((_id: number) => {void _id;again([]);}), onReload = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop, onReload}, again = (drawings: Sent[]) => act(() => root.render(createElement(ReviewImageCanvas, {...BASE, ...own, drawings}))), refused = waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"});

@@ -543,7 +543,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {/* What the number beside a region is: 「核 12 · 核小体面積割合：13.4%」 (#317 B6). */}
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
         return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}
-      {atLimit && visible && <span className={styles.atLimit} role="img" aria-label={atLimit.said} data-at-limit={atLimit.stain ? "stain" : ""}><AtLimitIcon/><span>{atLimit.stain && <><b>{atLimit.stain}</b>：</>}{atLimit.text}</span></span>}
+      {atLimit && visible && !quiet && <span className={styles.atLimit} role="img" aria-label={atLimit.said} data-at-limit={atLimit.stain ? "stain" : ""}><AtLimitIcon/><span>{atLimit.stain && <><b>{atLimit.stain}</b>：</>}{atLimit.text}</span></span>}
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
       {(error || stale || whyNot.length > 0) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : whyNot.map(([what, why], index) => `${what}${why === whyNot[index + 1]?.[1] ? "" : why}`).join("") || error}
         {!stale && [undeleted, refused].some(one => one?.reload) && onReload && <button type="button" onPointerDown={event => event.stopPropagation()} onClick={onReload}>再読み込み</button>}</p>}
