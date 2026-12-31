@@ -102,7 +102,7 @@ function service(corrections?: boolean) {
         const from = (child: string) => used[child] ? revisions.get(used[child])!.recipe as Recipe & {nuclear_revision_id?: string; nucleolar_revision_id?: string} : undefined;
         for (const child of ["nucleoli", "nucleoplasm"]) if (from(child) && from(child)!.nuclear_revision_id !== used.nuclei) delete used[child];
         if (from("nucleoplasm") && from("nucleoplasm")!.nucleolar_revision_id !== used.nucleoli) delete used.nucleoplasm;
-        own.target_revisions = used;own.revision_id = entry.revision_id;
+        own.target_revisions = used;own.revision_id = entry.revision_id;own.exclusion_reason = entry.exclusion_reason;
       }
       return selection = {...selection, version: selection.version + 1};
     }
@@ -278,6 +278,26 @@ describe("a correction as one request (K13-3)", () => {
     runtime.saveDrawing("f1", "nuclei", drawing(runtime));await vi.waitFor(() => expect(list(runtime)[0]?.[1]).toBe("refused"));
     api.request.mockImplementation(async (path: string) => {const value = await answered(path);return path.endsWith("/region-fields") ? value.filter(({id}: {id: string}) => id !== "f1") : value;});
     await runtime.reload();expect(runtime.getSnapshot().data!.fields.map(({id}) => id)).toEqual(["f2"]);expect(list(runtime)).toEqual([]);expect(runtime.unfinished()).toBe(false);
+  });
+  it("leaves an image out after what is being saved of it, and takes it back with its corrections and its history", async () => {
+    const {selection} = service(true), runtime = await open(), out = () => runtime.getSnapshot().data!.fields[0].exclusionReason, row = () => selection().entries[0];
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 1, ids: [1], polygon: []}));
+    // Pressed while both are saved, and for another image as well.
+    const left = runtime.excludeField(["f1", "f2"], "blurred");expect(out()).toBeUndefined();await left;
+    expect(list(runtime)).toEqual([]);expect([out(), row().exclusion_reason, runtime.getSnapshot().error]).toEqual(["blurred", "blurred", ""]);
+    const ids = () => runtime.currentResult("f1", "nuclei")!.masks.regions.map(({id}) => id);expect(ids()).toEqual([2, 3, 4]);
+    // Left out, it can still be corrected and gone back on, and stays out.
+    await runtime.undo("f1", "nuclei");expect(ids()).toEqual([1, 2, 3, 4]);runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 2, ids: [2], polygon: []}));await vi.waitFor(() => expect(list(runtime)).toEqual([]));await quiet();
+    expect([out(), row().exclusion_reason, ids()]).toEqual(["blurred", "blurred", [1, 3, 4]]);
+    await runtime.excludeField("f1", null);expect([out(), row().exclusion_reason, ids(), row().revision_id]).toEqual([undefined, null, [1, 3, 4], revisionOf(runtime, "nuclei")]);
+    for (let steps = 2; steps--;) await runtime.undo("f1", "nuclei");expect(revisionOf(runtime, "nuclei")).toBe("a-nuclei");expect(runtime.getSnapshot().error).toBe("");
+  });
+  it("keeps a refused drawing of an image that is left out, and saves it when it is taken back", async () => {
+    service(true);const runtime = await open();api.post.mockImplementationOnce(async () => {throw new ApiError("overlap_requires_explicit_merge", 422);});
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));await vi.waitFor(() => expect(list(runtime)).toEqual([["add", "refused", "ほかの領域と重なっています。"]]));
+    await runtime.excludeField("f1", "blurred");expect(list(runtime)).toHaveLength(1);await runtime.excludeField("f1", null);expect(list(runtime)).toHaveLength(1);
+    const {id, ...again} = runtime.getSnapshot().drawings[0];runtime.dropDrawing(id);runtime.saveDrawing("f1", "nuclei", again as never);await vi.waitFor(() => expect(list(runtime)).toEqual([]));await quiet();
+    expect(runtime.currentResult("f1", "nuclei")!.masks.regions.map(({id}) => id)).toEqual([1, 2, 3, 4]);
   });
   it("drops a refused deletion when the analysis is read again: there is nothing of it to be kept", async () => {
     const saved = service(true), runtime = await open();saved.elsewhere();
