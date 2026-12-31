@@ -187,7 +187,9 @@ def newer_outlines(conn, run, selection, field_ids) -> dict[str, set[str]]:
 def same_for_fields(run, selection, assignments, field_ids=None, conn=None) -> str | None:
     """None where these fields (all of the run's) are as they were when the run was started, else the code of what changed.
     Only their own stains and adopted results count, not the versions of the two records: an analysis grows over several days,
-    and what is saved for an image that is added changes nothing for the others. `selection` None: the stains alone; with one,
+    and what is saved for an image that is added changes nothing for the others. Nor does it count whether an image was left out: the
+    outlines of one image do not depend on the others, and are its own when it is taken back. (A comparison is made of all its images:
+    `same_sources`.) `selection` None: the stains alone; with one,
     the results are read with `conn`."""
     own = {step["field_id"] for step in run["steps"]} if field_ids is None else field_ids
     if assignments != run["assignments_snapshot"]:
@@ -195,9 +197,7 @@ def same_for_fields(run, selection, assignments, field_ids=None, conn=None) -> s
         if any(now(fid) != before(fid) for fid in own):
             return "channel_assignments_changed"
     if selection is not None and selection != run["selection_snapshot"]:
-        rows, snapshot = rows_by_field(selection), rows_by_field(run["selection_snapshot"])
-        if (any(rows.get(fid, {}).get("exclusion_reason") != snapshot.get(fid, {}).get("exclusion_reason") for fid in own)
-                or newer_outlines(conn, run, selection, own)):
+        if newer_outlines(conn, run, selection, own):
             return "workspace_selection_changed"
     return None
 
@@ -768,25 +768,31 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             )
             if run["state"] == "adopted":
                 return run_view(run)
-            if any(step.get("background_pending") for step in run["steps"]):
+            # What became of an image that was left out since holds up none of the others.
+            current = selection_at(conn, wid)
+            out = {fid for fid, row in rows_by_field(current).items() if row.get("exclusion_reason")}
+            asked = [step for step in run["steps"] if step["field_id"] not in out]
+            if any(step.get("background_pending") for step in asked):
                 raise HTTPException(409, "analysis_run_background_required")
-            if run["state"] != "succeeded":
+            if run["state"] != "succeeded" and not (run["state"] == "failed" and asked and all(step["state"] in ("succeeded", "reused") for step in asked)):
                 raise HTTPException(409, "analysis_run_not_complete")
-            if any(step.get("nuclear_channel") for step in run["steps"]):
+            if any(step.get("nuclear_channel") for step in asked):
                 raise HTTPException(409, "analysis_run_nuclear_stain_unconfirmed")
             current_spec = analysis_spec_at(conn, wid)
             if current_spec["version"] != run["spec_version"] and not same_detection_spec(
                 current_spec["spec"], run["spec_snapshot"]
             ):
                 raise HTTPException(409, "analysis_spec_changed")
-            current = selection_at(conn, wid)
             # Outlines that a field was given since the run began (a correction, another window) are newer than the run's: it keeps them,
-            # and the others are adopted. A field that was left out since is for the researcher to decide.
+            # and the others are adopted. A field that was left out since stays out, and has its outlines when it is taken back.
             assignments, own = assignments_at(conn, wid), {step["field_id"] for step in run["steps"]}
             kept = {fid for fid, present in newer_outlines(conn, run, current, own).items() if present}
-            if changed := same_for_fields(run, current, assignments, own - kept, conn):
+            if changed := same_for_fields(run, current, assignments, own - kept - out, conn):
                 raise HTTPException(409, changed)
-            steps = [step for step in run["steps"] if step["field_id"] not in kept]
+            unusable = {step["field_id"] for step in run["steps"] if step["field_id"] in out and (
+                step["state"] not in ("succeeded", "reused") or step.get("background_pending") or step.get("nuclear_channel"))}
+            unusable |= {fid for fid in own & out - kept - unusable if same_for_fields(run, current, assignments, [fid], conn)}
+            steps = [step for step in run["steps"] if step["field_id"] not in kept | unusable]
             entries = [dict(entry) for entry in current["entries"]]
             of_field = {entry["field_id"]: entry for entry in reversed(entries) if entry.get("field_id")}
             if any(step["field_id"] not in of_field for step in steps):  # read in another way since: the outlines belong to the old image

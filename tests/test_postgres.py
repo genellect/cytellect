@@ -50,6 +50,7 @@ from sqlalchemy.exc import (
     TimeoutError,
 )
 from test_api_worker import HEADERS, authenticated
+from test_cloud_app import service, signed_in
 from test_numeric_export import content
 from test_proposal_intent import answer
 from test_proposals import ACTIN_DRAFT, FakeResponse, configured
@@ -358,6 +359,35 @@ def test_a_paid_answer_outlives_a_connection_that_ends(tmp_path, monkeypatch, st
     question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
     shown = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS)
     assert shown.status_code == 200 and shown.json()["message"]["state"] == "answered" and len(calls) == 1 and not ready
+    assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete"]
+
+
+def test_the_web_service_keeps_a_paid_answer_while_its_database_is_away_for_two_seconds(tmp_path, monkeypatch):
+    """The answer has a NUL character, too, which the database holds in no text."""
+    app = service(tmp_path, app_origin="http://test", proposal_url="https://proposal.example", proposal_token="k" * 43)
+    client, store, labs, away = signed_in(app), app.state.store, [], {}
+    real = store.engine.connect
+
+    def connect():
+        if time.monotonic() < away.get("until", 0):
+            raise TimeoutError("no connection in 10 s")
+        return real()
+
+    def urlopen(request, timeout):
+        labs.append(request.get_header("X-cytellect-lab"))
+        away["until"] = time.monotonic() + 2
+        return FakeResponse(json.dumps({"draft": {**answer(channels=[]), "rationale": "核\0染色です。"}, "model": "m",
+                                        "prompt_version": PROPOSAL_PROMPT_VERSION}).encode())
+
+    monkeypatch.setattr(store.engine, "connect", connect)
+    monkeypatch.setattr(proposals._OPENER, "open", urlopen)
+    wid = client.post("/v1/workspaces", json={"title": "w"}, headers=HEADERS).json()["id"]
+    question = {"goal": "核染色はどれですか。", "transmission_confirmed": True}
+    for _ in range(2):  # Asked again, it is answered from what was saved.
+        shown = client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=question, headers=HEADERS)
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["message"]["state"] == "answered" and shown.json()["proposal"]["draft"]["rationale"] == "核染色です。"
+    assert labs == [statements.LAB]
     assert [row["state"] for row in store.rows(proposal_drafts, workspace_id=wid)] == ["complete"]
 
 

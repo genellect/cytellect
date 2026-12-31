@@ -51,7 +51,7 @@ import tifffile
 
 from .acquisition_record import channel_settings, light_on, scanned_by
 from .import_files import folder_of
-from .pixel_size import beside_the_size, plausible_size, tiff_pixel_size
+from .pixel_size import MAX_TEXT, beside_the_size, plausible_size, tiff_pixel_size
 
 Read = Callable[[dict[str, int]], np.ndarray]  # gives a plane by its place along the axes of the file
 METRES_TO_UM = 1e6
@@ -121,6 +121,7 @@ class Channel:
     scanned: bool | None = None
     # The exposure and the gain that were read here before 2026-12-25, where that is something else.
     before: tuple[float | None, float | None] | None = None
+    marker: bool = False  # the file says what the colour shows (``name``) apart from its dye (import_planes.said_of)
 
 
 @dataclass(frozen=True)
@@ -2239,7 +2240,8 @@ class _Tiff(ImageFile):
             empty = replace(empty, pixel_size_um=(size["pixel_size_x_um"], size["pixel_size_y_um"]))
         if len(known) == 1:  # which plane is which it does not say, or not so that it fits
             empty = replace(known[0], channels=(), z_step_um=None, time_step_s=None)
-        kinds = (("is_micromanager", self._micromanager), ("is_imagej", self._imagej), ("is_metaseries", self._metaseries), ("is_stk", self._metamorph))
+        kinds = (("is_micromanager", self._micromanager), ("is_imagej", self._imagej), ("is_metaseries", self._metaseries), ("is_stk", self._metamorph),
+                 ("is_qpi", self._qpi))
         reading = next((reading for kind, reading in kinds if getattr(self._file, kind) and self._told.get(kind, True)), None)
         with _tolerant():
             return [reading(empty)] * len(series) if reading else [empty] * len(series)
@@ -2291,6 +2293,21 @@ class _Tiff(ImageFile):
                           exposure_ms=_positive(exposure[1], 1.0 if exposure[2] == "ms" else 1000.0) if exposure else None)
         return replace(picture, channels=(channel,), magnification=_positive(plane.get("_MagSetting_")), numerical_aperture=_positive(plane.get("_MagNA_")),
                        acquired=_moment(record.get("CreateTime")), place_um=(_below_zero(stage[0, 0]), _below_zero(stage[0, 1])) if stage.shape == (1, 2) else None)
+
+    def _qpi(self, picture: Picture) -> Picture:
+        """The slides of PerkinElmer and Akoya: each colour is a page, whose text names the fluorophore or the filter (``Name``), mostly what it
+        shows as well (``Biomarker``), and the exposure in microseconds."""
+        from defusedxml import ElementTree
+        colours = list[Channel]()
+        for page in self._file.series[0].pages:
+            colour = Channel()
+            with _tolerant():  # a damaged record costs the name of its own page
+                text = str(page.description or "")
+                root = ElementTree.fromstring(text if 0 < len(text) <= MAX_TEXT else "<none/>")
+                shows, name, exposure = _text(root.findtext("Biomarker")), _text(root.findtext("Name")), _positive(root.findtext("ExposureTime"), 1e-3)
+                colour = Channel(name=shows or name, dye=name if shows and name != shows else None, marker=bool(shows), exposure_ms=exposure, scanned=False if exposure else None)
+            colours.append(colour)
+        return replace(picture, channels=tuple(colours) if any(one.name for one in colours) else ())
 
     def _lsm(self) -> Picture:
         record = self._file.lsm_metadata or {}

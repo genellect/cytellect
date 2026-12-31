@@ -287,7 +287,7 @@
    2. 待っている仕事（`state = queued`）を読む。消した解析と、期限の過ぎた解析の仕事は渡さない（`retention_policy` が `manual` の DB では、期限を見ない）。
    3. `service_flags` の `accept_analysis` が `false` なら、`images` のある仕事（画像を測る解析）を渡さない（[契約 §6.2](contracts.md#62-渡す順番と台数)）。
    4. 空きは、`pool` ごとの台の数から、使っている台の数を引く。使っている台は、`lease_until` が 0 より大きい `running` と `cancelled`（止まったと、まだ言ってきていない台）。渡してから台がいなくなるまで `lease_until` を 0 より大きくしておき、いなくなった時に、必ず 0 にする。
-   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室が使っている台の数, run_created, run_field, run_step, id)`、元画像の圧縮（`originals-compress`、K5-3）は `(2, created, id)` の小さい順。使っている台の数は 4 と同じ数え方で、仕事の種類と `pool` を問わない。直接の仕事で 8 台を使っている研究室が、工程でも先に選ばれることのないようにするため。圧縮は、ほかの仕事が 1 件でも渡せるうちは選ばない。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
+   5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室が使っている台の数, run_created, run_field, run_step, id)`の小さい順。使っている台の数は 4 と同じ数え方で、仕事の種類と `pool` を問わない。直接の仕事で 8 台を使っている研究室が、工程でも先に選ばれることのないようにするため。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
    6. 行を[契約 §6.1](contracts.md#61-状態と期限) の「渡す」の値にし、解析なら版も `running` にする。
 4. `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。その間に取り消された仕事は、`lease_until = 0` にして台を空ける。
 5. `run_seconds(stage, images)`：GPU の工程と、画像 1 枚の解析は 180、ほかは 540。
@@ -304,7 +304,7 @@
    4. 取引 1 つで `call_id` を書き、失敗した分を `give_back` する。
    - `pull` では 2 から 4 の代わりに、`pool` ごとに `min(空き, 待っている仕事)` 台（`wanted`）を、`spawner.wake(pool, ticket)` で 1 台ずつ起こす。`off` では何もしない。
 10. 呼ぶ場所。仕事を足す窓口は 21 個あり、すべて 202 を返す。202 を返すほかの窓口は `/v1/app/update`（PC 版だけ）しかない（窓口を足す時は、試験 `test_every_route_that_queues_a_job_says_so_with_202` が確かめる）。そこで `api/cloud/app.py` の 1 か所で、応答が 202 の時に、返す前に `dispatch` を呼ぶ。`workspace_ids` は、道が `/v1/workspaces/{wid}/runs` ならその解析、ほかは空。失敗したら 1 秒後に 1 回だけやり直し、それでも失敗なら記録して 202 を返す（仕事は DB にあり、次の `finish` か定期処理が渡す）。ほかは、`finish`（その解析だけを進める）、断った `start`（どの解析も進めない）、定期処理（全部）。
-11. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`originals-compress` と、`waiting = "budget"` の仕事は数えない。`budget` で待つ仕事には別の上限（1 つの研究室で 100 件）を置き、超えたら 429 `service_budget_exhausted` で断る。
+11. 上限。クラウドでは、実行の工程は 1 つの解析につき `cpu_containers + gpu_containers` まで待たせ、全体の上限は置かない。`direct_jobs_waiting` は、同じ研究室の仕事だけを数える（`lab_id` が空なら、いまと同じく全部）。`waiting = "budget"` の仕事は数えない。`budget` で待つ仕事には別の上限（1 つの研究室で 100 件）を置き、超えたら 429 `service_budget_exhausted` で断る。
 
 **2 つの呼び手** 書き込みの取引は、サービス全体で 1 つずつ動く。取引の中で読んだことは、書く時にも正しいので、同じ仕事を 2 つの呼び手が選ぶことはない。残るのは、取引と取引の間に起きること。どれも、試行の番号（`lease`）、`started`、`lease_until` の 3 つだけで見分ける。
 
@@ -402,7 +402,7 @@
    - `X-Serverless-Authorization` があればそれだけを、なければ `Authorization` を読む。Cloud Run は、両方あると前者だけを確かめ、署名を外して渡すため。入口が渡す依頼には、必ず入口のアカウントの前者が付くので、定期処理のアカウントとして通ることはない。
    - `Bearer ` の後の 3 つの部分のうち 2 つ目を base64url で戻し、`email_verified` が真の時だけ `email` を返す。署名は Cloud Run が確かめ済みなので、確かめない。
    - `email` が `CYTELLECT_MAINTENANCE_CALLERS` になければ、403 `caller_not_allowed`。
-3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`（実行は解析ごとに進める。進められない解析があっても、ほかを進めて仕事を渡す）、(3) `ttl` の時だけ、`expires` を過ぎた解析を、PC 版の削除と同じ関数（`purge_workspace`）で、5 件まで消す（60 秒を過ぎたら次を始めない。順は毎回変え、時間をかけて失敗する解析が、ほかをいつまでも止めないようにする。消せない解析があっても、ほかを消す）。消した後に行が戻った解析も、もう一度消す（数えない。行のないファイルは K16-2 の掃除が消す）、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する（W22 の `log`。進められない、または消せない解析があれば `severity` は `ERROR`）。W13 は期限切れの受付（`uploads.state`）の処理を、K5-3 は (1) の取引に `enqueue_originals(conn, now)` と、応答の `"originals"`（作った数）を足す。
+3. すること。順に、(1) 取引 1 つで `job_queue.expire`、(2) `dispatch(store, settings, spawner, None, probe=True)`（実行は解析ごとに進める。進められない解析があっても、ほかを進めて仕事を渡す）、(3) `ttl` の時だけ、`expires` を過ぎた解析を、PC 版の削除と同じ関数（`purge_workspace`）で、5 件まで消す（60 秒を過ぎたら次を始めない。順は毎回変え、時間をかけて失敗する解析が、ほかをいつまでも止めないようにする。消せない解析があっても、ほかを消す）。消した後に行が戻った解析も、もう一度消す（数えない。行のないファイルは K16-2 の掃除が消す）、(4) `read()` で数を読む。応答は `{"returned": 戻した数, "handed": 渡した数, "expired": 消した解析の数, "running": …, "waiting": …}`。同じ値を `event = "tick"` で記録する（W22 の `log`。進められない、または消せない解析があれば `severity` は `ERROR`）。W13 は期限切れの受付（`uploads.state`）の処理を足す。
 4. 進められない、または消せない解析があれば、解析の番号と例外の型の名前を記録し（`advance_failed`、`removal_failed`）、数を記録してから 500 `maintenance_incomplete` を返す。ほかの失敗でも 500 を返し、Cloud Scheduler の失敗として残す。Cloud Scheduler の設定（[手順書 §1](runbooks.md#1-テスト環境を用意する)）：`*/10 * * * *`、時間切れ 120 秒、やり直し 1 回、ID トークンの宛先は Cloud Run の住所。
 5. 同時に 2 つ来ても、書き込みの取引が順番になるので、同じ仕事を 2 回渡さない。
 6. 台ごとに 1 回、仕事の後に、API の起動が先送りした部品（`LATE` と、保管先の道具）を読み込む（2026-12-31、[W20-1](units-operations.md#w20-1-api-のイメージとテスト環境の土台)）。失敗は記録するだけで、答えは変えない。手元では約 2 秒かかり、その間に来た `/v1/workspaces` は、45 ms が 60〜70 ms になる（最も遅い 1 件で約 0.2 秒）。
@@ -476,7 +476,7 @@
 
 1. 消す（クラウド）。1 つの取引で、`deleted = True`、`trashed = 今`、`purge_after = 今 + CYTELLECT_TRASH_DAYS × 86400` にし、待っている仕事と動いている仕事、動いている実行を `cancelled` にする。取り消した仕事が `analysis` なら、版（`revisions.state`）も `cancelled` にする（戻した後に「実行中」のまま残り、やり直しも断られるのを防ぐため）。応答は `{"access_revoked": true, "files": "trash", "purge_after": …}`。`deleted` を使うのは、いまのすべての窓口、`claim`、`finish` が、これを見て断るため。PC 版は、いまのまま `trashed` を空にし、`cleanup` が消す。
 2. `CYTELLECT_TRASH_DAYS` は 14 以上（足りなければ `cloud_setting_invalid`）。保管先の削除の防止が 14 日なので、これより短いと消せない。
-3. `workspaces.updated` を、`touch`、`finish_in`（`originals-compress` を除く）、作成、名前の変更、復元で書く。一覧の並びと、変わった解析だけのバックアップ（K19）が使う。PC 版でも書く。いまの一覧は、列が空なので、画像、仕事、版、実行、AI の答えの新しさから読む時に求める（`Store.last_used`、2026-12-30）。「消すまで残す」設定では、設定だけを保存した時刻が分からない。この作業で列を書いたら、`last_used` をなくす。前からある解析の列は、移行の時に `last_used` の値で埋める。
+3. `workspaces.updated` を、`touch`、`finish_in`、作成、名前の変更、復元で書く。一覧の並びと、変わった解析だけのバックアップ（K19）が使う。PC 版でも書く。いまの一覧は、列が空なので、画像、仕事、版、実行、AI の答えの新しさから読む時に求める（`Store.last_used`、2026-12-30）。「消すまで残す」設定では、設定だけを保存した時刻が分からない。この作業で列を書いたら、`last_used` をなくす。前からある解析の列は、移行の時に `last_used` の値で埋める。
 4. `trash.purge(store, deletions, wid, now)` は `purges.state` の順に進む。
 
    | `state` | すること | 次 |
@@ -506,7 +506,7 @@
 |---|---|---|---|---|
 | 2 | 2-4 | 中（約 400 行） | K16-1、W13-2 | なし |
 
-**目的** 期限の過ぎたゴミ箱を空にし、どの行からも使われていないファイルを見つけて消す。消し過ぎは、自分で止まる。使われないファイルは、途中で止まった試行、登録の前に切れた受付、入れ替わった試行から生まれる。
+**目的** 期限の過ぎたゴミ箱を空にし、どの行からも使われていないファイルを見つけて消す。消し過ぎは、自分で止まる。使われないファイルは、途中で止まった試行、登録の前に切れた受付、入れ替わった試行、選ばれたファイルの圧縮（K5-3。替える前に、外された、送り直された、解析が消された時）から生まれる。
 
 **変えるもの** 新しい `api/cloud/nightly.py`、`api/cloud/sweep.py`。`api/cloud/cli.py` に `nightly` と `flag`（`flag` は、K20-1 が先に入っていれば、名前を足すだけ）。
 
@@ -521,7 +521,7 @@
    4. 候補のオブジェクトの数か大きさが、全体の 1%（全体が 1,000 個より少ない間は 10 個）を超えたら、消さない（`sweep_limit`）。`sweep_delete` が無効の間は、数と理由を記録するだけで、失敗にしない。有効な時は失敗にする。候補が正しいと番号で確かめたら、オーナーの許可を得て `cytellect cloud nightly --only sweep --accept <候補の数>` を動かす。数が同じ時だけ、1 回に限り、上限を超えて消す。
    5. `sweep_delete` が有効な時だけ、1,000 個ずつ消す。無効なら、数と大きさだけを記録する。
 4. 始めの 14 日は `sweep_delete` を無効のまま毎晩動かす。14 日続けて `sweep_in_use` が 0 で、候補の中身が、失敗した試行と登録されなかった画像だけだと番号で確かめたら、オーナーに記録を示して有効にする。
-5. `incoming/` は、書かれてから 48 時間を過ぎ、`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` のどの `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。取り込みの番号（名前の 3 つ目）の行が `imports` にある間は、そのものも、終わっていない分けた送信も残す。送っている途中のものと、届いたことがまだ記録されていないものを消さないため（W13-2。送信に期限はない）。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。
+5. `incoming/` は、書かれてから 48 時間を過ぎ、`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` のどの `key` でもないものを毎晩消す（削除の防止は付いていない）。消す直前に、その名前を DB でもう一度確かめる。登録した元画像は、圧縮が終わって `storage` から外れるまで、何日たっても消さない。取り込みの番号（名前の 3 つ目）の行が `imports` にある間は、そのものも、終わっていない分けた送信も残す。送っている途中のものと、届いたことがまだ記録されていないものを消さないため（W13-2。送信に期限はない）。ただし、`imports.storage` のその番号の `key` が `labs/` にあり、`copy` が同じか後のものなら、残っている `incoming/` のものは要らないので消す。圧縮（K5-3）の後に消せなかったものと、圧縮の間に別の窓がもう一度送ったもの。この掃除は `sweep_delete` に従わず、いつも行う。その解析に動いている仕事がある時は、次の夜に回す。
 6. DB の外の最後の記録と、いまの状態が違う解析には、足りない記録（ゴミ箱の中なら `trash`、戻してあるなら `restore`）を書く。
 
 **試験** `tests/test_cloud_nightly.py`：使っているファイル、14 日より新しい候補、形の違う名前は消えない。1% と 10 個の境で止まる。`--accept` は、数が違えば消さない。確かめ直しの間に行が増えたら止まる。段の 1 つが失敗しても、残りが動く。OS-06 はテスト環境で 14 日。OS-08 は、削除の防止を付けない試験専用の置き場所を使い、`nightly --now <時刻>`（`staging` だけで使える）で 31 日進め、本体、DB、バックアップを番号で探す。消した控え（`purges` と `ledger/deletions/`）は探す対象から除く。命令は `uv run pytest tests/test_cloud_nightly.py`。
@@ -623,7 +623,7 @@
 3. `claim` は、検出をする仕事（`recipe.source` が `manual`、`imported` 以外で、元の版の輪郭がない画像がある解析）を渡す時に、まだ数えていない画像を `lab_usage` に足す。検出をする画像の番号は、仕事を作る時に `job_queue.facts` で調べて書いておく（`claim` は版の条件を読まない。K6-1）。足すと枠を超えるなら、渡さずに `waiting = "lab_images"` にして、次の候補へ進む。
 4. 実行を始める時（`POST …/runs`）、その月の枠が残っておらず、数えていない画像を含むなら、429 `lab_limit_reached` で断る。少しでも残っていれば受け付け、入る分だけ動かす。
 5. 容量は、ゴミ箱を除く `workspaces.bytes` の合計。画像の受付で、送る分を足して超えるなら、413 `lab_storage_full` で断る。復元はいつでもできる。
-6. 同時の数は、`claim` が、その研究室の動いている仕事の数（`originals-compress` を除く）で確かめる。超える分は、理由を付けずに待つ（ほかの仕事が終われば進むため）。
+6. 同時の数は、`claim` が、その研究室の動いている仕事の数で確かめる。超える分は、理由を付けずに待つ（ほかの仕事が終われば進むため）。
    確認用の研究室は、自動の利用（K20-3）だけで月に 750 枚ほど使うので、枠を先に上げておく。
 7. `cytellect cloud limits show|set --lab <番号> [--images N] [--storage-bytes N] [--concurrent N]`。画面からは変えられない。
 
@@ -685,7 +685,7 @@
    - `one()` と `rows()` も、PostgreSQL では `read()` を通す。
    - `cloud` で `LAB` が決まっていなければ、`RuntimeError("lab_context_missing")` にする。SQLite では使わない。
 4. 決める所。画面からの依頼は、身元の書類を確かめる層が `as_lab(研究室)` にする（ASGI の層で決めた値は、別のスレッドで動く窓口にも届く。試作で確かめた）。`claim`、定期処理、夜間の処理、`/v1/ready`、`cytellect cloud` のコマンドは `ALL_LABS`。ただし `tick` の `advance_workspace_runs` は、動いている実行を研究室ごとに分け、`as_lab(<研究室>)` の別々の取引で進める（仕事と版の行を足すため）。台の窓口は、票の仕事を `ALL_LABS` の読み取りで 1 行読み、その後の取引は、その仕事の研究室で開く。
-5. `ALL_LABS` のまま行を足す所（`claim` の台帳と `lab_usage`、`start` の試行、`enqueue_originals` の仕事、`purges`）は、`lab_id` を必ず書く。書き忘れは、K17-2 の後は `NOT NULL` で見つかる。
+5. `ALL_LABS` のまま行を足す所（`claim` の台帳と `lab_usage`、`start` の試行、`purges`）は、`lab_id` を必ず書く。書き忘れは、K17-2 の後は `NOT NULL` で見つかる。
 
 **試験** `tests/test_lab_context.py`（PostgreSQL）：14 の表のすべてに、番号の入った行ができる（表は `meta.tables` から数える。`workspace_id` か `workspaces` そのものの表が増えて、`lab_id` がなければ失敗）。決めずに取引を開くと例外。`tick` が進めた実行の、仕事と版の行にも番号が入る。1 本しかないプールで、A の取引の次に B の取引を開くと、B の番号になる。DB-07（前の版が、この列の増えた DB で動く）。命令は `uv run --extra cloud pytest tests/test_lab_context.py`。
 

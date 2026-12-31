@@ -67,14 +67,24 @@ export interface Store {
    */
   reserveForDevice(id: string, month: string, amountUsd: number, budgetUsd: number, now: number,
     device: string, deviceLimitUsd: number): Promise<"ok" | "budget" | "device">;
+  /**
+   * Like reserve, for a request of the Web service's API (`Env.HOSTED_API_TOKEN_SHA256`): the hold must
+   * also fit the lab's monthly limit (its settled cost plus its outstanding reservations). Only the
+   * lab's number is recorded: the relay does not know which person asked.
+   */
+  reserveForLab(id: string, month: string, amountUsd: number, budgetUsd: number, now: number,
+    lab: string, labLimitUsd: number): Promise<"ok" | "budget" | "lab">;
   /** Worst-case cost still held by reservations that were never settled. */
   unsettled(month: string): Promise<number>;
   /** Global hold persists across months until operator reconciliation. */
   budgetBlocked(): Promise<boolean>;
   /** The oldest unresolved budget incident (its settlement and that settlement's month); null when none is open. */
   oldestOpenIncident(): Promise<{ id: string; month: string } | null>;
-  /** Releases the reservation and records the conservative accounted cost, settled at `now`. */
-  settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded?: boolean, now?: number): Promise<void>;
+  /**
+   * Releases the reservation and records the conservative accounted cost, settled at `now`. `forLab`: the
+   * hold is one of reserveForLab, whose lab is copied and charged.
+   */
+  settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded?: boolean, now?: number, forLab?: boolean): Promise<void>;
   /** Settled cost and outstanding holds of the month. */
   monthUsage(month: string): Promise<{ spent: number; held: number }>;
   /**
@@ -169,6 +179,19 @@ export class D1Store implements Store {
     return fits ? "budget" as const : "device" as const;
   }
 
+  async reserveForLab(id: string, month: string, amountUsd: number, budgetUsd: number, now: number, lab: string, labLimitUsd: number) {
+    const labHeld = "COALESCE((SELECT proposal_usd FROM lab_ai_usage WHERE lab_id = ? AND month = ?), 0) + "
+      + "COALESCE((SELECT SUM(amount_usd) FROM reservations WHERE lab_id = ? AND month = ?), 0) + ? <= ?";
+    const result = await this.db.prepare(
+      "INSERT INTO reservations (id, month, amount_usd, created_at, lab_id) SELECT ?, ?, ?, ?, ? WHERE "
+      + GLOBAL_FITS + " AND " + labHeld,
+    ).bind(id, month, amountUsd, now, lab, month, month, amountUsd, budgetUsd, lab, month, lab, month, amountUsd, labLimitUsd).run();
+    if (result.meta.changes === 1) return "ok" as const;
+    const fits = await this.db.prepare(`SELECT 1 AS ok WHERE ${labHeld}`)
+      .bind(lab, month, lab, month, amountUsd, labLimitUsd).first();
+    return fits ? "budget" as const : "lab" as const;
+  }
+
   async unsettled(month: string) {
     const row = await this.db.prepare("SELECT COALESCE(SUM(amount_usd), 0) AS held FROM reservations WHERE month = ?")
       .bind(month).first<{ held: number }>();
@@ -187,14 +210,16 @@ export class D1Store implements Store {
     ).first<{ id: string; month: string }>();
   }
 
-  async settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded = false, now = Date.now()) {
+  async settle(id: string, month: string, spentUsd: number, usage?: UsageRecord, ceilingExceeded = false, now = Date.now(), forLab = false) {
     // One insertion + migration trigger atomically adds usage and removes the hold.
     // Repeated settlement or a failure after a successful commit cannot double count.
-    // The device and the request time are copied from the hold, like the user.
+    // The device and the request time are copied from the hold, like the user. The lab is named only for a lab's
+    // hold: every other settlement is the same statement as before migration 0006, which added that column.
+    const lab = forLab ? ", lab_id" : "";
     await this.db.prepare(
       "INSERT OR IGNORE INTO settlements (id, month, spent_usd, model, prompt_version, input_tokens, cached_input_tokens, output_tokens, calls, "
-      + "ceiling_exceeded, user_email, device, requested_at, created_at, cache_write_tokens) "
-      + "SELECT id, month, ?, ?, ?, ?, ?, ?, ?, ?, user_email, device, created_at, ?, ? FROM reservations WHERE id = ? AND month = ?",
+      + `ceiling_exceeded, user_email, device, requested_at, created_at, cache_write_tokens${lab}) `
+      + `SELECT id, month, ?, ?, ?, ?, ?, ?, ?, ?, user_email, device, created_at, ?, ?${lab} FROM reservations WHERE id = ? AND month = ?`,
     ).bind(spentUsd, usage?.model ?? null, usage?.promptVersion ?? null, usage?.inputTokens ?? null,
       usage?.cachedInputTokens ?? null, usage?.outputTokens ?? null, usage?.calls ?? null, Number(ceilingExceeded),
       now, usage?.cacheWriteTokens ?? null, id, month).run();
@@ -230,10 +255,12 @@ export class MemoryStore implements Store {
   /** Hourly windows per device. */
   hourly = new Map<string, { windowStart: number; count: number }>();
   spent = new Map<string, number>();
-  reservations = new Map<string, { month: string; amount: number; createdAt: number; user?: string; device?: string }>();
+  reservations = new Map<string, { month: string; amount: number; createdAt: number; user?: string; device?: string; lab?: string }>();
   userSpent = new Map<string, number>();
   /** Settled cost per device and month. */
   deviceSpent = new Map<string, number>();
+  /** Settled cost per lab and month. */
+  labSpent = new Map<string, number>();
   claimedRequests = new Set<string>();
   usage = new Map<string, UsageRecord>();
   settlements = new Map<string, { month: string; spent: number; device?: string; requestedAt: number; createdAt: number }>();
@@ -292,6 +319,15 @@ export class MemoryStore implements Store {
     return await this.reserve(id, month, amountUsd, budgetUsd, now, device) ? "ok" as const : "budget" as const;
   }
 
+  async reserveForLab(id: string, month: string, amountUsd: number, budgetUsd: number, now: number, lab: string, labLimitUsd: number) {
+    const labHeld = [...this.reservations.values()].filter((item) => item.month === month && item.lab === lab)
+      .reduce((sum, item) => sum + item.amount, 0);
+    if ((this.labSpent.get(`${lab}:${month}`) ?? 0) + labHeld + amountUsd > labLimitUsd) return "lab" as const;
+    if (!(await this.reserve(id, month, amountUsd, budgetUsd, now))) return "budget" as const;
+    this.reservations.get(id)!.lab = lab;
+    return "ok" as const;
+  }
+
   async unsettled(month: string) {
     return [...this.reservations.values()].filter((item) => item.month === month).reduce((sum, item) => sum + item.amount, 0);
   }
@@ -308,6 +344,7 @@ export class MemoryStore implements Store {
     this.spent.set(month, (this.spent.get(month) ?? 0) + spentUsd);
     if (reservation.user) this.userSpent.set(`${reservation.user}:${month}`, (this.userSpent.get(`${reservation.user}:${month}`) ?? 0) + spentUsd);
     if (reservation.device) this.deviceSpent.set(`${reservation.device}:${month}`, (this.deviceSpent.get(`${reservation.device}:${month}`) ?? 0) + spentUsd);
+    if (reservation.lab) this.labSpent.set(`${reservation.lab}:${month}`, (this.labSpent.get(`${reservation.lab}:${month}`) ?? 0) + spentUsd);
     this.settlements.set(id, { month, spent: spentUsd, device: reservation.device, requestedAt: reservation.createdAt, createdAt: now });
     this.reservations.delete(id);
   }

@@ -6,11 +6,11 @@ import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import type {WorkspaceSelection} from "../src/lib/workspace/api-adapter";
 
 /** Transport/UI contract only: fixed response records and display pixels are not microscopy acceptance. */
-async function savedWorkspace(context:BrowserContext,page:Page,failed=false,experiment:Record<string,unknown>|null=null){
+async function savedWorkspace(context:BrowserContext,page:Page,failed:boolean|"unmeasured"=false,experiment:Record<string,unknown>|null=null){
   const writes:Array<{path:string;body:Record<string,unknown>}> = [];
   const fieldIds=failed?["f1","f2","failed1","failed2"]:["f1"];
   const fields=fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}}));
-  let selection:WorkspaceSelection={version:1,entries:fieldIds.map((id,index)=>({id,field_id:id,revision_id:index<2?`r${index+1}`:`bad${index}`,target_revisions:{nuclei:index<2?`r${index+1}`:`bad${index}`},exclusion_reason:null}))};
+  let selection:WorkspaceSelection={version:1,entries:fieldIds.map((id,index)=>({id,field_id:id,...(index>1&&failed==="unmeasured"?{revision_id:null}:{revision_id:index<2?`r${index+1}`:`bad${index}`,target_revisions:{nuclei:index<2?`r${index+1}`:`bad${index}`}}),exclusion_reason:null}))};
   let spec:{version:number;spec:Record<string,unknown>|null}=experiment?{version:1,spec:{schema_version:"1.0.0",channel_assignment_version:1,target:"nuclei",settings:{},experiment}}:{version:0,spec:null};
   let edited=false,statistics:Record<string,unknown>|null=null,cohort:Record<string,unknown>|null=null;
   const unexpected:string[]=[];
@@ -118,8 +118,12 @@ test("failed saved entries remain visible until explicitly excluded from compari
   for(const number of [3,4]){
     const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
-    await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
+    // The second click of a double click does not take the image back.
+    await page.getByRole("button",{name:"この視野を除外",exact:true}).dblclick({delay:150});
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
+    // The keyboard stays on the button, which now takes it back; the line says what became of the image and nothing of outlines.
+    await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeFocused();
+    await expect(page.locator("[class*=measureEnd]")).toHaveText("除外");
   }
   expect(fixture.cohort()).toBeNull();
   await page.reload();await expect(navigation).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
@@ -135,7 +139,7 @@ test("failed saved entries remain visible until explicitly excluded from compari
 });
 
 test("without a design, the typed groups and runs are compared at once, and one run in each group is said to give no p value (#337)",async({page,context})=>{
-  const fixture=await savedWorkspace(context,page,true);await page.goto("/workspace?id=w");
+  const fixture=await savedWorkspace(context,page,"unmeasured");await page.goto("/workspace?id=w");
   const navigation=page.getByRole("navigation",{name:"作業の切替"});
   await navigation.getByRole("button",{name:"統計",exact:true}).click();
   const panel=page.getByRole("region",{name:"測定結果の統計解析"});
@@ -144,13 +148,45 @@ test("without a design, the typed groups and runs are compared at once, and one 
   await expect(panel.getByText("2 視野の測定が未完了です。",{exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"画像：未測定 2 視野",exact:true})).toBeVisible();
   await expect(panel.getByRole("button",{name:"計算",exact:true})).toHaveCount(0);
-  await navigation.getByRole("button",{name:"画像",exact:true}).click();
-  for(const number of [3,4]){
-    const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
-    await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
-    await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
-    await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
+  // Images that cannot be measured do not hold up the others: they are named here, and one press leaves them out, or takes them back.
+  const left=panel.getByRole("group",{name:"測定のない視野",exact:true}),away=panel.getByRole("group",{name:"除外した視野：測定がないため、利用者が除外",exact:true}),opens=panel.getByText("除外 2",{exact:true});
+  const reasons=()=>fixture.selection().entries.map(entry=>entry.exclusion_reason),why="測定がないため、利用者が除外";
+  await expect(left.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
+  await left.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();
+  await expect.poll(reasons).toEqual([null,null,why,why]);
+  await expect(opens).toBeFocused();await page.keyboard.press("Enter");
+  // Where there is no room for two columns the result comes first, on the screen and for the keyboard, and the settings follow in full.
+  for(const size of [{width:390,height:844},{width:720,height:450}]){
+    await page.setViewportSize(size);const card=panel.getByRole("region",{name:/^(選択中の条件|結果のまとめ)$/}).or(panel.locator("figure,img")).first();
+    await expect(card).toBeInViewport();
+    expect(await panel.evaluate(root=>{const [result,settings]=["output","settings"].map(name=>root.querySelector<HTMLElement>(`[class*=${name}]`)!);
+      return [!!(result.compareDocumentPosition(settings)&Node.DOCUMENT_POSITION_FOLLOWING),settings.clientHeight>=settings.scrollHeight];})).toEqual([true,true]);
+    if(!await away.isVisible())await opens.click();
+    await away.getByRole("button").scrollIntoViewIfNeeded();await expect(away.getByRole("button")).toBeInViewport({ratio:1});
+    await away.getByRole("button").click();await expect.poll(reasons).toEqual([null,null,null,null]);await expect(left.getByRole("button")).toBeFocused();
+    // Names are not cut in the middle of a line.
+    expect(await left.getByRole("list").evaluate(list=>{const line=parseFloat(getComputedStyle(list).lineHeight);return parseFloat(getComputedStyle(list).maxHeight)%line;})).toBe(0);
+    await left.getByRole("button").click();await expect.poll(reasons).toEqual([null,null,why,why]);await expect(opens).toBeFocused();
+    // The settings are far below the result: the button at the top goes there.
+    await panel.evaluate(root=>root.scrollTo(0,0));await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+    await expect(panel.getByRole("group",{name:"統計の設定",exact:true})).toBeFocused();
+    expect(await panel.evaluate(root=>{const own=root.querySelector("[data-result-settings]")!;return Math.round(own.getBoundingClientRect().top-root.getBoundingClientRect().top);})).toBeLessThan(40);
+    // They reach the top also where they are shorter than the window, and stay there while a result that arrives grows above them.
+    await page.setViewportSize({...size,height:1000});await panel.evaluate(root=>root.scrollTo(0,0));await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+    const top=()=>panel.evaluate(root=>Math.round(root.querySelector("[data-result-settings]")!.getBoundingClientRect().top-root.getBoundingClientRect().top));
+    await expect.poll(top).toBe(0);
+    await panel.evaluate(root=>{root.querySelector<HTMLElement>("[class*=output]")!.style.minHeight="640px";return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));});
+    expect(await top()).toBe(0);
+    await panel.evaluate(root=>{root.querySelector<HTMLElement>("[class*=output]")!.style.minHeight="";root.scrollTo(0,0);});await page.setViewportSize(size);
   }
+  await page.setViewportSize({width:1440,height:1000});await expect(panel.locator("[class*=settings]").getByText("除外 2",{exact:true})).toBeVisible();await opens.click();
+  await expect(away.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
+  await away.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+  await expect.poll(reasons).toEqual([null,null,null,null]);
+  await expect(left.getByRole("button",{name:"この 2 視野を除外",exact:true})).toBeFocused();
+  await left.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();
+  await expect.poll(reasons).toEqual([null,null,why,why]);
+  await navigation.getByRole("button",{name:"画像",exact:true}).click();
   // The measure chosen in 統計 is the one the image shows (#317 B6): once it is saved, a region's name carries its value
   // (「領域 1 · 核の面積（px²）：144」). It is saved at once when nothing else runs, otherwise with the next save, so either
   // name means the field's regions are drawn again after the reload.
@@ -170,8 +206,14 @@ test("without a design, the typed groups and runs are compared at once, and one 
   // One run in each group gives no p value whatever is answered: the reason stands in place of the choice.
   await expect(panel.getByText("実験回が 1 回のため、p 値なし",{exact:true})).toBeVisible();
   await expect(panel.getByRole("group",{name:/ の細胞$/})).toHaveCount(0);
-  expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:fixture.selection().entries}});
-  expect(fixture.unexpected).toEqual([]);
+  expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:JSON.parse(JSON.stringify(fixture.selection().entries))}});
+  // Taken back beside a result, the button that leaves them out is in a list that is folded: the keyboard goes on at its line.
+  await page.setViewportSize({width:720,height:844});await panel.getByText("除外 2",{exact:true}).click();
+  await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+  await expect.poll(reasons).toEqual([null,null,null,null]);
+  await expect(panel.getByText("測定のない視野 2",{exact:true})).toBeFocused();
+  // The distribution was begun by itself as soon as nothing was waited for; this fixture has none.
+  expect(fixture.unexpected.filter(value=>!value.endsWith("/descriptive"))).toEqual([]);
 });
 
 for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before 測定 ${outcome==="succeeds"?"does not run after the measurement":"still runs when the measurement fails"}`,async({page,context})=>{
@@ -215,5 +257,55 @@ for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before
   expect(purposes).toEqual(["measurement"]);
   await expect(listed).toContainText(/核\s+\d/);
   await expect(page.getByText("核 · 検出候補",{exact:true})).toHaveCount(0);
+  expect(fixture.unexpected).toEqual([]);
+});
+
+test("an image whose saved measurement could not be read is read again, and cannot be left out as one without any",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page,"unmeasured");let broken=true,asked=0;
+  // What the service says of a result whose file it cannot read at this moment.
+  await page.route("**/v1/revisions/r2/region-result*",route=>{if(!broken)return route.fallback();asked++;
+    return route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},
+      body:JSON.stringify({report:{revision_id:"r2",protocol_version:"3.0.0",field_tables:{},exclusions:[],field_failures:[{field_id:"f2",reason:"saved_file_unreadable"}]},masks:null,config:{}})});});
+  await page.goto("/workspace?id=w&step=statistics");
+  const panel=page.getByRole("region",{name:"測定結果の統計解析"}),left=panel.getByRole("group",{name:"測定のない視野",exact:true});
+  await expect(panel.getByText("1 視野の測定値を読み込めません。",{exact:true})).toBeVisible();
+  await expect(left.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
+  await expect.poll(()=>asked).toBeGreaterThan(1);  // once more by itself
+  const again=panel.getByRole("button",{name:"もう一度読み込む",exact:true});await expect(again).toBeEnabled();
+  broken=false;await again.click();
+  await expect(panel.getByText("1 視野の測定値を読み込めません。",{exact:true})).toHaveCount(0);
+  await expect(left.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
+  expect(fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,null,null]);
+});
+
+test("an image that only helps to look at another one is not among those that were left out",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page,"unmeasured"),[,,third,fourth]=fixture.selection().entries;
+  third.exclusion_reason="ピントが合わない";fourth.exclusion_reason="補助参照画像として対応付け";
+  await page.route("**/field-links",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},
+    body:JSON.stringify({version:1,entries:[{field_id:"failed2",kind:"reference",reference_for_field_id:"f1",reason:"補助参照画像"}]})}));
+  await page.goto("/workspace?id=w&step=statistics");
+  const panel=page.getByRole("region",{name:"測定結果の統計解析"});
+  await panel.getByText("除外 1",{exact:true}).click();
+  await expect(panel.getByRole("group",{name:/^除外した視野：/})).toHaveCount(1);
+  await panel.getByRole("button",{name:"この 1 視野を戻す",exact:true}).click();
+  await expect.poll(()=>fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,null,"補助参照画像として対応付け"]);
+});
+
+test("on a small screen the bar of the image has the colour mode beside the region, also for the keyboard, and leaving out beside the values",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page);await page.setViewportSize({width:390,height:844});await page.goto("/workspace?id=w");
+  const bar=page.getByRole("toolbar",{name:"画像の表示"});await expect(bar.getByRole("combobox",{name:"色分け",exact:true})).toBeVisible();
+  const order=()=>bar.locator("select").evaluateAll(all=>all.map(own=>own.closest("label")?.firstChild?.textContent));
+  expect((await order()).slice(0,2)).toEqual(["領域","色分け"]);
+  await expect.poll(()=>page.locator("[class*=measureToggle]").evaluate(line=>{const middle=(text:string)=>{const box=[...line.querySelectorAll("button")].find(own=>own.textContent!.startsWith(text))!.getBoundingClientRect();return box.y+box.height/2;};
+    return Math.abs(middle("測定値")-middle("この視野を除外"))<6;})).toBe(true);
+  // 「実行を中止」 comes and goes beside the other buttons of the header: they stay where they are, so that a press meets what it was meant for.
+  const places=()=>page.locator("header").first().evaluate(own=>["測定","設定"].map(text=>Math.round([...own.querySelectorAll("button")].find(value=>value.textContent===text)!.getBoundingClientRect().x)));
+  const free=await places();let release:()=>void=()=>undefined;const held=new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/v1/workspaces/w/selection",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
+  await page.getByRole("button",{name:"この視野を除外",exact:true}).click();await expect(page.getByRole("button",{name:"実行を中止",exact:true})).toBeVisible();
+  expect(await places()).toEqual(free);release();await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeVisible();
+  await page.setViewportSize({width:1440,height:1000});
+  // Where there is room it stands after the stains.
+  await expect.poll(()=>bar.evaluate(own=>!!(own.querySelector("[aria-label=染色]")!.compareDocumentPosition(own.querySelector("[data-paint]")!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   expect(fixture.unexpected).toEqual([]);
 });

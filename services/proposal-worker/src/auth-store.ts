@@ -299,6 +299,11 @@ export class D1AuthStore {
     return await this.db.prepare(`SELECT 1 FROM lab_members WHERE user_id = ${USER_ID} AND removed_at IS NULL`).bind(email).first() !== null;
   }
 
+  /** The lab's own monthly limit (null: the default) while it is in use; null when there is no such lab, or it is closed. */
+  labInUse(id: string) {
+    return this.db.prepare("SELECT proposal_usd_month FROM labs WHERE id = ? AND state = 'active'").bind(id).first<{ proposal_usd_month: number | null }>();
+  }
+
   lab(id: string) {
     return this.db.prepare("SELECT id, name, state FROM labs WHERE id = ?").bind(id).first<LabRecord>();
   }

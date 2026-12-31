@@ -41,7 +41,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 |---|---|---|
 | `cloud flag accept_analysis false --reason=<文>` | 新しい解析を止める。`true` で戻す | K20-1 |
 | `cloud flag read_only true --reason=<文>` | 見るだけにする。`false` で戻す | K20-1 |
-| `cloud flag purge false --reason=<文>` | 夜間の、ゴミ箱を空にする処理を止める（次の夜から）。`sweep_delete` は使われないファイルを消す処理、`originals_compress` は元画像の圧縮 | K16-2、K5-3 |
+| `cloud flag purge false --reason=<文>` | 夜間の、ゴミ箱を空にする処理を止める（次の夜から）。`sweep_delete` は使われないファイルを消す処理、`originals_compress` は、取り込みの後の、選ばれたファイルの圧縮 | K16-2、K5-3 |
 | `cloud flag workers_on_cloudrun true --reason=<文>` | 解析を、Modal の代わりに予備の台で動かす（段階 4 から）。`false` で戻す | K21 |
 | `cloud check` | 鍵や設定を替えた後の確認。新しい値で API が起動できるか、API とジョブの 2 つの住所が同じ DB につながり、書けるか | W20-1 |
 | `cloud ledger --month=<YYYY-MM>` | 台帳の合計を、CPU と GPU、研究室ごとに見る（月は協定世界時） | K6-2 |
