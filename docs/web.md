@@ -206,20 +206,17 @@ Images that come later get their stains in the same way, and nothing of the imag
 replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
 the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
-and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for no
-detection and for no opening: it shows a new, empty analysis at once. The service goes on with the detection of the one before, which shows
-what was found when it is opened again, and nothing of that one can come to the new one. A save, a correction, an undo or the
-making of a workspace needs the page for a moment and comes to its end first: the press is kept and said in a line of its own
-(「終わりしだい新しいワークスペースを開きます」; in the Web service, where the button leads to the list, 「新しい解析」), and an error is shown
-instead of leaving. While a measurement, a trial or an answer of the assistant runs or waits for its turn, and while anything waits for the detection, the button is off and its
-tooltip says what for; one that begins after a press was kept is done, and the press is taken back in words. While an outline is drawn the
-button is off, as all others. Chosen or dropped files are always for the analysis that was on the screen, also when it is left before they
-are read or sent, or before its workspace is made; what is dropped while a press is kept is not taken, and that is said. A second
-press takes a kept one back. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the other at once,
-whatever is under way. One that is left goes on behind the other until its work is done (files that are sent, a save, a measurement, an
-answer of the assistant, an action that waits for the detection), and is shown again as it is, also with an outline that is being drawn or
-an error that nobody has read (`LocalWorkspaces.tsx`); one that has nothing more to do is closed and read anew. An empty new one stays
-empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one. Saving another nuclear stain or stain
+and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for
+nothing: it shows a new, empty analysis at once, whatever is under way (in the Web service it leads to the list), and what is chosen next is
+for that one. Each open analysis has a screen of its own (`LocalWorkspaces.tsx`, `CloudWorkspace.tsx`), so nothing of one can come into
+another. The one that was left goes on behind until its work is done: files are sent, saves are made, a measurement is used as if the
+researcher had stayed, an action that waits for the detection begins after it. An answer of the assistant waits there to be applied;
+nothing is applied or started without the researcher. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
+other. The page holds the analysis on the screen, the one that was left last, with its image, its zoom and its open settings, and every one
+that still works, has an outline that is being drawn or an error that nobody has read; the others are closed and read anew. The keyboard goes
+to the heading of the images then. While an analysis is read, neither a number of images nor 未測定 is said before they are known. An empty
+new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product, and
+while something works it does so without another start of the page. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 

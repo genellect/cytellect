@@ -43,6 +43,8 @@ async function signIn(page:Page) {
   expect((await page.request.post(`${api}/v1/invitations/redeem`, {headers:{Origin:origin!, "X-Cytellect-Request":"1"}, data:{token}})).ok()).toBeTruthy();
   await page.goto("/workspace");
   await page.getByRole("button", {name:/新しいワークスペース/}).first().click();
+  // Read anew, the page holds the new analysis alone, and not the one before it.
+  await page.reload();
   await expect(page.getByTestId("file-input")).toBeEnabled();
 }
 const workspaceId = (page:Page) => new URL(page.url()).searchParams.get("id")!;

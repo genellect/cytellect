@@ -29,6 +29,8 @@ test("#257 RP-04: a declaration before the result marks it 主要, one after it 
   const loaded = page.waitForResponse(response => new URL(response.url()).pathname === "/v1/workspaces" && response.request().method() === "GET");
   await page.goto("/workspace"); await loaded;
   await page.getByRole("button", {name: "新しいワークスペース", exact: true}).click();
+  // Read anew, the page holds the new analysis alone, and not the one before it.
+  await page.reload();
 
   // What the server recorded: each description request with its job, each job's kind and calculation time, and the
   // declaration the analysis-spec PUT returned.

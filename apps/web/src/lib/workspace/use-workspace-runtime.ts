@@ -479,11 +479,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unsure=false;
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
-  /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. "long": a measurement, a trial or
-   * the assistant, which can take minutes. The detection behind the work is none of them. */
-  const going={short:0,long:0};
-  async function counted<T>(kind:keyof typeof going,task:()=>Promise<T>):Promise<T>{going[kind]++;publish({});try{return await task();}finally{going[kind]--;publish({});}}
-  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(analyses(operation)?"long":"short",()=>oneAtATime(operation,task,way));
+  /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. The detection behind the work is none. */
+  let going=0;
+  async function counted<T>(task:()=>Promise<T>):Promise<T>{going++;publish({});try{return await task();}finally{going--;publish({});}}
+  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way));
   async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
     // What the page itself is saving is waited for by all that are pressed meanwhile, one after the other: without a turn of its own the
     // second one would find the first one running, and be lost.
@@ -516,7 +515,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
-  const arrange=(operation:string,task:()=>Promise<void>,way?:Way)=>counted("short",()=>besideDetection(operation,task,way));
+  const arrange=(operation:string,task:()=>Promise<void>,way?:Way)=>counted(()=>besideDetection(operation,task,way));
   async function besideDetection(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
     if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>besideDetection(operation,task,"turn"));
     if(savingMeasure)await measureSaved();
@@ -529,7 +528,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     finally{arranging=null;publish({});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
-  const ask=<T,>(task:()=>Promise<T>,way?:Way):Promise<T>=>counted("long",()=>askNow(task,way));
+  const ask=<T,>(task:()=>Promise<T>,way?:Way):Promise<T>=>counted(()=>askNow(task,way));
   async function askNow<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
     if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>askNow(task,"turn"));
     if(savingMeasure)await measureSaved();
@@ -901,10 +900,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
     const latest=await adapter.currentRun(workspace(),specification.version);
     if(left())return;
-    publish({looked:new Set(latest?.steps.map(step=>step.field_id))});
+    const underWay=!!latest&&["queued","running"].includes(latest.state);
+    // Its images say from the first moment on that they are looked at.
+    publish({looked:new Set(latest?.steps.map(step=>step.field_id)),...(underWay?{progress:{...state.progress,...fieldProgress(latest)},stages:fieldStages(latest,targetName)}:{})});
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
-    const reader=resultReader(),underWay=["queued","running"].includes(latest.state);
+    const reader=resultReader();
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
     following=underWay;
@@ -1210,12 +1211,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
-    /** Something that the researcher asked for, or that the screen saves of the images, is not done yet, and would not be done without this
-     * page. "short": a new analysis follows it. "long": it can take minutes, as does whatever waits for the detection. A detection behind the
-     * work, one that is followed since the opening, and an opening are none: the service goes on with them, or they can be left. */
-    unfinished():"short"|"long"|null{return going.long>0||!!state.waiting&&!interrupted?"long":going.short>0?"short":null;},
-    /** Several actions that are one for the researcher: nothing leaves this analysis between them. */
-    together<T>(task:()=>Promise<T>){return counted("short",task);},
+    /** Something that was asked for, or that the screen saves of the images, is not done yet, and would not be done without this page. A detection
+     * behind the work, one that is followed since the opening, and an opening are none: the service goes on with them, or they can be left. */
+    unfinished():boolean{return going>0||!!state.waiting;},
+    /** What one press begins is one thing until its end, also between its steps. */
+    together<T>(task:()=>Promise<T>){return counted(task);},
     /** The screen is closed. A measure that waits for the end of a detection is saved now. */
     leave(){if(!requestDeferred||state.loading)return;requestDeferred=false;void (detectionStart??Promise.resolve()).then(saveMeasure);},
     resume(){closed=false;},
