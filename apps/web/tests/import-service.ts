@@ -82,9 +82,9 @@ export async function noImports(route: Route): Promise<boolean> {
 export const chosenFile = (name: string, content = "image") => ({name, mimeType: "application/octet-stream", buffer: Buffer.from(content)});
 
 /** A workspace of the API around it: what is saved is kept, and a detection finds no nuclei. `rows`: what an earlier version left
- * in the selection. */
-export async function importWorkspace(page:Page,context:BrowserContext,{find,existing=false,rows=[]}:{find?:(path:string,content:string)=>Found;existing?:boolean;rows?:WorkspaceSelection["entries"]}={}){
-  const service=importService(find),titles:string[]=[];
+ * in the selection. `id`: another one than "w" is the next that is made, beside the first, which answers for all that is not its own. */
+export async function importWorkspace(page:Page,context:BrowserContext,{find,existing=false,rows=[],id="w"}:{find?:(path:string,content:string)=>Found;existing?:boolean;rows?:WorkspaceSelection["entries"];id?:string}={}){
+  const service=id==="w"?importService(find):importService(find,count=>`field-${100+count}`),titles:string[]=[];
   const state={service,titles,created:existing,rows,version:0,entries:[] as WorkspaceSelection["entries"],unexpected:[] as string[],pageErrors:[] as string[],warmed:0,detected:[] as string[][],
     /** The runs of the detection and of the measurement, as they were started. */
     runs:[] as Array<{id:string;state:string;purpose:string;created:number;steps:Array<{field_id:string;revision_id:string;recipe:{defining_channel_id:string}}&Record<string,unknown>>}&Record<string,unknown>>,
@@ -94,16 +94,17 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
   page.on("pageerror",error=>state.pageErrors.push(error.message));
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route)||await service.answer(route))return;
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
+    if(id!=="w"&&!path.startsWith(`/v1/workspaces/${id}`)&&!(path==="/v1/workspaces"&&method==="POST"))return route.fallback();
+    if(await aiReadFixture(route)||await service.answer(route))return;
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
-    const workspace={id:"w",title:titles.at(-1)??"画像解析",active_revision:null,created:1,expires:9999999999,deleted:false},fields:ImportedField[]=service.fields;
+    const workspace={id,title:titles.at(-1)??"画像解析",active_revision:null,created:1,expires:9999999999,deleted:false},fields:ImportedField[]=service.fields;
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
     if(path.endsWith("/engine/warm")){state.warmed++;return route.fulfill({status:204,headers});}
     if(path==="/v1/session")return json({authenticated:true,retention_hours:24,demo:false});
     if(path==="/v1/workspaces"){if(method==="POST"){state.created=true;titles.push(request.postDataJSON().title);return json({...workspace,title:titles.at(-1)},201);}return json(state.created?[workspace]:[]);}
-    if(path==="/v1/workspaces/w")return json(workspace);
+    if(path===`/v1/workspaces/${id}`)return json(workspace);
     if(state.failing&&(path.endsWith("/selection")||path.endsWith("/region-fields")))return json({detail:state.failing},500);
     // As the API joins them: every image has a row, also one that nothing was selected for.
     const selection=()=>({version:state.version,entries:[...state.rows,...fields.map(({id})=>state.entries.find(entry=>entry.field_id===id)??{id,field_id:id,revision_id:null,exclusion_reason:null})]});

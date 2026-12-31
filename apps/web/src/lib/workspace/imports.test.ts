@@ -53,6 +53,27 @@ describe("images on their way", () => {
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
   });
+  it("belong to the workspace that was open when they were chosen, also when a dropped folder is read only after it was left", async () => {
+    const {world, window, imports, choose} = await opened();
+    const chosenOn = imports.place();
+    void imports.open(null);void imports.add(choose(["a.tif", "image 1"]), undefined, [], chosenOn);await world.rest();
+    // (The next workspace has no image, and none is made for them.)
+    expect(world.service.fields().map(({name}) => name)).toEqual(["a"]);expect(window.state().views).toEqual([]);
+    void imports.open("w");await world.rest();expect(paths(window)).toEqual(["a.tif"]);
+  });
+  it("go where they were chosen, however late the workspace of that analysis is made, and those of the next one go there", async () => {
+    const {world} = await opened(), {imports, state} = world.window();let first!: (id: string) => void, second!: (id: string) => void;
+    const made: string[] = [], wait = (name: string, told: (done: (id: string) => void) => void) => () => {made.push(name);return new Promise<string>(told);};
+    imports.beginNew(wait("first", done => {first = done;}));
+    void imports.add([world.file("old.tif", "image 1")]);void imports.add([world.file("old 2.tif", "image 2")]);await world.settle();expect(made).toEqual(["first"]);
+    // A new analysis is begun before the service has answered; its own workspace is known sooner.
+    imports.beginNew(wait("second", done => {second = done;}));expect(state().items).toEqual([]);
+    first("w");await world.settle();expect(imports.place().workspace).toBeNull();
+    void imports.add([world.file("new.tif", "image 3")]);await world.settle();expect(made).toEqual(["first", "second"]);
+    second("n");await world.rest();
+    expect(world.service.fields().map(({name}) => name).sort()).toEqual(["old", "old 2"]);expect(world.serviceOf("n").fields().map(({name}) => name)).toEqual(["new"]);
+    expect(state().views.flatMap(({fields}) => fields.map(({name}) => name))).toEqual(["new"]);imports.dispose();
+  });
   it.each(["the screen", "the import"])("belong to the workspace that is just being opened, also when %s knows it first", async first => {
     const {world, choose, window: earlier} = await opened();
     void earlier.imports.add(choose(["broken.tif", "broken"]));await world.rest();world.close(earlier);

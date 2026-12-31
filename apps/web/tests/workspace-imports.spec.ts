@@ -1,6 +1,6 @@
 import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {expect,test,type Page} from "@playwright/test";
+import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
@@ -735,4 +735,143 @@ test("what an earlier version could not read is named, and its record is taken a
   await expect(start.getByText("前の版で読めなかった画像 2 枚",{exact:true})).toBeVisible();await expect(said).toContainText("もう一度選ぶと、いまの版で読めることがある。");await expect(said).toContainText("stack.nd2");
   await said.getByRole("button",{name:"記録を消す",exact:true}).click();
   await expect(said).toHaveCount(0);expect(state.rows).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+/** Files that are chosen are for the analysis that is seen. `w` has images; `next` is the one that is made when a new one gets its first. */
+async function beside(page:Page,context:BrowserContext){
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),next=await importWorkspace(page,context,{id:"next",find:()=>stained});
+  const asked:string[]=[];page.on("request",request=>{const id=/\/v1\/workspaces\/([^/]+)\/imports$/.exec(new URL(request.url()).pathname)?.[1];if(id&&request.method()==="POST")asked.push(id);});
+  return {state,next,asked,button:page.getByRole("button",{name:"新しいワークスペース",exact:true}),start:page.getByRole("region",{name:"画像を追加",exact:true}),
+    choose:(...names:string[])=>page.getByTestId("file-input").setInputFiles(names.map(name=>chosenFile(name))),
+    none:()=>{for(const one of [state,next]){expect(one.unexpected).toEqual([]);expect(one.pageErrors).toEqual([]);}}};
+}
+async function dropOn(page:Page,name:string){
+  const dataTransfer=await page.evaluateHandle(name=>{const value=new DataTransfer();value.items.add(new File([new Uint8Array([1,2,3])],name));return value;},name);
+  await page.locator("main").dispatchEvent("dragover",{dataTransfer});await page.locator("main").dispatchEvent("drop",{dataTransfer});
+}
+const NEW='button[aria-label="新しいワークスペース"]';
+
+test("新しいワークスペース is pressed as soon as it can be, before the saved analysis is read: that one does not come back, and the files are for the new one",async({page,context})=>{
+  const {next,asked,start,choose,state,none}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");
+  // The page presses it itself: the button can be there for a moment only.
+  await page.addInitScript(button=>{const look=new MutationObserver(()=>{const found=document.querySelector<HTMLButtonElement>(button);if(found&&!found.disabled){look.disconnect();found.click();(window as Window&{pressed?:boolean}).pressed=true;}});
+    look.observe(document,{subtree:true,childList:true,attributes:true});},NEW);
+  await page.goto("/workspace?id=w");await page.waitForFunction(()=>(window as Window&{pressed?:boolean}).pressed);
+  await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);
+  await page.waitForTimeout(800);await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  expect(asked).toEqual(["w","next"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(state.service.sent()).toEqual(["A.czi","B.czi"]);
+  await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);none();
+});
+
+for(const resumed of [false,true])test(`新しいワークスペース is pressed while the nuclei of the saved analysis are detected${resumed?", which goes on since an earlier page":""}: the files are for the new one, and nothing of the detection comes there`,async({page,context})=>{
+  const {state,next,asked,button,start,choose,none}=await beside(page,context);
+  // The service has the run, which is under way until the test lets it end.
+  let running=true,id="";
+  await page.route("**/v1/workspaces/w/runs**",async route=>{
+    const last=decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    if(last.startsWith("run-"))id=last;
+    if(!running||!id||route.request().method()!=="GET")return route.fallback();
+    const run={id,workspace_id:"w",spec_version:state.specification.version,spec_current:true,target:"nuclei",state:"running",created:1,updated:1,steps:state.detected[0].map(field_id=>({field_id,target:"nuclei",state:"running",revision_id:null,job_id:`job-${field_id}`,recipe:null,error:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(last==="runs"?[run]:run)});});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);
+  const status=page.locator("header").getByRole("status").first();await expect(status).toContainText("核を検出中");await expect.poll(()=>id).not.toBe("");
+  if(resumed){await page.reload();await expect(status).toContainText("保存した処理を再開中");}
+  // The press counts, however short the button was there before; the keyboard stays at it.
+  await expect(button).toBeEnabled();await button.click();await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await expect(status).toHaveText("");await expect(button).toBeFocused();
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");await expect(cards(page).first()).toContainText("（候補）");
+  running=false;await page.waitForTimeout(1500);
+  await expect(cards(page)).toHaveCount(1);await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(0);
+  expect(asked).toEqual(["w","next"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(next.detected).toEqual([["field-101"]]);expect(state.detected).toHaveLength(1);
+  // What was found meanwhile is there when the one before is opened again, and nothing is looked for twice.
+  await page.goto("/workspace?id=w");await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");expect(state.detected).toHaveLength(1);none();
+});
+
+test("新しいワークスペース is pressed while the workspace of the first images is still being made: they stay with it, and the next ones are for the new one",async({page,context})=>{
+  const {state,next,asked,button,start,choose,none}=await beside(page,context);let made=0;
+  // (The first analysis is ``w``, which the service takes its time to make.)
+  await page.route("**/v1/workspaces",async route=>{const method=route.request().method(),headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"};
+    if(method==="GET")return route.fulfill({status:200,headers,contentType:"application/json",body:"[]"});
+    if(method!=="POST"||made++)return route.fallback();
+    await new Promise(done=>setTimeout(done,600));
+    return route.fulfill({status:201,headers,contentType:"application/json",body:JSON.stringify({id:"w",title:route.request().postDataJSON().title,active_revision:null,created:1,expires:9999999999,deleted:false})});});
+  await open(page,"/workspace");await expect(start).toBeVisible();await choose("old.czi");await expect.poll(()=>made).toBe(1);
+  await button.click();await expect(start).toBeVisible();await expect(page.locator("header").getByRole("status").first()).toHaveText("");await expect(page.getByTestId("file-input")).toBeEnabled();
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  expect(asked).toEqual(["w","next"]);expect(state.service.sent()).toEqual(["old.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);
+  await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect.poll(()=>state.service.fields.length).toBe(1);await expect(cards(page)).toHaveCount(1);none();
+});
+
+test("新しいワークスペース is off, and says why, as long as 測定 runs",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context);
+  let running=false,id="";
+  await page.route("**/v1/workspaces/w/runs**",async route=>{const last=decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    if(last.startsWith("run-"))id=last;
+    if(!running||!id||route.request().method()!=="GET")return route.fallback();
+    const run={id,workspace_id:"w",spec_version:state.specification.version,spec_current:true,target:"nuclei",state:"running",created:1,updated:1,steps:state.detected.at(-1)!.map(field_id=>({field_id,target:"nuclei",state:"running",revision_id:null,job_id:`job-${field_id}`,recipe:null,error:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(last==="runs"?[run]:run)});});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");await expect(cards(page).nth(1)).toContainText("（候補）");
+  const status=page.locator("header").getByRole("status").first(),measure=page.getByRole("button",{name:"測定",exact:true});await expect(status).toHaveText("");
+  running=true;await measure.click();
+  await expect(button).toHaveAttribute("aria-disabled","true");await expect(button).toHaveAttribute("title","新しいワークスペース：「核を解析中」が終わると開けます");await expect(button).toHaveAccessibleDescription(/が終わると開けます$/);
+  // What the button is at any moment from here on.
+  await page.evaluate(selector=>{const found=document.querySelector(selector)!,all:string[]=[];(window as Window&{offs?:string[]}).offs=all;new MutationObserver(()=>all.push(String(found.getAttribute("aria-disabled")))).observe(found,{attributes:true,attributeFilter:["aria-disabled","disabled"]});},NEW);
+  await expect(status).toHaveText("核を解析中");
+  // It keeps the focus, and pressing it does nothing.
+  await button.focus();await page.keyboard.press("Enter");await page.waitForTimeout(700);await expect(button).toBeFocused();await expect(cards(page)).toHaveCount(2);await expect(start).toHaveCount(0);
+  expect(await page.evaluate(()=>(window as Window&{offs?:string[]}).offs)).toEqual([]);
+  running=false;await expect(button).not.toHaveAttribute("aria-disabled");await expect(button).toHaveAttribute("title","新しいワークスペース");await expect(cards(page)).toHaveCount(2);
+  await button.click();await expect(start).toBeVisible();none();
+});
+
+test("測定 is pressed while the stains are saved, before or after 新しいワークスペース: it is done, and that one is taken back in words or off",async({page,context})=>{
+  for(const first of [true,false]){
+    const {state,button,start,choose,none}=await beside(page,context);let save!:()=>void,held=0;
+    await page.route("**/v1/workspaces/w/channel-assignments",async route=>{if(route.request().method()==="PUT"&&!held++)await new Promise<void>(done=>{save=done;});return route.fallback();});
+    await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect.poll(()=>held).toBe(1);await expect(cards(page)).toHaveCount(2);
+    const said=page.locator("main p[role=status]"),kept=said.filter({hasText:"終わりしだい新しいワークスペースを開きます"}),back=said.filter({hasText:"新しいワークスペースは、これが終わると開けます"}),measure=page.getByRole("button",{name:"測定",exact:true});
+    if(first){await button.click();await expect(kept).toBeVisible();}
+    await measure.click();await expect(button).toHaveAttribute("aria-disabled","true");await expect(kept).toHaveCount(0);await expect(back).toHaveCount(first?1:0);
+    // Both are done here, and nothing is left behind.
+    save();await expect.poll(()=>state.detected.length).toBeGreaterThan(0);await expect(button).not.toHaveAttribute("aria-disabled");await expect(back).toHaveCount(0);
+    await expect(cards(page)).toHaveCount(2);await expect(start).toHaveCount(0);await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);
+    await button.click();await expect(start).toBeVisible();none();await page.unrouteAll();await context.unrouteAll();
+  }
+});
+
+test("新しいワークスペース is pressed while something is saved: the press is kept and said, and follows when that is done; an error of it is shown instead",async({page,context})=>{
+  const {button,start,choose,none,state}=await beside(page,context);
+  let answer!:()=>void,refuse=true,asked=0;
+  await page.route("**/v1/workspaces/w/runs/*/accept",async route=>{if(route.request().method()==="OPTIONS")return route.fallback();await new Promise<void>(done=>{answer=done;asked++;});
+    const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"};
+    if(refuse)return route.fulfill({status:500,headers,contentType:"application/json",body:JSON.stringify({detail:"internal_error"})});
+    state.entries=state.service.fields.map(({id})=>({id,field_id:id,revision_id:`r-${id}`,target_revisions:{nuclei:`r-${id}`},exclusion_reason:null}));
+    return route.fulfill({status:200,headers,contentType:"application/json",body:JSON.stringify({id:"run",workspace_id:"w",spec_version:state.specification.version,target:"nuclei",state:"adopted",created:1,updated:1,steps:state.service.fields.map(({id})=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}`,job_id:`job-${id}`,recipe:null,error:null}))})});});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const use=page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}),kept=page.locator("main p[role=status]").filter({hasText:"終わりしだい新しいワークスペースを開きます"});
+  await use.click();await expect(use).toBeDisabled();await button.click();
+  await expect(kept).toBeVisible();await expect(cards(page)).toHaveCount(2);
+  // It has a line of its own, on a wide screen too, and is no part of the progress, which is said again and again.
+  await expect(page.locator("header").getByRole("status").first()).not.toContainText("新しいワークスペース");expect((await kept.boundingBox())!.width).toBeGreaterThan(600);
+  // Nothing can be chosen for the one that is about to be left, and a drop is answered.
+  await expect(page.getByTestId("file-input")).toBeDisabled();
+  await dropOn(page,"dropped.czi");await expect(kept).toHaveText("終わりしだい新しいワークスペースを開きます。画像は、開いたあとで入れてください");
+  await expect.poll(()=>asked).toBe(1);answer();await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(1);await expect(kept).toHaveCount(0);await expect(cards(page)).toHaveCount(2);await expect(start).toHaveCount(0);
+  refuse=false;await use.click();await expect(use).toBeDisabled();await button.click();await expect(kept).toBeVisible();await expect.poll(()=>asked).toBe(2);answer();
+  await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await expect(kept).toHaveCount(0);expect(state.service.sent()).toEqual(["A.czi","B.czi"]);none();
+});
+
+test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{
+  const {next,button,start,choose,none,state}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);
+  // At once, while it is empty; then after it has images.
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page)).toHaveCount(2);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toHaveAttribute("title","new");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page)).toHaveCount(2);
+  await page.goForward();await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  // What is chosen now is for the one that is seen.
+  await page.goBack();await expect(cards(page)).toHaveCount(2);await choose("C.czi");await expect(cards(page)).toHaveCount(3);
+  expect(state.service.sent()).toEqual(["A.czi","B.czi","C.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);none();
 });
