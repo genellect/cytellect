@@ -3093,6 +3093,13 @@ export interface components {
              * @enum {string}
              */
             matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            /** Of File */
+            of_file?: string | null;
+            /**
+             * Apart
+             * @default false
+             */
+            apart: boolean;
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -4425,6 +4432,7 @@ export interface components {
             form: string;
             /** Colours */
             colours: components["schemas"]["ColourRead"][];
+            resolution?: components["schemas"]["ResolutionRead"] | null;
             heights?: components["schemas"]["HeightsRead"] | null;
             times?: components["schemas"]["TimesRead"] | null;
             /**
@@ -8881,6 +8889,16 @@ export interface components {
             /** Exclusions */
             exclusions?: components["schemas"]["Exclusion"][] | null;
             plan_resolution?: components["schemas"]["PlanResolution"] | null;
+        };
+        /**
+         * ResolutionRead
+         * @description What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used.
+         */
+        ResolutionRead: {
+            /** Size */
+            size: number;
+            /** Unit */
+            unit?: string | null;
         };
         /** ReviewInput */
         ReviewInput: {

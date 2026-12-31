@@ -141,11 +141,23 @@ def _nuclear(image: Image) -> str | None:
     return stained[0] if len(stained) == 1 else None
 
 
+def channels_of(info: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The channels of an image, each with the stain in the name of its file where that names none of them (ColourRead.of_file)."""
+    files = {one["channel_id"]: one["of_file"] for one in (info.get("reading") or {}).get("colours") or () if one.get("of_file")}
+    return [{**channel, "of_file": files[channel["channel_id"]]} if channel["channel_id"] in files else channel for channel in info.get("channels") or ()]
+
+
+def _told_apart_by(channel: Mapping[str, Any]) -> str | None:
+    """Its name, or else the stain in the name of its file, which has several colours: it names none of them, and still another file whose
+    name has another stain holds other colours (colour_identity.py)."""
+    return (None if channel.get("stain") else channel.get("of_file")) or name_in(channel)
+
+
 def colours_of(images: Sequence[Image]) -> list[Colour]:
     """The colours of an analysis, in the order in which the screen shows them first."""
     shown = {image.id: _nuclear(image) for image in images}
     names = {image.id: {channel["channel_id"]: name_of(said) for channel in image.channels
-                        if channel["channel_id"] != shown[image.id] and (said := name_in(channel)) is not None} for image in images}
+                        if channel["channel_id"] != shown[image.id] and (said := _told_apart_by(channel)) is not None} for image in images}
     kept = [image for image in images if not image.left_out] or [*images]
     classes = _Names(names[image.id].values() for image in kept)
 
@@ -248,7 +260,7 @@ def _images(report: Mapping[str, Any], snapshot: Mapping[str, Mapping[str, Any]]
     if snapshot is None:
         snapshot = {fid: {"image_info": {"channels": [item["channel"] for item in table["channel_provenance"]]}} for fid, table in report["field_tables"].items()}
     infos = {fid: snapshot[fid].get("image_info") or {} for fid in on_the_screen(report.get("image_order") or (), snapshot)}
-    return [Image(fid, info.get("channels") or (), nuclei_in(report, fid), info.get("input_mode", "native"), fid in left_out) for fid, info in infos.items()]
+    return [Image(fid, channels_of(info), nuclei_in(report, fid), info.get("input_mode", "native"), fid in left_out) for fid, info in infos.items()]
 
 
 @dataclass(frozen=True)
@@ -279,22 +291,23 @@ def _read(report: Mapping[str, Any], snapshot: Mapping[str, Mapping[str, Any]] |
     return Read({image.id: colour.ids.get(image.id) for image in images}, colour.nuclear, [*others.items()])
 
 
-def read_in(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None = None) -> Read:
-    """What a channel ID stands for in the images of a report: as it was decided for the whole analysis, where a result is calculated."""
+def read_in(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None) -> Read:
+    """What a channel ID stands for in the images of a report: as it was decided for the whole analysis, where a result is calculated.
+    ``snapshot``: the records of the images. Without them (None) only the results speak, which do not hold the names of the files."""
     if channel_id is None:
         return Read({})
     return (report.get(READ) or {}).get(channel_id) or _read(report, snapshot, channel_id)
 
 
-def ids_of(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, str | None]:
+def ids_of(report: Mapping[str, Any], channel_id: str | None, snapshot: Mapping[str, Mapping[str, Any]] | None) -> dict[str, str | None]:
     """The ID that a colour has in every image; None where the image does not have it."""
     found = dict(read_in(report, channel_id, snapshot).ids)
     return found if channel_id is not None else dict.fromkeys(report.get("field_tables") or snapshot or ())
 
 
-def measured_ids(report: Mapping[str, Any], channel_id: str) -> dict[str, str]:
+def measured_ids(report: Mapping[str, Any], channel_id: str, snapshot: Mapping[str, Mapping[str, Any]] | None) -> dict[str, str]:
     """The same of the images of a result, which all have the colour."""
-    return {fid: own for fid, own in ids_of(report, channel_id).items() if own is not None}
+    return {fid: own for fid, own in ids_of(report, channel_id, snapshot).items() if own is not None}
 
 
 def provenance_of(source: Mapping[str, Any], channel_id: str | None) -> dict[str, Any] | None:

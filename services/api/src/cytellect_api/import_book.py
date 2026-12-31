@@ -219,7 +219,7 @@ class Book:
             "import_form": found["form"], "import_path": found["path"],
             "made_of": {**found["made_of"], "read": {
                 "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": found["passing"],
-                "colours": [[one["number"], one["channel_id"], one.get("matched", "new")] for one in reading["colours"]]}}}
+                "colours": [[one["number"], one["channel_id"], "apart" if one.get("apart") else one.get("matched", "new")] for one in reading["colours"]]}}}
 
     @staticmethod
     def _back(found: Mapping[str, Any], former: Mapping[str, Any], same: bool) -> Back:
@@ -497,5 +497,6 @@ def brief(info, given=()) -> dict[str, Any] | None:
     if info.get("kind") != "region-2d":
         return None
     reading = info.get("reading") or {}
-    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))},
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground")),
+                                                         "files": len(reading.get("sources", ()))},
             "given": {one["channel_id"]: {"stain": one["stain"], "role": one["role"]} for one in given}}

@@ -900,7 +900,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
-  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],...takenAs(value),
+  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,...(value.fileChannels?{file:value.fileChannels}:{}),paths:addedNames.get(value.id)??[],...takenAs(value),
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id)}));
   const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";

@@ -9042,6 +9042,24 @@
             ],
             "title": "Matched",
             "default": "new"
+          },
+          "of_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of File"
+          },
+          "apart": {
+            "type": "boolean",
+            "title": "Apart",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -12743,6 +12761,16 @@
             "type": "array",
             "minItems": 1,
             "title": "Colours"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolutionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "heights": {
             "anyOf": [
@@ -25464,6 +25492,35 @@
           "field_ids"
         ],
         "title": "ResegmentInput"
+      },
+      "ResolutionRead": {
+        "properties": {
+          "size": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Size"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "size"
+        ],
+        "title": "ResolutionRead",
+        "description": "What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."
       },
       "ReviewInput": {
         "properties": {

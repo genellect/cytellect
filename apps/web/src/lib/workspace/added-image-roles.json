@@ -1,0 +1,305 @@
+[
+ {
+  "name": "GFP",
+  "ending": "tif",
+  "measured": "gfp-2",
+  "roles": [
+   {
+    "channel_id": "gfp",
+    "stain": null,
+    "role": "nuclear"
+   },
+   {
+    "channel_id": "gfp-2",
+    "stain": null,
+    "role": "measure"
+   }
+  ],
+  "before": {
+   "display_name": "0_GFP",
+   "image_info": {
+    "shape": [
+     12,
+     12
+    ],
+    "calibration": null,
+    "channels": [
+     {
+      "channel_id": "gfp",
+      "label": "GFP",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "filename"
+     },
+     {
+      "channel_id": "gfp-2",
+      "label": "GFP (2)",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "filename"
+     }
+    ],
+    "reading": {
+     "form": "TIFF C2",
+     "exported": null,
+     "colours": [
+      {
+       "channel_id": "gfp",
+       "number": 0,
+       "name": "GFP",
+       "matched": "new"
+      },
+      {
+       "channel_id": "gfp-2",
+       "number": 1,
+       "name": "GFP",
+       "matched": "new"
+      }
+     ],
+     "sources": [
+      {
+       "path": "0_GFP.tif"
+      }
+     ]
+    }
+   }
+  },
+  "added": {
+   "display_name": "2_GFP",
+   "image_info": {
+    "shape": [
+     12,
+     12
+    ],
+    "calibration": null,
+    "channels": [
+     {
+      "channel_id": "gfp",
+      "label": "c1",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "unresolved"
+     },
+     {
+      "channel_id": "gfp-2",
+      "label": "c2",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "unresolved"
+     }
+    ],
+    "reading": {
+     "form": "TIFF C2",
+     "exported": null,
+     "colours": [
+      {
+       "channel_id": "gfp",
+       "number": 0,
+       "matched": "position",
+       "of_file": "GFP"
+      },
+      {
+       "channel_id": "gfp-2",
+       "number": 1,
+       "matched": "position",
+       "of_file": "GFP"
+      }
+     ],
+     "sources": [
+      {
+       "path": "2_GFP.tif"
+      }
+     ]
+    }
+   }
+  },
+  "saved": [
+   {
+    "channel_id": "gfp",
+    "stain": null,
+    "role": "nuclear"
+   },
+   {
+    "channel_id": "gfp-2",
+    "stain": null,
+    "role": "measure"
+   }
+  ]
+ },
+ {
+  "name": "DAPI",
+  "ending": "png",
+  "measured": "dapi-2",
+  "roles": [
+   {
+    "channel_id": "dapi",
+    "stain": null,
+    "role": "measure"
+   },
+   {
+    "channel_id": "dapi-2",
+    "stain": null,
+    "role": "measure"
+   },
+   {
+    "channel_id": "dapi-3",
+    "stain": null,
+    "role": "nuclear"
+   }
+  ],
+  "before": {
+   "display_name": "0_DAPI",
+   "image_info": {
+    "shape": [
+     12,
+     12
+    ],
+    "calibration": null,
+    "channels": [
+     {
+      "channel_id": "dapi",
+      "label": "DAPI Red",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "filename"
+     },
+     {
+      "channel_id": "dapi-2",
+      "label": "DAPI Green",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "filename"
+     },
+     {
+      "channel_id": "dapi-3",
+      "label": "DAPI Blue",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "filename"
+     }
+    ],
+    "reading": {
+     "form": "PNG RGB",
+     "exported": "three",
+     "colours": [
+      {
+       "channel_id": "dapi",
+       "number": 0,
+       "name": "DAPI Red",
+       "matched": "new"
+      },
+      {
+       "channel_id": "dapi-2",
+       "number": 1,
+       "name": "DAPI Green",
+       "matched": "new"
+      },
+      {
+       "channel_id": "dapi-3",
+       "number": 2,
+       "name": "DAPI Blue",
+       "matched": "new"
+      }
+     ],
+     "sources": [
+      {
+       "path": "0_DAPI.png"
+      }
+     ]
+    }
+   }
+  },
+  "added": {
+   "display_name": "2_DAPI",
+   "image_info": {
+    "shape": [
+     12,
+     12
+    ],
+    "calibration": null,
+    "channels": [
+     {
+      "channel_id": "dapi",
+      "label": "Red",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "ome_metadata"
+     },
+     {
+      "channel_id": "dapi-2",
+      "label": "Green",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "ome_metadata"
+     },
+     {
+      "channel_id": "dapi-3",
+      "label": "Blue",
+      "stain": null,
+      "acquisition_saturation_value": null,
+      "acquisition_saturation_confirmed": false,
+      "identity_source": "ome_metadata"
+     }
+    ],
+    "reading": {
+     "form": "PNG RGB",
+     "exported": "three",
+     "colours": [
+      {
+       "channel_id": "dapi",
+       "number": 0,
+       "name": "Red",
+       "matched": "shade",
+       "of_file": "DAPI Red"
+      },
+      {
+       "channel_id": "dapi-2",
+       "number": 1,
+       "name": "Green",
+       "matched": "shade",
+       "of_file": "DAPI Green"
+      },
+      {
+       "channel_id": "dapi-3",
+       "number": 2,
+       "name": "Blue",
+       "matched": "shade",
+       "of_file": "DAPI Blue"
+      }
+     ],
+     "sources": [
+      {
+       "path": "2_DAPI.png"
+      }
+     ]
+    }
+   }
+  },
+  "saved": [
+   {
+    "channel_id": "dapi",
+    "stain": null,
+    "role": "measure"
+   },
+   {
+    "channel_id": "dapi-2",
+    "stain": null,
+    "role": "measure"
+   },
+   {
+    "channel_id": "dapi-3",
+    "stain": null,
+    "role": "nuclear"
+   }
+  ]
+ }
+]

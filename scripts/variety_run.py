@@ -572,6 +572,11 @@ class Way:
                 self.fails(kind, f"ファイルに {count}、画面の文では {told[0] if told else 'なし'}（{' '.join(field['reading_lines']) or '文がない'}）")
             elif told and told[1:] != (first + 1, last + 1):
                 self.fails("lines", f"{axis} の {first + 1}〜{last + 1} を使うはずが、画面の文では {told[1]}〜{told[2]}")
+        # A value in the resolution of a TIFF that may be the size of a pixel, or not (`resolution_um`): it is told, and not used.
+        beside, listed = [line for line in field["reading_lines"] if "解像度の欄" in line], self.image.get("resolution_um")
+        value = re.search(r"1 画素 ([\d.]+) µm", beside[0]) if beside else None
+        if len(beside) != (listed is not None) or listed and not (value and math.isclose(float(value[1]), listed, rel_tol=5e-3)):
+            self.fails("size", f"解像度の欄の値：一覧は {listed or 'なし'}、画面の文では {'、'.join(beside) or 'なし'}（µm）")
         first, last = used["Z"]
         if last > first and f"Z {last - first + 1} 枚の合計" not in note:
             self.fails("lines", f"図の軸に、Z {last - first + 1} 枚の合計と出ない（{note or 'なし'}）")
@@ -656,7 +661,7 @@ class Way:
 
     def named(self, channels: list[dict], matched: dict[str, dict], colours: list[dict]) -> None:
         """No colour of the files is missing, and each is called what the list, the record of its file, red, green and blue, or the name
-        of its file call it. Where nobody names it, it has its number, or a word of the file name that no other colour has."""
+        of its file call it. Where nobody names it, it has its number, or in a file of one colour a word of the file name."""
         kept, missing, counts = [one["marks"] for one in matched.values()], list[str](), {0}
         for name in dict.fromkeys(one["path"] for one in colours):
             own = [one for one in colours if one["path"] == name]
@@ -690,14 +695,19 @@ class Way:
             part = own_part(one["path"], [name for name in files if name != one["path"]]) if len(files) > 1 else ""
             recorded = [name for name in one["names"] if spoken(name)]
             shades = one["samples"] and one["kind"] != "equal"
-            if listed or recorded and not one["samples"]:
+            if listed and self.image.get("colours_not_in_file") and [*map(folded, said)] == [f"c{one['c'] + 1}"]:
+                # The list knows it from elsewhere. That the product only counts it is nothing false, and it is said.
+                expected, right = listed, True
+                self.unchecked.append(f"色の名前：{one['c'] + 1} 色目は{listed}。ファイルに記録がなく、製品では番号だけ")
+            elif listed or recorded and not one["samples"]:
                 known = [listed] if listed else recorded
                 expected, right = "、".join(known), all(any(within(word, name) or within(name, word) for name in known) for word in said)
             elif shades or part:
                 shade, part = one["names"][0] if shades else "", part if one["leads"] or not shades else ""
                 expected, right = "、".join(filter(None, (shade, part))), all(shade and within(shade, word) or within(word, part) for word in said)
             else:
-                expected, alone = f"{one['c'] + 1} 色目", all(words[word] == 1 for word in said)
+                # The name of a file tells the colour of one that has no other.
+                expected, alone = f"{one['c'] + 1} 色目", all(words[word] == 1 for word in said) and sum(other["path"] == one["path"] for other in colours) == 1
                 right = all(folded(word) in (f"c{one['c'] + 1}", *map(folded, one["names"])) or alone and within(word, one["path"]) for word in said)
             if not right:
                 self.fails("names", f"{one['path']} の {one['c'] + 1} 色目（{expected}）が、製品では「{channel['label']}」{'（染色 ' + channel['stain'] + '）' if channel['stain'] and channel['stain'] != said[0] else ''}")

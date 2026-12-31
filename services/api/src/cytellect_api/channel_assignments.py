@@ -3,7 +3,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Annotated, Literal
 
-from cytellect_analysis.one_colour import Image, nuclear_channel, of_all, offered
+from cytellect_analysis.one_colour import Image, channels_of, nuclear_channel, of_all, offered
 from cytellect_analysis.regions import Id, Label, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, field_validator, model_validator
@@ -166,7 +166,7 @@ def register_channel_assignment_routes(api, store, owner, workspace, touch):
             # (Nuclei that were adopted before roles were saved name their channel.)
             adopted = {fid: (entry.get("target_revisions") or {}).get("nuclei") or entry.get("revision_id") for fid, entry in entries.items() if fid in named and named[fid] is None}
             recipes = {rid: row["config"].get("recipe") for rid, row in rows_by_id(conn, revisions, [rid for rid in adopted.values() if rid], revisions.c.config).items()}
-        images = [Image(row["id"], row["image_info"]["channels"], named[row["id"]] or nuclear_channel(recipes.get(adopted.get(row["id"]) or "")),
+        images = [Image(row["id"], channels_of(row["image_info"]), named[row["id"]] or nuclear_channel(recipes.get(adopted.get(row["id"]) or "")),
                         row["image_info"].get("input_mode", "native"), bool((entries.get(row["id"]) or {}).get("exclusion_reason"))) for row in rows]
         found = []
         unused = {(row["id"], channel["channel_id"]) for row in rows for channel in row["image_info"]["channels"] if channel.get("assignment_role") == "unused"}

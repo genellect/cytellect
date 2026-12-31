@@ -8,7 +8,15 @@ from cytellect_analysis.channel_selection import apply_channel_gate, channel_fil
 from cytellect_analysis.descriptive_contracts import positive_nuclei_of
 from cytellect_analysis.gfp_selection import binding_kind
 from cytellect_analysis.images import sha256
-from cytellect_analysis.one_colour import Image, asked_for, colours_of, common_nuclear, known_id, nuclei_in
+from cytellect_analysis.one_colour import (
+    Image,
+    asked_for,
+    channels_of,
+    colours_of,
+    common_nuclear,
+    known_id,
+    nuclei_in,
+)
 from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -104,7 +112,7 @@ def register_channel_gate_routes(api, store, owner, workspace, revision):
         # Who counts is decided in the images that have this colour, whatever its ID is in each of them (one_colour.py).
         with store.read() as conn:
             order = [fid for fid in conn.execute(select(fields.c.id).where(fields.c.workspace_id == wid).order_by(*row_order(fields))).scalars() if fid in snapshot]
-        images = [Image(fid, snapshot[fid]["image_info"].get("channels", []), nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native"), fid in exclusions)
+        images = [Image(fid, channels_of(snapshot[fid]["image_info"]), nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native"), fid in exclusions)
                   for fid in order]
         colour = asked_for(colours_of(images), images, body.filter.channel_id, common_nuclear(images))
         if colour is None:
