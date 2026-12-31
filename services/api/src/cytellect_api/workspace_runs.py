@@ -820,6 +820,12 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     workspace_analysis_runs.c.id == run_id, workspace_analysis_runs.c.state != "adopted")).scalar() or ()}
                 counted = there - {fid for fid, row in rows_by_field(current).items() if row.get("exclusion_reason")}
                 if there and not counted:
+                    # The others were used: an answer that was lost is asked for again.
+                    for used_part in conn.execute(select(workspace_analysis_runs).where(
+                            workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.request_id.startswith(f"{run_id}/", autoescape=True),
+                            workspace_analysis_runs.c.state == "adopted").order_by(workspace_analysis_runs.c.updated.desc())).mappings():
+                        if not region or region in {step["target"] for step in used_part["steps"]}:
+                            return run_view(used_part)
                     raise HTTPException(409, "workspace_selection_changed")
                 chosen = counted if counted != there else chosen
             part = f"{run_id}/{hashlib.sha256(json.dumps([sorted(chosen), region]).encode()).hexdigest()}" if chosen or region else ""

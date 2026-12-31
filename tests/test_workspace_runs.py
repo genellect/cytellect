@@ -774,6 +774,15 @@ def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing,
     assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
+def test_a_run_of_which_every_image_was_left_out_is_not_used_without_a_name(growing):
+    growing.add(3)
+    run = growing.start(3)
+    growing.finish()
+    growing.exclude(3)
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
+    assert growing.adopted() == set() and growing.ask("GET", f"runs/{run}")["state"] == "succeeded"
+
+
 @pytest.mark.parametrize("named", [False, True])
 def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unusable(growing, named):
     """Its own are not used with them, whether the request names the others or no image: they wait for a person who sees them. A comparison
@@ -787,8 +796,9 @@ def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unu
     rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
     assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, False]
     assert [rows[growing.fields[width]]["exclusion_reason"] for width in (3, 4)] == [None, "out of focus"]
-    # Only the image that is out is left: without a name nothing is asked for, by its name it is used.
-    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
+    # Only the image that is out is left: asked for again without a name, as after a lost answer, it is what was used; by its name it is used.
+    assert growing.ask("POST", f"runs/{run}/accept") == used and growing.adopted() == {3}
+    assert growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"}) == used
     assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]})["state"] == "adopted" and growing.adopted() == {3, 4}
 
 

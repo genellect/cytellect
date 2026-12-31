@@ -328,6 +328,7 @@ test("統計 after 測定 of one image says what is in use beside what waits, wh
   await statistics.click();await expect(waiting).toContainText("検出した輪郭：3 視野");await expect(waiting).not.toContainText("使用中");await expect(waiting.getByRole("button")).toHaveCount(1);
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();await cards(page).nth(1).click();await page.getByRole("button",{name:"測定",exact:true}).click();await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
   await statistics.click();await expect(waiting.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();await expect(waiting.getByText("使用中：1 視野",{exact:true})).toBeVisible();await expect(waiting.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true})).toBeVisible();
+  await expect(waiting.getByRole("listitem")).toHaveText(["a","c"]);
   await waiting.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();await expect(waiting).toHaveCount(0);
   await expect.poll(out).toEqual([["field-1","利用者が解析対象から除外"],["field-3","利用者が解析対象から除外"]]);
   // The keyboard goes on where it is taken back, and what was found is there again.

@@ -844,7 +844,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // holds for all regions: it is not offered where something of the images is in use.
   const inUse=items.filter(item=>!item.excluded&&item.result).length,waitingAlone=inUse>0&&!!candidates?.leavable&&unadopted.every(item=>candidates.leavable!.includes(item.fieldId));
   const candidateGroup=()=><div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{inUse>0&&<p>使用中：{inUse} 視野</p>}{candidates?.actions}
-    {waitingAlone&&onLeaveOutCandidates&&<button type="button" disabled={!!busy||disabled||leavingOff} onClick={()=>change("解析対象を更新中…",()=>onLeaveOutCandidates(unadopted.map(item=>item.fieldId)))}>この {unadopted.length} 視野を除外</button>}</div>;
+    {waitingAlone&&onLeaveOutCandidates&&<NamedImages label="検出した輪郭の視野" fields={unadopted} action={`この ${unadopted.length} 視野を除外`} disabled={!!busy||disabled||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onLeaveOutCandidates(unadopted.map(item=>item.fieldId)))}/>}</div>;
   const leftOutNames=!demo&&onTakeBack&&leftOut.length>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {leftOut.length}</summary>
         {[...new Set(leftOut.map(item=>item.reason??""))].map(reason=>{const own=leftOut.filter(item=>(item.reason??"")===reason);
           return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={!!busy||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>;
