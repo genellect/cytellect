@@ -326,24 +326,24 @@ test("the + of an analysis leads to a new one also while its nuclei wait to be d
   await expect(page.locator(`a[href="${pathname}${search}"]`)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
 });
 
-test("the + that is pressed during a save says that a new analysis follows, and what is dropped meanwhile comes into none", async ({ page, context }) => {
+test("the + that is pressed during a save leads to the list at once; the save and the detection go on, and what is dropped then is for a new analysis", async ({ page, context }) => {
   await signIn(page, SUZUKI);
   let save!: () => void;
   const free = new Promise<void>(done => { save = done; }), sent: string[] = [];
   let held = 0;
-  await context.route(/\/channel-assignments$/, async route => { if (route.request().method() === "PUT") { held++; await free; } await route.continue(); });
+  await context.route(/\/channel-assignments$/, async route => { if (route.request().method() === "PUT" && !held++) await free; await route.continue(); });
   await dropFolder(page);
+  const { pathname, search } = new URL(page.url()), id = new URLSearchParams(search).get("id")!;
   page.on("request", request => { if (request.method() === "POST" && /\/imports$/.test(request.url())) sent.push(request.url()); });
   await expect.poll(() => held, { timeout: 60_000 }).toBeGreaterThan(0);
   await page.getByRole("button", { name: "新しいワークスペース" }).click();
-  const said = page.locator("main p[role=status]").filter({ hasText: "新しい" });
-  await expect(said).toHaveText("終わりしだい新しい解析を開きます");
-  expect(await drop(page)).toBe(true);
-  await expect(said).toHaveText("終わりしだい新しい解析を開きます。画像は、開いたあとで入れてください");
+  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused({ timeout: 2000 });
+  await page.keyboard.press("Escape");
   save();
-  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused();
-  await page.waitForTimeout(1500);
-  expect(sent).toEqual([]);
+  await expect(page.locator(`a[href="${pathname}${search}"]`)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
+  expect(await drop(page)).toBe(true);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).not.toContain(id);
 });
 
 test("the list follows the images that this page sends, and a new analysis inside another one ends no sending", async ({ page, context }) => {
@@ -392,8 +392,8 @@ test("two analyses behind the list both come to their detection; one without a n
   const free = new Promise<void>(done => { go = done; });
   await context.route(/\/incoming\//, async route => { await free; await route.continue(); });
   const addresses: string[] = [];
-  // The third one has two stains whose names say nothing of nuclei.
-  for (const images of [IMAGES, SECOND_FIELD, IMAGES.map(({ bytes }, index) => ({ name: `field-${["marker1", "marker2"][index]}.tif`, bytes }))]) {
+  // The third one has one colour each of two images that stayed apart: nothing says which of the two colours shows nuclei.
+  for (const images of [IMAGES, SECOND_FIELD, IMAGES.map(({ bytes }, index) => ({ name: ["A01_c1.tif", "B02_c2.tif"][index], bytes }))]) {
     await drop(page, images);
     await expect(page).toHaveURL(/\?id=[\w-]+$/);
     addresses.push(new URL(page.url()).search);
@@ -410,7 +410,7 @@ test("two analyses behind the list both come to their detection; one without a n
   expect(await Promise.all(addresses.map(address => runs(page, address)))).toEqual([1, 1, 0]);
   // Opened, it asks for what it needs.
   await link(addresses[2]).click();
-  await expect(page.getByText("核の画像を選択").first()).toBeVisible();
+  await expect(page.getByText("核の色を選択").first()).toBeVisible();
 });
 
 test("what one person searched is not there for the next one in the same tab", async ({ page }) => {

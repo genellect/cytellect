@@ -54,6 +54,14 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(asked.includes("/v1/workspaces/latest/revisions")).toBe(demo);
     expect(asked.includes("/v1/workspaces/latest/adopted-results")).toBe(!demo);
   });
+  it("says that an image has adopted results also when one could not be read, and that unread roles are not none",async () => {
+    expect(await loadReviewPreview("latest")).not.toHaveProperty("rolesUnread");
+    delete fixtures["/v1/revisions/n1/region-result?field_id=f1"];delete fixtures["/v1/workspaces/latest/channel-assignments"];
+    const data = await loadReviewPreview("latest");
+    expect(data.rolesUnread).toBe(true);expect(data.source).toBeUndefined();expect(data.fields[0]).toMatchObject({adopted: true, restsOn: ["c4"]});expect(data.fields[0].results.nuclei).toBeUndefined();
+    fixtures["/v1/workspaces/latest/selection"] = {version: 1, entries: []};
+    expect((await loadReviewPreview("latest")).fields[0].adopted).toBeUndefined();
+  });
   it("labels a field with its saved registration name, and numbers older unnamed fields", async () => {
     fixtures["/v1/workspaces/latest/region-fields"] = [{...registered, display_name: "A01"}, {...registered, id: "f2", display_name: null}];
     const data = await loadReviewPreview("latest");

@@ -66,7 +66,7 @@ test("the first screen of the Web service still has the buttons by which it is k
 
 /** As much of a page as openScreen needs: the first screen of the Web service, or an analysis without a number yet, over the text of `main`. */
 function pageOf(text, request = {get: async () => ({ok: () => true, json: async () => []})}, url = () => "https://app.example/workspace/") {
-  const shown = there => {const one = {count: async () => there ? 1 : 0, isVisible: async () => there, first: () => one, innerText: async () => text, setInputFiles: async () => {}, getByRole: () => shown(false), getByText: () => shown(false),
+  const shown = there => {const one = {count: async () => there ? 1 : 0, isVisible: async () => there, first: () => one, innerText: async () => text, setInputFiles: async () => {}, locator: () => shown(true), getByRole: () => shown(false), getByText: () => shown(false),
     or: other => shown(there || other.there), there, waitFor: async () => {if (!there) throw new Error("not there");}};return one;};
   return {on() {}, goto: async () => {}, url, waitForTimeout: () => new Promise(done => {setTimeout(done, 1);}), request,
     getByLabel: () => shown(false), locator: () => shown(true), getByRole: (role, {name} = {}) => shown(role === "main" || name === HOME)};

@@ -18,6 +18,12 @@ EMPTY_NUCLEOPLASM = "empty_after_subtraction"
 MISSING_RATE_WARNING_POINTS = 10
 
 
+def found_alike(one: dict, other: dict) -> bool:
+    """Whether two recipes find the same regions. Who said which colour shows the nuclei is recorded with them and changes no outline."""
+    first, second = ({key: value for key, value in recipe.items() if key != "nuclear_role_source"} for recipe in (one, other))
+    return first == second
+
+
 def comparable_region_recipe(recipe: dict) -> dict:
     """Compare detector settings for cohorts. What belongs to one field is pinned or recorded for that field: its
     parents, and how the size of its detection copy was chosen (nuclear recipes 1.7.0 and 1.9.0). Whether the file or the

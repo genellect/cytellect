@@ -6,10 +6,11 @@ from cytellect_analysis.cellpose_engine import CellposeDetectorSpec, NclParentCe
 from cytellect_analysis.ncl_objects import NclObjectDetector
 from cytellect_analysis.nuclear_scale import PROTOCOLS as EARLIER_NUCLEAR_SCALES
 from cytellect_analysis.nucleolar_detector_v2 import MINIMUM_CONTRAST_SNR
-from cytellect_analysis.region_contracts import RegionAnalysisRequest
+from cytellect_analysis.region_contracts import RegionAnalysisRequest, records_nuclei
 from cytellect_analysis.region_policy import RAW_VERSION
 
 from .analysis_spec import AnalysisSpec
+from .channel_assignments import stands_behind
 
 # Protocols of new detection runs. The public demo's in-browser runtime pins the ones its recordings were made
 # with (services/showcase runtime.py), so its replay is unchanged until the demo is recorded again.
@@ -51,6 +52,17 @@ def _nucleolar_defaults(definition):
         # A workspace pixel size (pixelUm) does not set it: the minimum comes from each field's calibration.
         detector.update(minimum_area_px=4, minimum_area_um2=0.3, minimum_contrast_snr=MINIMUM_CONTRAST_SNR)
     return detector
+
+
+def nuclear_role(channel: str | None, assignments: dict, parent_recipe: dict) -> str:
+    """Whether a recorded stain says that this colour shows the nuclei, as things are now: a stain that was called otherwise since does not
+    support what an earlier result was made with. Who else said it is kept beside the recipe (`unsaid_roles`)."""
+    entry = next((item for item in assignments["assignments"] if item["channel_id"] == channel), None)
+    before = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
+    if entry is None:  # nothing was saved of it since
+        return before or "user_selected_role"
+    recorded = stands_behind(assignments) == "name" or before == "recorded_stain"
+    return "recorded_stain" if recorded and records_nuclei(entry["stain"]) else "user_selected_role"
 
 
 def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
@@ -104,7 +116,7 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
             "engine": "fiji-stardist-2d", "model": "Versatile (fluorescent nuclei)",
             "percentile_low": 1, "percentile_high": 99.8}
         detector.update(probability=settings["nuclearProbability"], nms=settings["nuclearNms"])
-        role = parent_recipe.get("nuclear_role_source") if parent_recipe.get("defining_channel_id") == channel else None
+        role = nuclear_role(channel, channel_assignments, parent_recipe)
         # Re-running saved automatically scaled nuclei keeps their scale protocol (saved records are not upgraded) and
         # the diameter that was given for them.
         same = parent_recipe if parent_recipe.get("defining_channel_id") == channel else {}
@@ -114,7 +126,7 @@ def build_run_request(spec: dict, target: str, field_id: str, parents: dict,
                  else {"version": "1.9.0", "detection_scale": scale, "nucleus_diameter_px": same.get("nucleus_diameter_px")})
         recipe = {"id": "region-2d", "region_set_id": "nuclei",
                   "label": "核", "source": "stardist_nuclear", "defining_channel_id": channel,
-                  "nuclear_role_source": role or "user_selected_role", "detector": detector, **sized}
+                  "nuclear_role_source": role, "detector": detector, **sized}
     else:
         if not parent or parent_recipe.get("source") != "stardist_nuclear" or parent_recipe.get("defining_channel_id") != channel:
             raise ValueError("analysis_run_nuclear_parent_required")

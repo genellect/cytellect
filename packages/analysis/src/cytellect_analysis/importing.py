@@ -75,7 +75,7 @@ from .import_sets import (
     stem,
 )
 from .import_words import MAY_HAVE_GONE
-from .nuclear_colour import that_shows_nuclei
+from .nuclear_colour import nuclei_among
 from .open_images import (
     Channel,
     ImageFile,
@@ -1070,12 +1070,12 @@ class Reading:
                     written.arrays[name] = saved(folder / f"channel-{name}.npy", np.load(folder / f"channel-{name}.npy").astype(written.kind))
         return written
 
-    def _nuclei(self, written: Written, folder: Path, bright: bool) -> str | None:
-        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei."""
+    def _nuclei(self, written: Written, folder: Path, bright: bool) -> tuple[str | None, str | None]:
+        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei, or else the likely one."""
         light = [one["channel_id"] for one in written.colours if not one["transmitted"]]
         if bright or not 1 < len(light) <= MOST_COMPARED or any(stain_of(channel["stain"]) in DNA for channel in written.channels):
-            return None
-        return that_shows_nuclei({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
+            return None, None
+        return nuclei_among({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
 
     def _ids(self, taken: Sequence[Taken], evidence: Sequence[Colour], before: Sequence[Sequence[Any]]) -> list[tuple[str, str]]:
         """The ids of the colours. An image that is only read in another way keeps those that it had."""
@@ -1101,6 +1101,7 @@ class Reading:
             bits=None if mode == "projection" and len(heights) > 1 else picture.bits, pixel_size_um=size, channels=tuple(written.said)), written.kind)
         count, times = view.sizes["Z"], view.sizes["T"]
         place = picture.place_um if picture.place_um and any(picture.place_um) else None
+        nuclei, likely = self._nuclei(written, folder, bright)
         reading = {
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in source.files(settings)],
             "format": opened.format or "不明", **reader_of(opened), "place_um": [float(value) for value in place] if place else None, "form": seen.form,
@@ -1109,7 +1110,8 @@ class Reading:
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "nuclei": self._nuclei(written, folder, bright), "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
+            "nuclei": nuclei, "nuclei_likely": likely, "axis": view.axis, "exported": exported,
+            "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **{name: value for name, value in facts_of(seen, bool(written.lost)).items() if value is not None}}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         acquisition = record_from_ome(ElementTree.fromstring(document), ids).model_dump()
