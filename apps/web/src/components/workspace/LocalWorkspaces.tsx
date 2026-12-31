@@ -6,7 +6,8 @@
  * to do is closed, and read anew when somebody goes back to it.
  */
 import {useSearchParams} from "next/navigation";
-import {Suspense, useCallback, useEffect, useEffectEvent, useRef, useState} from "react";
+import {Suspense, useCallback, useEffect, useEffectEvent, useRef, useState, type MouseEvent} from "react";
+import {newestWorkspaceId} from "@/lib/workspace/review-preview";
 import ConnectedWorkspace from "./review/ConnectedWorkspace";
 
 /** `begun`: it began here, empty. `pressed`: just now, by the button. */
@@ -57,7 +58,30 @@ function Opened() {
     setShown(item.key);
   });
   useEffect(() => {const moved = () => follow();window.addEventListener("popstate", moved);return () => window.removeEventListener("popstate", moved);}, []);
-  return opened.map(item => <OpenAnalysis key={item.key} item={item} shown={item.key === shown} onId={onId} onWork={onWork} onNew={onNew}/>);
+  /** While something works, the name of the product leads to the newest analysis without another start of the page, which would end it. */
+  const home = useEffectEvent((id: string | undefined) => {
+    if (!id || opened.some(item => item.key === shown && item.id === id)) return;
+    const item = opened.find(value => value.id === id) ?? {key: crypto.randomUUID(), id, begun: false, works: false};
+    if (!opened.includes(item)) setOpened([...opened, item]);
+    setShown(item.key);
+    write({[ENTRY]: item.key, [BEGUN]: undefined}, url => {url.search = "";url.searchParams.set("id", id);}, "pushState");
+  });
+  const [asks, setAsks] = useState(0);
+  useEffect(() => {
+    if (!asks) return;
+    let current = true;
+    void newestWorkspaceId().then(id => {if (current) home(id);}, () => {/* The screen says it when the service does not answer. */});
+    return () => {current = false;};
+  }, [asks]);
+  function stay(event: MouseEvent) {
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (!opened.some(({works}) => works) || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
+    const {origin, pathname, search} = new URL(link.href);
+    if (origin !== window.location.origin || !/^\/workspace\/?$/.test(pathname) || search) return;
+    event.preventDefault();
+    setAsks(value => value + 1);
+  }
+  return <div style={{display: "contents"}} onClick={stay}>{opened.map(item => <OpenAnalysis key={item.key} item={item} shown={item.key === shown} onId={onId} onWork={onWork} onNew={onNew}/>)}</div>;
 }
 export default function LocalWorkspaces() {
   return <Suspense fallback={<p>読み込み中…</p>}><Opened/></Suspense>;

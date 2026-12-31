@@ -141,8 +141,10 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   const runtime=useWorkspaceRuntime(id,first?.title,place?.begun);
   const cloud=useCloudAccount(),showcase=useShowcaseUi(),onId=place?.onId;
   useEffect(()=>{
-    if(id||!runtime.workspaceId||runtime.busy)return;
+    if(id||!runtime.workspaceId)return;
+    // At once: it can be left while something of it is still going on.
     if(onId){onId(runtime.workspaceId);return;}
+    if(runtime.busy)return;
     const url=new URL(window.location.href);
     url.searchParams.set("id",runtime.workspaceId);
     window.history.replaceState(window.history.state,"",url);
@@ -189,7 +191,9 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // Every chosen file that may hold a picture is sent as it is, and the images inside appear one by one
   // (docs/drafts/open-any-image/plan.md). Files of one colour each are one image where their names say so. What gave no image
   // is listed with its reason, and holds nothing up.
-  const imports=useImports(r,{enabled:!demo,plan:planOf}),coming=imports.under!==null||r.arriving,adding=coming&&!heldImport(imports.under);
+  // `taking`: choices whose files are not with the imports yet, such as a dropped folder that is still being read.
+  const [taking,setTaking]=useState(0);
+  const imports=useImports(r,{enabled:!demo,plan:planOf}),coming=imports.under!==null||r.arriving,adding=taking>0||coming&&!heldImport(imports.under);
   /** The import of the files chosen last, until it is over; empty before it has a name. */
   const chosenLast=useRef<string|null>(null);
   // The cell of the experiment that images were added to: they go there, before what their names say.
@@ -358,10 +362,12 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const linkedResult=useRef(initialMode==="statistics"||initialMode==="figure");
   const openLinkedResult=useEffectEvent(()=>{if(!data?.workspaceId)void act(()=>r.ensureWorkspace());});
   useEffect(()=>{if(!linkedResult.current||!loaded||r.busy)return;linkedResult.current=false;openLinkedResult();},[loaded,r.busy]);
-  useEffect(()=>closeDismissible(),[mode,field?.id]);
+  // (Another analysis can be behind this one, or before it.)
+  const root=useRef<HTMLElement>(null);
+  useEffect(()=>closeDismissible(root.current),[mode,field?.id]);
   useEffect(()=>{
-    const outside=(event:PointerEvent)=>closeDismissible(event.target instanceof Node?event.target:null);
-    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')closeDismissible();};
+    const outside=(event:PointerEvent)=>closeDismissible(root.current,event.target instanceof Node?event.target:null);
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')closeDismissible(root.current);};
     document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
   },[]);
@@ -687,8 +693,6 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // The 画像 and フォルダー buttons and a drop of files or folders add images the same way. A chosen list is read at once
   // (the input is cleared right after); a drop's files arrive once its folders are read.
   // ``target``: the cell of the experiment that they are added to.
-  /** Choices whose files are not with the imports yet. */
-  const [taking,setTaking]=useState(0);
   function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null){
     setCancelled(false);setLocalError(previous=>DROP_PROBLEMS.includes(previous)?"":previous);
     if(demo){if(list)showcase.requestUpload("image");return;}
@@ -993,8 +997,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
       {open&&<option value="?" disabled>選ぶ</option>}{guess&&<option value="guess" disabled>{channelLabel(value.channels.find(({id})=>id===nuclearIn(value))!,value.channels)}（推測）</option>}
       {value.channels.filter(({id})=>!throughTheSample(value).has(id)).map(ch=><option key={ch.id} value={ch.id}>{channelLabel(ch,value.channels)}</option>)}<option value="">なし</option></select>{reach&&<small>{reach}</small>}</label>;
   }
-  /** Leads the keyboard to it: beside the image, else in the settings. (Another analysis can be behind this one.) */
-  const root=useRef<HTMLElement>(null);
+  /** Leads the keyboard to it: beside the image, else in the settings. */
   function showColour(){r.dismissError();setLocalError("");setMode("image");const own=root.current?.querySelector<HTMLElement>("[data-colour]");if(own)own.focus();else showSettings();}
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   const asking=undecided&&!!field&&detectQueue.includes(field.id)?undecided:undefined;
@@ -1403,7 +1406,7 @@ function MeasurementsPanel({heading,mode,gate,next,rows,unread,rowsField,region,
 }
 
 
-/** Closes open menus (`details[data-dismissible]`) that do not contain the pointer target. */
-function closeDismissible(target:Node|null=null){
-  for(const menu of document.querySelectorAll<HTMLDetailsElement>("details[data-dismissible][open]"))if(!target||!menu.contains(target))menu.open=false;
+/** Closes open menus of this screen (`details[data-dismissible]`) that do not contain the pointer target. */
+function closeDismissible(root:HTMLElement|null,target:Node|null=null){
+  for(const menu of root?.querySelectorAll<HTMLDetailsElement>("details[data-dismissible][open]")??[])if(!target||!menu.contains(target))menu.open=false;
 }

@@ -2,7 +2,7 @@ import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
-import {chosenFile,importWorkspace,type Found} from "./import-service";
+import {chosenFile,importWorkspace,slowLocks,type Found} from "./import-service";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
 import {lightReads} from "./light-reads";
 
@@ -1015,6 +1015,47 @@ test("新しいワークスペース is pressed during a save that does not answ
   expect(words).toBe("新しいワークスペースを開くのをやめる");
   stains.save();await expect(colourOf(page).locator("option:checked")).toHaveText("c2");await page.waitForTimeout(800);await expect(start).toHaveCount(0);await expect(cards(page)).toHaveCount(1);
   await button.click();await expect(start).toBeVisible();none();
+});
+
+test("「戻る」 to the newest analysis, whose detection goes on since an earlier page: its address is known, and the new one does not take its place",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context);await open(page,"/workspace?id=w");
+  await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await page.route("**/v1/workspaces/w/runs**",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    const run={...state.runs[0],spec_current:true,state:"running",steps:state.runs[0].steps.map(step=>({...step,state:"running",revision_id:null,recipe:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(new URL(route.request().url()).pathname.endsWith("/runs")?[run]:run)});});
+  // The list of the service has the new one too, once it is made.
+  await page.route("**/v1/workspaces",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(["w",...next.titles.length?["next"]:[]].map((id,at)=>({id,title:id,active_revision:null,created:at+1,expires:9999999999,deleted:false})))});});
+  await page.goto("about:blank");await page.goto("/workspace");await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect(cards(page).first()).toContainText("（候補）");
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");none();
+});
+
+test("the nuclei of new images are detected, also when the browser is slow to say who sends them",async({page,context})=>{
+  const {state,choose,none}=await beside(page,context);await slowLocks(page);await open(page,"/workspace?id=w");state.service.until=1;
+  await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(1);await page.waitForTimeout(1500);state.service.until=Infinity;
+  await expect(cards(page)).toHaveCount(2);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);expect(state.runs).toHaveLength(1);none();
+});
+
+test("an open menu stays open when an analysis behind it gets its first image, and closes by a press beside it",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context),files=await heldFiles(page,"w");
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect.poll(()=>files.asked).toBeGreaterThan(0);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const menu=page.locator("main:visible details[data-dismissible]").filter({has:page.locator("summary[aria-label='画像の設定']")});await menu.locator("summary").first().click();await expect(menu).toHaveAttribute("open","");
+  files.send();await expect.poll(()=>state.runs.length).toBe(1);await page.waitForTimeout(500);await expect(menu).toHaveAttribute("open","");
+  await page.locator("header").first().click({position:{x:400,y:5}});await expect(menu).not.toHaveAttribute("open","");none();
+});
+
+test("the name of the product leads to the newest analysis; while something works it does not start the page anew, and that goes on",async({page,context})=>{
+  const {next,button,start,choose,none}=await beside(page,context),files=await heldFiles(page,"next");let pages=0;
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect.poll(()=>files.asked).toBeGreaterThan(0);await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  page.on("load",()=>pages++);const brand=page.locator("header").getByRole("link",{name:"cytellect"});
+  await brand.click();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");
+  files.send();await expect.poll(()=>next.runs.length).toBe(1);await expect(page.locator("main")).toHaveCount(1);expect(pages).toBe(0);
+  await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","new");await expect(cards(page).first()).toContainText("（候補）");
+  // Nothing works any more: it is a link like any other.
+  await brand.click();await expect.poll(()=>pages).toBe(1);await expect(cards(page).first()).toHaveAttribute("title","A");none();
 });
 
 test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{

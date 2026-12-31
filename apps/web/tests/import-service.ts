@@ -18,8 +18,8 @@ export type Found = Image & {name?: string} | {without: NonNullable<Read<Image>[
  * channel), and reads one more of them at each look. `named`: the ids of the images, counted from 1. What the service finds is
  * tested in tests/test_imports.py and tests/test_import_worker.py.
  */
-export function importService(find: (path: string, content: string) => Found = () => ({}), named = (count: number) => `field-${count}`) {
-  const core = createImportService<Image>({named, find: files => {
+export function importService(find: (path: string, content: string) => Found = () => ({}), named = (count: number) => `field-${count}`, imported = "i") {
+  const core = createImportService<Image>({named, imported, find: files => {
     const found = find(files[0].path, new TextDecoder().decode(files[0].content));
     if ("without" in found) return found;
     if ("aside" in found) return {...found, form: "one plane", image: {channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI", identity_source: "ome_metadata"}]}};
@@ -79,12 +79,29 @@ export async function noImports(route: Route): Promise<boolean> {
   return true;
 }
 /** A file to choose. Its bytes are a text: the service of the test reads what the test says. */
+/** The browser takes its time to answer who holds a lock (import-claims.ts), as on a busy computer. */
+export const slowLocks = (page: Page) => page.addInitScript(() => {
+  const request = LockManager.prototype.request as (this: LockManager, ...given: unknown[]) => Promise<unknown>;
+  LockManager.prototype.request = async function (this: LockManager, ...given: unknown[]) {await new Promise(done => setTimeout(done, 1500));return request.apply(this, given);} as typeof LockManager.prototype.request;
+});
+/** Drops a folder whose content is told only by `list`. */
+export async function dropFolder(page: Page, names: string[]) {
+  await page.locator("main:visible").evaluate((main, names) => {
+    const files = names.map(name => new File([new Uint8Array([1, 2, 3])], name)), entries = files.map(file => ({isDirectory: false, isFile: true, fullPath: `/folder/${file.name}`, file: (done: (file: File) => void) => done(file)}));
+    const batches: unknown[][] = [entries], event = new DragEvent("drop", {bubbles: true, cancelable: true}), own = window as Window & {listFolder?: () => void};
+    const listed = new Promise<void>(done => {own.listFolder = done;});
+    const folder = {isDirectory: true, isFile: false, fullPath: "/folder", createReader: () => ({readEntries: (done: (all: unknown[]) => void) => void listed.then(() => done(batches.shift() ?? []))})};
+    Object.defineProperty(event, "dataTransfer", {value: {types: ["Files"], files: [], items: [{kind: "file", getAsFile: () => null, webkitGetAsEntry: () => folder}]}});
+    main.dispatchEvent(event);
+  }, names);
+  return {list: () => page.evaluate(() => (window as Window & {listFolder?: () => void}).listFolder!())};
+}
 export const chosenFile = (name: string, content = "image") => ({name, mimeType: "application/octet-stream", buffer: Buffer.from(content)});
 
 /** A workspace of the API around it: what is saved is kept, and a detection finds no nuclei. `rows`: what an earlier version left
  * in the selection. `id`: another one than "w" is the next that is made, beside the first, which answers for all that is not its own. */
 export async function importWorkspace(page:Page,context:BrowserContext,{find,existing=false,rows=[],id="w"}:{find?:(path:string,content:string)=>Found;existing?:boolean;rows?:WorkspaceSelection["entries"];id?:string}={}){
-  const service=id==="w"?importService(find):importService(find,count=>`field-${100+count}`),titles:string[]=[];
+  const service=id==="w"?importService(find):importService(find,count=>`field-${100+count}`,`${id}-i`),titles:string[]=[];
   const state={service,titles,created:existing,rows,version:0,entries:[] as WorkspaceSelection["entries"],unexpected:[] as string[],pageErrors:[] as string[],warmed:0,detected:[] as string[][],
     /** The runs of the detection and of the measurement, as they were started. */
     runs:[] as Array<{id:string;state:string;purpose:string;created:number;steps:Array<{field_id:string;revision_id:string;recipe:{defining_channel_id:string}}&Record<string,unknown>>}&Record<string,unknown>>,

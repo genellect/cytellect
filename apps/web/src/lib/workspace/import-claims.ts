@@ -24,24 +24,35 @@ const ofTheTab: Memory = {
 
 /** `locks`: null where the browser has none, as on a page without HTTPS on another computer. */
 export function browserClaims(locks: LockManager | null = typeof navigator === "undefined" ? null : navigator.locks ?? null, memory: Memory = ofTheTab): Claims {
-  /** Those of this window, each with what ends it. */
-  const mine = new Map<string, () => void>(), told = memory.read(), before = new Set(told ? told.split(" ") : []), taken = new Set(before);
+  /** Those of this window, each with what ends it, and those that the browser has not answered yet: asked for twice, this window would find its
+   * own lock, and take the import for that of another one. */
+  const mine = new Map<string, () => void>(), asked = new Map<string, Promise<boolean>>(), told = memory.read(), before = new Set(told ? told.split(" ") : []), taken = new Set(before);
   const keep = () => memory.write([...taken].join(" "));
+  const end = (id: string) => {mine.get(id)?.();mine.delete(id);};
   return {
     async take(id) {
       if (!taken.has(id)) {taken.add(id);keep();}
       if (!locks || mine.has(id)) return true;
-      return new Promise<boolean>(resolve => {
+      const earlier = asked.get(id);
+      if (earlier) return earlier;
+      const answer = new Promise<boolean>(resolve => {
         // The lock is held for as long as the promise that its callback returns.
         locks.request(NAME + id, {ifAvailable: true}, lock => {
           if (!lock) {resolve(false);return;}
           return new Promise<void>(end => {mine.set(id, end);resolve(true);});
         }).catch(() => resolve(true));
+      }).finally(() => {
+        asked.delete(id);
+        // Left before the browser answered.
+        if (!taken.has(id)) end(id);
       });
+      asked.set(id, answer);
+      return answer;
     },
-    leave(id) {mine.get(id)?.();mine.delete(id);before.delete(id);if (taken.delete(id)) keep();},
+    leave(id) {end(id);before.delete(id);if (taken.delete(id)) keep();},
     before: id => before.has(id),
     async others() {
+      await Promise.all(asked.values());
       const held = await locks?.query().catch(() => null);
       return new Set((held?.held ?? []).flatMap(({name}) => name?.startsWith(NAME) && !mine.has(name.slice(NAME.length)) ? [name.slice(NAME.length)] : []));
     },
