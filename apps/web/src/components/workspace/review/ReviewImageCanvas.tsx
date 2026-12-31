@@ -1,5 +1,6 @@
 "use client";
 
+import type {AtLimitMark} from "@/lib/workspace/saturation";
 import {Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent} from "react";
 import type {Point} from "@/lib/types";
 import type {MaskOperation} from "@/lib/workspace/api-adapter";
@@ -26,8 +27,8 @@ export interface ReviewImageCanvasProps {
   legend?: Array<{key: string; label: string; count?: number}>;
   onSelect: (id: number) => void;
   label: string;
-  /** The mark at the corner of an image with regions at the limit of its brightness (lib/workspace/saturation.ts). */
-  atLimit?: {text: string; title: string} | null;
+  /** The mark at the corner of an image with saturated regions, shown with their outlines (lib/workspace/saturation.ts). */
+  atLimit?: AtLimitMark | null;
   showMasks?: boolean;
   onOpen?: () => void;
   className?: string;
@@ -484,7 +485,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {/* What the number beside a region is: 「核 12 · 核小体面積割合：13.4%」 (#317 B6). */}
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
         return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}
-      {atLimit && <span className={styles.atLimit} role="img" title={atLimit.title} aria-label={atLimit.title} data-at-limit><AtLimitIcon/>{atLimit.text}</span>}
+      {atLimit && visible && <span className={styles.atLimit} role="img" aria-label={atLimit.said} data-at-limit={atLimit.stain ? "stain" : ""}><AtLimitIcon/><span>{atLimit.stain && <><b>{atLimit.stain}</b>：</>}{atLimit.text}</span></span>}
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
       {(error || stale) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : error}</p>}
     </div>

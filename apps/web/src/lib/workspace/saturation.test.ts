@@ -15,7 +15,7 @@ describe("the regions of an image that reach the largest brightness it can hold"
     }
     expect(atLimitIn(undefined, "gfp")).toBeNull();
   });
-  it("marks an image of a summary without counts, and gives it no number", () => {
+  it("knows no number of a summary without counts", () => {
     const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["dapi", "gfp"], saturated: ["gfp"]}} as SavedResult;
     expect(atLimitIn(earlier, "gfp")).toEqual({count: null, unknown: 0, of: 23});expect(atLimitIn(earlier, "dapi")).toBeNull();
   });
@@ -24,7 +24,7 @@ describe("the regions of an image that reach the largest brightness it can hold"
   it("tells regions of which nobody can know it from those that do not reach the limit, and gives no share then", () => {
     for (const result of [calculated, withoutRegions(calculated)]) {
       expect(atLimitIn(result, "gfp")).toEqual({count: 3, unknown: 7, of: 10});
-      expect(atLimitMark(result, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "飽和した核あり", title: "明るさが上限に達した画素を含む核：3 個（30%）と不明 7 個（70%）"});
+      expect(atLimitMark(result, [{id: "gfp", name: "GFP"}], "核")).toEqual({stain: null, text: "飽和した核あり", said: "飽和（明るさが上限）した画素を含む核：3 個（30%）と不明 7 個（70%）"});
     }
   });
   it("counts the rows of a result once, however often the list is drawn", () => {
@@ -61,18 +61,22 @@ describe("the limit in words", () => {
 });
 
 describe("the mark at the corner of an image", () => {
-  it("says the share on it and the whole in its title, and is absent where no region reaches the limit", () => {
-    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "核の 4% が飽和", title: "明るさが上限に達した画素を含む核：1 個（4%）"});
-    expect(atLimitMark(whole, [{id: "dapi", name: "DAPI"}], "核")).toBeNull();
-    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "細胞ROI")).toEqual({text: "細胞の 4% が飽和", title: "明るさが上限に達した画素を含む細胞：1 個（4%）"});
-    expect(atLimitMark(undefined, [{id: "gfp", name: "GFP"}], "核")).toBeNull();
+  const gfp = [{id: "gfp", name: "GFP"}];
+  it("says the share on it and the whole to a screen reader, and is absent where no region has saturated pixels", () => {
+    expect(atLimitMark(whole, gfp, "核")).toEqual({stain: null, text: "核の 4% が飽和", said: "飽和（明るさが上限）した画素を含む核：1 個（4%）"});
+    expect(atLimitMark(whole, [{id: "dapi", name: "DAPI"}], "核")).toBeNull();expect(atLimitMark(undefined, gfp, "核")).toBeNull();
+    expect(atLimitMark(whole, gfp, "細胞ROI")).toEqual({stain: null, text: "細胞の 4% が飽和", said: "飽和（明るさが上限）した画素を含む細胞：1 個（4%）"});
   });
-  it("names the stains of a colour merge, and shows the largest share", () => {
+  it("is absent below 1% of the regions: an 8-bit image that was stretched to 255 has one such nucleus or two by that alone", () => {
+    const of = (count: number, all: number) => ({...whole, exclusions: [], rows: [...Array(all)].map((_, index) => row(index + 1, "gfp", index < count ? 0.01 : 0))}) as unknown as SavedResult;
+    expect([of(1, 215), of(2, 282), of(1, 100), of(3, 282)].map(result => atLimitMark(result, gfp, "核")?.text ?? null)).toEqual([null, null, "核の 1% が飽和", "核の 1% が飽和"]);
+  });
+  it("names the stain with the largest share in a colour merge, and tells the screen reader of each", () => {
     const two = {...whole, rows: [...rows, ...[1, 2, 3, 4].map(id => row(id, "npm1", 0.5))]} as unknown as SavedResult;
-    expect(atLimitMark(two, ["dapi", "gfp", "npm1"].map(id => ({id, name: id.toUpperCase()})), "核")).toEqual({text: "核の 100% が飽和", title: "GFP：明るさが上限に達した画素を含む核：1 個（4%）\nNPM1：明るさが上限に達した画素を含む核：3 個（100%）"});
+    expect(atLimitMark(two, ["dapi", "gfp", "npm1"].map(id => ({id, name: id.toUpperCase()})), "核")).toEqual({stain: "NPM1", text: "核の 100% が飽和", said: "GFP：飽和（明るさが上限）した画素を含む核：1 個（4%）\nNPM1：飽和（明るさが上限）した画素を含む核：3 個（100%）"});
   });
-  it("has no number for a result saved by an earlier version", () => {
+  it("waits for the image where an earlier version saved no count: whether they are 1% is not known", () => {
     const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["gfp"], saturated: ["gfp"]}} as SavedResult;
-    expect(atLimitMark(earlier, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "飽和した核あり", title: "明るさが上限に達した画素を含む核があります"});
+    expect(atLimitMark(earlier, gfp, "核")).toBeNull();
   });
 });

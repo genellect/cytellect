@@ -98,7 +98,7 @@ export function ConnectedPartition({fieldId,fieldLabel,nuclearRevisionId,sources
         <option value="raw">原値</option><option value="corrected">背景補正値</option>
       </select></label><button type="button" disabled={exporting} onClick={()=>void download()}>{exporting?"CSVを保存中…":"原値・補正値をCSV保存"}</button></div>
       <p className={styles.definition}>K = 対象の平均輝度 ÷ 参照の平均輝度（同じ染色）。統計の「核質／核小体 log₂ 比」と同じ向きは、対象：核質、参照：核小体です。</p>
-      <p className={styles.definition}>区画内の飽和：未評価。飽和画素を含む核では、K が実際より小さく出ることがあります。</p>
+      <p className={styles.definition}>区画内の飽和：未評価。飽和した画素を含む核では、K が実際より小さく出ることがあります。</p>
       <p role="status">{table.background.status==="confirmed"?"背景補正：保存済みの確認済み背景ROI":"測定用の背景ROIが未確認のため、補正値は欠測です。"}</p>
       <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="核ごとの分配表">
         <table><caption>{fieldLabel}の分配表 · {table.target_source.label} ÷ {table.reference_source.label} · {basis==="raw"?"原値":"背景補正値"}</caption><thead><tr>

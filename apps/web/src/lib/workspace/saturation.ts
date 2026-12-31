@@ -36,15 +36,20 @@ export function limitText(result: SavedResult | undefined, channel: string | und
   return words(found.limit, `${found.of_added_planes ? "Z の各面、" : ""}${FOUND[found.found_by]}`);
 }
 
-/** The mark at the corner of an image: `text` stands on it (「核の 63% が飽和」), `title` says it whole. Null where no region of the stains shown reaches the
- * limit. With several stains the largest share stands on it, and each stain is named.
- * There is no share where nobody can know of some regions: it would count them as free of such pixels. */
-export function atLimitMark(result: SavedResult | undefined, stains: ReadonlyArray<{id: string; name: string}>, region: string): {text: string; title: string} | null {
-  const found = stains.flatMap(({id, name}) => {const at = atLimitIn(result, id);return at ? [{name: stains.length > 1 ? `${name}：` : "", at}] : [];});
+/** `stain`: which stain of a colour merge `text` speaks of. `said`: the whole, for a screen reader. */
+export interface AtLimitMark {stain: string | null; text: string; said: string}
+/** The mark at the corner of an image: 「核の 63% が飽和」, of a colour merge for the stain with the largest share. Where nobody can know of some
+ * regions there is no share: it would count them as free of such pixels. Null below 1% of the regions, and where a result does not say how
+ * many they are: images of 8 bits are often stretched until their brightest pixels reach 255, so that nearly each of them has a nucleus or two
+ * with such pixels, and a mark on every image says nothing. The number stands above the table and at the comparison all the same. */
+export function atLimitMark(result: SavedResult | undefined, stains: ReadonlyArray<{id: string; name: string}>, region: string): AtLimitMark | null {
+  const found = stains.flatMap(({id, name}) => {
+    const at = atLimitIn(result, id);
+    return at?.count && at.count * 100 >= at.of ? [{name, count: at.count, unknown: at.unknown, of: at.of, share: at.unknown ? -1 : at.count / at.of}] : [];
+  });
   if (!found.length) return null;
-  const shares = found.flatMap(({at: {count, unknown, of}}) => count === null || unknown ? [] : [{count, of}]).sort((one, other) => other.count / other.of - one.count / one.of);
-  const known = shares.length === found.length ? shares[0] : undefined, number = (count: number, of: number) => `${count} 個（${atLimitShare(count, of)}）`;
-  const named = region.replace("ROI", "");
-  return {text: known ? `${named}の ${atLimitShare(known.count, known.of)} が飽和` : `飽和した${named}あり`, title: found.map(({name, at: {count, unknown, of}}) =>
-    `${name}明るさが上限に達した画素を含む${named}${count === null ? "があります" : `：${number(count, of)}${unknown ? `と不明 ${number(unknown, of)}` : ""}`}`).join("\n")};
+  const most = found.reduce((one, other) => other.share > one.share ? other : one), own = region.replace("ROI", ""), several = stains.length > 1;
+  const number = (count: number, of: number) => `${count} 個（${atLimitShare(count, of)}）`;
+  return {stain: several ? most.name : null, text: most.unknown ? `飽和した${own}あり` : `${own}の ${atLimitShare(most.count, most.of)} が飽和`,
+    said: found.map(({name, count, unknown, of}) => `${several ? `${name}：` : ""}飽和（明るさが上限）した画素を含む${own}：${number(count, of)}${unknown ? `と不明 ${number(unknown, of)}` : ""}`).join("\n")};
 }
