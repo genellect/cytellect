@@ -103,6 +103,7 @@ from .views import (
     SessionView,
     WorkspaceView,
 )
+from .workspace_cards import register_workspace_card_routes
 from .workspace_runs import register_workspace_run_routes
 from .workspace_selection import edit_to_adopt, give_up_edit, register_workspace_selection_routes
 
@@ -1173,6 +1174,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_channel_assignment_routes(api, store, owner, workspace, touch)
     register_analysis_spec_routes(api, store, owner, workspace, touch)
     register_workspace_run_routes(api, store, owner, workspace, touch)
+    register_workspace_card_routes(api, store, settings, owner)
     register_field_link_routes(api, store, owner, workspace, touch)
     register_field_result_routes(api, store, owner, workspace)
     register_figure_render_routes(api, store, owner, job_record, queue)
