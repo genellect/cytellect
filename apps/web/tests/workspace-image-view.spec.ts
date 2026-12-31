@@ -1,7 +1,7 @@
 import {lightReads} from "./light-reads";
 import {aiReadFixture} from "./ai-read-fixture";
 import {appAlerts} from "./app-alerts";
-import {chosenFile,importService} from "./import-service";
+import {chosenFile,importService,dropFolder,slowLocks} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 import {expect,test,type BrowserContext,type Locator,type Page} from "@playwright/test";
 
@@ -417,8 +417,18 @@ for(const incomplete of [false,true])test(`Enter while images are being added wa
   await page.waitForTimeout(800);expect(proposals).toEqual(["核小体の面積を比べたい"]);await expect(waits).toHaveCount(0);
 });
 
-test("a request that waits for the images waits for those chosen after it too (#317)",async({page,context})=>{
-  const {service}=await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+test("a request that is sent while a dropped folder is still being listed waits for its images",async({page,context})=>{
+  await imageWorkspace(context,page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
+  const proposals:number[]=[],cards=page.locator("[class*=fieldCard]");
+  page.on("request",async request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(await cards.count());});
+  await page.goto("/workspace?id=w");await expect(cards).toHaveCount(2);await expect(page.getByRole("button",{name:"フォルダー",exact:true})).toBeEnabled();
+  const folder=await dropFolder(page,["B01.czi"]),box=page.getByLabel("AIへの指示",{exact:true});await box.fill("核小体の面積を比べたい");await box.press("Enter");
+  await page.waitForTimeout(800);expect(proposals).toEqual([]);
+  await folder.list();await expect.poll(()=>proposals).toEqual([3]);
+});
+
+for(const slow of [false,true])test(`a request that waits for the images waits for those chosen after it too (#317)${slow?", also when the browser is slow to say who sends them":""}`,async({page,context})=>{
+  const {service}=await imageWorkspace(context,page);if(slow)await slowLocks(page);await page.addInitScript(()=>localStorage.setItem("cytellect.ai.proposal-scope-seen.v3","1"));
   const proposals:string[]=[],cards=page.locator("[class*=fieldCard]");
   page.on("request",request=>{if(request.method()==="POST"&&new URL(request.url()).pathname.endsWith("/proposal-drafts"))proposals.push(request.postDataJSON().goal);});
   await page.goto("/workspace?id=w");await expect(cards).toHaveCount(2);

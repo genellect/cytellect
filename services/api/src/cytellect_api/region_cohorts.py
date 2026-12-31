@@ -270,6 +270,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         if unsaid:
             config["nuclear_roles"] = unsaid
         config.update(how_shown(order, nuclei, recipe))
+        if len(body.sources) > 1:
+            config["list_order"] = [source.field_id for source in body.sources]  # As the screen lists them: what is shown and written out follows it (list_order.py).
         if adoption:
             config["workspace_selection"] = adoption
         if left_out is not None:

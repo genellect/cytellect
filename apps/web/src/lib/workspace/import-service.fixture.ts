@@ -50,13 +50,15 @@ export interface ServiceOptions<T> {
   find: (files: StoredFile[]) => Found<T>;
   /** The ids of the images, counted from 1. */
   named?: (count: number) => string;
+  /** What the ids of the imports begin with: those of two workspaces are never the same. */
+  imported?: string;
   pieceBytes?: number;
   /** Images of the same content are set aside, as the service does it. Off where the files of a test all say the same. */
   copies?: boolean;
   /** What the pixels say of files whose names can be read in two ways (`sure: false`): whether they are colours of one place. */
   onePlace?: (files: StoredFile[]) => boolean;
 }
-export function createImportService<T>({find, named = count => `field-${count}`, pieceBytes = 64 * 1024 ** 2, copies = false, onePlace = () => true}: ServiceOptions<T>) {
+export function createImportService<T>({find, named = count => `field-${count}`, imported = "i", pieceBytes = 64 * 1024 ** 2, copies = false, onePlace = () => true}: ServiceOptions<T>) {
   let imports: Stored[] = [], fields: StoredField<T>[] = [], serial = 0, count = 0, jobCount = 0, pass: Pass<T> | null = null;
   const jobs: Job[] = [], readings = new Map<string, unknown>(), successor = new Map<string, string | null>();
   /** Why the Web service holds the readings back that wait. */
@@ -152,7 +154,7 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       const asked = JSON.stringify([files, plan]), known = imports.find(own => own.client === client);
       if (known) {if (known.asked !== asked) throw new Refused("import_id_conflict", 409);return view(known);}
       const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
-      const own: Stored = {id: `i${++serial}`, client, asked, created: serial, files: files.map(file => ({...file, modified: file.modified ?? null, content: new Uint8Array()})), plan: [], receiving: true, revised: 0,
+      const own: Stored = {id: `${imported}${++serial}`, client, asked, created: serial, files: files.map(file => ({...file, modified: file.modified ?? null, content: new Uint8Array()})), plan: [], receiving: true, revised: 0,
         version: 0, change: [], again: false, use: [], progress: {files: files.length, bytes, read: 0, now: null}, found: {sets: new Map(), aside: [], without: []}};
       own.plan = numbered(own, plan);imports.push(own);
       return view(own);

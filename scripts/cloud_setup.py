@@ -17,6 +17,7 @@ The second one places the first version by hand, and runs in a clone of the repo
     python3 scripts/cloud_setup.py place-api            the database and the API, and who may call the API
     python3 scripts/cloud_setup.py place-entry          the relay with its keys, and the entry with its own
     python3 scripts/cloud_setup.py person               lets a person sign in: puts them in a laboratory; `--remove` ends that
+    python3 scripts/cloud_setup.py check-person         a session of the test-only person for the development assistant; `--revoke` ends it
     python3 scripts/cloud_setup.py tick                 the clock that calls the maintenance every ten minutes
 
 What places is scripts/cloud_place.sh, as in a release. What is complete already is left as it is: a release may have replaced it.
@@ -32,8 +33,8 @@ Every command may be repeated. Four rules hold everywhere:
   the entry has a certain key of its service account is known by Cloudflare's answer to the command that sent this very key. Only then
   the keys that were made before it are called unused, and a person deletes them. Where the answer was lost, another key is made and
   sent, once the first can no longer arrive.
-No value is printed, stands in a command line or is written to the disk. Only `person` shows something of an address that D1 holds:
-its first letter and its domain.
+No value is printed, stands in a command line or is written to the disk. There is one exception: `check-person` prints the session that it
+has just made, once. Only `person` shows something of an address that D1 holds: its first letter and its domain.
 """
 from __future__ import annotations
 
@@ -1331,10 +1332,10 @@ def filled(statement: str, values: Mapping[str, str | int]) -> str:
     return re.sub(r":([a-z]+)\b", literal, "\n".join(lines)) + "\n"
 
 
-def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> Stop | None:
-    """Sends a file of services/proposal-worker/scripts with its values, all of it or nothing. What is read afterwards decides, not
-    the answer; that the command failed is returned, without any address."""
-    statement = filled((ROOT / "services/proposal-worker/scripts" / name).read_text(encoding="utf-8"), values)
+def import_rows(worker: Worker, values: Mapping[str, str | int], *names: str) -> Stop | None:
+    """Sends files of services/proposal-worker/scripts with their values, as one: all of it or nothing. What is read afterwards decides,
+    not the answer; that the command failed is returned, without any address."""
+    statement = "".join(filled((ROOT / "services/proposal-worker/scripts" / name).read_text(encoding="utf-8"), values) for name in names)
     with tempfile.TemporaryDirectory(dir=MEMORY) as memory:
         path = Path(memory) / "person.sql"
         path.write_text(statement, encoding="utf-8")
@@ -1345,12 +1346,10 @@ def import_rows(worker: Worker, name: str, values: Mapping[str, str | int]) -> S
     return None
 
 
-def person(notes: Notes, remove: bool) -> None:
+def sign_ins(notes: Notes) -> tuple[Worker, str]:
+    """The relay of staging, in whose database stands who may sign in, and the address of the screens. Everything has to be that of
+    staging before the database is asked at all."""
     token = cloudflare_environment()
-    print("テスト環境の研究室から、登録した人を外します。その人が開いている画面は、5 分までに使えなくなります。" if remove else
-          "Google のアカウントのメールアドレスを、テスト環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。",
-          "費用：Cloudflare の D1 の、数行の読み書きだけ。契約の中の回数に数えられます。\n"
-          "D1 がファイルを取り込む数秒の間は、テスト環境のログインの記録が答えられず、使っている人の依頼が失敗することがあります", sep="\n")
     project, origin, _, api = staging(notes)
     checkout()
     tools()
@@ -1365,6 +1364,17 @@ def person(notes: Notes, remove: bool) -> None:
     database_of_staging(worker)  # Wrangler finds it by the same name.
     if Worker(folder, target, token, "--name", RELAY).secrets() is None:
         raise Stop("中継サービスが、まだ置かれていません。先に place-entry を動かしてください")
+    return worker, origin
+
+
+COSTS_OF_D1 = ("費用：Cloudflare の D1 の、数行の読み書きだけ。契約の中の回数に数えられます。\n"
+               "D1 がファイルを取り込む数秒の間は、テスト環境のログインの記録が答えられず、使っている人の依頼が失敗することがあります")
+
+
+def person(notes: Notes, remove: bool) -> None:
+    print("テスト環境の研究室から、登録した人を外します。その人が開いている画面は、5 分までに使えなくなります。" if remove else
+          "Google のアカウントのメールアドレスを、テスト環境の研究室に登録します。登録した人だけが、Web アプリにログインできます。", COSTS_OF_D1, sep="\n")
+    worker, _ = sign_ins(notes)
     before = registered(worker)
     if remove:
         take_out(worker, before)
@@ -1375,6 +1385,8 @@ def person(notes: Notes, remove: bool) -> None:
     if len(email) > 254:
         raise Stop("メールアドレスが長すぎます。何も登録していません")
     name = lab_name(line("研究室の名前（Enter だけなら「検証」）: ") or "検証")
+    if email == CHECK_EMAIL or plain_name(name) == plain_name(CHECK_LAB):
+        raise Stop(f"確認用の利用者と、研究室「{CHECK_LAB}」は、check-person だけが使います。何も変えていません。別の名前にしてください")
     known = before.who(email)
     if known and known["state"] == "revoked":
         raise Stop("この人の利用は、前に止められています。この道具では戻しません。何も変えていません")
@@ -1389,8 +1401,11 @@ def person(notes: Notes, remove: bool) -> None:
     same = [number for number, lab in before.labs.items() if plain_name(lab["name"]) == plain_name(name)]
     if same and not joinable(before.labs, name):
         raise Stop(f"研究室「{name}」が 2 つ以上あるか、閉じられています。どれか決められないので、何も登録していません。別の名前にしてください")
+    checked = before.who(CHECK_EMAIL)
+    if checked and checked["lab_id"] in same:  # Its laboratory under another name: whoever gets in there is seen by the check person.
+        raise Stop(f"研究室「{shown(before.labs[same[0]]['name'])}」には、確認用の利用者が入っています。何も変えていません。別の名前にしてください")
     number = same[0] if same else str(uuid.uuid4())
-    failed = import_rows(worker, "join-lab.sql", {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)})
+    failed = import_rows(worker, {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)}, "join-lab.sql")
     after = registered(worker)
     now = after.who(email)
     if not now or not now["lab_id"]:
@@ -1443,7 +1458,7 @@ def take_out(worker: Worker, before: Registered) -> None:
     # The person and the membership of the list that was shown, whatever has changed since.
     email, known = chosen
     lab = known["lab_id"]
-    failed = import_rows(worker, "leave-lab.sql", {"email": email, "lab": lab, "joined": known["joined_at"], "now": int(time.time() * 1000)})
+    failed = import_rows(worker, {"email": email, "lab": lab, "joined": known["joined_at"], "now": int(time.time() * 1000)}, "leave-lab.sql")
     after = registered(worker)
     now = after.who(email)
     if now and (now["lab_id"], now["joined_at"]) == (lab, known["joined_at"]):
@@ -1455,13 +1470,98 @@ def take_out(worker: Worker, before: Registered) -> None:
     left = [one["role"] for one in after.people.values() if one["lab_id"] == lab]
     if "owner" in left:
         return
-    if not joinable(after.labs, name):
+    if plain_name(name) == plain_name(CHECK_LAB):
+        print("この名前の研究室は、確認用の利用者だけのものです。person では、だれも登録できません。")
+    elif not joinable(after.labs, name):
         print("この研究室は閉じられているか、同じ名前の研究室がほかにもあるので、person ではもう登録できません。\n"
               "次の人は、person で別の名前の研究室に登録してください。その研究室の最初の人が、代表になります。")
     elif left:
         print(f"研究室には、代表でない人が {len(left)} 人残っています。代表にするには、その人も外してから、最初に登録し直してください。")
     else:
         print("研究室は残っています。次に、person で同じ名前の研究室に登録した人が、代表になります。")
+
+
+# The person of W23 with whom the development assistant enters staging, instead of anybody's own session. No address under `.invalid` can
+# ever exist (RFC 2606): nobody can have a Google account with it, and no mail arrives.
+CHECK_EMAIL, CHECK_LAB = "check-a@cytellect.invalid", "確認用 A"
+CHECK_SESSIONS = f"SELECT s.hash FROM web_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = '{CHECK_EMAIL}' AND s.revoked_at IS NULL"
+# A laboratory in which anybody else has ever been holds their analyses, also when they have left: these stay with its number.
+CHECK_OTHERS = f"SELECT DISTINCT m.lab_id FROM lab_members m JOIN users u ON u.id = m.user_id WHERE u.email <> '{CHECK_EMAIL}'"
+SESSION_MS = 90 * 24 * 60 * 60 * 1000  # `deviceTtl` of the relay, which counts it anew from each use
+
+
+def column(worker: Worker, statement: str, name: str) -> list[str]:
+    """What stands under this name in the rows that D1 answers."""
+    answers = said(list, *worker.command("d1", "execute", RELAY, "--remote", "--json", "--command", statement), environment=worker.place)
+    try:
+        [answer] = answers
+        if answer["success"] is not True:
+            raise ValueError
+        return [str(row[name]) for row in answer["results"]]
+    except (KeyError, TypeError, ValueError):
+        raise Stop("ログインの記録（D1）の答えを読めません") from None
+
+
+def imported(worker: Worker, values: Mapping[str, str | int], names: tuple[str, ...], live: list[str], unsure: str) -> None:
+    """Sends the files, after which the check person has these sessions and no other. Whatever fails from here on may have changed
+    something, and says so with `unsure`."""
+    try:
+        failed = import_rows(worker, values, *names)
+        if column(worker, CHECK_SESSIONS, "hash") != live:
+            raise failed or Stop("ログインの記録（D1）が、頼んだとおりになっていません")
+    except (Stop, KeyboardInterrupt) as reason:
+        raise Stop(f"{str(reason) or '中止しました'}。{unsure}もう一度動かしてください") from None
+
+
+def check_person(notes: Notes, revoke: bool) -> None:
+    if not revoke and not sys.stdout.isatty():
+        raise Stop("値を表示するので、check-person は端末で動かしてください。出力をファイルやほかの命令に渡すと、値がそこに残ります。何も変えていません")
+    if revoke:
+        print("確認用の利用者のセッションを、すべて終わらせます。", COSTS_OF_D1, sep="\n")
+    else:
+        print(f"Claude がテスト環境に入るための、確認用の利用者のセッションを作ります。入れるのは、研究室「{CHECK_LAB}」だけです。\n"
+              "前に作ったセッションがあれば、5 分までに使えなくなります。", COSTS_OF_D1,
+              "この登録だけの料金は出ません。この利用者で画像を取り込み、解析すると、別に、Modal の計算の時間に応じた料金がかかります。\n"
+              "取り込みと解析は、見積もりを示して、その都度オーナーの許可を得てから行います", sep="\n")
+    worker, origin = sign_ins(notes)
+    now = int(time.time() * 1000)
+    if revoke:
+        if not column(worker, CHECK_SESSIONS, "hash"):
+            print("生きているセッションはありません。何も変えていません。")
+            return
+        imported(worker, {"email": CHECK_EMAIL, "now": now}, ("end-sessions.sql",), [], "セッションが終わったことは、確かめられていません。")
+        until = datetime.fromtimestamp(time.time() + 300, JAPAN)  # A statement of the relay lasts that long (STATEMENT_SECONDS).
+        print(f"確認用の利用者のセッションを、すべて終わらせました。開いている画面も、日本時間 {until:%H:%M:%S} まで（5 分以内）に使えなくなります。\n"
+              "それまでに渡した画像の住所は、渡してから 15 分で切れます。\n"
+              f"利用者と研究室「{CHECK_LAB}」、その解析は残っています。check-person を動かすと、同じ研究室にまた入れます。\n"
+              "Claude の環境の Network secrets に登録した値は、もう何も開きません。消してください。")
+        return
+    before = registered(worker)
+    known = before.who(CHECK_EMAIL)
+    same = [number for number, lab in before.labs.items() if plain_name(lab["name"]) == plain_name(CHECK_LAB)]
+    if known and known["state"] == "revoked":
+        raise Stop("確認用の利用者の利用は、前に止められています。この道具では戻しません。何も変えていません")
+    if same and not joinable(before.labs, CHECK_LAB):
+        raise Stop(f"研究室「{CHECK_LAB}」が 2 つ以上あるか、閉じられています。何も変えていません")
+    if known and known["lab_id"] and known["lab_id"] not in same:
+        raise Stop(f"確認用の利用者が、ほかの研究室「{shown(before.labs[known['lab_id']]['name'])}」に入っています。"
+                   "person --remove で外してから、もう一度動かしてください。何も変えていません")
+    if set(same) & set(column(worker, CHECK_OTHERS, "lab_id")):
+        raise Stop(f"研究室「{CHECK_LAB}」は、ほかの人が使ったことがあるので、使いません。その人の解析が残っているためです。何も変えていません。"
+                   "その研究室の名前を変えると、新しい研究室を作れます（手順書の 21 の後）")
+    value = secrets.token_urlsafe(32)  # as `token` of the relay makes it. It goes nowhere but to the terminal; D1 gets the hash.
+    digest = hashlib.sha256(value.encode()).hexdigest()
+    imported(worker, {"email": CHECK_EMAIL, "name": CHECK_LAB, "lab": same[0] if same else str(uuid.uuid4()), "hash": digest, "now": now,
+                      "expires": now + SESSION_MS}, ("join-lab.sql", "end-sessions.sql", "add-session.sql"), [digest], "前の値は、もう使えないことがあります。")
+    print("確認用の利用者のセッションを作りました。値を表示するのは、この 1 回だけです。\n"
+          "Claude の環境の設定を開き、Network secrets に、次のとおり登録してください。チャット、ファイル、GitHub には書かないでください。\n"
+          f"  接続先（ホスト）: {origin.removeprefix('https://')}\n"
+          "  ヘッダー: Cookie\n"
+          "  接頭辞: なし（空のまま）\n"
+          f"  値: __Host-cytellect-session={value}\n"
+          "登録したら、clear で、この画面から値を消してください。値をなくした時は、もう一度 check-person を動かします。\n"
+          "登録している間、その Claude の環境のすべてのセッションが、テスト環境ではこの利用者として動きます。見るだけでなく、解析を作ることも消すこともできます。\n"
+          "終わらせる時は、check-person --revoke を動かしてください。")
 
 
 def tick(notes: Notes) -> None:
@@ -1494,6 +1594,7 @@ def main(arguments: list[str] | None = None) -> int:
     entry.add_argument("--new-entry-key", action="store_true", help="Replaces the key with which the entry calls the API")
     entry.add_argument("--replace", choices=TYPED_SECRETS, help="Asks again for this secret of the relay, one that was mistyped for instance")
     commands.add_parser("person").add_argument("--remove", action="store_true", help="Takes a person out of the laboratory")
+    commands.add_parser("check-person").add_argument("--revoke", action="store_true", help="Ends the sessions of the test-only person")
     commands.add_parser("release").add_argument("--stop", action="store_true", help="Merges are no longer placed")
     commands.add_parser("keys").add_argument("--new-signing-keys", action="store_true", help="Replaces the signing key and the key of the tickets")
     commands.add_parser("relay").add_argument("folder", nargs="?", type=Path, default=Path())
@@ -1511,6 +1612,8 @@ def main(arguments: list[str] | None = None) -> int:
             place_entry(notes, given.new_entry_key, given.replace)
         elif given.command == "person":
             person(notes, given.remove)
+        elif given.command == "check-person":
+            check_person(notes, given.revoke)
         elif given.command == "release":
             release(notes, given.stop)
         elif given.command == "relay":

@@ -15,7 +15,7 @@ for (const count of [101, 300]) test(`${count} images come and are there when th
   page.on("pageerror", error => errors.push(error.message));page.on("response", response => {if (response.status() >= 400) refused.push(`${response.status()} ${new URL(response.url()).pathname}`);});
   const token = execFileSync(python!, ["-B", "-c", "import os;from pathlib import Path;from cytellect_api.db import Store;print(Store(Path(os.environ['CYTELLECT_TEST_DATA_DIR']),workspace_retention_mode='ttl').invite(3600))"], {encoding: "utf8", env: process.env}).trim();
   expect((await page.request.post(`${api}/v1/invitations/redeem`, {headers: {Origin: origin!, "X-Cytellect-Request": "1"}, data: {token}})).ok()).toBeTruthy();
-  await page.goto("/workspace");await page.getByRole("button", {name: /新しいワークスペース/}).first().click();await expect(page.getByTestId("file-input")).toBeEnabled();
+  await page.goto("/workspace");await page.getByRole("button", {name: /新しいワークスペース/}).first().click();await page.reload();await expect(page.getByTestId("file-input")).toBeEnabled();
   let began = Date.now();const lap = (name: string) => {seconds[name] = Math.round((Date.now() - began) / 100) / 10;began = Date.now();};
   await page.getByTestId("file-input").setInputFiles(images(count));
   await expect(cards(page).first()).toBeVisible({timeout: 300_000});lap("the first image");

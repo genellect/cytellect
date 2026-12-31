@@ -44,6 +44,8 @@ describe("images that were added to a cell of the experiment", () => {
   it("keep their cell when the page is read again, in this tab alone; what cannot be read is none", () => {
     savePlaces({});expect(sessionStorage).toHaveLength(0);
     savePlaces(places);expect(savedPlaces()).toEqual(places);expect(localStorage).toHaveLength(0);
+    // Two analyses that are open in one page each know their own.
+    savePlaces({i2: places.i1});expect(savedPlaces()).toEqual({...places, i2: places.i1});
     sessionStorage.setItem("cytellect.import-places", "{");expect(savedPlaces()).toEqual({});
   });
 });

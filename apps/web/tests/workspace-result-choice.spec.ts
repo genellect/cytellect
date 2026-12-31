@@ -27,6 +27,8 @@ test("#257 SR-06: the chosen condition's own result opens in 統計 and グラ�
   const loaded = page.waitForResponse(response => new URL(response.url()).pathname === "/v1/workspaces" && response.request().method() === "GET");
   await page.goto("/workspace"); await loaded;
   await page.getByRole("button", {name: "新しいワークスペース", exact: true}).click();
+  // Read anew, the page holds the new analysis alone, and not the one before it.
+  await page.reload();
   // Every description request, with what it describes.
   const described: Array<{metric?: string; channel?: string | null}> = [];
   page.on("request", request => {

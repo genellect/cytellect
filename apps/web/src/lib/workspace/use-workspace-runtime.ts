@@ -108,7 +108,7 @@ const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof
 const READING_ONLY=["primary_outcome","requested_metric","metrics","selection","statistics","additional_analyses","figure_proposals","figure","figure_presentation","experiment"] as const;
 export interface RuntimeSpecification {version:number; /** Why a threshold that was typed in is found automatically now, in the service's words. */ threshold_note?:string|null; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
-type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
+type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; /** It begins empty, and opens nothing. */ begun?:boolean; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
 const emptyData = (): ReviewData => ({workspaceId:"",title:"画像解析",fields:[],channels:[]});
 const labels = {nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
@@ -209,7 +209,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A screen that is closed follows its run no longer: the service goes on with it.
   const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
+  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -482,14 +482,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unsure=false;
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
+  /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. The detection behind the work is none. */
+  let going=0;
+  async function counted<T>(task:()=>Promise<T>):Promise<T>{going++;publish({});try{return await task();}finally{going--;publish({});}}
+  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way));
+  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
     // What the page itself is saving is waited for by all that are pressed meanwhile, one after the other: without a turn of its own the
     // second one would find the first one running, and be lost.
-    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
     // So it is with several that wait for the detection: the second one would be refused while the first one runs.
     if(detectionRunning&&operation!==BACKGROUND_DETECTION&&!way){
-      if(state.waiting)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
-      const before=line,own=exclusive(operation,task,"turn");line=Promise.all([before,own.catch(()=>undefined)]);return own;
+      if(state.waiting)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
+      const before=line,own=oneAtATime(operation,task,"turn");line=Promise.all([before,own.catch(()=>undefined)]);return own;
     }
     const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
@@ -533,20 +537,22 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     leaving=own.catch(()=>undefined);return own;
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
-  async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
-    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
+  const arrange=(operation:string,task:()=>Promise<void>,way?:Way)=>counted(()=>besideDetection(operation,task,way));
+  async function besideDetection(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>besideDetection(operation,task,"turn"));
     if(savingMeasure)await measureSaved();
     // Both save the conditions, and the run is bound to the version it starts from.
     if(detectionStart)await detectionStart;
     if(arranging)await arranged();
-    if(!detectionRunning||asking)return exclusive(operation,task,way);
+    if(!detectionRunning||asking)return oneAtATime(operation,task,way);
     const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:errorAt(way)});
     try{await saving;}catch(error){publish({error:message(error)});throw error;}
     finally{arranging=null;publish({});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
-  async function ask<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
-    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>ask(task,"turn"));
+  const ask=<T,>(task:()=>Promise<T>,way?:Way):Promise<T>=>counted(()=>askNow(task,way));
+  async function askNow<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>askNow(task,"turn"));
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
@@ -943,15 +949,19 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // What waits in any run is shown whatever became of the newest.
     const [latest,waiting]=await Promise.all([adapter.currentRun(workspace(),specification.version),"waitingRuns" in adapter?adapter.waitingRuns(workspace()):[]]);
     if(left())return;
-    publish({looked:new Set([...latest?.steps??[],...waiting.flatMap(run=>run.steps)].map(step=>step.field_id))});
-    for(const run of [...waiting].reverse())if(run.id!==latest?.id){publish({progress:{...state.progress,...fieldProgress(run)}});await readCandidates(run);if(left())return;}
-    if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
+    const underWay=!!latest&&["queued","running"].includes(latest.state);
+    // Its images say from the first moment on that they are looked at.
+    publish({looked:new Set([...latest?.steps??[],...waiting.flatMap(run=>run.steps)].map(step=>step.field_id)),...(underWay?{progress:{...state.progress,...fieldProgress(latest)},stages:fieldStages(latest,targetName)}:{})});
+    // The older ones first, so that a newer one stands over them. An image that is looked at again says so meanwhile.
+    const readWaiting=async()=>{for(const run of [...waiting].reverse())if(run.id!==latest?.id&&!left()){publish({progress:{...state.progress,...fieldProgress(run),...(underWay?fieldProgress(latest):{})}});await readCandidates(run);}};
+    if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return readWaiting();
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
-    const reader=resultReader(),underWay=["queued","running"].includes(latest.state);
+    const reader=resultReader();
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
     following=underWay;
-    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));following=false;await fetching;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    try{await readWaiting();if(left())return;
+      const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));if(left())return;following=false;await fetching;if(left())return;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     finally{following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   /** The correction of these outlines that is not adopted yet. Nuclei, nucleoli and nucleoplasm are made from one another,
@@ -1253,7 +1263,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
-    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;replaceData(emptyData());},
+    /** Something that was asked for, or that the screen saves of the images, is not done yet, and would not be done without this page. A detection
+     * behind the work, one that is followed since the opening, and an opening are none: the service goes on with them, or they can be left. */
+    unfinished():boolean{return going>0||!!state.waiting;},
+    /** What one press begins is one thing until its end, also between its steps. */
+    together<T>(task:()=>Promise<T>){return counted(task);},
+    /** The screen is closed. A measure that waits for the end of a detection is saved now. */
+    leave(){if(!requestDeferred||state.loading)return;requestDeferred=false;void (detectionStart??Promise.resolve()).then(saveMeasure);},
     resume(){closed=false;},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
@@ -1636,11 +1652,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   return runtime;
 }
 
-/** `title`: the name of the analysis, if this workspace is a new one that already has a name. */
-export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string){
-  const [runtime]=useState(()=>createWorkspaceRuntime({title}));
+/** `title`: the name of the analysis, if this workspace is a new one that already has a name. `begun`: it begins here, empty. */
+export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string,begun=false){
+  const [runtime]=useState(()=>createWorkspaceRuntime({title,begun}));
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
-  useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
+  useEffect(()=>{runtime.resume();return()=>{runtime.leave();runtime.dispose();};},[runtime]);
   useEffect(()=>{
     // Recording a newly created ID in the URL must not reload its live inputs,
     // settings or candidate masks. Actual route changes still restore saved data.
