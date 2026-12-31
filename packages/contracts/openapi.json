@@ -5043,7 +5043,7 @@
     "/v1/workspaces/{wid}/imports/{iid}/files/known": {
       "post": {
         "summary": "Find Known Files",
-        "description": "Which of the files that were chosen again have arrived already: the number of each in the import, or null. They are known by what\nthey hold, and not by their names or times.",
+        "description": "Which of the files that were chosen again have arrived already: for each, the numbers of those in the import that hold the same,\nwhatever they are called (at most 1,000). Of one that is there as it was chosen before (`number`), that number alone.",
         "operationId": "find_known_files_v1_workspaces__wid__imports__iid__files_known_post",
         "parameters": [
           {
@@ -5083,14 +5083,10 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "anyOf": [
-                      {
-                        "type": "integer"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
                   },
                   "title": "Response Find Known Files V1 Workspaces  Wid  Imports  Iid  Files Known Post"
                 }
@@ -29914,6 +29910,7 @@
                 }
               ]
             },
+            "maxItems": 1000,
             "title": "Contents",
             "type": "array"
           }

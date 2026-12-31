@@ -207,7 +207,7 @@ as they are for the pages under `/legacy`.
 | `POST …/imports/{iid}/start` | Reads what has arrived whole. Starting again reads what is new, tries again what failed, and keeps what was read |
 | `GET …/imports`, `GET …/imports/{iid}` | The state, the fields so far, what was set aside, and the files that gave no picture, each with the reason and what helps |
 | `POST …/imports/{iid}/files` | Adds files, such as the folder that one of them needs. A file that gave no picture is taken once more when it is chosen again: it keeps its number, and 0 bytes of it have arrived |
-| `POST …/imports/{iid}/files/known` | Says which of the files that are chosen again have arrived already, by their sizes and what they hold (SHA-256; of a file of more than 16 MiB, the SHA-256 of the SHA-256s of its blocks of 16 MiB), and not by their names |
+| `POST …/imports/{iid}/files/known` | For each file that is chosen again, the numbers of those that have arrived already and hold the same, by their sizes and SHA-256 (of a file of more than 16 MiB, the SHA-256 of the SHA-256s of its blocks of 16 MiB), and not by their names |
 | `DELETE …/imports/{iid}/files/{number}` | Takes one file out, also while it is read. The others keep their numbers. A file of which a field was made stays (409 `import_file_has_fields`) |
 | `PUT …/imports/{iid}/arrangement` | Puts files together or apart (`plan`, and in `change` the fields that this is about), or uses pictures that were set aside (`use`). It says which `version` of the import the window has seen; when another window has changed it since, 409 `import_arrangement_changed` |
 | `PUT /v1/workspaces/{wid}/reading` | Reads all fields of one form, or one field, in another way |

@@ -146,5 +146,5 @@ Content = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", description="What a fi
 class ArrivedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     numbers: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1000, description="Files of an import, by their places in its list")]
-    contents: list[Content | None] = Field(default=[], description="What the browser has sent of each, in the order of `numbers`: by it the file is "
+    contents: list[Content | None] = Field(default=[], max_length=1000, description="What the browser has sent of each, in the order of `numbers`: by it the file is "
                                            "known when it is chosen again")

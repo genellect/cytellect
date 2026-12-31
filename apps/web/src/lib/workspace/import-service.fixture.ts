@@ -196,8 +196,8 @@ export function createImportService<T>({find, named = count => `field-${count}`,
       return {number, received: received(file), bytes: file.bytes};
     });
     if (rest === "/files/known") return (body as {files: Array<{bytes: number; content: string; number: number | null}>}).files.map(({bytes, content, number}) => {
-      const whole = own.files.map(file => !file.out && file.bytes === bytes && file.content.length === bytes ? contentOf(file) : null), known = whole.indexOf(content);
-      return number !== null && (whole[number] === undefined || whole[number] === content) ? number : known >= 0 ? known : null;
+      const held = own.files.map(file => !file.out && file.bytes === bytes && file.content.length === bytes ? contentOf(file) : null);
+      return number !== null && (held[number] === undefined || held[number] === content) ? [number] : held.flatMap((one, at) => one === content ? [at] : []);
     });
     if (rest === "/files" && method === "GET") return own.files.flatMap(({out}, number) => out ? [] : [listed(own, number)]);
     if (rest === "/files") {

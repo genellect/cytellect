@@ -297,9 +297,8 @@ class Arrivals(Protocol):
         """How much is there of each file, and whether it lies at its place."""
         ...
 
-    def contents(self, record: Mapping[str, Any], numbers: Iterable[int], wanted: Collection[str] | None = None) -> dict[int, str]:
-        """What these files hold (views.py, Content), of those that are there whole and of which that is known. `wanted`: not all of
-        them where these are found before."""
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
+        """What these files hold (views.py, Content), of those that are there whole and of which that is known."""
         ...
 
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
@@ -330,11 +329,9 @@ class LocalArrivals:
     def there(self, record: Mapping[str, Any]) -> dict[int, tuple[int, bool]]:
         return arrived_files(self._store, record)
 
-    def contents(self, record: Mapping[str, Any], numbers: Iterable[int], wanted: Collection[str] | None = None) -> dict[int, str]:
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
         found = dict[int, str]()
         for number in numbers:
-            if wanted is not None and {*wanted} <= {*found.values()}:
-                break
             with contextlib.suppress(FileNotFoundError):  # it does not lie at its place, or was taken out at this moment
                 state = (path := import_file(self._store, record, number)).stat()
                 found[number] = content_of(path, state.st_size, state.st_mtime_ns)
@@ -621,24 +618,22 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         arrivals().expect(changed, [number for number in sorted({*again, *range(len(files) - len(new), len(files))}) if files[number].get("copy") and files[number]["bytes"]])
         return file_views(changed, asked)
 
-    @api.post("/v1/workspaces/{wid}/imports/{iid}/files/known", response_model=list[int | None])
+    @api.post("/v1/workspaces/{wid}/imports/{iid}/files/known", response_model=list[list[int]])
     def find_known_files(wid: str, iid: str, body: Checked[KnownFiles], who: Owner):
-        """Which of the files that were chosen again have arrived already: the number of each in the import, or null. They are known by what
-        they hold, and not by their names or times."""
+        """Which of the files that were chosen again have arrived already: for each, the numbers of those in the import that hold the same,
+        whatever they are called (at most 1,000). Of one that is there as it was chosen before (`number`), that number alone."""
         workspace(wid, who)
         record, sizes = listed(wid, iid), {file.bytes for file in body.files}
         numbers = {number for number, file in enumerate(record["files"]) if file["bytes"] in sizes and number not in record["out"]}
         signs = numbers & {file.number for file in body.files if file.number is not None}
-        contents = arrivals().contents(record, sorted(signs))
-        contents |= arrivals().contents(record, sorted(numbers - signs), {file.content for file in body.files} - {*contents.values()})
-        known = {(record["files"][number]["bytes"], content): number for number, content in contents.items()}
-
-        def found(file: KnownFile) -> int | None:
-            if file.number in signs and contents.get(file.number, file.content) == file.content:
-                return file.number  # also where another one holds the same, or nobody knows what this one holds
-            return known.get((file.bytes, file.content))
-
-        return [found(file) for file in body.files]
+        contents, alike = arrivals().contents(record, sorted(signs)), dict[tuple[int, str], list[int]]()
+        as_before = [file.number in signs and contents.get(file.number, file.content) == file.content for file in body.files]
+        if not all(as_before):
+            contents |= arrivals().contents(record, sorted(numbers - signs))
+        for number, content in sorted(contents.items()):
+            if len(same := alike.setdefault((record["files"][number]["bytes"], content), [])) < 1000:
+                same.append(number)
+        return [[file.number] if there else alike.get((file.bytes, file.content), []) for file, there in zip(body.files, as_before, strict=True)]
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ImportView)
     def take_out_file(wid: str, iid: str, number: int, who: Owner):

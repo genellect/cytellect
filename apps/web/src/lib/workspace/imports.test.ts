@@ -311,6 +311,38 @@ describe("files that are chosen again", () => {
     void imports.add(choose(...folder("WT", 7), ...folder("HET", 9)));await world.rest();
     expect(content()[0]).toEqual(folder("WT", 7).map(([path, own]) => [path, own]));expect(content()[2]).toEqual(folder("HET", 9).map(([path, own]) => [path, own]));
   });
+  it("are sent when they are still missing, though another file that has come holds the same, as an empty channel does", async () => {
+    const plate: Array<[string, string, number]> = [["A_c1.tif", "image a1", 7], ["A_c2.tif", "image empty", 7], ["B_c1.tif", "image b1", 7], ["B_c2.tif", "image empty", 7]];
+    for (const [path, time, given] of [["B_c2.tif", 7, "add"], ["B_c2.tif", 9, "add"], ["B_c2.tif", 9, "complete"], ["copy/B_c2.tif", 9, "complete"]] as const) {
+      const {world, window, imports, item, choose, content} = await broken(plate, ["A_c1.tif", "A_c2.tif", "B_c1.tif"]), files = choose([path, "image empty", time]);
+      void (given === "add" ? imports.add(files) : imports.complete(item().key, files));await world.rest();
+      expect([path, time, given, content().flat().filter(([, own]) => own === "image empty").length]).toEqual([path, time, given, 2]);
+      if (given === "complete") {expect(content()).toEqual([plate.map(([path, own]) => [path, own])]);expect(world.service.fields().map(({files}) => files.length)).toEqual([2, 2]);}
+      expect(window.state().items.at(-1)).toMatchObject({stage: "done", missing: []});
+    }
+  });
+  it("are known in a copy of several folders that hold one same file each, whatever the folders are called", async () => {
+    for (const same of ["text settings", "image empty"]) for (const renamed of [(path: string) => path, (path: string) => `backup/${path}`, (path: string) => path.replace("/", " copy/")]) {
+      const plate = ["WT", "KO", "HET"].flatMap((name): Array<[string, string, number]> => [[`${name}/1.tif`, `image ${name} 1`, 7], [`${name}/2.tif`, `image ${name} 2`, 7], [`${name}/same.xml`, same, 7]]);
+      const {world, window, imports, asked, choose, content} = await broken(plate, plate.map(([path]) => path).filter(path => path !== "KO/2.tif")), sent = asked("PUT").length;
+      void imports.add(choose(...plate.map(([path, own]): [string, string, number] => [renamed(path), own, 9])));await world.rest();
+      expect(content()).toEqual([plate.map(([path, own]) => [path, own])]);expect(asked("PUT").slice(sent).every(line => line.includes("/files/4?"))).toBe(true);
+      expect(window.state().items.map(({stage}) => stage)).toEqual(["done"]);
+    }
+  });
+  it("are known in a browser without the newest functions of the language", async () => {
+    const own = Map.groupBy;
+    try {
+      (Map as {groupBy?: unknown}).groupBy = undefined;
+      const {world, imports, choose, content} = await broken(day("day 1", 7), ["day 1/a.tif", "day 1/b.tif"]);
+      void imports.add(choose(...day("copy", 9)));await until(world, () => world.service.imports()[0].files.every(({content, bytes}) => content.length === bytes));
+      expect(content()).toHaveLength(1);
+    } finally {Map.groupBy = own;}
+    await Promise.resolve();
+  });
+  it("say how far they are compared where that takes a while", async () => {
+    expect(underWay({under: {phase: "comparing", done: 3, of: 36, now: null}})).toBe("届いたファイルと照合中：3 / 36");
+  });
   it("are those of another day when only the names and the sizes are the same", async () => {
     const {world, window, imports, choose, content} = await broken(day("Ki67", 7), ["Ki67/a.tif", "Ki67/b.tif"]);
     const later = day("Ki67", 9).map(([path, own, time]): [string, string, number] => [path, own.toUpperCase().replace("IMAGE", "image"), time]);

@@ -107,7 +107,9 @@ export const toStorage = (send: Put = put, now = () => performance.now()): FileW
   /** Only what the service has noted is there. It says less when the storage did not put the parts together just now, or has lost one:
    * then the file goes on after a moment, with what is missing. */
   async function told(number: number, file: File): Promise<number> {
-    contents.set(number, await within(hashesOf(number).content(file.size, (from, to) => read(file, from, to, signal)), signal));hashes.delete(number);
+    // It has come. Where it cannot be read once more only for this, nothing is said of what it holds.
+    if (!contents.get(number)) contents.set(number, await within(hashesOf(number).content(file.size, (from, to) => read(file, from, to, signal)), signal).catch(error => {if (signal.aborted) throw error;return null;}));
+    hashes.delete(number);
     const {received} = await arrived(number), times = short.get(number) ?? 0;
     if (received < file.size) {short.set(number, times + 1);await within(wait(1000 * 2 ** Math.min(times, TRIES - 1)), signal);}
     return received;

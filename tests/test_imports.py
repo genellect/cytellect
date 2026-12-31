@@ -400,9 +400,9 @@ def content_of(content, block=16 * 1024**2):
 def test_files_that_are_chosen_again_are_known_by_what_they_hold(lab, monkeypatch):
     client, _, wid = lab
     monkeypatch.setattr(module, "CONTENT_BLOCK", 4)
-    contents = [b"day1", b"day2", b"long file", b"long", b"gone"]
+    contents = [b"day1", b"day2", b"long file", b"long", b"gone", b"day1"]
     iid = announce(client, wid, [(f"{number}.tif", content) for number, content in enumerate(contents)]).json()["id"]
-    for number in (0, 1, 2, 4):
+    for number in (0, 1, 2, 4, 5):
         assert send(client, wid, iid, number, contents[number]).status_code == 200
     assert client.delete(f"/v1/workspaces/{wid}/imports/{iid}/files/4", headers=HEADERS).status_code == 200
 
@@ -413,12 +413,12 @@ def test_files_that_are_chosen_again_are_known_by_what_they_hold(lab, monkeypatc
         return answer.json()
 
     before = module.content_of.cache_info().misses
-    assert known((b"day2", 1)) == [1] and module.content_of.cache_info().misses == before + 1  # the others are not read for it
-    assert known((b"day2", None), (b"long file", None), (b"day1", 0)) == [1, 2, 0]
+    assert known((b"day2", 1)) == [[1]] and module.content_of.cache_info().misses == before + 1  # the others are not read for it
+    assert known((b"day2", None), (b"long file", None), (b"day1", 0), (b"day1", None)) == [[1], [2], [0], [0, 5]]  # all that hold the same
     # One other byte makes another file, also under the same name. What was taken out is not there.
-    assert known((b"day3", 0), (b"Long file", 2), (b"gone", None), (b"gone", 4)) == [None, None, None, None]
-    assert known((b"long", 3)) == [3] and known((b"long", None)) == [None]  # nobody knows what that one holds
-    assert module.content_of.cache_info().misses == before + 3  # each is read once
+    assert known((b"day3", 0), (b"Long file", 2), (b"gone", None), (b"gone", 4)) == [[], [], [], []]
+    assert known((b"long", 3)) == [[3]] and known((b"long", None)) == [[]]  # nobody knows what that one holds
+    assert module.content_of.cache_info().misses == before + 4  # each is read once
 
 
 def test_a_file_can_be_taken_out_of_an_import(lab):

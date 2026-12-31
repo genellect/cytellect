@@ -1684,8 +1684,8 @@ export interface paths {
         put?: never;
         /**
          * Find Known Files
-         * @description Which of the files that were chosen again have arrived already: the number of each in the import, or null. They are known by what
-         *     they hold, and not by their names or times.
+         * @description Which of the files that were chosen again have arrived already: for each, the numbers of those in the import that hold the same,
+         *     whatever they are called (at most 1,000). Of one that is there as it was chosen before (`number`), that number alone.
          */
         post: operations["find_known_files_v1_workspaces__wid__imports__iid__files_known_post"];
         delete?: never;
@@ -13908,7 +13908,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (number | null)[];
+                    "application/json": number[][];
                 };
             };
             /** @description Validation Error */

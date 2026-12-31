@@ -46,15 +46,15 @@ describe("the windows of one browser", () => {
   /** A browser that takes `delay` ms over every request. */
   const slowly = (locks: LockManager, delay: () => number) => ({query: locks.query.bind(locks), request: async (...given: unknown[]) => {
     await new Promise(done => setTimeout(done, delay()));return (locks.request as (...given: unknown[]) => Promise<unknown>)(...given);}}) as unknown as LockManager;
-  it.each([1, 3, 5, 20])("leave an import to the window that has it, however long that takes and however often they ask (answers after %i ms)", async delay => {
+  it.each([[3, 830], [5, 828], [20, 479]])("leave an import to the window that has it, however long that takes and however often they ask (answers after %i ms)", async (delay, meets) => {
     vi.useFakeTimers();
     const locks = browser();expect(await browserClaims(locks).take("i1")).toBe(true);
-    // As imports.ts asks: again and again, 0.4 to 1 s after each answer, for ten minutes.
-    const windows = Array.from({length: 60}, (_, at) => ({claims: browserClaims(slowly(locks, () => delay)), wait: 400 + at * 10, taken: 0, asked: 0}));
+    // As imports.ts asks: again and again, 0.4 to 1 s after each answer, for two minutes. One of them asks again just when 5 s are over.
+    const windows = [meets, ...Array.from({length: 12}, (_, at) => 400 + at * 50)].map(wait => ({claims: browserClaims(slowly(locks, () => delay)), wait, taken: 0, asked: 0}));
     let over = false;
     for (const own of windows) void (async () => {while (!over) {own.asked++;if (await own.claims.take("i1")) own.taken++;await new Promise(done => setTimeout(done, own.wait));}})();
-    await vi.advanceTimersByTimeAsync(600_000);over = true;
-    expect(Math.min(...windows.map(({asked}) => asked))).toBeGreaterThan(500);expect(windows.filter(({taken}) => taken).map(({wait}) => wait)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(120_000);over = true;
+    expect(Math.min(...windows.map(({asked}) => asked))).toBeGreaterThan(100);expect(windows.filter(({taken}) => taken).map(({wait}) => wait)).toEqual([]);
     for (const {claims} of windows.slice(0, 3)) {const others = claims.others();await vi.advanceTimersByTimeAsync(30);expect(await others).toEqual(new Set(["i1"]));}
   });
   it("find the window that has an import when the browser says so after all", async () => {

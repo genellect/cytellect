@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 import statements
 from cytellect_api.cloud import arrivals
+from cytellect_api.cloud.arrivals import note
 from cytellect_api.cloud.objects import Objects
 from cytellect_api.db import imports, jobs, workspaces
 from fake_s3 import FakeS3, Kept, Refused
@@ -128,9 +129,21 @@ def test_what_the_browser_says_that_it_has_sent_is_known_when_it_is_chosen_again
         return lab.of(iid, "/files/known", json={"files": [{"bytes": size, "content": content, "number": number} for size, content, number in files]})
 
     # Under whatever name; and of a file of which nothing was said, its path, size and time of change decide.
-    assert known((100, said[0], None), (PIECE + 1, said[1], 1), (100, said[2], 2), (100, said[2], None)) == [0, 1, 2, None]
-    assert known((100, said[3], 0), (99, said[0], None), (100, said[3], None)) == [None, None, None]
+    assert known((100, said[0], None), (PIECE + 1, said[1], 1), (100, said[2], 2), (100, said[2], None)) == [[0], [1], [2], []]
+    assert known((100, said[3], 0), (99, said[0], None), (100, said[3], None)) == [[], [], []]
     lab.of(iid, "/files/known", 422, json={"files": [{"bytes": 1, "content": "x"}]})
+    lab.of(iid, "/arrived", 422, json={"numbers": [0], "contents": [None] * 1001})
+    # Said later, it is noted beside what is known by then; and what was said is not taken back.
+    before = lab.saved(iid)
+    for contents in ([None, None, said[2]], [None, None, None], [said[3], None, said[3]]):
+        assert [one["received"] for one in lab.of(iid, "/arrived", json={"numbers": [0, 1, 2], "contents": contents})] == [100, PIECE + 1, 100]
+    assert lab.saved(iid) == {**before, "2": {**before["2"], "content": said[2]}} and known((100, said[2], None)) == [[2]]
+    # What a container has found in a file stands, whatever is said of it after that.
+    with lab.store.transaction() as conn:
+        note(conn, iid, {0: {**before["0"], "sha256": said[3]}})
+    before = lab.saved(iid)
+    lab.of(iid, "/arrived", json={"numbers": [0], "contents": [said[0]]})
+    assert lab.saved(iid) == before and known((100, said[3], None), (100, said[0], None)) == [[0], []]
 
 
 def test_after_a_break_only_what_is_missing_is_sent(lab):

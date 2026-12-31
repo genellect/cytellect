@@ -21,7 +21,7 @@ from ..db import Store, imports, uid, workspaces
 from ..files import StorageError
 from ..imports import ReceivedView
 from ..request_body import Checked
-from ..views import AddressesRequest, ArrivedRequest, FileAddresses
+from ..views import CONTENT_BLOCK, AddressesRequest, ArrivedRequest, FileAddresses
 from .objects import LINK_SECONDS, ObjectExists, Objects, Part, incoming_key, incoming_prefix
 
 PIECE = 16 * 1024**2  # bytes. On a slow line a larger piece shows no progress for minutes, and a break costs as much
@@ -86,6 +86,11 @@ def all_copies(conn: Connection, iid: str) -> dict[int, int]:
     return {int(number): int(copy) for number, copy in (one.split(":") for one in said.split(","))} if said else {}
 
 
+def content_in(entry: Mapping[str, Any]) -> str | None:
+    """What a file holds (views.py, Content): as a container has found it, where that is the same value, and else as the browser has said."""
+    return entry["sha256"] if entry["sha256"] and entry["bytes"] <= CONTENT_BLOCK else entry.get("content")
+
+
 def note(conn: Connection, iid: str, entries: Mapping[int, Mapping[str, Any]]) -> None:
     """Puts these entries in the place of those of the same files, and leaves the others as they are now."""
     merged = "(coalesce(storage::jsonb, '{}'::jsonb) || cast(:entries as jsonb))::json" if _postgres(conn) else (
@@ -129,11 +134,11 @@ class CloudArrivals:
             found[number] = _short(come, record["files"][number]["bytes"]), False
         return found
 
-    def contents(self, record: Mapping[str, Any], numbers: Iterable[int], wanted: Collection[str] | None = None) -> dict[int, str]:
-        """As the browser has said when it had sent them: the API does not read the files."""
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
+        """The API does not read the files for it."""
         with self._store.read() as conn:
             entries = entries_of(conn, record["id"], numbers)
-        return {number: entry["content"] for number, entry in entries.items() if entry.get("content") and entry.get("copy", 0) == record["files"][number].get("copy", 0)}
+        return {number: content for number, entry in entries.items() if (content := content_in(entry)) and entry.get("copy", 0) == record["files"][number].get("copy", 0)}
 
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
         """The copy that comes has a name of its own."""
@@ -211,31 +216,40 @@ class CloudArrivals:
         # Said below as not there, but where nothing was answered at all, or of an empty file, which no number can call missing.
         refused = [answer for answer in found.values() if isinstance(answer, StorageError)]
         new = [number for number in asked if number not in there and found[number] == record["files"][number]["bytes"]]
-        noted = there | (self._note(lab, record, new, contents) if new else set())
+        said = [number for number in asked if number in there and contents.get(number)]
+        noted = there | (self._note(lab, record, [*new, *said], contents) if new or said else set())
         if refused and (len(refused) == len(asked) or any(isinstance(found[number], StorageError) and not record["files"][number]["bytes"] for number in asked)):
             raise refused[0]
         return [{"number": number, "bytes": (size := record["files"][number]["bytes"]),
                  "received": size if number in noted else 0 if isinstance(come := found[number], StorageError) else _short(come, size)} for number in asked]
 
     def _note(self, lab: str, record: Mapping[str, Any], new: Collection[int], contents: Mapping[int, str | None]) -> set[int]:
-        """Returns the files that are noted: one may have been taken out meanwhile, or is to come once more."""
-        iid = record["id"]
+        """Returns the files that are noted: one may have been taken out meanwhile, or is to come once more. Where the same copy is noted
+        already, that stands, and only what the browser says of it is added: a container may have read the file since."""
+        iid, there = record["id"], set[int]()
         with self._store.transaction() as conn:
             choices = conn.execute(select(imports.c.choices).where(imports.c.id == iid)).scalar_one_or_none()
             if choices is None:
                 raise HTTPException(404, "import_not_found")
             now, before = chosen(conn, iid, new), entries_of(conn, iid, new)
-            kept = {}
+            kept, told = dict[int, dict[str, Any]](), dict[int, dict[str, Any]]()
             for number in new:
                 size, copy = record["files"][number]["bytes"], record["files"][number].get("copy", 0)
-                if number in now and now[number].get("copy", 0) == copy and number not in choices.get("out", ()):
+                if number not in now or now[number].get("copy", 0) != copy or number in choices.get("out", ()):
+                    continue
+                said = {"content": content} if (content := contents.get(number)) else {}
+                if number in before and before[number].get("copy", 0) == copy:
+                    there.add(number)
+                    if said and content_in(before[number]) is None:
+                        told[number] = {**before[number], **said}
+                else:
                     kept[number] = {"key": self._key(lab, record, number), "codec": "none", "sha256": None, "bytes": size, "stored_bytes": size,
-                                    **({"copy": copy} if copy else {}), **({"content": content} if (content := contents.get(number)) else {})}
-            if kept:
-                note(conn, iid, kept)
-        old = [before[number]["key"] for number, entry in kept.items() if number in before and before[number]["key"] != entry["key"]]
-        self._objects.delete_quietly([*old, *(self._key(lab, record, number) for number in new if number not in kept)])
-        return {*kept}
+                                    **({"copy": copy} if copy else {}), **said}
+            if kept or told:
+                note(conn, iid, {**kept, **told})
+        useless = {before[number]["key"] for number in kept if number in before} | {self._key(lab, record, number) for number in new if number not in there and number not in kept}
+        self._objects.delete_quietly(sorted(useless - {entry["key"] for entry in ({**before, **kept}).values()}))
+        return {*kept, *there}
 
     # --- one file ---
 
