@@ -213,12 +213,18 @@ for (const [part, step] of [["/jobs", "statistics"], ["/jobs", "figure"], ["resu
     await page.waitForTimeout(3000);
     expect(written).toEqual([]);
     await expect(results.getByRole("button", { name: "計算", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "読み込めません。" })).toHaveCount(1);
     // The button stays under the keyboard while it is asked again.
     await again.focus();
     await page.keyboard.press("Enter");
     await expect(again).toHaveAttribute("aria-disabled", "true");
     await expect(again).toBeFocused();
     await expect(again).not.toHaveAttribute("aria-disabled");
+    await expect(again).toBeFocused();
+    // What cannot be read for good does not keep the researcher from calculating; still nothing is calculated by itself.
+    if (step === "statistics") await expect(results.getByRole("button", { name: "計算", exact: true }).first()).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(written).toEqual([]);
     lost.clear();
     await page.keyboard.press("Enter");
     await expect(again).toHaveCount(0);

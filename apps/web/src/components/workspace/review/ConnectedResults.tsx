@@ -260,6 +260,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // Why what was saved, or some of it, could not be read. It is not known then whether a choice has its result: none is calculated by the
   // screen itself, until it is read. `turn`: the last asking for it that ended.
   const [historyLost,setHistoryLost]=useState({reason:"",turn:-1}),[historyTurn,setHistoryTurn]=useState(0),historyAsked=historyLost.turn!==historyTurn;
+  // Pressed 「再読み込み」, and it did not come again: what cannot be read for good keeps the researcher from no calculation of their own.
+  const [historyPressed,setHistoryPressed]=useState(Infinity),historyTried=!!historyLost.reason&&historyLost.turn>=historyPressed;
   // One entry per saved result, with its latest figure: a setting redrawn on its own is not another saved figure.
   const savedResults=history.filter((entry,index)=>history.findIndex(other=>other.job===entry.job)===index);
   const receivedSpec=useRef(""),savedDraft=useRef("");
@@ -717,7 +719,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const before=resultMode&&!demo&&!loading&&inputsChanged&&!otherChoice&&!stale;
   const pending=resultMode&&!before&&(!saved||stale||outdatedOpening||(!!saved.historical&&!sameMethod(saved.operation,saved.result.spec,chosenMethod,testWithheld(saved.result)))||otherChoice);
   // What was saved is still on its way: nothing is said of the images or of a result yet, and nothing can be pressed that would make one anew.
-  const unreadResults=!demo&&!busy&&!saved&&(workspace?!historyLoaded||(history.length?!opened:!!historyLost.reason):loading);
+  const unreadResults=!demo&&!busy&&!saved&&(workspace?!historyTried&&(!historyLoaded||(history.length?!opened:!!historyLost.reason)):loading);
+  const waitsForResults=loading&&!demo&&!!saved?.historical||unreadResults;
   const unanswered=pending||before&&outdatedOpening;
   // Regions whose brightness was cut off are counted beside the choice (F9): those that the shown result analysed, as the service says;
   // before there is one, those of the measured fields, once all of them are read. With a filter of the nuclei it is not known here
@@ -771,12 +774,12 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
   // On グラフ it stands once its drawing is there (EditableFigure says so).
-  const readHistory=()=>setHistoryTurn(value=>value+1);
+  const readHistory=()=>setHistoryTurn(value=>value+1),readPressed=()=>{setHistoryPressed(historyTurn+1);readHistory();};
   useSignedInAgain(!demo&&!!historyLost.reason,readHistory);
   const nothingToWaitFor=historyLoaded&&(mode!=="figure"||!history.length);
   useEffect(()=>{if(nothingToWaitFor)stands();},[nothingToWaitFor]);
   const known=useEffectEvent(()=>onRead?.());
-  useEffect(()=>{if(historyLoaded)known();},[historyLoaded]);
+  useEffect(()=>{if(historyLoaded||historyTried)known();},[historyLoaded,historyTried]);
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&!historyLost.reason&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
   // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
@@ -937,8 +940,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       {mode==="figure"&&figureChoices.length>0&&<label className={styles.figureHistory}>保存した図<select value={pending?"":saved?.job||""} onChange={event=>{const selected=savedResults.find(value=>value.job===event.target.value);if(selected)showRecorded(selected);}}><option value="" disabled>結果を選ぶ</option>{figureChoices.map(entry=><option key={entry.job} value={entry.job}>{savedFigureName(entry)}</option>)}</select></label>}
       {mode==="statistics"&&operation!=="distribution"&&(<NeededDetails className={styles.metadata} summary="実験情報" arrived={saved?.job} needed={!demo&&!experiment&&!comparable||!saved&&!experiment}>{experiment&&<p className={styles.derivedNote}>群・試料・実験回・撮影日・対応ペアは、実験デザインから決まります。{onEditExperiment&&<button type="button" onClick={onEditExperiment}>実験デザインを編集</button>}</p>}<div className={styles.tableScroll} tabIndex={0}><table><thead><tr><th>視野</th>{["群","試料","実験回","撮影日",...(paired&&operation==="comparison"?["対応ペア"]:[])].map(value=><th key={value}>{value}</th>)}</tr></thead><tbody>{sources.map(source=><tr key={source.field}><th><button onClick={()=>onSource(source.field)}>{source.label}</button></th>{(["condition","sample","experimental_unit","acquisition_date",...(paired&&operation==="comparison"?["pair"]:[])] as Array<keyof Metadata>).map(key=><td key={key}><input maxLength={80} readOnly={demo||source.field in derived} aria-label={`${source.label} ${key}`} value={String(source.metadata[key]??"")} onChange={event=>editMetadata(source.field,key,event.target.value)}/></td>)}</tr>)}</tbody></table></div></NeededDetails>)}
       {!unreadResults&&!!colourList?.lost&&stainUnknown&&<OnItsWay className={`${styles.current} ${styles.unread}`} lost="どの染色がどれかを読み込めません。" asking={colourList.asking} onAgain={colourList.again}/>}
-      {!demo&&!unreadResults&&!!historyLost.reason&&<OnItsWay className={`${styles.current} ${styles.unread}`} lost={historyLost.reason} asking={historyAsked} onAgain={readHistory}/>}
-      {loading&&!demo&&saved?.historical||unreadResults?shown&&<OnItsWay className={styles.current} text="読み込み中…" lost={historyLost.reason} asking={historyAsked} onAgain={readHistory}/>:pending?<>
+      {(waitsForResults?shown:!demo&&!!historyLost.reason)&&<OnItsWay className={`${styles.current} ${styles.unread}`} text="読み込み中…" lost={historyLost.reason} asking={historyAsked} onAgain={readPressed}/>}
+      {waitsForResults?null:pending?<>
         {recorded.length>0&&savedChips}
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
         <div className={styles.resultGrid} data-columns={busy||demo?2:1}>

@@ -279,7 +279,7 @@ seconds. Until it is known what is saved, 「読み込み中…」 stands alone:
 screen says what is missing and offers 「再読み込み」, which stays, with the focus, while it is asked again; the focus then goes to what came. The same is offered for what has been on
 its way for 15 seconds. Only a 404 says that there is none; the end of a session does not, and what it kept away is read after the next sign-in.
 While the list of saved results or one of them could not be read, the screen calculates nothing by itself, and
-「計算」 is there only where at least one could be read. Until the list of
+「計算」 is there only where at least one could be read, or where 「再読み込み」 was pressed in vain. Until the list of
 colours and the nucleoli of each nucleus are read, a value that needs them is not calculated at all, as it could be that of another stain. Of
 many saved results that get no answer, the first twenty are asked for and no more. An adopted result whose values do not come now keeps its counts, so that its field is neither detected again nor left out of a
 comparison.
