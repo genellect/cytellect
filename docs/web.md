@@ -258,15 +258,23 @@ An analysis opens in steps, and nothing waits for what it does not need:
 
 1. The analysis, its fields, adopted results, selection, stains, links, settings and messages are asked for together. On the Web service that
    is as soon as the page knows the number in its address, while it is still asked who is signed in and the script of the screen is on its
-   way (`lib/workspace/early-reads.ts`); `request` gives an answer only to the person whom it is about. Each answer is taken once.
+   way (`lib/workspace/early-reads.ts`); `request` gives an answer only to the person whom it is about. Each answer is taken once. One that
+   failed for want of a connection, or with 429 or 5xx, is asked for once more when the screen needs it.
 2. With these the names, the counts and the controls stand. A stain setting or a link that could not be read is said, and holds nothing up.
 3. The stains that the screen shows are read with the outlines of the results in use, and appear with them in one step: no image without its
-   outlines, and no merge without one of its stains. Meanwhile 「画像を読み込み中…」 stands in the place.
-4. Behind them: the small images of the list, the table of the nuclei and the other stains of the field. A stain or a field that is chosen
+   outlines, and no merge without one of its stains. Meanwhile 「画像を読み込み中…」 stands in the place,
+   which has its final height. Two groups side by side appear together, on the range that they share; after two seconds the one that is there
+   stands alone, and the line above says 「表示範囲：画像ごと」. An image that cannot be read says so, with 「再読み込み」, and the merge goes on
+   with the stains that are there.
+4. Behind them, after four seconds at most: the small images of the list, the table of the nuclei, the other stains of the field, the run, the
+   corrections, the colours of all images, the saved results and what the files say of their acquisition. One processor of the service answers all of it. A stain or a field that is chosen
    meanwhile is read at once, and what arrives late changes no choice (`showFields`).
 
 With `?step=statistics` or `?step=figure` the saved result comes first. The images are read once it stands, once 画像 is opened, or after four
-seconds.
+seconds. Until it is known what is saved, 「読み込み中…」 stands alone: no measure, no number of fields and no button that calculates.
+
+What is decided on the screen is checked against the selection that the screen shows (`show` of the adapter). A reading that did not succeed
+as a whole changes neither.
 
 | What | Read |
 |---|---|
