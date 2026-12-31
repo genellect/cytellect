@@ -254,11 +254,25 @@ An experiment can hold a thousand images (requirement I07), so the screen reads 
 on it, and for all others their counts (2026-12-25, F6 of the [cloud migration plan](drafts/cloud-migration/units-images.md#f6-枚数色の数容量の上限を見直す)).
 Nothing about it shows, except that an image can appear a moment after its card.
 
+An analysis opens in steps, and nothing waits for what it does not need:
+
+1. The analysis, its fields, adopted results, selection, stains, links, settings and messages are asked for together. On the Web service that
+   is as soon as the page knows the number in its address, while it is still asked who is signed in and the script of the screen is on its
+   way (`lib/workspace/early-reads.ts`); `request` gives an answer only to the person whom it is about. Each answer is taken once.
+2. With these the names, the counts and the controls stand. A stain setting or a link that could not be read is said, and holds nothing up.
+3. The stains that the screen shows are read with the outlines of the results in use, and appear with them in one step: no image without its
+   outlines, and no merge without one of its stains. Meanwhile 「画像を読み込み中…」 stands in the place.
+4. Behind them: the small images of the list, the table of the nuclei and the other stains of the field. A stain or a field that is chosen
+   meanwhile is read at once, and what arrives late changes no choice (`showFields`).
+
+With `?step=statistics` or `?step=figure` the saved result comes first. The images are read once it stands, once 画像 is opened, or after four
+seconds.
+
 | What | Read |
 |---|---|
 | The fields, their design and their stains | Whole, when the workspace opens and after a change |
 | Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
-| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
+| The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), the stains that are shown first, and again when it comes back after 120 others |
 | The image of a card in a list | A small one (`size=small`) of the nuclei, or, while they are not known, of the first stain that shows anything, when the card scrolls into view, four at a time |
 | A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |
 | A comparison | Its estimates, tests, counts and conditions (`GET /v1/jobs/{id}/result?observations=false`). The value of every nucleus is read when 図の元データ is opened, 1,000 rows at a time (`GET /v1/jobs/{id}/observations`) |
