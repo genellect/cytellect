@@ -1275,7 +1275,7 @@ describe("the analysis that the screen shows",()=>{
   }
   it.each([["behind the work",false],["that is followed since the opening",true]])("is a new one at once while nuclei are detected %s; the detection goes on, and nothing of it comes to the new one",async(_,resumed)=>{
     const {old,next,screen,detection,finish,report,cancelWorkspaceRun}=await detecting({resumed});
-    expect(old.runtime.getSnapshot().busy).toBe(true);expect(old.runtime.unfinished()).toBe(false);
+    expect(old.runtime.getSnapshot().busy).toBe(true);expect(old.runtime.unfinished()).toBeNull();
     screen.beginNew("w");const shown=screen.getSnapshot();
     expect(shown.runtime).toBe(next.runtime);expect(shown.count).toBe(1);const empty=next.runtime.getSnapshot();
     expect(empty).toMatchObject({busy:false,loading:false,operation:"",error:"",messages:[],progress:{},data:{workspaceId:"",fields:[]}});
@@ -1284,7 +1284,7 @@ describe("the analysis that the screen shows",()=>{
     // Images that waited for a detection of the one before are none of this one.
     expect(await next.runtime.detectNuclei(["f1"])).toEqual([]);
     // What is chosen now is for a workspace of its own.
-    await screen.workspaceForImages();expect(next.adapter.create).toHaveBeenCalledTimes(1);expect(old.adapter.create).not.toHaveBeenCalled();
+    await screen.getSnapshot().runtime.workspaceForImages();expect(next.adapter.create).toHaveBeenCalledTimes(1);expect(old.adapter.create).not.toHaveBeenCalled();
   });
   it("is what the address names, but neither the address of the one that was left nor its going",async()=>{
     // Pressed before the first reading began, or after it: the address follows the new analysis only later.
@@ -1294,25 +1294,42 @@ describe("the analysis that the screen shows",()=>{
       screen.beginNew("w");screen.visit("w");screen.visit(undefined);expect(load).not.toHaveBeenCalled();
       expect(next.runtime.getSnapshot().data?.workspaceId).toBe("");
       // It gets its own ID, which opens nothing again; another address does, also that of the one before.
-      next.adapter.create.mockResolvedValue({id:"new",title:""});await screen.workspaceForImages();screen.visit("new");expect(load).not.toHaveBeenCalled();
+      next.adapter.create.mockResolvedValue({id:"new",title:""});await screen.getSnapshot().runtime.workspaceForImages();screen.visit("new");expect(load).not.toHaveBeenCalled();
       screen.visit("w");expect(load).toHaveBeenCalledExactlyOnceWith("w");await vi.waitFor(()=>expect(next.runtime.getSnapshot().busy).toBe(false));
     }
   });
   it("is not left before what needs this page has ended",async()=>{
     const {runtime,adapter,writeSpecification}=fixture(),gate=()=>{let open:()=>void=()=>undefined;const wait=new Promise<void>(resolve=>{open=resolve;});return {wait,open};};
-    const opening=runtime.load("w");expect(runtime.getSnapshot().busy).toBe(true);expect(runtime.unfinished()).toBe(false);await opening;expect(runtime.unfinished()).toBe(false);
+    const opening=runtime.load("w");expect(runtime.getSnapshot().busy).toBe(true);expect(runtime.unfinished()).toBeNull();await opening;expect(runtime.unfinished()).toBeNull();
     const saving=gate(),write=writeSpecification.getMockImplementation()!;writeSpecification.mockImplementationOnce(async(...value)=>{await saving.wait;return write(...value);});
-    const saved=runtime.saveSettings("nuclei");expect(runtime.unfinished()).toBe(true);saving.open();await saved;expect(runtime.unfinished()).toBe(false);
+    const saved=runtime.saveSettings("nuclei");expect(runtime.unfinished()).toBe("short");saving.open();await saved;expect(runtime.unfinished()).toBeNull();
     const correcting=gate(),edit=adapter.editMask.getMockImplementation()!;adapter.editMask.mockImplementationOnce(async(...value)=>{await correcting.wait;return edit(...value);});
-    const corrected=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);expect(runtime.unfinished()).toBe(true);correcting.open();await corrected;expect(runtime.unfinished()).toBe(false);
-    const undone=runtime.undo("f1","nuclei");expect(runtime.unfinished()).toBe(true);await undone;expect(runtime.unfinished()).toBe(false);
+    const corrected=runtime.editMask("f1","nuclei","corrected","add",[[1,1],[4,1],[4,4]]);expect(runtime.unfinished()).toBe("short");correcting.open();await corrected;expect(runtime.unfinished()).toBeNull();
+    const undone=runtime.undo("f1","nuclei");expect(runtime.unfinished()).toBe("short");await undone;expect(runtime.unfinished()).toBeNull();
     const answering=gate(),reply=adapter.draft.getMockImplementation()!;adapter.draft.mockImplementationOnce(async()=>{await answering.wait;return reply();});
-    const answered=runtime.requestProposal("x","f1");expect(runtime.unfinished()).toBe(true);answering.open();await answered;expect(runtime.unfinished()).toBe(false);
+    const answered=runtime.requestProposal("x","f1");expect(runtime.unfinished()).toBe("long");answering.open();await answered;expect(runtime.unfinished()).toBeNull();
   });
   it("is not left before an action that waits for the detection is done",async()=>{
     const {old:{runtime},detection,finish}=await detecting();
-    const saved=runtime.saveSettings("nuclei");await vi.waitFor(()=>expect(runtime.getSnapshot().waiting).not.toBe(""));expect(runtime.unfinished()).toBe(true);
-    finish();await detection;await saved;expect(runtime.unfinished()).toBe(false);
+    const saved=runtime.saveSettings("nuclei");await vi.waitFor(()=>expect(runtime.getSnapshot().waiting).not.toBe(""));expect(runtime.unfinished()).toBe("long");
+    finish();await detection;await saved;expect(runtime.unfinished()).toBeNull();
+  });
+  it("is not left before what was asked for while its groups and stains are saved: a measurement counts from the press, also while it waits for its turn",async()=>{
+    const {runtime,adapter}=fixture(false);await runtime.load("w");
+    let save:()=>void=()=>undefined,end:()=>void=()=>undefined;
+    adapter.isSelectionCurrent.mockImplementationOnce(async()=>{await new Promise<void>(resolve=>{save=resolve;});return true;});
+    const run=adapter.run.getMockImplementation()!;adapter.run.mockImplementation(async(...value)=>{await new Promise<void>(resolve=>{end=resolve;});return run(...value);});
+    const told:Array<ReturnType<typeof runtime.unfinished>>=[];
+    const setting=runtime.applySetup({stains:[],design:null});await vi.waitFor(()=>expect(adapter.isSelectionCurrent).toHaveBeenCalled());expect(runtime.unfinished()).toBe("short");
+    const measured=runtime.run("nuclei","f1");expect(runtime.unfinished()).toBe("long");
+    const stop=runtime.subscribe(()=>{told.push(runtime.unfinished());});
+    save();await setting;await vi.waitFor(()=>expect(adapter.run).toHaveBeenCalledTimes(1));expect(runtime.unfinished()).toBe("long");
+    // The way out is off all the while, without a moment in between.
+    expect(new Set(told)).toEqual(new Set(["long"]));stop();end();await measured;expect(runtime.unfinished()).toBeNull();
+    // Two steps that are one for the researcher are one here too.
+    const seen:typeof told=[];const over=runtime.subscribe(()=>{seen.push(runtime.unfinished());});
+    await runtime.together(async()=>{await runtime.saveSettings("nuclei");await runtime.saveSettings("nuclei");});over();
+    expect(seen.pop()).toBeNull();expect(new Set(seen)).toEqual(new Set(["short"]));
   });
   it("leaves the one before with the measure that was chosen during its detection, and with the one that is being saved",async()=>{
     const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},{old,next,screen,detection,finish}=await detecting();

@@ -1,6 +1,6 @@
 import type {createWorkspaceRuntime} from "./use-workspace-runtime";
 
-type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, "getSnapshot" | "load" | "leave" | "workspaceForImages" | "takeFields">;
+type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, "getSnapshot" | "load" | "leave" | "takeFields">;
 
 /**
  * Which analysis a screen shows. Every new analysis has a runtime of its own: what still answers for the one that was left (a detection,
@@ -25,15 +25,15 @@ export function createWorkspaceScreen<R extends Runtime>(make: (begun: boolean) 
       if (current && (current.workspaceId || undefined) === address) return;
       void shown.runtime.load(address).catch(() => {/* The screen shows why. */});
     },
-    /** Shows a new, empty analysis from now on. What the service does for the one before goes on there. */
+    /** Shows a new, empty analysis from now on, and gives it. What the service does for the one before goes on there. */
     beginNew(address: string | undefined) {
       shown.runtime.leave();
       beside = {address};
       shown = {runtime: make(true), count: shown.count + 1};
       for (const listener of listeners) listener();
+      return shown.runtime;
     },
-    // The imports outlive an analysis that is left: they ask the one that is shown when they ask.
-    workspaceForImages: (title?: string) => shown.runtime.workspaceForImages(title),
+    // The imports outlive an analysis that is left: images that came are shown by the one that is there then.
     takeFields: () => shown.runtime.takeFields(),
   };
 }

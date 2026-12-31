@@ -125,8 +125,10 @@ function ShowcaseProvider({children}:{children:ReactNode}){
   return <ShowcaseContext.Provider value={value}>{children}<UploadDialog kind={upload} onClose={close}/></ShowcaseContext.Provider>;
 }
 const ELSEWHERE="ほかの画面の画像の読み取り";
-/** A new analysis was asked for, and something of this one comes to its end first. */
-const LEAVING="終わりしだい新しいワークスペースを開きます";
+/** A new analysis was asked for: it follows what is saved now (``dropped``: images were dropped meanwhile), or something that can take
+ * minutes began before it. In the Web service the button leads to the list, where a new one is called as its button there. */
+const NEW_ONE=CLOUD_MODE?"新しい解析":"新しいワークスペース";
+const LEAVING={kept:`終わりしだい${NEW_ONE}を開きます`,dropped:`終わりしだい${NEW_ONE}を開きます。画像は、開いたあとで入れてください`,back:`${NEW_ONE}は、これが終わると開けます`};
 const DROP_PROBLEMS=[FOLDER_UNREADABLE,NO_IMAGES];
 const steps=new Set(["image","statistics","figure"]);
 function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
@@ -141,7 +143,10 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   // So does the cell of the experiment that images were added to: they go there, before what their names say.
   const [places,setPlaces]=useState<Places>(savedPlaces);
   useEffect(()=>savePlaces(places),[places]);
+  // True from 「戻る」 on until the page is read anew: the address belongs to the other analysis by now.
+  const leavingPage=useRef(false);
   const record=useEffectEvent((workspaceId:string)=>{
+    if(leavingPage.current)return;
     // (An analysis that was left a moment ago does not write its ID over the new one.)
     if(!runtime.isShown())return;
     if(onId){onId(workspaceId);return;}
@@ -154,9 +159,15 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   useEffect(()=>{if(unwritten&&runtime.workspaceId&&!runtime.busy)record(runtime.workspaceId);},[unwritten,runtime.workspaceId,runtime.busy,onId]);
   /** A new analysis from this moment: what is chosen next is for it. Nothing of the one before is left on the screen or can reach it. */
   function beginNew(){
-    runtime.beginNew();void imports.open(null);
-    const url=new URL(window.location.href);url.searchParams.delete("id");window.history.replaceState(window.history.state,"",url);
+    imports.beginNew(runtime.beginNew().workspaceForImages);
+    // 「戻る」 brings back the one before. (One without an ID in the address has nothing to come back to.)
+    const url=new URL(window.location.href);if(!url.searchParams.has("id"))return;
+    url.searchParams.delete("id");window.history.pushState(window.history.state,"",url);
   }
+  // 「戻る」 and 「進む」 between analyses read the page anew, as from a link: nothing of the one that is left can come into the other.
+  const travel=useEffectEvent(()=>{const wanted=new URLSearchParams(window.location.search).get("id")||undefined;
+    if(!place&&!showcase.enabled&&wanted!==runtime.workspaceId){leavingPage.current=true;window.location.reload();}});
+  useEffect(()=>{const moved=()=>travel();window.addEventListener("popstate",moved);return()=>window.removeEventListener("popstate",moved);},[]);
   // The tab has the name of its analysis.
   const name=!showcase.enabled&&runtime.data?.workspaceId&&place?.shown!==false?runtime.data.title:"";
   useEffect(()=>{if(!name)return;const before=document.title;document.title=`${name} | Cytellect`;return()=>{document.title=before;};},[name]);
@@ -335,8 +346,8 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // The experiment is saved beside that detection, at once: groups and runs do not wait for the nuclei.
   const designBusy=(r.busy&&!r.detecting&&r.settingUp!=="stains")||r.waiting==="AIの解析案を実行中"||savingStains||!transportAvailable;
   // Choosing and judging files go on while images register or an analysis runs; only 追加 waits (#284 W5 change 1).
-  const [leaving,setLeaving]=useState(false);
-  const intakeDisabled=!data||r.loading||leaving||!transportAvailable;
+  const [leaving,setLeaving]=useState<keyof typeof LEAVING|null>(null);
+  const intakeDisabled=!data||r.loading||!!leaving&&leaving!=="back"||!transportAvailable;
   // The first reading of the workspace has ended, with its data or with an error (a dismissed error does not undo it).
   const [opened,setOpened]=useState(false);
   if(!opened&&(data||r.error))setOpened(true);
@@ -419,7 +430,6 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   const editedField=(id:string)=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";};
   // An action chosen while the nuclei are still being detected says that it follows (#347).
   const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,editedField);
-  const statusText=[leaving?LEAVING:"",operationText].filter(Boolean).join(" · ");
   // The Web service holds something back: said in full on every screen, and not counted in seconds.
   const heldRun=r.busy&&waitingInFull(operationText)!==operationText,heldLine=heldRun||!r.operation&&!!operationText,heldEdits=editsLine(r.edits,editedField,true);
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
@@ -481,12 +491,15 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   useEffect(()=>{if(!first||first.files.length<=handed.files&&(first.unopened?.length??0)<=handed.unopened||intakeDisabled)return;setHanded({files:first.files.length,unopened:first.unopened?.length??0});addFirst(first.files.slice(handed.files),(first.unopened??[]).slice(handed.unopened));},[first,handed,intakeDisabled]);
   useEffect(()=>{if(first?.problem)setLocalError(first.problem);},[first?.problem]);
   // 「新しいワークスペース」 is pressed: at once, also while an analysis is opened or its nuclei are detected, for the service goes on with that. What
-  // would not be done without this page comes to its end first; the press is kept and said beside it. An error of it is shown instead.
-  function newWorkspace(){r.dismissError();setLocalError("");if(r.unfinished())setLeaving(true);else onNew();}
-  const leave=useEffectEvent(()=>{if(r.error||localError||place?.shown===false)setLeaving(false);else if(!r.unfinished()){setLeaving(false);onNew();}});
+  // is being saved comes to its end first: the press is kept and said, and an error is shown instead. While something runs that can take
+  // minutes and needs this page the button is off and says why. Should that begin after a press, it is done, and the press is taken back in words.
+  function newWorkspace(){if(long)return;r.dismissError();setLocalError("");if(r.unfinished())setLeaving("kept");else onNew();}
+  const leave=useEffectEvent(()=>{const rest=held?.wait?"long":r.unfinished();
+    if(leaving==="back"){if(rest!=="long")setLeaving(null);}
+    else if(r.error||localError||place?.shown===false)setLeaving(null);
+    else if(rest==="long")setLeaving("back");
+    else if(!rest){setLeaving(null);onNew();}});
   useEffect(()=>{if(leaving)leave();});
-  // (Off until the first reading has begun: it would bring the saved analysis back.)
-  const newOff=editing||!transportAvailable||!data&&!r.loading&&!r.error;
   // The keyboard stays at the button that began this analysis.
   const newButton=useRef<HTMLButtonElement>(null),begun=r.count>0;
   useEffect(()=>{if(begun&&document.activeElement===document.body)newButton.current?.focus();},[begun]);
@@ -531,7 +544,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // A Cellpose detector is chosen for the region on screen (the GPU phase shows while it runs).
   const cellposeChosen=(target==="cell"&&r.settings.cellDefinition?.source==="cellpose")||((target==="nucleoli"||target==="nucleoplasm")&&r.settings.nucleolarDefinition.source==="ncl"&&nclAlgorithm==="cellpose");
   const previewSettings=JSON.stringify([r.settings,r.processing]);
-  useEffect(()=>{if(!previewRequest||busy)return;const timer=setTimeout(()=>void previewNow(previewRequest),650);return()=>clearTimeout(timer);},[previewRequest,busy,previewSettings]);
+  useEffect(()=>{if(!previewRequest||busy||leaving)return;const timer=setTimeout(()=>void previewNow(previewRequest),650);return()=>clearTimeout(timer);},[previewRequest,busy,leaving,previewSettings]);
   // The nucleoli of each nucleus are measured with the nucleoplasm, and checked on the nucleoli (U19).
   const asksNucleoli=nucleolarSummary(requested);
   useEffect(()=>{setTarget(r.activeTarget==="nucleoplasm"&&asksNucleoli?"nucleoli":r.activeTarget);setRegion(undefined);setNucleusPick(undefined);},[r.activeTarget]);// eslint-disable-line react-hooks/exhaustive-deps -- a measure chosen later never undoes the researcher's region
@@ -579,6 +592,10 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // Enter while the text cannot be sent (#347): said beside the input, and sent once when the opening or the adding of images
   // ends. Writing on takes it back.
   const [held,setHeld]=useState<{text:string;wait:boolean;note:string;images?:boolean}|null>(null);
+  // (A request that waits to be sent is one of those that take minutes.)
+  const long=!!held?.wait||r.unfinished()==="long",newTitle=long?`新しいワークスペース：${held?.wait?"AI への依頼":`「${r.waiting||r.operation||"いまの処理"}」`}が終わると開けます`:"新しいワークスペース";
+  // (Off until the first reading has begun: it would bring the saved analysis back.)
+  const newOff=editing||!transportAvailable||!data&&!r.loading&&!r.error;
   function submit(){if(canSend&&!adding){void send();return;}
     if(instruction.trim()&&aiAccess.available&&!(held?.wait&&held.text===instruction))setHeld({text:instruction,images:adding,...blockedSend({adding,opening:isOpening(),editing,answering:!!sending})});}
   // Read from the runtime itself: an effect of the same moment may have started the next step.
@@ -672,12 +689,11 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // ``target``: the cell of the experiment that they are added to.
   /** Choices whose files are not with the imports yet. */
   const [taking,setTaking]=useState(0);
-  function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null){
+  // ``into``: the analysis that they were chosen on. It can be left before a dropped folder is read.
+  function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null,into=imports.place()){
     setCancelled(false);setLocalError(previous=>DROP_PROBLEMS.includes(previous)?"":previous);
     if(demo){if(list)showcase.requestUpload("image");return;}
     setTaking(count=>count+1);
-    // They are for the analysis that is seen now. It can be left before a dropped folder is read.
-    const into=data?.workspaceId||null;
     void (list instanceof Promise?list:Promise.resolve({files:list?Array.from(list):[],unopened:[]})).then(async({files:chosen,unopened})=>{
       if(!chosen.length&&!unopened.length){setTaking(count=>count-1);return;}
       if(mode!=="image"&&mode!=="experiment")setMode("image");
@@ -879,15 +895,15 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   const primary=(demo?null:storedSpec?.primary_outcome??null) as PrimaryOutcome|null;
   const chosenOutcome=primaryOutcome(metric,target,nucleusPositivity(metric)?channelFilter?.channel_id??null:metricUsesChannel(metric)?(demo?actualChannel:resultChannel)||null:null);
   const declaredNow=samePrimary(primary,{metric:chosenOutcome.metric,regionSet:chosenOutcome.region_set_id,channel:chosenOutcome.channel_id});
-  const declare=()=>explained(async()=>{if(!r.workspaceId)await r.ensureWorkspace();await r.savePrimaryOutcome(declaredNow?null:chosenOutcome);}).catch(cause=>setLocalError(cause instanceof Error?cause.message:String(cause)));
+  const declare=()=>explained(()=>r.together(async()=>{if(!r.workspaceId)await r.ensureWorkspace();await r.savePrimaryOutcome(declaredNow?null:chosenOutcome);})).catch(cause=>setLocalError(cause instanceof Error?cause.message:String(cause)));
   // The images that came for a cell and stood there when the researcher changed the experiment are placed by it, also one that it takes
   // out: it does not come back.
   const saveArranged=async(design:ExperimentDesign)=>{await r.saveExperiment(design);if(cells.length)setPlaces(previous=>withPlaced(previous,cells));};
   // Images that stood already can come elsewhere when more are added: that is said, and nothing is asked.
   const [remade,setRemade]=useState(false);
-  const saveExperiment=(design:ExperimentDesign)=>explained(async()=>{setRemade(false);if(!r.workspaceId)await r.ensureWorkspace();await saveArranged(design);if(mode==="image"&&!fields.length)setMode("experiment");});
-  const addToExperiment=(target:AddTarget,files:File[],design:ExperimentDesign)=>explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await saveArranged(design);
-    add(Promise.resolve({files,unopened:[]}),{group_id:target.groupId,run_id:target.runId,sample:target.sample});});
+  const saveExperiment=(design:ExperimentDesign)=>explained(()=>r.together(async()=>{setRemade(false);if(!r.workspaceId)await r.ensureWorkspace();await saveArranged(design);if(mode==="image"&&!fields.length)setMode("experiment");}));
+  const addToExperiment=(target:AddTarget,files:File[],design:ExperimentDesign)=>{const into=imports.place();return explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await saveArranged(design);
+    add(Promise.resolve({files,unopened:[]}),{group_id:target.groupId,run_id:target.runId,sample:target.sample},into);});};
   // Each field's adopted nuclei (null: not measured) and whether it is measured, for n and the summary figure.
   // The names each field was added with (folder-relative from a folder or a drop), for the W6 suggestions.
   const addedNames=new Map<string,string[]>([...(r.adapter.selection()?.entries??[]).flatMap((entry):Array<[string,string[]]>=>entry.field_id&&entry.intake?[[entry.field_id,[...entry.intake.names]]]:[]),
@@ -1045,9 +1061,10 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // Files and folders dropped anywhere on the workspace; the demo explains that it cannot add them. While adding is
   // unavailable a drop is refused (never opened by the browser in place of the workspace).
   // In the Web service the page around it keeps the drop until then (entry/dropped.ts).
-  const kept=CLOUD_MODE&&intakeDisabled;
-  const dropFiles={onDragOver:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=demo||!intakeDisabled?"copy":"none";},
-    onDrop:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));}};
+  // (Not while the way leads to a new one: it would give them to this one.)
+  const kept=CLOUD_MODE&&intakeDisabled&&!leaving;
+  const dropFiles={onDragOver:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();event.dataTransfer.dropEffect=demo||!intakeDisabled||leaving?"copy":"none";},
+    onDrop:(event:DragEvent)=>{if(kept||!event.dataTransfer.types.includes("Files"))return;event.preventDefault();if(demo)showcase.requestUpload("image");else if(!intakeDisabled)add(droppedFiles(event.dataTransfer));else if(leaving==="kept")setLeaving("dropped");}};
   // The end of the session is said once, by the notice over the screen. Once the person is in again, what could not be read is
   // read; an outline being drawn is left alone.
   const signedOut=useSyncExternalStore(sessionTrouble.subscribe,sessionTrouble.get,()=>null)==="ended";
@@ -1074,8 +1091,8 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     if(!asked.current)return;if(document.activeElement===document.body)imageBar.current?.querySelector<HTMLElement>("select:enabled,button:enabled")?.focus();
     asked.current=document.activeElement===document.body;});
   return <CardsInView onChange={r.showCards}><main className={styles.workspace} data-web={CLOUD_MODE||undefined} data-mode={mode} data-panel={beside||(mode==="image"&&!!field&&panel)} data-ai={beside} {...dropFiles}>
-    <header className={styles.header}>{CLOUD_MODE?<Brand/>:<a className={styles.brand} href={demo?"/":"/workspace"}>cytellect</a>}{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" data-held={heldLine?"":undefined} title={statusText||undefined}>{statusText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!heldLine&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{CLOUD_MODE&&signedIn&&<AccountLink from={r.workspaceId?`/workspace/?id=${r.workspaceId}`:"/"}/>}{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
-    <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button ref={newButton} className={styles.icon} disabled={newOff} title="新しいワークスペース" aria-label="新しいワークスペース" onClick={newWorkspace}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?CLOUD_MODE&&!data?"視野":`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=listChannel(value);const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);
+    <header className={styles.header}>{CLOUD_MODE?<Brand/>:<a className={styles.brand} href={demo?"/":"/workspace"}>cytellect</a>}{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" data-held={heldLine?"":undefined} title={operationText||undefined}>{operationText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!heldLine&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{CLOUD_MODE&&signedIn&&<AccountLink from={r.workspaceId?`/workspace/?id=${r.workspaceId}`:"/"}/>}{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
+    <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button ref={newButton} className={styles.icon} disabled={newOff} aria-disabled={long||undefined} title={newTitle} aria-label="新しいワークスペース" onClick={newWorkspace}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?CLOUD_MODE&&!data?"視野":`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=listChannel(value);const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);
       return <FieldCard key={value.id} id={value.id} label={value.label} name={shortName(value)} image={listImage(value,ch)} disabled={editing} selected={value.id===field?.id} shown={pairActive&&!!pairDisplay?.fields?.includes(value.id)} onOpen={openCard} candidate={!!proposed}
         text={value.kind==="reference"?"補助画像":value.exclusionReason?"対象外":(proposed&&r.progressOf(value.id,target)==="候補を確認"?"":progressText(r.progressOf(value.id,target),r.stageOf(value.id)))||""}
         count={current||proposed?`${targets[target]} ${regionCount(current||proposed!)}`:waitingDetection(value.id)?"核の画像を選択":"未測定"}/>;})}</div>{demo&&showcase.dataset&&<SideCredit dataset={showcase.dataset}/>}<div className={styles.addMenu}><button disabled={intakeDisabled} onClick={()=>chooseFiles()}><Icon name="plus"/>画像</button><button disabled={intakeDisabled} onClick={()=>chooseFiles(true)}>フォルダー</button></div></>:<div className={styles.resultOptions}><SubjectMetricSelect metric={metric} target={target} calibrated={calibrated} offered={resultMetricOffered} onSubject={chooseSubject} onMetric={chooseMetric} declaration={demo?undefined:{declared:declaredNow,disabled:r.busy,onToggle:()=>void declare()}}/>{<NucleolarStressList stains={(demo?field?.channels||data?.channels||[]:everyChannel).map(ch=>({id:ch.id,name:channelName(ch)}))} marker={colourHere(r.settings.nucleolarDefinition.marker||"")||null} unavailable={demo?"公開デモに記録のない組み合わせです":"このワークスペースでは、まだ選べません"} chosen={row=>rowVariants(row).includes(metric)&&metricStructure(metric,target)===row.subject&&(row.channel===null||row.channel===(demo?actualChannel:resultChannel))} offered={row=>!!themeVariant(row)} onChoose={row=>{const chosenVariant=themeVariant(row);if(!chosenVariant)return;chooseMetric(chosenVariant,row.subject,row.channel??channelFor(row.subject));if(row.channel)setStain({channel:row.channel});}}/>}{metricUsesChannel(metric)&&<label>染色<select value={resultChannel} onChange={e=>{setStain({channel:e.target.value});ask(metric,metricStructure(metric,target),e.target.value);}}>{everyChannel.filter(ch=>resultChannelOffered(ch.id)).map(ch=><option value={ch.id} key={ch.id}>{channelLabel(ch,everyChannel)}</option>)}</select></label>}</div>}</aside>
@@ -1084,7 +1101,8 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
       {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
           A run has no other place for the whole of the reason, and neither have two images side by side. */}
       {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>!!field&&(r.waitingEdit(field.id,target)===edit||r.keptEdit(field.id,target)===edit)))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
-      {leaving&&<p className={styles.heldLine}>{LEAVING}</p>}
+      {/* A press that is kept has a line and a voice of its own, apart from the progress, which is said again and again. */}
+      {!demo&&<p className={styles.leavingLine} role="status">{leaving?LEAVING[leaving]:""}</p>}
       {/* The start has a place of its own for it. */}
       {!starting&&heldReading&&<p className={styles.heldLine} data-run>{heldReading}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}

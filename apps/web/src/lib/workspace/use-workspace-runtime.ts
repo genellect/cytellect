@@ -445,8 +445,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unsure=false;
     if(read.version>specification.version){specification=read;specificationDirty=false;}
   }
-  async function exclusive<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
-    if(settingUp&&!way)return afterSetUp(()=>exclusive(operation,task,"turn"),analyses(operation));
+  /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. "long": a measurement, a trial or
+   * the assistant, which can take minutes. The detection behind the work is none of them. */
+  const going={short:0,long:0};
+  async function counted<T>(kind:keyof typeof going,task:()=>Promise<T>):Promise<T>{going[kind]++;publish({});try{return await task();}finally{going[kind]--;publish({});}}
+  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(analyses(operation)?"long":"short",()=>oneAtATime(operation,task,way));
+  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
+    if(settingUp&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
     const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
     if(savingMeasure)await measureSaved();
@@ -469,20 +474,22 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
-  async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
-    if(settingUp&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
+  const arrange=(operation:string,task:()=>Promise<void>,way?:Way)=>counted("short",()=>besideDetection(operation,task,way));
+  async function besideDetection(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
+    if(settingUp&&!way)return afterSetUp(()=>besideDetection(operation,task,"turn"));
     if(savingMeasure)await measureSaved();
     // Both save the conditions, and the run is bound to the version it starts from.
     if(detectionStart)await detectionStart;
     if(arranging)await arranged();
-    if(!detectionRunning||asking)return exclusive(operation,task,way);
+    if(!detectionRunning||asking)return oneAtATime(operation,task,way);
     const saving=(async()=>{await fetching;if(unsure)await readAgain();await task();})();arranging=saving;publish({error:errorAt(way)});
     try{await saving;}catch(error){publish({error:message(error)});throw error;}
     finally{arranging=null;publish({});saveDeferredRequest();}
   }
   /** Sends to the AI beside the detection after registration, never beside another operation or another message. */
-  async function ask<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
-    if(settingUp&&!way)return afterSetUp(()=>ask(task,"turn"));
+  const ask=<T,>(task:()=>Promise<T>,way?:Way):Promise<T>=>counted("long",()=>askNow(task,way));
+  async function askNow<T>(task:()=>Promise<T>,way?:Way):Promise<T>{
+    if(settingUp&&!way)return afterSetUp(()=>askNow(task,"turn"));
     if(savingMeasure)await measureSaved();
     if(arranging)await arranged();
     if(asking||state.busy&&!detectionRunning)throw new Error(BUSY);
@@ -1160,9 +1167,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
     /** Something that the researcher asked for, or that the screen saves of the images, is not done yet, and would not be done without this
-     * page: another analysis waits for it. A detection behind the work, and one that is followed since the opening, go on at the service;
-     * an opening can be left. */
-    unfinished():boolean{return !!state.waiting||!!asking||!!arranging||!!settingUp||state.busy&&!state.loading&&!following&&!runtime.detecting;},
+     * page. "short": a new analysis follows it. "long": it can take minutes, as does whatever waits for the detection. A detection behind the
+     * work, one that is followed since the opening, and an opening are none: the service goes on with them, or they can be left. */
+    unfinished():"short"|"long"|null{return going.long>0||!!state.waiting&&!interrupted?"long":going.short>0?"short":null;},
+    /** Several actions that are one for the researcher: nothing leaves this analysis between them. */
+    together<T>(task:()=>Promise<T>){return counted("short",task);},
     /** Another analysis takes the screen. A measure that waits for the end of a detection is saved now. */
     leave(){if(!requestDeferred||state.loading)return;requestDeferred=false;void (detectionStart??Promise.resolve()).then(saveMeasure);},
     resume(){closed=false;},
@@ -1543,8 +1552,7 @@ export function useWorkspaceRuntime(address?:string,title?:string){
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
   useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
   useEffect(()=>{screen.visit(address);},[screen,address]);
-  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,beginNew:()=>screen.beginNew(address),
-    workspaceForImages:screen.workspaceForImages,takeFields:screen.takeFields,
+  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,beginNew:()=>screen.beginNew(address),takeFields:screen.takeFields,
     /** False for what an analysis that was left still had to do. */
     isShown:()=>screen.getSnapshot().runtime===runtime};
 }
