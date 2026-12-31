@@ -965,11 +965,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // as it is followed still names them.
     const there=new Set(latest.steps.map(step=>step.field_id));let gone:ReadonlySet<string>|undefined;
     const own=(run:WorkspaceRun):WorkspaceRun=>{gone??=new Set(run.steps.map(step=>step.field_id).filter(id=>!there.has(id)));const out=gone;return out.size?{...run,steps:run.steps.filter(step=>!out.has(step.field_id))}:run;};
+    // Images can come into it, and outlines be changed, while it goes on: at its end the service is asked once more which are left out.
+    const asEnded=async(run:WorkspaceRun)=>{const now=await adapter.currentRun(workspace(),specification.version).catch(()=>null);
+      if(now?.id===run.id){const named=new Set(now.steps.map(step=>step.field_id));gone=new Set(run.steps.map(step=>step.field_id).filter(id=>!named.has(id)));}
+      return own(run);};
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
     following=underWay;
     try{await readWaiting();if(left())return;
-      const run=!underWay?latest:own(await adapter.waitWorkspaceRun(workspace(),latest.id,raw=>{if(left())return;const value=own(raw);reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>{if(!left())publish({operation:`接続：確認中 · 再試行 ${attempt}`});}));if(left())return;following=false;await fetching;if(left())return;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+      const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,raw=>{if(left())return;const value=own(raw);reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>{if(!left())publish({operation:`接続：確認中 · 再試行 ${attempt}`});}).then(asEnded);if(left())return;following=false;await fetching;if(left())return;
+      const out=new Set(gone);for(const id of out)candidateStore.set(id,Object.fromEntries(Object.entries(candidateStore.get(id)??{}).filter(([,value])=>value?.runId!==latest.id)));
+      publish({progress:{...Object.fromEntries(Object.entries(state.progress).filter(([id])=>!out.has(id))),...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     // The opening after one that was left has a run of its own.
     finally{if(!left()){following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}}
     if(problems.length)throw problems[0];

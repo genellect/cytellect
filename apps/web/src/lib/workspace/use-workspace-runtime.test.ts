@@ -1468,9 +1468,23 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     const run=(state:"running"|"succeeded",...fields:string[]):Run=>({id:"new",workspace_id:"w",spec_version:1,target:"nuclei",state,created:9,updated:9,steps:fields.map(field=>step(recipe,field,state,{revision_id:state==="running"?null:`new-${field}`}))});
     const said:string[]=[];runtime.subscribe(()=>{said.push(runtime.getSnapshot().progress.f1??"");});
     // f1 was corrected in another tab. f3 takes the place of an image while the run goes on, and belongs to it.
-    Object.assign(adapter,{currentRun:vi.fn(async()=>run("running","f2")),waitingRuns:vi.fn(async()=>[]),waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState:(run:Run)=>void)=>{onState(run("running","f1","f2"));const end=run("succeeded","f1","f2","f3");onState(end);return end;})});
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("succeeded","f2","f3")).mockImplementationOnce(async()=>run("running","f2")),waitingRuns:vi.fn(async()=>[]),waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState:(run:Run)=>void)=>{onState(run("running","f1","f2"));const end=run("succeeded","f1","f2","f3");onState(end);return end;})});
     await runtime.load("w");
     expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual([undefined,"new-f2","new-f3"]);expect(new Set(said)).toEqual(new Set([""]));
+  });
+  it.each([
+    ["the images that it says",async(run:(...fields:string[])=>Run)=>run("f2","f3"),[undefined,"new-f2","new-f3"]],
+    ["those of before where another run is the newest by now",async(run:(...fields:string[])=>Run)=>({...run("f3"),id:"other"}),["new-f1","new-f2",undefined]],
+    ["those of before where it does not answer",async()=>{throw new Error("no answer");},["new-f1","new-f2",undefined]],
+  ] as const)("asks the service once more at the end of a run that it followed, and uses %s",async(_case,answer,found)=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]);
+    const run=(state:"running"|"succeeded",...fields:string[]):Run=>({id:"new",workspace_id:"w",spec_version:1,target:"nuclei",state,created:9,updated:9,steps:fields.map(field=>step(recipe,field,state,{revision_id:state==="running"?null:`new-${field}`}))});
+    // f3 took another image's place before the first answer, and f1 was corrected in another tab after it was found.
+    const currentRun=vi.fn(async():Promise<Run|null>=>answer((...fields)=>run("succeeded",...fields))).mockImplementationOnce(async()=>run("running","f1","f2"));
+    Object.assign(adapter,{currentRun,waitingRuns:vi.fn(async()=>[]),waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState:(run:Run)=>void)=>{onState(run("running","f1","f2","f3"));const end=run("succeeded","f1","f2","f3");onState(end);
+      await vi.waitFor(()=>expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("new-f1"));return end;})});
+    await runtime.load("w");expect(currentRun).toHaveBeenCalledTimes(2);
+    expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual(found);expect(Object.keys(runtime.getSnapshot().progress)).toEqual(["f1","f2","f3"].filter((_,at)=>found[at]));expect(runtime.getSnapshot().error).toBe("");
   });
   it("reads no further run, and follows none, for an opening that was left while it read what waits",async()=>{
     const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]);let read!:()=>void;const held=new Promise<void>(done=>{read=done;}),asked:string[]=[];
