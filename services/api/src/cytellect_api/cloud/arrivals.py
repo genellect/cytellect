@@ -22,7 +22,7 @@ from ..files import StorageError
 from ..imports import ReceivedView
 from ..request_body import Checked
 from ..views import AddressesRequest, ArrivedRequest, FileAddresses
-from .objects import LINK_SECONDS, ObjectExists, Objects, Part, incoming_key, incoming_prefix
+from .objects import LINK_SECONDS, ObjectExists, Objects, Part, import_prefix, incoming_key, incoming_prefix
 
 PIECE = 16 * 1024**2  # bytes. On a slow line a larger piece shows no progress for minutes, and a break costs as much
 MOST_PARTS = 10_000  # that the storage takes of one file: a file of more than 160 GB goes in larger ones
@@ -134,15 +134,18 @@ class CloudArrivals:
 
     def remove(self, record: Mapping[str, Any], number: int) -> None:
         with self._store.transaction() as conn:
-            lab = self._lab(conn, record["workspace_id"])
+            lab, packed = self._lab(conn, record["workspace_id"]), entries_of(conn, record["id"], [number])
             _strike(conn, record["id"], number)
         own = re.compile(re.escape(incoming_key(lab, record["id"], number)) + r"(-[0-9]+)?")
         self._delete(lab, record["id"], lambda key: own.fullmatch(key) is not None)
+        self._objects.delete_quietly([entry["key"] for entry in packed.values() if entry["codec"] != "none"])
 
     def forget(self, wid: str, iid: str) -> None:
         with self._store.read() as conn:
             lab = self._lab(conn, wid)
         self._delete(lab, iid, lambda key: True)
+        with contextlib.suppress(StorageError):
+            self._objects.delete([key for key, *_ in self._objects.list(import_prefix(lab, wid, iid))])
 
     # --- the way of the bytes ---
 

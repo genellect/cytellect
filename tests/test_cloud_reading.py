@@ -951,8 +951,8 @@ def test_each_job_has_the_time_after_which_its_container_gives_up(web, monkeypat
 
     monkeypatch.setattr(runner.threading, "Timer", timer)
     web.read(web.choose([("a.tif", tiff(16, 16)[0])])["id"])
-    [(seconds, one)] = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
-    assert seconds == 1502 + runner.OVER_SECONDS and one.finished.is_set()
+    (seconds, one), (packing, other) = [(seconds, one) for seconds, what, one in begun if what is runner.give_up]
+    assert seconds == 1502 + runner.OVER_SECONDS and packing == runner.PACKING_SECONDS + runner.OVER_SECONDS and one.finished.is_set() and other.finished.is_set()
 
 
 def test_the_words_are_those_of_the_web_service(web, monkeypatch):
