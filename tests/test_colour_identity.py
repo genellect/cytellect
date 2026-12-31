@@ -227,6 +227,16 @@ def test_the_same_stain_joins_nothing_that_the_files_themselves_tell_apart():
     assert said(known, ("Ch2", "GFP Ch2"), ("Ch3", "GFP Ch3")) == [("gfp-2", "number"), ("ch3", "new")]
 
 
+@pytest.mark.parametrize(("one", "other"), [("100ms", "200ms"), ("20x", "40x"), ("488nm", "490nm"), ("488", "490"), ("ex488", "ex490"), ("50um", "80um"), ("2D", "3D")])
+def test_how_an_image_was_taken_is_no_number_of_a_detector(one, other):
+    known = KnownColours()
+    first = said(known, *((f"{name} {one}", f"GFP {name} {one}") for name in ("Ch1", "Ch2")))
+    second = said(known, *((f"{name} {other}", f"GFP {name} {other}") for name in ("Ch1", "Ch2")))
+    assert [how for _, how in first] == ["new"] * 2 and [name for name, _ in second] == [name for name, _ in first]
+    # Another detector stays another one.
+    assert said(known, *((f"{name} {other}", f"GFP {name} {other}") for name in ("Ch2", "Ch3")))[1][0] not in [name for name, _ in first]
+
+
 def field_before(names, ids, source="filename", files=1):
     """A field as it was saved before 2026-12-30."""
     return {"channels": [{"channel_id": one, "label": name, "stain": None, "identity_source": source} for one, name in zip(ids, names, strict=True)],

@@ -333,6 +333,10 @@ def test_the_entry_is_tried_while_nobody_gets_it_and_then_given_to_everyone(rele
     assert "--live https://app.private.example" in calls[1] and calls[2].endswith("--var API_ORIGIN:https://api.private.example")
     # Each deployment names the commit that people get with it: while the new one is tried, the earlier.
     assert calls[3].endswith(f"--message {'0' * 40} --yes") and calls[5].endswith(f"--message {release.commit} --yes")
+    # For minutes, not for the usual three tries: the deployment reaches the places of the network one after the other.
+    # Neither when it is asked by its number, nor when it is to answer everyone.
+    asked = [one["call"] for one in release.said if one["call"].startswith("cloud_check.py page")]
+    assert len(asked) == 2 and all(call.endswith("--tries 12") for call in asked)
     assert '"first":true' in release.log
     assert "--live none" in release.run("front", CLOUD_LIVE="none")[1][1]
     assert release.run("front", CLOUD_LIVE="https://elsewhere.example")[1] == []

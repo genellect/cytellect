@@ -255,8 +255,8 @@ of the whole field in every tile, and the joining of tiles with a stand-in for t
 ## Which colour shows the nuclei
 
 Where no name says it, an import asks the pixels ([`nuclear_colour.py`](../packages/analysis/src/cytellect_analysis/nuclear_colour.py)):
-nuclei are compact parts that lie apart, in no other colour as convex, or in no other as even. In doubt nothing is said, and
-the researcher picks the picture. The answer decides where the detector looks first. The outlines are seen before they are used.
+nuclei are compact parts that lie apart, in no other colour as convex, or in no other as even. In doubt the first colour in the
+same order is taken as the likely one (below). The answer decides where the detector looks first. The outlines are seen before they are used.
 
 Tried on 2026-12-27 with public images. The rule was made on the first two rows and then not changed any more:
 
@@ -271,6 +271,29 @@ Tried on 2026-12-27 with public images. The rule was made on the first two rows 
 The wrong one is a field with three cells at its edge. The images of one choice with the same colours are therefore asked together,
 and most of those that say anything decide: so asked, the plate gives DAPI. Not told are mostly sections full of nuclei, single
 cells, and colours that both show nuclei.
+
+The likely colour, on 2026-12-29, each image asked alone and without its names: right in 22 of 28 varied public images whose nuclear
+colour is known by name or by eye, and in 49 of the 60 fields of the plate (all together, as they are asked, give DAPI). Three of the
+six wrong ones have a DAPI name, which comes first; the others are two views of one large cell and an image out of focus. Four other
+orders of the same two properties were no better (21 to 23, 47 to 54); none was fitted. It is a first guess to be corrected with
+「核の色」, and no result.
+
+Tested on 2026-12-30 and not taken in: that nuclei are drawn blue in a colour picture (RGB), so that its likely colour is blue where the
+pixels are in doubt. A limit (blue with at least a quarter of the contrast of the strongest colour) was added after the first count, which
+took the trace that a JPEG leaves in an empty blue for nuclei. Right without and with that rule:
+
+| Images | Without | With |
+|---|---|---|
+| All 6 colour pictures of the varied public images that show nuclei and name no stain | 4 | 6 |
+| 63 fields of two plates, drawn as TIFF: nuclei blue | 53 | 62 |
+| the same, nuclei red or green, blue empty | 53 | 53 |
+| the same, nuclei red, blue the other stain | 53 | **31** |
+| the same as JPEG (quality 60): nuclei blue | 50 | 62 |
+| the same as JPEG, nuclei red or green, blue empty | 50, 52 | **46, 47** |
+| the same as JPEG, nuclei red, blue the other stain | 51 | **30** |
+
+The two pictures that it adds are two views of one specimen, and it is wrong far more often where nuclei are drawn in another colour. The
+guess stays that of the pixels. All colours are shown until its outlines are used, so that a wrong one can be seen.
 
 ## One place or several
 

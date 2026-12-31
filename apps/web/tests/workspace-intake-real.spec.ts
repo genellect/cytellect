@@ -123,8 +123,8 @@ test.describe("real files against the real API", () => {
     const corner = (name:string, part:string) => tiff(name, written(["f9620-dna.tif"], `tifffile.imwrite(out,images[0][${part}].copy())`));
     await page.getByTestId("file-input").setInputFiles([corner("GFP_1.tif", ":200,:200"), corner("RFP_1.tif", "200:,200:")]);
     await expect(cards(page)).toHaveCount(3, {timeout:120000});await cards(page).filter({hasText:"RFP_1"}).click();
-    // One colour alone says nothing of its nuclei: it is asked for the image that is opened.
-    await expect(page.getByRole("region", {name:"核の画像"}).getByText("RFP_1", {exact:true})).toBeVisible({timeout:60000});await none.click();
+    // Pictures of two colours in two places: the names do not say which of them shows nuclei. The choice stands above the image.
+    await expect(page.getByRole("group", {name:/^RFP_1/})).toBeVisible({timeout:60000});await none.click();
     await expect(open).toBeVisible({timeout:60000});await open.click();await expect(panel).toContainText("別の場所の画像と判断した");
   });
 
@@ -156,7 +156,6 @@ test.describe("real files against the real API", () => {
     const input = await files();await signIn(page);
     await page.getByTestId("file-input").setInputFiles(input.stack);
     await expect(line(page)).toHaveText("画像を 1 枚追加", {timeout:120000});
-    await page.getByRole("region", {name:"核の画像"}).getByRole("button", {name:"核の画像はない", exact:true}).click();
     await expect(page.getByText("読み方：Z 3 枚：明るさは合計、輪郭は最大値")).toBeVisible();
     await page.getByRole("button", {name:"読み方を変える", exact:true}).click();
     await page.getByRole("dialog", {name:"画像の読み方"}).getByRole("button", {name:"真ん中の 2 枚目だけを使う", exact:true}).click();

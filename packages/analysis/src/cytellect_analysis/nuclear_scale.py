@@ -30,9 +30,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy import ndimage as ndi
-from skimage.filters import gaussian, threshold_otsu
-from skimage.transform import downscale_local_mean
 
 from .engine import ONE_RUN_FIELD_SIDE
 from .field_bands import band_rows
@@ -56,6 +53,10 @@ def background_opening_side(grid_shape: tuple[int, ...]) -> int:
 
 def estimate_nuclear_diameter(image: np.ndarray, protocol: str = PROTOCOL) -> dict:
     """Median equivalent diameter (original pixels) of coarse nuclear foreground components."""
+    from scipy import ndimage as ndi
+    from skimage.filters import gaussian, threshold_otsu
+    from skimage.transform import downscale_local_mean
+
     if not isinstance(image, np.ndarray) or image.ndim != 2 or min(image.shape) < 1:
         raise ValueError("nuclear_scale_input_invalid")
     if protocol not in PROTOCOLS:

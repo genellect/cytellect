@@ -6,7 +6,7 @@ scientific models in ``regions`` remain strict, with explicit tuple conversion.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import (
     AfterValidator,
@@ -246,6 +246,12 @@ class RegionNuclearRecipe(RegionModel):
         return value
 
 
+# Whether a recorded stain of the nuclei says which colour shows them. "user_selected_role": none does. Whether then a person chose it, the name
+# of the file says it (nuclei, 核) or the product found it is in the configuration beside the recipe (`role_evidence`): an earlier version
+# opens no result whose recipe has a value that it does not know, and a computer of the cloud that still has it measures none.
+NuclearRoleSource = Literal["recorded_stain", "user_selected_role"]
+
+
 class AdoptedNuclearRecipe(RegionModel):
     id: Literal["region-2d"] = "region-2d"
     version: Literal["1.2.0"] = "1.2.0"
@@ -253,7 +259,7 @@ class AdoptedNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
 
@@ -264,7 +270,7 @@ class ScaledNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_max_side_px: Annotated[StrictInt, Field(ge=64)]
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
@@ -277,7 +283,7 @@ class AutoScaledNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_scale: Literal["nuclear-size/1.0.0", "nuclear-size/1.1.0"] = "nuclear-size/1.1.0"
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
 
@@ -293,7 +299,7 @@ class SizedNuclearRecipe(RegionModel):
     label: Label
     source: Literal["stardist_nuclear"] = "stardist_nuclear"
     defining_channel_id: Id
-    nuclear_role_source: Literal["recorded_stain", "user_selected_role"]
+    nuclear_role_source: NuclearRoleSource
     detection_scale: Literal["nuclear-size/1.2.0", "nuclear-size/1.3.0"] = "nuclear-size/1.3.0"
     nucleus_diameter_px: Annotated[FiniteFloat, Field(ge=2)] | None = None
     detector: NuclearDetectorSpec = Field(default_factory=NuclearDetectorSpec)
@@ -377,10 +383,24 @@ RegionRecipeType = Annotated[RegionRecipe | RegionNuclearRecipe | AdoptedNuclear
 RECORDED_NUCLEAR_STAINS = frozenset({"dapi", "hoechst", "hoechst33258", "hoechst33342", "draq", "draq5", "draq7"})
 
 
+def records_nuclei(stain: str | None) -> bool:
+    """Whether a recorded stain is one of those that show nuclei and nothing else."""
+    return "".join(character for character in (stain or "").casefold() if character.isalnum()) in RECORDED_NUCLEAR_STAINS
+
+
+def role_evidence(source: str, config: Mapping[str, Any]) -> str:
+    """What the record says of who chose the colour of the nuclei. `nuclear_roles` names the images for which no person did: "name", "image"
+    (its pixels and the other images: a guess). One guess is enough for a set. Results from before 2026-12-30 do not have it."""
+    roles = config.get("nuclear_roles") or {}
+    if "image" in roles.values():
+        return "automatic_role"
+    return "recorded_name" if source == "user_selected_role" and roles and roles.keys() >= set(config["field_ids"]) else source
+
+
 def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionImageInfo) -> None:
     """Bind recorded evidence to the acquired channel; never infer it from labels.
 
-    A user-selected role remains an explicit choice, distinct from recorded stain
+    A user-selected role remains distinct from recorded stain
     evidence. This guard is shared by admission, worker and saved-mask replay.
     """
     if not isinstance(recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
@@ -388,10 +408,8 @@ def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionI
     channel = next((item for item in image_info.channels if item.channel_id == recipe.defining_channel_id), None)
     if channel is None:
         raise ValueError("unknown_defining_channel")
-    if recipe.nuclear_role_source == "recorded_stain":
-        normalized = "".join(character for character in (channel.stain or "").casefold() if character.isalnum())
-        if normalized not in RECORDED_NUCLEAR_STAINS:
-            raise ValueError("nuclear_recorded_stain_required")
+    if recipe.nuclear_role_source == "recorded_stain" and not records_nuclei(channel.stain):
+        raise ValueError("nuclear_recorded_stain_required")
 
 
 class RegionBackground(RegionModel):

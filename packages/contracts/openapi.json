@@ -7833,6 +7833,23 @@
             },
             "type": "array",
             "title": "Assignments"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image",
+                  "as_person",
+                  "as_name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -7915,6 +7932,23 @@
               }
             ],
             "title": "Field Ids"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image",
+                  "as_person",
+                  "as_name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -12757,6 +12791,20 @@
               }
             ],
             "title": "Nuclei"
+          },
+          "nuclei_likely": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nuclei Likely"
           }
         },
         "additionalProperties": false,

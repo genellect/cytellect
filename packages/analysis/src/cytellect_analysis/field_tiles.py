@@ -14,7 +14,6 @@ from bisect import bisect_right
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import ndimage as ndi
 
 from .field_bands import BAND_PIXELS, band_rows, let_go
 
@@ -66,6 +65,8 @@ def copy_window(image: np.ndarray, shape: tuple[int, int], window: Window) -> np
 
 
 def _copied(image: np.ndarray, shape: tuple[int, int], window: Window) -> np.ndarray:
+    from scipy import ndimage as ndi
+
     sources, scales, offsets, blurs = [], [], [], []
     for length, copied, part in zip(image.shape, shape, window, strict=True):
         scale = length / copied
@@ -137,6 +138,8 @@ class JoinedNuclei:
 
     def add(self, tile: Tile, found: np.ndarray) -> None:
         """The labels that the detector found in the window of a tile."""
+        from scipy import ndimage as ndi
+
         rows, columns = tile.window
         self._first.append(self.last + 1)
         self._windows.append(tile.window)

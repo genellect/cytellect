@@ -177,6 +177,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             raise HTTPException(409, "cohort_all_workspace_fields_required")
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
+        unsaid: dict[str, str] = {}  # whose nuclei no person pointed out
         recipes: dict[str, dict] = {}
         nuclei: dict[str, str | None] = {}  # the channel that shows them
         recipe = policy = None
@@ -230,6 +231,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                          "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(report_file),
                          "provenance_sha256": sha256(provenance_file or result_file(store, saved, "provenance.json"))}
             source_records[saved["id"]] = saved
+            if fid in config.get("nuclear_roles", {}):
+                unsaid[fid] = config["nuclear_roles"][fid]
             # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
             snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
                              "metadata": metadata[fid].model_dump(mode="json")}
@@ -264,6 +267,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
         if len(counts) > 1:
             config["nuclear_scales"] = ways
+        if unsaid:
+            config["nuclear_roles"] = unsaid
         config.update(how_shown(order, nuclei, recipe))
         if adoption:
             config["workspace_selection"] = adoption

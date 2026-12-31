@@ -522,6 +522,17 @@ def test_what_was_not_read_is_not_read_again_when_it_is_taken_back(bench):
     assert bench.change({**whole, "stopped": [stopped]}).json()[0]["state"] == "queued" and len(waits()) == 1
 
 
+def test_the_likely_colour_is_said_in_the_record_of_the_reading(bench, monkeypatch):
+    monkeypatch.setattr(importing, "nuclei_among", lambda planes: (None, [*planes][-1]))
+    view = chosen(bench, [("a.tif", stack(colours=2)[0])])
+    row, = rows(bench)
+    assert row["image_info"]["reading"]["nuclei_likely"] == row["image_info"]["channels"][-1]["channel_id"]
+    assert bench.change({"field_id": row["id"], "reading": LAST}).status_code == 202
+    read(bench, view)
+    now, = rows(bench)
+    assert now["id"] != row["id"] and now["image_info"]["reading"]["nuclei_likely"] == row["image_info"]["reading"]["nuclei_likely"]
+
+
 def test_a_choice_that_is_taken_back_gives_the_same_images_back(bench):
     """With their groups, which differed, and the exclusion, outlines, roles, links and settings of each."""
     view = chosen(bench, [joined(bench, 16, f"well1_{number}.tif") for number in (1, 2, 3)])

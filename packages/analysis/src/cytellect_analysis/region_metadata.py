@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .compartment_review import found_alike
 from .region_contracts import RegionMetadataChange, RegionMetadataEdit
 from .regions import Calibration2D
 
@@ -60,7 +61,7 @@ def validate_region_reuse(parent, config: dict, recipe: dict, *, verified_depend
     current = config["field_snapshot"]
     if not set(previous).issubset(current):
         raise ValueError("region_parent_fields_must_be_retained")
-    if parent["config"]["recipe"] != recipe and not verified_dependency_rebind:
+    if not found_alike(parent["config"]["recipe"], recipe) and not verified_dependency_rebind:
         raise ValueError("region_parent_definition_changed")
     changes = config.get("region_metadata_edit")
     updates = {}

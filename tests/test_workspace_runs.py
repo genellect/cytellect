@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pytest
 import tifffile
+from cytellect_analysis.region_contracts import role_evidence
 from cytellect_api import region_enqueue, workspace_runs
 from cytellect_api.analysis_spec import RequestedMetric
 from cytellect_api.app import create_app
@@ -991,13 +992,13 @@ class Growing:
             self.ask("POST", "selection", self.ask("GET", "selection"))
             self.name(width)
 
-    def name(self, width, dapi="DAPI"):
-        """Saves the stains of one image. None: no colour is said to show the nuclei."""
+    def name(self, width, dapi="DAPI", nuclei=0, **how):
+        """Saves the stains of one image. None: no colour is said to show the nuclei. ``nuclei``: which one does."""
         channels = {row["id"]: row for row in self.ask("GET", "region-fields")}[self.fields[width]]["image_info"]["channels"]
         entries = [{"channel_id": channel["channel_id"], "stain": stain, "role": role}
-                   for channel, stain, role in zip(channels, (dapi or "DAPI", "NPM1"), ("nuclear" if dapi else "measure", "measure"), strict=True)]
+                   for channel, stain, role in zip(channels, (dapi or "DAPI", "NPM1"), [("nuclear" if dapi and place == nuclei else "measure") for place in (0, 1)], strict=True)]
         self.ask("PUT", "channel-assignments", {"version": self.ask("GET", "channel-assignments")["version"],
-                                                "field_ids": [self.fields[width]], "assignments": entries})
+                                                "field_ids": [self.fields[width]], "assignments": entries, **how})
 
     def exclude(self, width, reason="out of focus"):
         selection = self.ask("GET", "selection")
@@ -1191,6 +1192,64 @@ def test_an_image_that_a_run_does_not_have_changes_nothing_for_it(growing):
     growing.save_conditions(probability=.7)
     assert growing.ask("POST", f"runs/{other}/accept", status=409) == {"detail": "analysis_spec_changed"}
     assert growing.current() == (set(), None)
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_outlines_corrected_by_hand_survive_when_a_person_confirms_the_guessed_colour(growing, over):
+    """Who said which colour shows the nuclei changes no outline: nothing is detected again. ``over``: another one was picked first, and then this."""
+    growing.add(6)
+    growing.name(6, decided="image")
+    run = growing.start(6)
+    growing.finish()
+    growing.ask("POST", f"runs/{run}/accept")
+    fid = growing.fields[6]
+
+    def adopted():
+        entry, = growing.ask("GET", "selection")["entries"]
+        found = growing.client.get(f"/v1/revisions/{entry['revision_id']}/region-result", params={"field_id": fid}).json()
+        return entry["revision_id"], found["masks"]
+
+    first, masks = adopted()
+    config = growing.app.state.store.one(revisions, id=first)["config"]
+    assert (config["recipe"]["nuclear_role_source"], config["nuclear_roles"]) == ("user_selected_role", {fid: "image"})
+    assert role_evidence(config["recipe"]["nuclear_role_source"], config) == "automatic_role"
+    corrected = growing.client.post(f"/v1/revisions/{first}/region-corrections", headers=HEADERS, json={
+        "field_id": fid, "region_set_id": "nuclei", "operation": "replace", "ids": [1], "polygon": [[3, 3], [6, 3], [6, 5], [3, 5]], "reason": None,
+        "expected_mask_revision_id": masks["metadata"]["mask_revision_id"], "selection_version": growing.ask("GET", "selection")["version"],
+        "channel_assignment_version": growing.ask("GET", "channel-assignments")["version"]})
+    assert corrected.status_code == 200, corrected.text
+    by_hand, masks = adopted()
+    assert by_hand != first
+    if over:
+        growing.name(6, nuclei=1)
+    growing.name(6)
+    run = growing.start(6)
+    growing.finish()
+    assert growing.steps(run) == {6: "reused"}, growing.steps(run)
+    growing.ask("POST", f"runs/{run}/accept")
+    assert growing.detected == [6] and adopted()[1] == masks
+
+
+def test_a_colour_that_was_called_otherwise_since_is_still_detected(growing):
+    """DAPI by the name of the file, measured and adopted, then called by another name with the role kept: the file does not record it any more."""
+    growing.add(6)
+    growing.name(6, decided="name")
+    run = growing.start(6)
+    growing.finish()
+    growing.ask("POST", f"runs/{run}/accept")
+
+    def recipe():
+        entry, = growing.ask("GET", "selection")["entries"]
+        config = growing.app.state.store.one(revisions, id=entry["revision_id"])["config"]
+        return config["recipe"]["nuclear_role_source"], config.get("nuclear_roles")
+
+    assert recipe() == ("recorded_stain", {growing.fields[6]: "name"})
+    growing.name(6, dapi="NucBlue")
+    run = growing.start(6, probability=.4)
+    growing.finish()
+    assert growing.steps(run) == {6: "succeeded"} and growing.detected == [6, 6]
+    growing.ask("POST", f"runs/{run}/accept")
+    assert recipe() == ("user_selected_role", None)
 
 
 @pytest.mark.parametrize("way", ["nuclear-size/1.1.0", "nuclear-size/1.2.0"])

@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from cytellect_analysis.region_contracts import RegionFieldMetadata
 from sqlalchemy import bindparam, delete, select, update
 
-from .channel_assignments import assignments_at, entries_of
+from .channel_assignments import assignments_at, entries_of, said_by_person
 from .db import (
     FIELD_ORDER,
     fields,
@@ -81,7 +81,7 @@ class Book:
             self._used = {(row.id, key) for row in conn.execute(select(imports.c.id, imports.c.choices).where(imports.c.workspace_id == wid).order_by(imports.c.id))
                           for key in row.choices.get("use", ())}
             self.forms = self._forms(conn)
-            self.given = entries_of(assignments_at(conn, wid))
+            self.given = entries_of(said_by_person(assignments_at(conn, wid)))
             self._started = (conn.execute(select(jobs.c.payload).where(jobs.c.id == self.job["id"])).scalar_one() or {}).get("again", 0)
 
     def _forms(self, conn) -> dict[str, Any]:

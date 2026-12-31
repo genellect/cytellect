@@ -1,5 +1,6 @@
 """Cohorts remeasure pinned masks without inventing review or independent units."""
 import copy
+import itertools
 import json
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 from cytellect_analysis.descriptive import describe_regions
 from cytellect_analysis.figure_legend import _nuclear_stains
 from cytellect_analysis.one_colour import Image, colours_of
+from cytellect_analysis.region_contracts import role_evidence
 from cytellect_api.db import fields, jobs, revisions
 from cytellect_api.region_cohorts import image_identity, nuclei_shown, one_definition
 from cytellect_api.storage import read_json
@@ -171,7 +173,7 @@ def test_cohort_cannot_omit_fields_or_use_stale_metadata_or_cross_ownership(tmp_
 
 
 @pytest.mark.parametrize("own_word", [0, -1])
-def test_the_researchers_word_for_one_image_is_not_said_to_stand_in_all_files(tmp_path, monkeypatch, own_word):
+def test_the_word_for_one_image_is_not_said_to_stand_in_all_files(tmp_path, monkeypatch, own_word):
     client, app, _, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
     with app.state.store.transaction() as conn:
         for index, source in enumerate(sorted(body["sources"], key=lambda one: one["field_id"])):  # as the endpoint reads them
@@ -181,6 +183,26 @@ def test_the_researchers_word_for_one_image_is_not_said_to_stand_in_all_files(tm
     made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
     assert made.status_code == 202, made.text
     assert app.state.store.one(revisions, id=made.json()["revision_id"])["config"]["recipe"]["nuclear_role_source"] == "user_selected_role"
+
+
+def test_a_set_with_a_guess_does_not_say_that_a_person_chose(tmp_path, monkeypatch):
+    client, app, _, wid, body, _ = setup_cohort(tmp_path, nuclear=True, monkeypatch=monkeypatch)
+    with app.state.store.transaction() as conn:
+        for source, word in zip(body["sources"], itertools.cycle((None, "image"))):
+            config = copy.deepcopy(conn.execute(revisions.select().where(revisions.c.id == source["revision_id"])).mappings().one()["config"])
+            config["recipe"]["nuclear_role_source"] = "user_selected_role"
+            config.update({"nuclear_roles": {source["field_id"]: word}} if word else {})
+            conn.execute(update(revisions).where(revisions.c.id == source["revision_id"]).values(config=config))
+    made = client.post(f"/v1/workspaces/{wid}/region-cohorts", json=body, headers=HEADERS)
+    assert made.status_code == 202, made.text
+    config = app.state.store.one(revisions, id=made.json()["revision_id"])["config"]
+    assert set(config["nuclear_roles"].values()) == {"image"} and len(config["nuclear_roles"]) < len(body["sources"])
+    # The recipe has no value that an earlier version, or a computer of the cloud that still has it, does not know.
+    source = config["recipe"]["nuclear_role_source"]
+    assert source == "user_selected_role" and role_evidence(source, config) == "automatic_role"
+    names = {**config, "nuclear_roles": dict.fromkeys(config["field_ids"], "name")}
+    assert role_evidence(source, names) == "recorded_name" and role_evidence("recorded_stain", names) == "recorded_stain"
+    assert role_evidence(source, {**config, "nuclear_roles": {}}) == source
 
 
 def test_cohort_refuses_mismatched_source_recipes(tmp_path):
