@@ -46,6 +46,9 @@
 /* Regions at the limit of the brightness: at the corner that no control uses. */
 .atLimit{position:absolute;z-index:1;right:8px;bottom:8px;display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;background:#24272bcc;color:#e6e9ed;font-size:12px;line-height:1.5;white-space:nowrap}
 .viewport[data-drawing=true] .atLimit{pointer-events:none}
+/* Above the tools of the outlines where both do not fit in one line. */
+.frame:has(.editToolbar){container-type:inline-size}
+@container (max-width:400px){.frame:has(.editToolbar) .atLimit{bottom:48px}}
 @media(max-width:600px){.toolbar:not(.editToolbar){top:5px;right:5px}.editToolbar{bottom:5px;left:5px}.toolbar button{width:28px;height:28px}}
 
 /* A saved decision is drawn by its state, also on the selected region and over a colour merge (MV-03).

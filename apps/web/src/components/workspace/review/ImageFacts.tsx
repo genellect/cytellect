@@ -32,6 +32,8 @@ export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled
   const [open,setOpen]=useState(false),[value,setValue]=useState(""),[valueY,setValueY]=useState<string|null>(null),[scope,setScope]=useState<"all"|"selected">("all");
   const input=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement>(null),own=fields.find(field=>field.id===selected);
   useEffect(()=>{if(open)input.current?.select();},[open]);
+  // The limit of the brightness takes no line of its own: it stands in this item, in short where the line is full already.
+  const settings=overview&&settingsLine(overview.settings,ids=>fieldsText(ids,groupOf));
   // Pixels that are not square keep two sizes; the others need one.
   const size=Number(value),sizeY=valueY===null?size:Number(valueY),usable=(text:string)=>!!text.trim()&&Number(text)>0&&Number(text)<1e6,valid=usable(value)&&(valueY===null||usable(valueY));
   function close(){setOpen(false);opener.current?.focus();}
@@ -39,8 +41,8 @@ export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled
   return <div className={styles.imageFacts}>
     {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
-    {limit&&<span title="これ以上の明るさは記録されません">上限：{limit.limit}{limit.from&&<span className={styles.limitFrom}>（{limit.from}）</span>}</span>}
-    {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
+    {overview&&(limit?<span title={`明るさの上限 ${limit.limit}${limit.from?`（${limit.from}）`:""}`} data-brief={!!own?.read?.lines.length||undefined}>
+      {overview.settings.state==="absent"?"撮影設定：":`${settings}、`}<span className={styles.limitMore}>明るさの</span>上限 {limit.limit}{limit.from&&<span className={styles.limitMore}>（{limit.from}）</span>}</span>:<span>{settings}</span>)}
     {(placed||unused.length>0)&&<span>{placed?<>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"}{unused.length>0&&`（${unusedText(unused)}）`}</>:unusedText(unused)} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>{placed?"変える":"群と実験回を変える"}</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>
       <label>画素の大きさ{valueY===null?"":"（横）"} <input ref={input} inputMode="decimal" value={value} onChange={event=>setValue(event.target.value)}/> µm</label>

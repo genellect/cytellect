@@ -36,12 +36,13 @@ export function limitText(result: SavedResult | undefined, channel: string | und
   return words(found.limit, `${found.of_added_planes ? "Z の各面、" : ""}${FOUND[found.found_by]}`);
 }
 
-/** The mark at the corner of an image: `text` stands on it, `title` says it whole. Null where no region of the stains shown reaches the
+/** The mark at the corner of an image: `text` stands on it (「核の 63% が飽和」), `title` says it whole. Null where no region of the stains shown reaches the
  * limit. With several stains the largest share stands on it, and each stain is named. */
 export function atLimitMark(result: SavedResult | undefined, stains: ReadonlyArray<{id: string; name: string}>, region: string): {text: string; title: string} | null {
   const found = stains.flatMap(({id, name}) => {const at = atLimitIn(result, id);return at ? [{name: stains.length > 1 ? `${name}：` : "", at}] : [];});
   if (!found.length) return null;
   const known = found.flatMap(({at: {count, of}}) => count === null ? [] : [{count, of}]).sort((one, other) => other.count / other.of - one.count / one.of)[0];
-  return {text: known ? `上限 ${atLimitShare(known.count, known.of)}` : "上限", title: found.map(({name, at: {count, of}}) =>
-    `${name}明るさが上限に達した${region}${count === null ? "があります" : `：${count} 個（${atLimitShare(count, of)}）`}`).join("\n")};
+  const named = region.replace("ROI", "");
+  return {text: known ? `${named}の ${atLimitShare(known.count, known.of)} が飽和` : `飽和した${named}あり`, title: found.map(({name, at: {count, of}}) =>
+    `${name}明るさが上限に達した画素を含む${named}${count === null ? "があります" : `：${count} 個（${atLimitShare(count, of)}）`}`).join("\n")};
 }

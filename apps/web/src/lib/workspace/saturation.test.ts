@@ -49,15 +49,17 @@ describe("the limit in words", () => {
 
 describe("the mark at the corner of an image", () => {
   it("says the share on it and the whole in its title, and is absent where no region reaches the limit", () => {
-    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "上限 4%", title: "明るさが上限に達した核：1 個（4%）"});
-    expect(atLimitMark(whole, [{id: "dapi", name: "DAPI"}], "核")).toBeNull();expect(atLimitMark(undefined, [{id: "gfp", name: "GFP"}], "核")).toBeNull();
+    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "核の 4% が飽和", title: "明るさが上限に達した画素を含む核：1 個（4%）"});
+    expect(atLimitMark(whole, [{id: "dapi", name: "DAPI"}], "核")).toBeNull();
+    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "細胞ROI")).toEqual({text: "細胞の 4% が飽和", title: "明るさが上限に達した画素を含む細胞：1 個（4%）"});
+    expect(atLimitMark(undefined, [{id: "gfp", name: "GFP"}], "核")).toBeNull();
   });
   it("names the stains of a colour merge, and shows the largest share", () => {
     const two = {...whole, rows: [...rows, ...[1, 2, 3, 4].map(id => row(id, "npm1", 0.5))]} as unknown as SavedResult;
-    expect(atLimitMark(two, ["dapi", "gfp", "npm1"].map(id => ({id, name: id.toUpperCase()})), "核")).toEqual({text: "上限 100%", title: "GFP：明るさが上限に達した核：1 個（4%）\nNPM1：明るさが上限に達した核：3 個（100%）"});
+    expect(atLimitMark(two, ["dapi", "gfp", "npm1"].map(id => ({id, name: id.toUpperCase()})), "核")).toEqual({text: "核の 100% が飽和", title: "GFP：明るさが上限に達した画素を含む核：1 個（4%）\nNPM1：明るさが上限に達した画素を含む核：3 個（100%）"});
   });
   it("has no number for a result saved by an earlier version", () => {
     const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["gfp"], saturated: ["gfp"]}} as SavedResult;
-    expect(atLimitMark(earlier, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "上限", title: "明るさが上限に達した核があります"});
+    expect(atLimitMark(earlier, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "飽和した核あり", title: "明るさが上限に達した画素を含む核があります"});
   });
 });
