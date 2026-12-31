@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {compositeLayers, overlayChannels} from "./composite-layers";
+import {compositeLayers, compositeReady, compositeStains, overlayChannels} from "./composite-layers";
 import type {ReviewChannel} from "@/lib/workspace/review-preview";
 
 const channel = (id: string, role: ReviewChannel["role"]): ReviewChannel => ({id, label: id, stain: id.toUpperCase(), role});
@@ -22,6 +22,16 @@ describe("colour merge", () => {
     expect(new Set(unassigned.map(layer => layer.color)).size).toBe(2);
     // Assigning the nuclear stain recolours only that channel.
     expect(compositeLayers({channels, previews: previews("c1", "c2"), nuclearChannelId: "c1"})[1].color).toBe(unassigned[1].color);
+  });
+
+  it("names a stain whose image is on its way, and is not ready before it is there or cannot be read", () => {
+    const field = {channels: [channel("dapi", "nuclear"), channel("gfp", "measure"), channel("edu", "measure")], previews: previews("dapi")};
+    expect(compositeStains(field, ["dapi", "gfp"]).map(layer => layer.channel)).toEqual(["dapi", "gfp"]);
+    // The picture is not drawn with one of its two stains, as if the other one were dark.
+    expect([compositeReady(field, ["dapi", "gfp"]), compositeReady(field, ["dapi"])]).toEqual([false, true]);
+    expect(compositeReady({...field, previews: previews("dapi", "gfp")}, ["dapi", "gfp"])).toBe(true);
+    const lost = {...field, missing: ["gfp"]};
+    expect([compositeStains(lost, ["dapi", "gfp"]).map(layer => layer.channel), compositeReady(lost, ["dapi", "gfp"])]).toEqual([["dapi"], true]);
   });
 
   it("leaves out channels assigned 「使用しない」 and previews not yet loaded", () => {

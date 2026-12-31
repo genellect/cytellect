@@ -2,6 +2,7 @@
 import {useEffect, useState, useSyncExternalStore} from "react";
 import {ApiError, errorCodeMessage, errorMessage, request} from "../api";
 import {read} from "./early-reads";
+import type {DisplayReceipt} from "../preview-display";
 import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
@@ -14,7 +15,7 @@ import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type Nucle
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {patternOf} from "./automatic-setup";
-import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreview, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -759,7 +760,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   // The fields on screen: their results are read first while a run goes on (#317 A2), and with their regions; the cards
   // in view, whose images are read; the fields that hold either, in the order they were seen.
-  let displayed:ReadonlySet<string>=new Set(),cards:ReadonlySet<string>=new Set(),seen:string[]=[];
+  let displayed:ReadonlySet<string>=new Set(),stainsShown:Readonly<Record<string,readonly string[]>>={},cards:ReadonlySet<string>=new Set(),seen:string[]=[];
   // What is being read, and what could not be: asked for again after the next refresh or when the field comes back.
   const reading=new Set<string>(),unread=new Set<string>();
   // The fields with a result that the workspace could not read: it is not among those a field on screen reads.
@@ -785,25 +786,59 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     changeFields(left,field=>({...field,previews:{},previewDisplay:{},listImages:undefined,blank:undefined,results:Object.fromEntries(Object.entries(field.results).map(([target,result])=>[target,result&&withoutRegions(result)]))}));
     for(const url of urls)URL.revokeObjectURL(url);
   }
-  /** Reads the images of a field on screen and the regions of its results. */
+  type Stain={channel:string;url:string;display:DisplayReceipt}|{channel:string;url:null};
+  /** Reads the image of a stain, once at a time. */
+  async function readStain(id:string,channel:string):Promise<Stain>{
+    const key=`${id}\u0000stain\u0000${channel}`;reading.add(key);
+    try{return {channel,...await readPreview(id,channel)};}catch{unread.add(key);return {channel,url:null};}finally{reading.delete(key);}
+  }
+  /** The stains of a field without an image, which nobody reads and which can be read. */
+  const lacking=(field:ReviewField)=>field.channels.map(({id})=>id).filter(channel=>{const key=`${field.id}\u0000stain\u0000${channel}`;return !hasPreview(field,channel)&&!reading.has(key)&&!unread.has(key);});
+  /** Gives a field the images that came, all in one step. One that it has by now stays, and the second copy goes. */
+  function giveImages(id:string,came:readonly Stain[]){
+    const field=fieldOf(id),given=came.filter(stain=>stain.url!==null),used=closed||!field?[]:given.filter(stain=>!hasPreview(field,stain.channel));
+    for(const stain of given)if(!used.includes(stain))URL.revokeObjectURL(stain.url);
+    if(closed||!field||!came.length)return;
+    changeFields(new Set([id]),value=>{
+      const lost=new Set([...value.missing??[],...came.filter(stain=>stain.url===null).map(stain=>stain.channel)]);for(const stain of given)lost.delete(stain.channel);
+      return {...value,previews:{...value.previews,...Object.fromEntries(used.map(stain=>[stain.channel,stain.url]))},previewDisplay:{...value.previewDisplay,...Object.fromEntries(used.map(stain=>[stain.channel,stain.display]))},
+        missing:lost.size?[...lost]:undefined,error:withReason(value.error,PREVIEW_FAILED,lost.size>0)};
+    });
+  }
+  /** The regions of a field that are being read; what each gives puts them in their place, once. */
+  const regions=new Map<string,Promise<()=>void>>();
+  /** Reads the regions of a field's results. */
+  function readRegions(id:string):Promise<()=>void>|undefined{
+    const revisions=partialOf(id),key=`${id}\u0000screen`;
+    if(regions.has(id)||!revisions.length||unread.has(key))return regions.get(id);
+    const own=(async()=>{
+      const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
+      await Promise.all(revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}}));
+      return ()=>{
+        if(regions.get(id)!==own)return;
+        regions.delete(id);
+        // Read before the pixel size changed: whatever became of it, it is read again (`readWhole`).
+        if(size!==sizes){results.clear();failed=false;}
+        if(failed)unread.add(key);
+        if(closed||!fieldOf(id))return;
+        const full=(result:SavedResult)=>isPartial(result)?results.get(result.revision)??result:result;changeResults(id,full);
+        changeFields(new Set([id]),value=>({...value,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),
+          error:lost.has(id)?value.error:withReason(value.error,RESULTS_FAILED,failed)}));
+      };
+    })();
+    regions.set(id,own);return own;
+  }
+  /** Reads a field on screen: the stains that the screen shows with the regions of its results, which come together, and then the other
+   * stains behind them, each as it comes. A stain that is chosen meanwhile is read at once: the screen says so (`showFields`). */
   async function readField(id:string){
-    const field=fieldOf(id),key=`${id}\u0000screen`,revisions=partialOf(id);
-    if(!field||reading.has(key)||unread.has(key)||!revisions.length&&field.channels.every(channel=>hasPreview(field,channel.id)))return;
-    reading.add(key);const images={id,channels:field.channels,previews:{...field.previews},previewDisplay:{...field.previewDisplay}},kept=new Set(Object.values(field.previews));
-    const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
-    const [complete]=await Promise.all([readPreviews(images),...revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}})]);
-    // Read before the pixel size changed: whatever became of it, it is read again (`readWhole`).
-    const early=size!==sizes;if(early){results.clear();failed=false;}
-    reading.delete(key);if(!early&&(!complete||failed))unread.add(key);
-    const now=fieldOf(id);
-    if(closed||!now){for(const url of Object.values(images.previews))if(!kept.has(url))URL.revokeObjectURL(url);return;}
-    const full=(result:SavedResult)=>isPartial(result)?results.get(result.revision)??result:result;changeResults(id,full);
-    // Another reading of the same field may have ended first: its images stay, the second copies go.
-    const previews={...images.previews},previewDisplay={...images.previewDisplay};
-    for(const channel of Object.keys(previews))if(hasPreview(now,channel)&&now.previews[channel]!==previews[channel]){if(!kept.has(previews[channel]))URL.revokeObjectURL(previews[channel]);previews[channel]=now.previews[channel];previewDisplay[channel]=now.previewDisplay![channel];}
-      else if(!hasPreview(now,channel)&&kept.has(previews[channel])){delete previews[channel];delete previewDisplay[channel];}
-    changeFields(new Set([id]),value=>({...value,previews,previewDisplay,results:Object.fromEntries(Object.entries(value.results).map(([target,result])=>[target,result&&full(result)])),
-      error:withReason(revisions.length&&!lost.has(id)?withReason(value.error,RESULTS_FAILED,failed):value.error,PREVIEW_FAILED,!complete)}));
+    const field=fieldOf(id);if(!field)return;
+    const wanted=stainsShown[id],first=lacking(field).filter(channel=>!wanted||wanted.includes(channel));
+    if(first.length)firstReads++;
+    const [came,place]=await Promise.all([Promise.all(first.map(channel=>readStain(id,channel))),readRegions(id)]);
+    place?.();giveImages(id,came);
+    if(first.length&&!--firstReads){readCards();for(const go of behindPicture.splice(0))go();}
+    const now=displayed.has(id)?fieldOf(id):undefined;
+    if(now)await Promise.all(lacking(now).map(async channel=>giveImages(id,[await readStain(id,channel)])));
   }
   /** Reads a field on screen: again as often as its pixel size changed meanwhile, and once more for results that came meanwhile. */
   async function readWhole(id:string){
@@ -814,7 +849,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Reads what the fields on screen lack. */
   function readShown(){for(const id of displayed)void readWhole(id);}
-  let cardsRead=0;
+  /** How many fields on screen wait for what they show, and how many cards are being read. */
+  let firstReads=0,cardsRead=0;
+  /** What goes on once they have it: the service has more time for the picture. */
+  const behindPicture:Array<()=>void>=[];
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){
     const key=`${id}\u0000card`;reading.add(key);let url="",blank=false;
@@ -822,10 +860,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     reading.delete(key);const now=fieldOf(id);
     if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
     if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),...(blank?{blank:[...value.blank??[],channel]}:{}),
-      error:withReason(value.error,PREVIEW_FAILED,!url||unread.has(`${id}\u0000screen`)&&!value.channels.every(item=>hasPreview(value,item.id)))}));
+      error:withReason(value.error,PREVIEW_FAILED,!url||!!value.missing?.length)}));
   }
-  /** Reads the images of the cards in view, a few at a time; a card that left the view before its turn is passed over. */
+  /** Reads the images of the cards in view, a few at a time and behind what the screen shows large; a card that left the view before its turn
+   * is passed over. */
   function readCards(){
+    if(firstReads)return;
     for(const id of cards){if(cardsRead>=CARDS_AT_ONCE)return;
       const field=fieldOf(id),channel=field&&listChannel(field);if(!field||!channel||(recorded()?listImage(field,channel):field.listImages?.[channel])||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
       cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
@@ -1464,7 +1504,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** What a field of the followed run is doing (「核小体を検出中」), in the words of the header (#317 A3). */
     stageOf(field:string):string|undefined{return state.stages[field];},
     /** The fields on screen: a run reads their results first (#317 A2), and their images and regions are read now. */
-    showFields(ids:readonly string[]){for(const id of ids)if(!displayed.has(id))unread.delete(`${id}\u0000screen`);displayed=new Set(ids);keepSeen(ids);readShown();},
+    /** The fields on screen, and the stains that it shows of each (all, where it does not say): those are read first. */
+    showFields(ids:readonly string[],stains:Readonly<Record<string,readonly string[]>>={}){
+      const back=ids.filter(id=>!displayed.has(id));for(const key of [...unread])if(back.some(id=>key.startsWith(`${id}\u0000`)&&!key.endsWith("\u0000card")))unread.delete(key);
+      displayed=new Set(ids);stainsShown=stains;keepSeen(ids);readShown();},
+    /** The table of a field's nuclei, read behind the picture. */
+    async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){
+      await Promise.resolve(); // The screen says in the same step which fields it shows.
+      if(firstReads)await new Promise<void>(go=>{behindPicture.push(go);});
+      return adapter.nucleusTable(...given);
+    },
     /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
     readMissed(){unread.clear();readShown();readCards();},
     /** The cards in view in a list of fields: their images are read now. */

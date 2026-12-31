@@ -100,7 +100,7 @@ describe("a workspace of 300 fields (I07)", () => {
     expect(asked("/region-result")).toHaveLength(2);expect(images()).toHaveLength(2);
   });
   it("reads the images of the cards in view alone, a few at a time, and of none that was scrolled past", async () => {
-    server({adopted: true});const runtime = await open();let under = 0, most = 0;
+    server({adopted: true});const runtime = await open();await settled();let under = 0, most = 0;
     const gate: Array<() => void> = [];
     api.preview.mockImplementation(async () => {most = Math.max(most, ++under);await new Promise<void>(resolve => gate.push(resolve));under--;return new Response(new Blob(["png"]), {status: 200});});
     api.preview.mockClear();runtime.showCards(ids.slice(10, 22));runtime.showCards(ids.slice(250, 256));

@@ -10,7 +10,7 @@ import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,shar
 import {regionCount} from "@/lib/workspace/result-regions";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
-import {compositeLayers} from "./composite-layers";
+import {compositeLayers,compositeReady,compositeStains} from "./composite-layers";
 import {RequestedStrip,stripDomain,type RequestedValues} from "./RequestedStrip";
 import {MeasurementTable,regionColumn} from "./MeasurementTable";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
@@ -103,8 +103,8 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
   const shownFields=panes.flatMap(pane=>pane.field?[pane.field.id]:[]);
   // The colour merge (重ねて表示, #317 B7): each stain of both panes is drawn on that stain's range shared by the two
   // images (V-03), as the single stain is; a stain without a shared range is drawn on each image's own.
-  const merged=composite&&panes.some(pane=>pane.field&&compositeLayers(pane.field).length>1);
-  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeLayers(pane.field,overlay(pane.field)).map(layer=>named.of(pane.field!.id,layer.channel)):[]))]:[];
+  const merged=composite&&panes.some(pane=>pane.field&&compositeStains(pane.field).length>1);
+  const stains=merged?[...new Set(panes.flatMap(pane=>pane.field?compositeStains(pane.field,overlay(pane.field)).map(layer=>named.of(pane.field!.id,layer.channel)):[]))]:[];
   const channelsOf=(stain:string|undefined)=>panes.map(pane=>stain===undefined||!pane.field?undefined:named.in(pane.field.id,stain)??undefined);
   const layerSlots=[usePairChannel(panes,channelsOf(stains[0])),usePairChannel(panes,channelsOf(stains[1])),usePairChannel(panes,channelsOf(stains[2])),usePairChannel(panes,channelsOf(stains[3]))];
   const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay(field)).map(layer=>{const slot=layerSlots[stains.indexOf(named.of(field.id,layer.channel))];return {...layer,src:slot?.urls[index]??layer.src};});
@@ -140,7 +140,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
     {panes.map((pane,index)=>{
       const field=pane.field,channel=field?channelOf(field).channel:"";
       // The merge shows the stains together, each in its colour.
-      const absent=field&&!(merged&&compositeLayers(field).length>1)?channelOf(field).missing:undefined,shownName=field?channelName(field.channels.find(ch=>ch.id===channel)??{id:channel}):"";
+      const absent=field&&!(merged&&compositeStains(field).length>1)?channelOf(field).missing:undefined,shownName=field?channelName(field.channels.find(ch=>ch.id===channel)??{id:channel}):"";
       // A detection preview (for example an AI proposal) is shown as in one field, read-only until adopted.
       const savedView=field&&historical?.target===target&&historical.result.field===field.id?historical:undefined,saved=savedView?.result;
       const candidate=field&&!saved?r.shownCandidate(field.id,target):undefined,value=field?saved||candidate||r.currentResult(field.id,target):undefined;
@@ -187,13 +187,13 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
         {field&&<WaitingEditLine key={field.id} runtime={r} field={field.id} target={target} onTarget={onTarget} brief/>}</div>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shownNucleus} onSelect={selectNucleus}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
-        <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&layout.scale>0?<ReviewImageCanvas
+        <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&(!merged||compositeReady(field,overlay(field)))&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
           values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded,every:!demo}:undefined}
           // Values of each nucleus are written at the nuclei of the same run (candidates or adopted), also where the
           // nucleoplasm on screen has no region (#317 B6).
           anchors={requested?.nucleus&&target!=="nuclei"?(r.shownCandidate(field.id,"nuclei")??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined}
-          layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
+          layers={merged&&compositeStains(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`}
@@ -219,7 +219,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
-          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
+          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
             aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
           :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{unreadRows(value,field.error)??(value?"この染色の測定値はありません。":"未測定")}</p>}</>}</div>}

@@ -49,6 +49,8 @@ export interface ReviewField {
   read?: {lines: readonly string[]; note: string | null; how: NonNullable<ImportedField["image_info"]["reading"]>};
   channels: ReviewChannel[];
   previews: Record<string, string>;
+  /** The channels whose image could not be read. One that is in neither is still to come. */
+  missing?: string[];
   previewDisplay?: Record<string, DisplayReceipt>;
   /** Small images of its channels, for the lists of fields (`listImage`). */
   listImages?: Record<string, string>;
@@ -138,20 +140,19 @@ export function rolesRead(input: ImportedField, assignments: ChannelAssignments)
   const fileChannels = assigned.size ? input.image_info.channels.map((channel, at): ReviewChannel => ({...channels[at], label: channel.label, stain: channel.stain, role: null, stainSource: channel.identity_source})) : undefined;
   return {channels, ...(decided ? {decided} : {}), ...(fileChannels ? {fileChannels} : {})};
 }
-/** Reads the images of a field's channels that `field` does not hold yet (all of them, or `only` those), into the maps it
- * is given. Whether every one could be read. */
-export async function readPreviews(field: Pick<ReviewField, "id" | "channels" | "previews" | "previewDisplay">, only?: readonly string[]): Promise<boolean> {
-  const wanted = field.channels.filter(channel => (!only || only.includes(channel.id)) && !hasPreview(field, channel.id));
-  const read = await Promise.all(wanted.map(async channel => {
-    try {
-      const response = await fetchPrivateResponse(`/v1/region-fields/${encodeURIComponent(field.id)}/preview?channel_id=${encodeURIComponent(channel.id)}&gain=1`);
-      const receipt = readPreviewDisplay(response.headers.get(PREVIEW_DISPLAY_HEADER), {fieldId: field.id, channel: channel.id, gain: 1, composite: false});
-      field.previews[channel.id] = URL.createObjectURL(await response.blob());
-      field.previewDisplay![channel.id] = receipt;
-      return true;
-    } catch {return false;}
+/** Reads the image of a channel of a field. */
+export async function readPreview(field: string, channel: string): Promise<{url: string; display: DisplayReceipt}> {
+  const response = await fetchPrivateResponse(`/v1/region-fields/${encodeURIComponent(field)}/preview?channel_id=${encodeURIComponent(channel)}&gain=1`);
+  const display = readPreviewDisplay(response.headers.get(PREVIEW_DISPLAY_HEADER), {fieldId: field, channel, gain: 1, composite: false});
+  return {url: URL.createObjectURL(await response.blob()), display};
+}
+/** Reads the images of all channels of a field that it does not hold yet. Whether every one could be read. */
+async function readPreviews(field: Pick<ReviewField, "id" | "channels" | "previews" | "previewDisplay" | "missing">): Promise<boolean> {
+  await Promise.all(field.channels.filter(({id}) => !hasPreview(field, id)).map(async ({id}) => {
+    try {const {url, display} = await readPreview(field.id, id); field.previews[id] = url; field.previewDisplay![id] = display;}
+    catch {field.missing = [...field.missing ?? [], id];}
   }));
-  return read.every(Boolean);
+  return !field.missing;
 }
 export const hasPreview = (field: Pick<ReviewField, "previews" | "previewDisplay">, channel: string) => !!field.previews[channel] && field.previewDisplay?.[channel] !== undefined;
 export const PREVIEW_FAILED = "画像プレビューを読み込めません。", RESULTS_FAILED = "採用した領域または測定値を読み込めません。";

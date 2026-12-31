@@ -20,18 +20,23 @@ const shownNuclear = (field: Pick<ReviewField, "channels" | "nuclearChannelId">)
  * where another stain is the blue one, blue has that of its position.
  * Light through the sample (bright field, DIC) is bright nearly everywhere and would cover the stains: it is left out beside
  * them, and grey where it is alone.
- * A channel assigned 「使用しない」 and a preview not yet loaded are left out; measurements never use these colours.
+ * A channel assigned 「使用しない」 and one whose preview could not be read are left out; measurements never use these colours.
  */
-export function compositeLayers(field: Pick<ReviewField, "channels" | "previews" | "nuclearChannelId" | "read">, only?: readonly string[] | null): Array<{channel: string; src: string; color: string}> {
+type Shown = Pick<ReviewField, "channels" | "previews" | "nuclearChannelId" | "read" | "missing">;
+export function compositeStains(field: Shown, only?: readonly string[] | null): Array<{channel: string; color: string}> {
   const nuclear = shownNuclear(field), light = throughTheSample(field), stains = field.channels.some(({id}) => !light.has(id));
   const nuclearBlue = !!nuclear && !OWN[nuclear], others = STAINS.filter(color => !field.channels.some(({id}) => OWN[id] === color));
   const colourOf = (id: string, index: number) => OWN[id] && !(id === "blue" && nuclearBlue) ? OWN[id] : id === nuclear ? NUCLEAR : light.has(id) ? "#ffffff" : others[index % others.length];
-  const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && field.previews[channel.id] && !(stains && light.has(channel.id)))
-    .map(({channel, index}) => ({channel: channel.id, src: field.previews[channel.id], color: colourOf(channel.id, index)}));
+  const all = field.channels.map((channel, index) => ({channel, index})).filter(({channel}) => channel.role !== "unused" && (field.previews[channel.id] || !field.missing?.includes(channel.id)) && !(stains && light.has(channel.id)))
+    .map(({channel, index}) => ({channel: channel.id, color: colourOf(channel.id, index)}));
   // The stains chosen to merge (重ねる染色, #317 D5), each in its own colour; every stain when none of them is present.
   const chosen = only ? all.filter(layer => only.includes(layer.channel)) : all;
   return chosen.length ? chosen : all;
 }
+/** The same with the previews that are there. */
+export const compositeLayers = (field: Shown, only?: readonly string[] | null) => compositeStains(field, only).flatMap(layer => field.previews[layer.channel] ? [{...layer, src: field.previews[layer.channel]}] : []);
+/** Whether every one of them is there: a merge without one of its stains would look as if that stain were dark. */
+export const compositeReady = (field: Shown, only?: readonly string[] | null) => compositeStains(field, only).every(({channel}) => !!field.previews[channel]);
 
 /**
  * The stains merged by default (#317 D5), display only: the nuclear stain and the stains the requested measure reads,

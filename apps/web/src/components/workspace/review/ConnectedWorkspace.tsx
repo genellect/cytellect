@@ -75,7 +75,7 @@ import {assignFields,fieldsIn,orderedFields,withRunPreparation,type ExperimentDe
 import {centre,densestPoint,imageStageLayout} from "./image-stage-layout";
 import {emptyMetadata} from "./connected-results-model";
 import {experimentSetupShown,initialPanelState,panelReducer} from "./panel-state";
-import {compositeLayers,overlayChannels} from "./composite-layers";
+import {compositeLayers,compositeReady,compositeStains,overlayChannels} from "./composite-layers";
 import styles from "./connected-workspace.module.css";
 import {DemoBadge,DemoGuide,SceneIntro,SceneIntroButton,SceneSwitcher,SideCredit,DOWNLOAD_HREF,LiveStatus,ProposalExamples,ShowcaseContext,UploadDialog,useSceneIntro,useShowcaseUi,type DemoStep,type ShowcaseUi} from "./showcase-ui";
 import showcaseStyles from "./showcase.module.css";
@@ -287,7 +287,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // Candidate nuclei without a requested measure also list each nucleus with every stain (U03, as the public demo opens).
   const tableFrom=field&&!historicResult?(nucleusRequest||target==="nuclei"&&!!candidate)&&!demo?tableRevisions(field.id):nuclearResult?{nuclearRevision:nuclearResult.revision,nucleolarRevision:r.currentResult(field.id,"nucleoli")?.revision,
     adoption:adoptionOf(field.id,nuclearResult.revision,r.currentResult(field.id,"nucleoli")?.revision)}:undefined:undefined;
-  const nucleusTableSource:NucleusTableSource|undefined=field&&tableFrom?{shown:nucleusView,onShow:setNucleusView,load:r.adapter.nucleusTable,request:requestedIn(field.id),save:r.adapter.saveNucleusTable,field:field.id,caption:field.label,exclusion:field.exclusionReason,
+  const nucleusTableSource:NucleusTableSource|undefined=field&&tableFrom?{shown:nucleusView,onShow:setNucleusView,load:r.nucleusTable,request:requestedIn(field.id),save:r.adapter.saveNucleusTable,field:field.id,caption:field.label,exclusion:field.exclusionReason,
     nuclearRevision:tableFrom.nuclearRevision,nucleolarRevision:tableFrom.nucleolarRevision,adoption:tableFrom.adoption,channels:field.channels,selection:nucleusSelection}:undefined;
   const planes=fields.flatMap(value=>value.channels.map(ch=>({field:value,channel:ch,key:`${value.id}:${ch.id}`})));
   const visible=compare?planes.filter(value=>picked.includes(value.key)):planes.filter(value=>value.field.id===field?.id&&value.channel.id===actualChannel);
@@ -295,14 +295,14 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // its heading names those rows' stain, and their field when the image is another field's.
   // The field the rows come from, named when the images in view include another field.
   const rowsField=field&&visible.some(value=>value.field.id!==field.id)?field.label:"";
-  const mergeable=!!field&&compositeLayers(field).length>1,merged=composite&&mergeable&&!compare;
+  const mergeable=!!field&&compositeStains(field).length>1,merged=composite&&mergeable&&!compare;
   // The stains the colour merge shows (重ねる染色, #317 D5), display only: by default the nuclear stain and the stains the
   // requested measure reads; the researcher's choice stands until another measure is requested.
   const nucleolarMarker=r.settings.nucleolarDefinition.source!=="dapi_poor"?r.settings.nucleolarDefinition.marker||null:null;
   const [overlayChoice,setOverlayChoice]=useState<{key:string;ids:string[]}|null>(null);
   // The public demo keeps every stain, as recorded: the choice is the researcher's workspace's (display only).
   const overlay=field&&!demo?overlayChoice?.key===requestKey?overlayChoice.ids:overlayChannels(field,requestedIn(field.id),nucleolarMarker):null;
-  const overlayShown=field?compositeLayers(field,overlay).map(layer=>layer.channel):[];
+  const overlayShown=field?compositeStains(field,overlay).map(layer=>layer.channel):[];
   /** Side by side: what each image shows, and the stains of the merge as each of them holds them. An image without the chosen stain shows
    * another one and says so (`missing`): bright nuclei beside a dim stain would read as an effect of the treatment. */
   const wanted=chosenStain?colourOf(colours,chosenStain):colourIn(colours,field?.id,actualChannel);
@@ -810,8 +810,11 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // The fields on screen: a run reads their results first (#317 A2).
   const shownKey=JSON.stringify(pairActive?pairDisplay?.fields??(field?[field.id]:[]):[...new Set(visible.map(value=>value.field.id))]);
   const showFields=r.showFields;
+  // Of each of them the stains that it shows are read first, the others behind them.
+  const stainsKey=JSON.stringify(Object.fromEntries((JSON.parse(shownKey) as string[]).flatMap(id=>{const value=fields.find(item=>item.id===id);return value?[[id,
+    compare?visible.filter(plane=>plane.field.id===id).map(plane=>plane.channel.id):pairActive?[shownIn(value).channel,...(pairMerged?compositeStains(value,overlayIn(value)).map(layer=>layer.channel):[])]:[actualChannel,...(merged?overlayShown:[])]]]:[];})));
   // The requested measure's values of the fields on screen (#317 B6): the nucleus tables they are read from (once each).
-  const requestTables=useNucleusTables(r.adapter.nucleusTable,nucleusRequest?(JSON.parse(shownKey) as string[]).flatMap(id=>{const from=tableRevisions(id);
+  const requestTables=useNucleusTables(r.nucleusTable,nucleusRequest?(JSON.parse(shownKey) as string[]).flatMap(id=>{const from=tableRevisions(id);
     return from?[{field:id,...from,exclusion:fields.find(value=>value.id===id)?.exclusionReason}]:[];}):[]);
   // While the results are candidates, the nucleus table leaves unadopted nucleoli without values (a saved table
   // holds confirmed nucleoli only). The requested measure of each nucleus is then shown on the image and the dots from
@@ -940,7 +943,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // does not take its place.
   const onScreen=r.loading?undefined:field?.id;
   useEffect(()=>{if(!selected&&onScreen)setSelected(onScreen);},[selected,onScreen]);
-  useEffect(()=>{showFields(JSON.parse(shownKey) as string[]);},[showFields,shownKey]);
+  useEffect(()=>{showFields(JSON.parse(shownKey) as string[],JSON.parse(stainsKey) as Record<string,string[]>);},[showFields,shownKey,stainsKey]);
   // Nuclear detection after registration (requirements IN-05, owner decision 2026-12-21, plan C): the fields just
   // registered get nuclear candidates, so their outlines and each nucleus's values show without another action, as in
   // the public demo. It starts once the runtime is idle and the names are settled: saving a nuclear stain changes the
@@ -1135,7 +1138,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
           <div ref={imageBar} className={styles.channelBar} role="toolbar" aria-label="画像の表示">
             <div className={styles.barGroup} role="group" aria-label="表示対象">{returnMode&&<button className={styles.icon} aria-label="元の結果へ戻る" disabled={editing} onClick={returnToResult}><Icon name="back"/></button>}{!pairActive&&<strong title={field.label}>{shortName(field)}</strong>}
               <label className={styles.inline}>領域<select disabled={actionBusy} value={target} onChange={e=>changeTarget(e.target.value as ReviewTarget)}>{Object.entries(targets).filter(([id])=>regionOffered(id as ReviewTarget)).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-              <span className={styles.stains} role="group" aria-label="染色"><span aria-hidden="true">染色</span>{mergeable&&<button data-composite disabled={editing} aria-pressed={shownMerged} onClick={()=>{if(pairActive)setPairComposite(true);else setComposite(true);setCompare(false);}}>重ねて表示</button>}{mergeable&&shownMerged&&!demo&&<details className={styles.overlayPick} data-dismissible><summary title="重ねる染色を選びます（表示だけで、測定は変わりません）" aria-label="重ねる染色">{overlayShown.length}/{compositeLayers(field).length}</summary><fieldset disabled={editing}><legend>重ねる染色</legend>{compositeLayers(field).map(layer=>{const ch=field.channels.find(value=>value.id===layer.channel)!;return <label key={layer.channel}><input type="checkbox" checked={overlayShown.includes(layer.channel)} disabled={overlayShown.length===1&&overlayShown.includes(layer.channel)} onChange={event=>chooseOverlay(layer.channel,event.target.checked)}/><span className={styles.overlaySwatch} style={{background:layer.color}} aria-hidden="true"/>{channelLabel(ch,field.channels)}</label>;})}<small>表示だけで、測定値は変わりません。</small></fieldset></details>}{field.channels.map(ch=><button disabled={editing} aria-pressed={actualChannel===ch.id&&!compare&&!shownMerged} key={ch.id} title={ch.id} aria-label={channelChoice(ch)} data-channel={ch.id} onClick={()=>{setStain({channel:ch.id,field:field.id});setCompare(false);setComposite(false);setPairComposite(false);}}>{channelLabel(ch,field.channels)}</button>)}</span>
+              <span className={styles.stains} role="group" aria-label="染色"><span aria-hidden="true">染色</span>{mergeable&&<button data-composite disabled={editing} aria-pressed={shownMerged} onClick={()=>{if(pairActive)setPairComposite(true);else setComposite(true);setCompare(false);}}>重ねて表示</button>}{mergeable&&shownMerged&&!demo&&<details className={styles.overlayPick} data-dismissible><summary title="重ねる染色を選びます（表示だけで、測定は変わりません）" aria-label="重ねる染色">{overlayShown.length}/{compositeStains(field).length}</summary><fieldset disabled={editing}><legend>重ねる染色</legend>{compositeStains(field).map(layer=>{const ch=field.channels.find(value=>value.id===layer.channel)!;return <label key={layer.channel}><input type="checkbox" checked={overlayShown.includes(layer.channel)} disabled={overlayShown.length===1&&overlayShown.includes(layer.channel)} onChange={event=>chooseOverlay(layer.channel,event.target.checked)}/><span className={styles.overlaySwatch} style={{background:layer.color}} aria-hidden="true"/>{channelLabel(ch,field.channels)}</label>;})}<small>表示だけで、測定値は変わりません。</small></fieldset></details>}{field.channels.map(ch=><button disabled={editing} aria-pressed={actualChannel===ch.id&&!compare&&!shownMerged} key={ch.id} title={ch.id} aria-label={channelChoice(ch)} data-channel={ch.id} onClick={()=>{setStain({channel:ch.id,field:field.id});setCompare(false);setComposite(false);setPairComposite(false);}}>{channelLabel(ch,field.channels)}</button>)}</span>
               {/* Side by side the bar is full: there it stands as long as the outlines are not used yet. */}
               {!demo&&!(pairActive&&r.hasAnalysis(field.id))&&field.kind!=="reference"&&!field.read?.how.bright_ground&&!asking&&(undecided||shows.length>1)&&colourChoice(field)}
               <label className={styles.inline}>色分け<select data-paint disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label></div>
@@ -1331,7 +1334,7 @@ function ImageStage({planes,target,fieldId,region,rows,unread,rowsField,onRegion
       const editable=single&&!!value&&!old&&!candidate&&target!=="nucleoplasm";
       return <div className={styles.tile} key={plane.key} style={{width:tile.width,height:tile.height}}>
         {!single&&<div className={styles.tileCaption}>{plane.field.label} · {channelName(plane.channel)}</div>}
-        {plane.field.previews[plane.channel.id]?<ReviewImageCanvas
+        {plane.field.previews[plane.channel.id]&&(!single||!composite||compositeReady(plane.field,overlay))?<ReviewImageCanvas
           src={plane.field.previews[plane.channel.id]} width={plane.field.width} height={plane.field.height}
           contours={value?.masks.regions||[]} classification={old||candidate?undefined:states(plane.field.id)} colorBy={colorBy} legend={old||candidate?undefined:legend(plane.field.id)} fills={old||candidate?undefined:fills(plane.field.id)} selected={plane.field.id===fieldId?region:undefined}
           label={`${plane.field.label} ${channelName(plane.channel)}`}
