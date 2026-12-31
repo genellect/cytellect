@@ -10,12 +10,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
-from .colour_identity import Colour, KnownColours, stain_of
+from .colour_identity import DNA, Colour, KnownColours, stain_of, words_of
 from .import_seen import JOINED, MADE_OF, in_words
 from .import_sets import of_the_moment
 from .open_images import RED_GREEN_BLUE, TRANSMITTED, Channel, Picture, storable
@@ -158,17 +158,49 @@ def colours_in(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> int:
     return max(1, len(found))
 
 
-def holds_regions(plane: np.ndarray) -> bool:
-    """Whether a plane holds the numbers of regions and no picture: each number is one piece. A mask of one value is looked at as
-    a picture."""
+def mask_of(name: str) -> str | None:
+    """The name (without its ending) of the image that a mask belongs to, where a name ends as programs call their masks: "a1_mask",
+    "a1_cp_masks", "a1Mask" are of "a1". No other word counts, and none of a folder: "ROI1", "Cy3-labeled" and "Mask_Tanaka" hold photographs."""
+    found = re.fullmatch(r"(.+?)(?:[\W_]+(?:cp|cellpose))?(?:[\W_]+(?i:masks?)|(?<=[a-z0-9])Masks?)", name)
+    return found[1] if found else None
+
+
+def _solid(plane: np.ndarray) -> bool:
+    """Whether at least half of what is not background lies within areas of one value. The single photons of a dark picture do not."""
+    inner = plane[1:-1, 1:-1]
+    within = (inner == plane[:-2, 1:-1]) & (inner == plane[2:, 1:-1]) & (inner == plane[1:-1, :-2]) & (inner == plane[1:-1, 2:])
+    return 2 * int((within & (inner != 0)).sum()) >= max(int((inner != 0).sum()), 1)
+
+
+def holds_regions(plane: np.ndarray, called: bool = False) -> bool:
+    """Whether a plane holds the numbers of regions and no picture. A number is a name there: nearly all of its pixels are one piece (a hand or
+    a program leaves crumbs), it covers an area, and regions that touch have any two numbers. In a picture with few steps, which has areas
+    of one value too, the steps follow each other at the border of an area. ``called``: it is named as the mask of an image that lies beside
+    it (mask_of). Then a flat plane of two values is enough, or one whose areas are solid, as where three values keep touching regions apart.
+    Without that it is looked at as a picture: a camera of one bit and a picture made black and white have two values, too."""
     if plane.dtype.kind not in "ui" or plane.size < 64 or float(np.mean(plane[::4, 1:] == plane[::4, :-1])) < 0.9:
         return False
-    numbers = np.unique(plane)
-    count = int((numbers != 0).sum())
-    if count < 2 or count > plane.size / 16:
+    numbers, order, pixels = np.unique(plane, return_inverse=True, return_counts=True)
+    if called and (len(numbers) <= 2 or _solid(plane)):
+        return True
+    first = int(numbers[0] == 0)  # what is not background
+    pixels = pixels[first:]
+    if len(pixels) < 2 or len(pixels) > plane.size / 16 or np.median(pixels) < 9:
         return False
     from skimage.measure import label
-    return int(label(plane, background=0, connectivity=2, return_num=True)[1]) <= 1.05 * count
+    order = order.reshape(plane.shape)
+    pieces, count = label(order + 1 - first, background=0, connectivity=2, return_num=True)
+    of = np.zeros(count + 1, dtype=np.int64)
+    of[pieces.ravel()] = order.ravel()
+    largest = np.zeros(len(numbers), dtype=np.int64)
+    np.maximum.at(largest, of[1:], np.bincount(pieces.ravel(), minlength=count + 1)[1:])
+    # Of all pixels, and of most numbers: a single large area does not speak for the others.
+    if largest[first:].sum() < 0.99 * pixels.sum() or np.median(largest[first:] / pixels) < 0.99:
+        return False
+    steps = np.concatenate([np.abs(np.diff(order, axis=axis))[np.maximum(*sides) > first] for axis, sides in (
+        (0, (order[1:], order[:-1])), (1, (order[:, 1:], order[:, :-1])))])
+    steps = steps[steps > 0]
+    return 2 * int((steps > 1).sum()) >= max(len(steps), 1)
 
 
 # --- A picture with its axes settled --------------------------------------------------------------------------------------
@@ -325,7 +357,11 @@ class Left:
 
 def said_of(channel: Channel) -> Colour:
     """What the file says about a colour, light through the sample also by its name. A stain in the same name counts more: "TD" is the
-    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set."""
+    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set. A marker and its dye are one name, "CD8 (Opal 520)":
+    several markers of a slide have one dye, and one marker with two dyes is not equally bright. A dye that stains only DNA says all."""
+    if channel.marker and channel.name and channel.dye:
+        only_dna = (dyes := words_of(channel.dye).dyes) and dyes <= DNA
+        channel = replace(channel, name=channel.dye if only_dna else f"{channel.name} ({channel.dye})", dye=None)
     text, dye = channel.name or "", None if re.fullmatch(r"dye ?\d*", channel.dye or "", re.I) else channel.dye
     transmitted = channel.transmitted or stain_of(dye) is None and stain_of(text) is None and bool(TRANSMITTED.search(text))
     return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted)

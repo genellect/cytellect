@@ -27,3 +27,16 @@ it("the yardsticks find every file that gave no image, by its reason", () => {
     {name: "copy.tif", picture: null, why: "x と同じ画像"}, {name: "slide.lif", picture: "Series 2", why: "全体の小さな画像"},
     {name: "report.docx", picture: null, why: "画像ではないので送っていない"}, {name: "log.txt", picture: null, why: "送ったファイルのうち、画像ではなかったもの"}]);
 });
+
+it("counts a picture that the researcher took from the list no more among those that are not used", () => {
+  const picture = (id: string, why: string, used: boolean) => ({id, path: `${id}.tif`, picture: null, why, reason: why, of: null, used});
+  const view = {fields: [], aside: [picture("a_mask", "regions", true), picture("b_mask", "regions", true), picture("copy", "copy", false)], without_picture: [], progress: {files: 3, received: 3, read: 3}} as unknown as ImportView;
+  const item = {key: "k", stage: "done", view, missing: [], failed: [], left: [], error: ""} as unknown as ImportItem, did = vi.fn();
+  const text = renderToStaticMarkup(createElement(ImportReport, {state: {items: [item], error: ""}, onComplete: did, onResume: did, onUse: did} as never));
+  // The yardsticks count what is not used, each file by itself; two of one reason stand below each other.
+  const refused = (used: boolean) => {const now = {...view, aside: view.aside.map(own => ({...own, used: own.why === "regions" && used}))} as ImportView;
+    const main = Object.assign(document.createElement("main"), {innerHTML: renderToStaticMarkup(createElement(ImportReport, {state: {items: [{...item, view: now}], error: ""}, onComplete: did, onResume: did, onUse: did} as never))});
+    return listIn(main).flatMap(refusedIn).map(({name}: {name: string | null}) => name);};
+  expect(refused(false)).toEqual(["a_mask.tif", "b_mask.tif", "copy.tif"]);expect(refused(true)).toEqual(["copy.tif"]);
+  expect(text).toContain("使わなかった画像 1 枚");expect(text).toContain("一覧から選んで使った画像 2 枚");
+});

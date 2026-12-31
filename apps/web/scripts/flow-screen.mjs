@@ -52,16 +52,17 @@ export function linesOf(texts, images) {
   return all.map(({of, ...line}) => ({...line, fields: of && line.count && whole(of) ? left[of].splice(0, line.count) : null}));
 }
 /** The files that gave no image, under their reasons, as 「取り込んだファイル」 says them: also those whose reason is folded. It runs in the page,
- * and sees nothing of this file. An image that lacks a stain is an image, and is not among them. */
+ * and sees nothing of this file. An image that lacks a stain is an image, as is one that was
+ * taken from the list, and neither is among them. */
 export function listIn(root) {
-  return [...root.querySelectorAll("section[aria-label='取り込んだファイル'] > details")].filter(part => !part.querySelector("summary").textContent.includes("染色がない画像"))
+  return [...root.querySelectorAll("section[aria-label='取り込んだファイル'] > details")].filter(part => !/染色がない画像|選んで使った画像/.test(part.querySelector("summary").textContent))
     .flatMap(part => [...part.querySelectorAll("ul > li")].map(line => ({names: line.querySelector("small").textContent, why: line.querySelector("p").textContent})));
 }
 /** 「a.tif、b.tif ほか 2 個」: one entry for each file, without a name where it is only counted. A picture of a file that holds several stands in
  * brackets behind it: 「a.lif（Series 2）」. */
 export function refusedIn({names, why}) {
-  const [, listed, more] = names.match(/^(.*?)(?: ほか (\d+) 個)?$/);
-  return [...listed === "名前の記録なし" ? [null] : listed.split("、"), ...Array(Number(more ?? 0)).fill(null)].map(own => {
+  const [, listed, more] = names.match(/^([^]*?)(?: ほか (\d+) 個)?$/);
+  return [...listed === "名前の記録なし" ? [null] : listed.split(/、|\n/), ...Array(Number(more ?? 0)).fill(null)].map(own => {
     const [, name, picture] = own?.match(/^(.*?)(?:（(.*)）)?$/) ?? [null, null, null];return {name, picture: picture ?? null, why};
   });
 }
