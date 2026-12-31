@@ -8,7 +8,7 @@ import { D1AuthStore } from "./auth-store";
 import { base64url, fromBase64url, sha256 } from "./http";
 import type { Env } from "./index";
 import { configuredMailer, RESEND_ENDPOINT } from "./mail";
-import { sqliteDatabase } from "./test-support";
+import { CHECK_PERSON, checkPerson, sqliteDatabase } from "./test-support";
 import { webCode, webVerify, type WebContext } from "./web-sessions";
 import * as main from "./worker";
 
@@ -483,6 +483,74 @@ describe("a session", () => {
     expect(await t.web.logout(first)).toEqual({ status: 204, body: {} });
     expect([(await t.web.me(first)).status, (await t.web.me(second)).status]).toEqual([401, 200]);
     expect(await t.rows("SELECT hash FROM web_sessions")).toEqual([{ hash: await sha256(second) }]);
+  });
+});
+
+describe("the test-only person of staging (check-person of scripts/cloud_setup.py)", () => {
+  it("represents its own lab, and neither the relay nor its statement opens another one", async () => {
+    const t = await setup(), kept = ["users", "labs", "lab_members", "web_sessions", "user_identities"];
+    await t.join(USER, "owner");
+    const theirs = await t.signIn(USER), session = await checkPerson(t.db).begin();
+    const all = () => Promise.all(kept.map((name) => t.rows(`SELECT * FROM ${name} ORDER BY 1, 2`))), before = await all();
+    const { status, body } = await t.web.me(session);
+    expect([status, body]).toEqual([200, {
+      state: "allowed", user: expect.stringMatching(/^[0-9a-f-]{36}$/), email: CHECK_PERSON.email, role: "owner", lab: { id: CHECK_PERSON.lab, name: CHECK_PERSON.name }, environment: "staging",
+    }]);
+    const { statement } = await t.web.identity(session) as { statement: string };
+    expect(claims(statement.split(".")[1])).toMatchObject({ sub: body.user, lab: CHECK_PERSON.lab, role: "owner" });
+    expect(LAB).not.toBe(CHECK_PERSON.lab);
+
+    // On the public address, which staging does not have: what the owner's page does with labs and people, the PC edition and the AI.
+    const headers = { cookie: `__Host-cytellect-session=${session}; __Host-cytellect_admin=${session}`, authorization: `Bearer ${session}`, origin: ORIGIN, "x-cytellect-request": "1" };
+    const about = { lab: LAB, email: USER, name: "ほか", limit_usd: 1, proposal_usd_month: 1, gpu_seconds_month: 1 };
+    const asked: [string, string, unknown?][] = [
+      ["GET", "/v1/admin/labs"], ["GET", "/v1/admin/users"], ["GET", "/v1/auth/status"],
+      ...["create", "rename", "limits", "close", "reopen", "add_member", "remove_member", "representative"].map((action): [string, string, unknown] => ["POST", "/v1/admin/labs", { ...about, action }]),
+      ...["allow", "revoke", "restore", "decline", "limits"].map((action): [string, string, unknown] => ["POST", "/v1/admin/users", { ...about, action }]),
+      ["POST", "/v1/admin/invitations", {}], ["POST", "/v1/devices", { invitation: session }], ["POST", "/v1/proposals", {}], ["POST", "/v1/discussions", {}],
+    ];
+    for (const [method, path, sent] of asked) {
+      const answer = await t.pc(method, path, sent, headers);
+      expect([path, sent, answer.status]).toEqual([path, sent, path === "/v1/devices" ? 403 : 401]);
+      expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(`${LAB}|${USER}|${LAB_NAMES[LAB]}`));
+    }
+    expect(await all()).toEqual(before);
+    expect((await t.web.logout(session)).status).toBe(204);
+    expect([(await t.web.me(session)).status, (await t.web.me(theirs)).body.lab]).toEqual([401, { id: LAB, name: LAB_NAMES[LAB] }]);
+  });
+
+  it("is refused at the next question after --revoke, and the hourly extension does not revive the session", async () => {
+    const t = await setup(), check = checkPerson(t.db), session = await check.begin();
+    const row = async () => (await t.rows("SELECT last_used_at, expires_at, revoked_at FROM web_sessions"))[0];
+    expect(await row()).toEqual({ last_used_at: START, expires_at: START + 90 * DAY, revoked_at: null });
+    pass(2 * HOUR);
+    expect((await t.web.me(session)).status).toBe(200);
+    expect(await row()).toEqual({ last_used_at: START + 2 * HOUR, expires_at: START + 2 * HOUR + 90 * DAY, revoked_at: null });
+    // The command comes between the look and the extension of a request that is under way.
+    pass(2 * HOUR);
+    const extend = D1AuthStore.prototype.touchWebSession;
+    const during = vi.spyOn(D1AuthStore.prototype, "touchWebSession").mockImplementation(async function (this: D1AuthStore, ...given) { check.revoke(); await extend.apply(this, given); });
+    await t.web.identity(session);
+    expect(during).toHaveBeenCalledTimes(1);
+    const ended = { last_used_at: START + 2 * HOUR, expires_at: START + 2 * HOUR + 90 * DAY, revoked_at: START + 4 * HOUR };
+    for (const wait of [0, HOUR, 30 * DAY]) {
+      pass(wait);
+      expect([await t.web.me(session), await t.web.identity(session)]).toEqual([{ status: 401, body: { detail: "session_required" } }, { detail: "session_required" }]);
+      expect(await row()).toEqual(ended);
+    }
+  });
+
+  it("ends 90 days after its last use, and with the next value", async () => {
+    const t = await setup(), check = checkPerson(t.db), first = await check.begin();
+    pass(90 * DAY - 1);
+    expect((await t.web.me(first)).status).toBe(200);
+    pass(90 * DAY);
+    expect((await t.web.me(first)).status).toBe(401);
+    const second = await check.begin();
+    expect((await t.web.me(second)).status).toBe(200);
+    const third = await check.begin();
+    expect(await Promise.all([first, second, third].map(async (value) => (await t.web.me(value)).status))).toEqual([401, 401, 200]);
+    expect(await t.rows("SELECT COUNT(*) AS n FROM users UNION ALL SELECT COUNT(*) FROM labs")).toEqual([{ n: 1 }, { n: 1 }]);
   });
 });
 
