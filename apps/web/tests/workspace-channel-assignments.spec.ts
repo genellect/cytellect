@@ -30,7 +30,7 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
     if(path.endsWith("/field-links"))return json({version:0,entries:[]});
     if(path.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});
     if(path.endsWith("/analysis-spec")){if(method==="PUT"){const body=route.request().postDataJSON();expect(body.version).toBe(specification.version);specification={version:specification.version+1,spec:body.spec};}return json(specification);}
-    if(path.endsWith("/runs")){if(method==="GET")return json(preview?[preview]:[]);const body=route.request().postDataJSON();expect(body).toMatchObject({target:"nuclei",field_ids:["field"],purpose:"measurement",spec_version:specification.version});runChannel=assignments.assignments.find(value=>value.role==="nuclear")!.channel_id;preview={id:"failed-preview",workspace_id:"assignments",spec_version:specification.version,target:"nuclei",state:"failed",created:2,updated:2,steps:[{field_id:"field",target:"nuclei",state:"failed",revision_id:null,job_id:null,recipe:null,error:"worker_process_failed"}]};return json(preview);}
+    if(path.endsWith("/runs")){if(method==="GET")return json(preview?[preview]:[]);const body=route.request().postDataJSON();expect(body).toMatchObject({target:"nuclei",field_ids:["field"],purpose:"preview",spec_version:specification.version});runChannel=assignments.assignments.find(value=>value.role==="nuclear")!.channel_id;preview={id:"failed-preview",workspace_id:"assignments",spec_version:specification.version,target:"nuclei",state:"failed",created:2,updated:2,steps:[{field_id:"field",target:"nuclei",state:"failed",revision_id:null,job_id:null,recipe:null,error:"worker_process_failed"}]};return json(preview);}
     if(path.endsWith("/runs/failed-preview"))return json(preview);
     if(path.endsWith("/selection"))return json({version:1,entries:[{id:"entry",field_id:"field",revision_id:"nuclei",target_revisions:{nuclei:"nuclei"},exclusion_reason:null}]});
     if(path.endsWith("/region-fields"))return json([field]);
@@ -70,7 +70,6 @@ test("stain assignments persist, name thumbnails and determine the actual nuclea
   await page.getByRole("button",{name:"保存",exact:true}).click();
   await expect.poll(()=>assignments.version).toBe(1);
   expect(assignments.assignments).toEqual([{channel_id:"c1",stain:"GFP",role:"measure"},{channel_id:"c2",stain:"DAPI",role:"nuclear"}]);
-  // The nuclei were in use: they are measured again with the other colour, by themselves.
   await expect.poll(()=>runChannel).toBe("c2");
   await expect(page.getByRole("button",{name:"DAPI · c2",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"GFP · c1",exact:true})).toBeVisible();

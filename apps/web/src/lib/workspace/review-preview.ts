@@ -72,7 +72,7 @@ export interface ReviewData {
 }
 
 /** The colour that shows the nuclei which a result has, or was found with (nucleoli, cells). */
-export const nucleiOf = (recipe: Recipe): string | undefined => recipe.source === "stardist_nuclear" ? recipe.defining_channel_id : recipe.nuclear_channel_id ?? undefined;
+const nucleiOf = (recipe: Recipe): string | undefined => recipe.source === "stardist_nuclear" ? recipe.defining_channel_id : recipe.nuclear_channel_id ?? undefined;
 function biologicalTarget(recipe: Recipe): ReviewTarget | null {
   if (recipe.source === "stardist_nuclear") return "nuclei";
   if (recipe.source === "fiji_nuclear_compartment" && (recipe.compartment === "nucleoli" || recipe.compartment === "nucleoplasm")) return recipe.compartment;

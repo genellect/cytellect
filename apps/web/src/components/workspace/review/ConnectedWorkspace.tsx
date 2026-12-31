@@ -635,7 +635,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).
   const applied=(id:string)=>{if(r.getSnapshot().messages.find(item=>item.id===id)?.effect!=="none")setAppliedMessage(id);};
-  const applyAnswer=(id:string,trial:boolean)=>void act(async()=>{try{await r.applyAnswer(id,trial,field?.id);}finally{applied(id);}});
+  const applyAnswer=(id:string,trial:boolean)=>void act(async()=>{try{await recolouring(()=>r.applyAnswer(id,trial,field?.id));}finally{applied(id);}});
   // 「適用して実行」 of a run request (#284 W7): candidates on its target fields; adopting them stays the researcher's.
   // The run's results are read on the images, which the AI panel would narrow (two panes at 1440 px: about 210 px each
   // instead of 350): the panel closes as the run starts, and the answer and its adoption stay one click away (AI). The
@@ -644,7 +644,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const runAnswer=(id:string)=>{
     // An answer that changes the figure alone is applied to it and shown in グラフ (#347).
     if(!demo&&r.figureOnly(id,compared,field?.id)){void act(async()=>{await r.applyFigure(id,compared,field?.id);applied(id);dispatchPanel("work");changeMode("figure");});return;}
-    if(!demo)dispatchPanel("work");void act(async()=>{try{await r.runAnswer(id,field?.id);}catch(error){if(!demo)dispatchPanel("open-ai");throw error;}finally{applied(id);}});};
+    if(!demo)dispatchPanel("work");void act(async()=>{try{await recolouring(()=>r.runAnswer(id,field?.id));}catch(error){if(!demo)dispatchPanel("open-ai");throw error;}finally{applied(id);}});};
   // The candidates one action adopts (#326 D4), on the image, under the AI answer and in 統計: adopting them stays the
   // researcher's action; a run that cannot be adopted leads to its failed field or to the background region to confirm.
   // Going on with the outlines on screen adopts them (genellect/cytellect#337): for two groups the comparison opens with
@@ -967,7 +967,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   /** 核の色 of the image on screen, beside it and in the settings. It says for how many others the choice holds before it is made. */
   function colourChoice(value:ReviewField){
     const open=undecidedKinds.find(({fieldIds})=>fieldIds.includes(value.id)),picked=colour?.field===value.id?colour.channel:undefined,others=(open?open.fields:r.stainedAlike(value.id))-1;
-    const guess=picked===undefined&&!open&&guessedIn(value),reach=others>0?`ほか ${others} 枚も同じ`:"";
+    const guess=picked===undefined&&!open&&guessedIn(value),reach=others>0?`ほか ${others} 枚も変わる`:"";
     return <label className={styles.inline} title={reach||undefined}>核の色<select data-colour disabled={editing||!transportAvailable} value={picked??(open?"?":guess?"guess":nuclearIn(value))} onChange={event=>setColour({field:value.id,channel:event.target.value,at:Date.now()})}>
       {open&&<option value="?" disabled>選ぶ</option>}{guess&&<option value="guess" disabled>{channelLabel(value.channels.find(({id})=>id===nuclearIn(value))!,value.channels)}（推測）</option>}
       {value.channels.filter(({id})=>!throughTheSample(value).has(id)).map(ch=><option key={ch.id} value={ch.id}>{channelLabel(ch,value.channels)}</option>)}<option value="">なし</option></select>{reach&&<small>{reach}</small>}</label>;
@@ -987,23 +987,29 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));setSettled(arrived);},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */
   const undetected=()=>fields.filter(value=>!r.hasAnalysis(value.id)&&(detectQueue.includes(value.id)||!!r.progress[value.id]||!!r.candidateResult(value.id,"nuclei"))).map(value=>value.id);
+  /** The colour that shows the nuclei, by image, and the images that have another one now and no nuclei in use with it. */
+  const nuclearColours=()=>new Map((r.getSnapshot().data?.fields??[]).map(value=>[value.id,value.channels.find(({role})=>role==="nuclear")?.id]));
+  const recoloured=(before:ReturnType<typeof nuclearColours>)=>[...nuclearColours()].flatMap(([id,now])=>now&&before.has(id)&&before.get(id)!==now&&!r.currentResult(id,"nuclei")?[id]:[]);
+  const recolouredIds=useRef(new Set<string>());
+  /** An answer that is applied, or taken back, can name another colour too. */
+  async function recolouring<T>(run:()=>Promise<T>){const before=nuclearColours();try{return await run();}finally{queueDetection(recoloured(before));}}
   /** Another stain (染色対応, 核染色, the picked image) makes every field's candidates stale: those without a result go through
-   * the detection again in one run, which one action still adopts, also when another view is opened meanwhile. Those whose
-   * result was in use are measured again, and in use again, by themselves. */
+   * the detection again in one run, which one action still adopts, also when another view is opened meanwhile. So do those whose
+   * result was in use: nothing is adopted or measured by itself, and what is in use stays saved, for when its colour is picked again. */
   async function saveStains(assignments:ChannelAssignment[],of:string|string[]|undefined=field?.id,alone=false){
-    if(!of)return;const covers=(id:string)=>typeof of==="string"?id===of:of.includes(id);const again=undetected();
+    if(!of)return;const covers=(id:string)=>typeof of==="string"?id===of:of.includes(id);const again=undetected(),before=nuclearColours();
     // What was said before (a detection asked for without its stain) is answered by this, and would hold the next detection.
     setLocalError("");
     // Saving ends a running detection early; the queue starts the next one only after the stains are saved.
     setSavingStains(true);
     try{await r.saveAssignments(assignments,of,alone);}catch(error){queueDetection(again);throw error;}finally{setSavingStains(false);}
-    // An image whose result fell with the change is measured again (below); one that kept its own needs nothing.
-    const needs=!field||!r.hasAnalysis(field.id)&&!r.fallen().includes(field.id);
-    if(!r.detectsNuclei()){if(needs)queuePreview("nuclei");return;}
-    queueDetection(again);if(!again.some(covers)){if(needs&&assignments.some(value=>value.role==="nuclear"))queuePreview("nuclei");}
+    const others=recoloured(before);for(const id of others)recolouredIds.current.add(id);
+    const queued=[...new Set([...r.detectsNuclei()?again:[],...others])];queueDetection(queued);
+    // An image that kept its own result needs nothing.
+    if(!queued.some(covers)){if((!field||!r.hasAnalysis(field.id))&&(!r.detectsNuclei()||assignments.some(value=>value.role==="nuclear")))queuePreview("nuclei");}
     // The detection that follows is that of the present settings: a preview of the nuclei still waiting would repeat it, after
     // the outlines were adopted on a slow computer.
-    else setPreviewRequest(current=>current?.target==="nuclei"&&again.includes(current.field)?null:current);
+    else setPreviewRequest(current=>current?.target==="nuclei"&&queued.includes(current.field)?null:current);
   }
   /** A field whose nuclei are detected once the image that shows them is chosen (the list says so instead of 未測定). */
   const waitingDetection=(id:string)=>undecidedIds.has(id);
@@ -1014,8 +1020,6 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // It never starts over the researcher's work: an outline being drawn, an AI request being sent or confirmed, or an error
   // still on screen (starting would clear it before it was read).
   const researcherBusy=adding||editing||!!sending||scopePending!==null||retryPending!==null||!!r.error||!!localError;
-  const fallenKey=demo?"":r.fallen().join("\n"),measureFallen=useEffectEvent(()=>{void act(()=>r.measureFallen());});
-  useEffect(()=>{if(fallenKey&&!r.busy&&!r.loading&&!savingStains&&!setupWaits&&!researcherBusy&&!colour)measureFallen();},[fallenKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,colour]);
   const saveSetup=useEffectEvent((placesOnly:boolean)=>{if(!pendingSetup)return;(placesOnly?setPlacesTried:setSetupTried)(setupKey);
     // An image whose stains are others now loses its candidates and is looked at again; the others keep theirs. All are in the queue
     // before the runtime is free again: one run looks at them together.
@@ -1037,9 +1041,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   useEffect(()=>{
     if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
     const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
-    r.detectNuclei(ids).catch(error=>{
+    const asked=new Set(ids.filter(id=>recolouredIds.current.delete(id)));
+    r.detectNuclei(ids,asked).catch(error=>{
       // Another action took the runtime first: the fields go back to the queue and start once it is free.
-      if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。"){setDetectQueue(previous=>[...new Set([...previous,...ids])]);return;}
+      if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。"){for(const id of asked)recolouredIds.current.add(id);setDetectQueue(previous=>[...new Set([...previous,...ids])]);return;}
       // Any other failure is reported by the runtime's error line; each field is tried once.
     });
   },[demo,detectableKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
@@ -1131,7 +1136,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
               <span className={styles.stains} role="group" aria-label="染色"><span aria-hidden="true">染色</span>{mergeable&&<button data-composite disabled={editing} aria-pressed={shownMerged} onClick={()=>{if(pairActive)setPairComposite(true);else setComposite(true);setCompare(false);}}>重ねて表示</button>}{mergeable&&shownMerged&&!demo&&<details className={styles.overlayPick} data-dismissible><summary title="重ねる染色を選びます（表示だけで、測定は変わりません）" aria-label="重ねる染色">{overlayShown.length}/{compositeLayers(field).length}</summary><fieldset disabled={editing}><legend>重ねる染色</legend>{compositeLayers(field).map(layer=>{const ch=field.channels.find(value=>value.id===layer.channel)!;return <label key={layer.channel}><input type="checkbox" checked={overlayShown.includes(layer.channel)} disabled={overlayShown.length===1&&overlayShown.includes(layer.channel)} onChange={event=>chooseOverlay(layer.channel,event.target.checked)}/><span className={styles.overlaySwatch} style={{background:layer.color}} aria-hidden="true"/>{channelLabel(ch,field.channels)}</label>;})}<small>表示だけで、測定値は変わりません。</small></fieldset></details>}{field.channels.map(ch=><button disabled={editing} aria-pressed={actualChannel===ch.id&&!compare&&!shownMerged} key={ch.id} title={ch.id} aria-label={channelChoice(ch)} data-channel={ch.id} onClick={()=>{setStain({channel:ch.id,field:field.id});setCompare(false);setComposite(false);setPairComposite(false);}}>{channelLabel(ch,field.channels)}</button>)}</span>
               {/* Side by side the bar is full: there it stands as long as the outlines are not used yet. */}
               {!demo&&!(pairActive&&r.hasAnalysis(field.id))&&field.kind!=="reference"&&!field.read?.how.bright_ground&&!asking&&(undecided||shows.length>1)&&colourChoice(field)}
-              <label className={styles.inline}>色分け<select disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label></div>
+              <label className={styles.inline}>色分け<select data-paint disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label></div>
             <div className={styles.barGroup} data-arrange role="group" aria-label="並べ方">
               {pairActive&&runsShown.length>0&&<label className={styles.inline}>実験回<select disabled={editing} value={pairRunId} onChange={e=>choosePairRun(e.target.value)}>{runsShown.map(run=><option key={run.id} value={run.id}>{run.label}</option>)}</select></label>}
               {pairActive&&<button className={styles.arrange} disabled={editing} aria-pressed={pairLinked} aria-label="拡大を連動" title="2 つの画像の拡大と位置を連動します" onClick={()=>setPairLinked(!pairLinked)}><Icon name="link"/><span>連動</span></button>}
@@ -1173,9 +1178,9 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
             <button onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
         {demoReply&&<p>{demoReply}</p>}
         <AssistantPanel field={field} messages={r.messages} busy={actionBusy} demo={demo} canApply={id=>r.canApply(id,field?.id)} canTry={id=>r.canTry(id,field?.id)}
-          confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>r.confirmNuclear(id,channel,field?.id))}
+          confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>recolouring(()=>r.confirmNuclear(id,channel,field?.id)))}
           undoable={r.canUndoProposal()?appliedMessage:null} onApply={applyAnswer} onShowSettings={showSettings} onPlace={placeOf}
-          onUndo={()=>void act(()=>r.undoProposal())} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
+          onUndo={()=>void act(()=>recolouring(()=>r.undoProposal()))} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
           onPropose={fields.length&&aiAccess.available?()=>void sendInstruction(""):undefined}
           answerOf={id=>r.answerOf(id)} runTargets={id=>r.runTargets(id,field?.id)} canRun={id=>r.canRun(id,field?.id)} figureOnly={id=>!demo&&r.figureOnly(id,compared,field?.id)} onRun={runAnswer}
           onChoose={option=>void sendInstruction(option)} sending={sending} adoption={demo?null:adoptionActions(r.activeTarget)}/>

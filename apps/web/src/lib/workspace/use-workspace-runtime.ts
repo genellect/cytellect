@@ -13,7 +13,7 @@ import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type Nucle
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {patternOf} from "./automatic-setup";
-import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, nucleiOf, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
+import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreviews, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
@@ -263,23 +263,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
    * the detection, the steps back and the candidates of the other images stay, also when images are added. */
-  /** Images whose nuclei were in use when their stains changed, with the last region that was found with them: nothing falls back by itself, so
-   * they are measured again. `formerly`: what was in use under the stains of then. It comes back with them, with the corrections by hand. */
-  const fallen=new Map<string,ReviewTarget>(),formerly=new Map<string,Map<string,string[]>>(),CHAIN=["nuclei","nucleoli","nucleoplasm"] as const;
-  const stainKey=(id:string)=>fingerprint(effectiveChannelAssignments(state.assignments,id).map(value=>[value.channel_id,value.stain,value.role]).sort());
-  const fallenIds=()=>[...fallen.keys()].filter(id=>{const field=fieldOf(id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!!confirmedNuclear(id);});
   async function storeAssignments(assignments:ChannelAssignment[],field_ids?:string[],decided?:Decided){
     if(field_ids?.some(id=>!registered.has(id)))throw new Error("登録した画像が見つかりません。");
     const said=(values:readonly ChannelAssignment[])=>fingerprint(values.map(value=>[value.channel_id,value.stain,value.role].join("\u0000")).sort());
     const changed=new Set((field_ids??[...registered.keys()]).filter(id=>{const before=effectiveChannelAssignments(state.assignments,id);return (before.length>0||!!currentTargets.get(id)?.nuclei)&&said(before)!==said(assignments);}));
     // The settings of the detection name channels, and hold for all images: they stay while an image keeps the stains that they were made for.
     const kept=[...registered.keys()].some(id=>!changed.has(id)&&effectiveChannelAssignments(state.assignments,id).length>0);
-    const used=[...changed].flatMap(id=>{const own=currentTargets.get(id);return own?.nuclei?[{id,key:stainKey(id),had:CHAIN.filter(target=>own[target]),revisions:CHAIN.flatMap(target=>own[target]?.result.revision??[])}]:[];});
     await adapter.saveChannelAssignments(workspace(),{version:state.assignments.version,assignments,...(field_ids?{field_ids}:{}),...(decided?{decided}:{})});
     for(const id of changed)for(const key of [...histories.keys()])if(key.startsWith(`${id}:`))histories.delete(key);
     if(changed.size)publish({proposal:null,...(kept?{}:{processing:null})});
     await refresh(workspace());proposeDefinition();
-    for(const {id,key,had,revisions} of used)if(!currentTargets.get(id)?.nuclei){fallen.set(id,had.at(-1)!);formerly.set(id,(formerly.get(id)??new Map<string,string[]>()).set(key,revisions));}
   }
   /** The field an answer is about: the one selected when its message was sent (the model saw that field's channel
    * configuration), while it is still registered; otherwise the field selected now. */
@@ -322,8 +315,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const now=(field:string)=>said(effectiveChannelAssignments(state.assignments,field))===own?decidedBy(state.assignments,field)??"person":null,known=new Set(before.map(value=>value.id));
     const back=before.filter(value=>registered.has(value.id)&&now(value.id)==="person").concat([...registered.keys()].filter(field=>!known.has(field)&&now(field)==="as_person").map(field=>({id:field,assignments:[],decided:undefined})));
     const nuclei=(values:readonly ChannelAssignment[])=>values.find(({role})=>role==="nuclear")?.channel_id,colour=nuclei(given);
-    const rests=(field:string)=>!!colour&&(!!fieldOf(field)?.restsOn?.includes(colour)||Object.values(currentTargets.get(field)??{}).some(value=>nucleiOf(value.recipe)===colour));
-    const taken=back.filter(value=>!(rests(value.id)&&value.assignments.length>0&&nuclei(value.assignments)!==colour));
+    const taken=back.filter(value=>!(colour&&value.assignments.length&&nuclei(value.assignments)!==colour&&fieldOf(value.id)?.restsOn?.includes(colour)));
     const groups=new Map<string,{ids:string[];assignments:ChannelAssignment[];decided?:Decided}>();
     for(const {id:field,...value} of taken){const next=value.assignments.length?value:{assignments:given,decided:"image" as const},key=fingerprint(next),group=groups.get(key);if(group)group.ids.push(field);else groups.set(key,{...next,ids:[field]});}
     for(const {ids,assignments,decided} of groups.values())await storeAssignments(assignments,ids,decided);
@@ -1382,10 +1374,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     canDetectNuclei(field:string){try{nuclearChannel(field);return true;}catch{return false;}},
     /** Nuclear detection of newly registered fields (requirements IN-05, owner decision 2026-12-21): candidates on the
      * fields whose nuclear stain is settled, so outlines and each nucleus's values show as soon as a field is detected.
-     * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on. */
-    detectNuclei(ids:readonly string[]){
-      if(!nucleiOnly())return Promise.resolve([] as string[]);
-      const ready=ids.filter(id=>{const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id);});
+     * Nothing is adopted here; adopting stays the researcher's action (U05, L02). Returns the fields it ran on.
+     * `recoloured`: images whose 核の色 a person changed. Their nuclei are found also while another region is worked on. */
+    detectNuclei(ids:readonly string[],recoloured:ReadonlySet<string>=new Set()){
+      const allowed=nucleiOnly();
+      const ready=ids.filter(id=>{if(!allowed&&!recoloured.has(id))return false;const field=state.data?.fields.find(value=>value.id===id);return !!field&&!field.exclusionReason&&field.kind!=="reference"&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id);});
       if(!ready.length)return Promise.resolve([] as string[]);
       // Images whose run lost another one go with them: the service uses again what it found, and one step adopts all.
       const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
@@ -1403,21 +1396,6 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
     /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
     run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
-    /** The images whose nuclei were in use until their stains changed, as far as their nuclei can be found now. */
-    fallen:fallenIds,
-    /** Measures them again and uses what is found, as they were in use; each is tried once. What was in use under these stains before comes back. */
-    measureFallen(){return exclusive(`${labels.nuclei}を解析中`,async()=>{
-      const ids=fallenIds(),last=new Map(ids.map(id=>[id,fallen.get(id)!])),problems:unknown[]=[];for(const id of ids)fallen.delete(id);
-      const back=ids.filter(id=>formerly.get(id)?.has(stainKey(id)));
-      if(back.length){await checkCurrent();for(const id of back)for(const revision of formerly.get(id)!.get(stainKey(id))!)await adapter.selectRevision(workspace(),revision,id);await refresh(workspace());}
-      const definition=state.settings.nucleolarDefinition,rest=ids.filter(id=>!currentTargets.get(id)?.nuclei);
-      const wanted=(id:string)=>definition.source!=="dapi_poor"&&definition.marker===confirmedNuclear(id)?"nuclei":last.get(id)!,active=state.activeTarget;
-      // The region that is worked on comes last: it stays the one of the settings.
-      for(const target of [...CHAIN].sort((one,other)=>Number(one===active)-Number(other===active))){
-        const own=rest.filter(id=>wanted(id)===target);if(!own.length)continue;
-        try{if(target!=="nuclei"&&definition.source==="ncl")await runInternal("nuclei",own);await runInternal(target,own);}catch(error){problems.push(error);}}
-      if(problems.length)throw problems[0];
-    });},
     /** The candidates of `target` that one action adopts together, or null when there are none (#326 D4). */
     adoption:adoptionOf,
     /** 「N 視野の候補を採用」 (#326 D4): adopts the run's candidates, only from the researcher's action (U05, L02). */

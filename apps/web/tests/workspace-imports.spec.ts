@@ -202,6 +202,11 @@ test("a guess says that it is one until a person picks a colour, also the same o
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="named.czi"?{channels:["DAPI","GFP","NPM1"].map((stain,at)=>({channel_id:`n${at}`,label:stain,stain}))}:unnamedColours("c2")});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("x.czi"),chosenFile("named.czi")]);
   await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);const colour=colourOf(page),chosen=()=>colour.locator("option:checked");
+  // On a phone it stands in one row with 色分け, and leaves the height to the image.
+  const wide=page.viewportSize()!;await page.setViewportSize({width:390,height:844});await expect(chosen()).toHaveText(/（推測）$/);
+  const [own,paint]=await Promise.all([colour,page.getByRole("combobox",{name:"色分け",exact:true})].map(box=>box.boundingBox()));
+  expect(paint!.y).toBe(own!.y);expect(paint!.x+paint!.width).toBeLessThanOrEqual(390);expect(Math.min(own!.height,paint!.height)).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize(wide);
   await cards(page).filter({hasText:"x"}).first().click();await expect(chosen()).toHaveText("c2（推測）");
   await cards(page).filter({hasText:"named"}).click();await expect(chosen()).toHaveText("DAPI");
   await cards(page).filter({hasText:"x"}).first().click();const runs=state.runs.length;
@@ -224,16 +229,20 @@ test("測定 that is pressed while the image is prepared is not followed by anot
   await page.reload();await expect(cards(page)).toHaveCount(1);await page.waitForTimeout(500);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(0);
 });
 
-test("another colour is said to hold for the images like it, and those in use are measured again and stay in use",async({page,context})=>{
-  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),ids=["field-1","field-2","field-3"];
+test("another colour is said to hold for the images like it: all are looked at again, and what is in use stays until 測定",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),ids=["field-1","field-2","field-3"],used=()=>ids.map(id=>inUse(state,id)),candidates=()=>cards(page).filter({hasText:"（候補）"});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));
-  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await measureAll(page);
-  await expect.poll(()=>ids.map(id=>inUse(state,id))).toEqual(["c1","c1",undefined]);
-  await page.getByTestId("file-input").setInputFiles([chosenFile("c.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
-  await expect(page.getByRole("combobox",{name:"核の色 ほか 2 枚も同じ",exact:true})).toBeVisible();await expect(page.getByText("ほか 2 枚も同じ",{exact:true})).toBeVisible();
+  await expect(candidates()).toHaveCount(2);await measureAll(page);
+  await expect.poll(used).toEqual(["c1","c1",undefined]);
+  await page.getByTestId("file-input").setInputFiles([chosenFile("c.czi")]);await expect(candidates()).toHaveCount(1);
+  await expect(page.getByRole("combobox",{name:"核の色 ほか 2 枚も変わる",exact:true})).toBeVisible();await expect(page.getByText("ほか 2 枚も変わる",{exact:true})).toBeVisible();
   await colourOf(page).selectOption({label:"c2"});
-  await expect.poll(()=>ids.map(id=>inUse(state,id))).toEqual(["c2","c2",undefined]);
-  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);
+  await expect(candidates()).toHaveCount(3);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);expect(used()).toEqual(["c1","c1",undefined]);
+  // The old colour brings back what is in use, also after the page was opened again.
+  await page.reload();await expect(candidates()).toHaveCount(3);expect(used()).toEqual(["c1","c1",undefined]);
+  await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(1);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);expect(used()).toEqual(["c1","c1",undefined]);
+  await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(3);await measureAll(page);
+  await expect.poll(used).toEqual(["c2","c2","c2"]);await expect(candidates()).toHaveCount(0);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

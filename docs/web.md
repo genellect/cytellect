@@ -166,8 +166,9 @@ who set a wrong name right goes before that name for the later images whose file
 nothing to the reading of the next files and to the assistant; whoever applies an answer that names the same colour has chosen it. The colour
 beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A guess is shown as one
 (「Green（推測）」) until a person picks a colour, also the same one. The choice holds for all images like this one and says for how many (「ほか 2 枚も
-同じ」). Those with candidates are detected again; those whose nuclei were in use are measured again and stay in use. Outlines corrected by
-hand belong to the colour in which they were made, and come back with it while the page is open. A result records it as well:
+変わる」). All of them are detected again as candidates (「核 164（候補）」), those too whose nuclei were in use, also while another region is worked on.
+Nothing is measured or adopted by itself: what is in use stays saved with the corrections by hand and comes back with its colour, also after the
+page was opened again; 測定 (全視野) or 「この輪郭を使う」 takes the new nuclei into use. A result records it as well:
 `nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
 recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe
 itself, the record of the reading and the saved roles have no value that an earlier version does not know: it opens the workspace and its

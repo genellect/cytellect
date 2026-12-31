@@ -58,8 +58,8 @@
 .rangeInfo,.fieldMenu{position:relative}
 .workspace .rangeInfo p,.menuPanel{top:calc(100% + 6px);right:0}
 @media(max-width:620px){.workspace .rangeInfo p,.menuPanel{position:fixed;top:auto;left:12px;right:12px;width:auto;margin-top:6px}}
-/* The colour mode keeps its natural width; below 1200 px the layout buttons show their icons only (names stay). */
-.channelBar .inline{flex:none}.channelBar .inline select{width:auto;max-width:12em}@media(max-width:620px){.channelBar .inline select{min-height:44px}}
+/* The colour mode keeps its natural width, and on a phone what stands beside 核の色; below 1200 px the layout buttons show their icons only (names stay). */
+.channelBar .inline{flex:none}.channelBar .inline select{width:auto;max-width:12em}@media(max-width:620px){.channelBar .inline select{min-height:44px}.channelBar .inline select[data-paint]{max-width:7em}}
 @media(max-width:1200px){.workspace .arrange span{display:none}}
 
 .composer{flex-wrap:wrap}
