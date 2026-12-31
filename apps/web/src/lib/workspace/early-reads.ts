@@ -4,6 +4,7 @@
  * screen takes each answer once; what it reads after that it asks for anew.
  */
 import {request} from "../api";
+import {unanswered} from "../unanswered";
 
 /** An answer that nobody took for so long says too little about now. */
 const KEPT_MS = 20_000;
@@ -21,9 +22,10 @@ export function readEarly(id?: string, result = false) {
     early.set(path, {answer, at: Date.now()});
   }
 }
-/** The answer that was asked for early, or else a new one. */
+/** The answer that was asked for early, or else a new one, also where the service could give none then. */
 export function read<T>(path: string): Promise<T> {
   const held = early.get(path);
   early.delete(path);
-  return held && Date.now() - held.at < KEPT_MS ? held.answer as Promise<T> : request<T>(path);
+  if (!held || Date.now() - held.at >= KEPT_MS) return request<T>(path);
+  return (held.answer as Promise<T>).catch(error => {if (unanswered(error)) return request<T>(path); throw error;});
 }

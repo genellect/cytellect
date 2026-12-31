@@ -418,25 +418,32 @@ test("「再接続」 stays with the focus while it is asked again, also when th
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   await answer(page, many(1));
-  let asked = 0, go = () => {};
+  let asked = 0, busy = true, free = Promise.resolve();
   await page.route("**/v1/workspaces", async route => {
-    if (asked++) await new Promise<void>(done => { go = done; });
-    await (asked < 3 ? route.fulfill({ status: 503, json: { detail: "busy_try_again" } }) : route.fallback());
+    asked++;
+    await free;
+    await (busy ? route.fulfill({ status: 503, json: { detail: "busy_try_again" } }) : route.fallback());
   });
   await page.goto("/");
   const again = page.getByRole("button", { name: "再接続" });
   await again.focus();
-  for (const press of [2, 3]) {
+  // A failure that was there at once has been asked for once more.
+  expect(asked).toBe(2);
+  for (const fails of [true, false]) {
+    let go = () => {};
+    const before = asked;
+    free = new Promise<void>(done => { go = done; });
     await page.keyboard.press("Enter");
-    await expect.poll(() => asked).toBe(press);
+    await expect.poll(() => asked).toBe(before + 1);
     await expect(again).toHaveAttribute("aria-disabled", "true");
     await expect(again).toBeFocused();
     await page.keyboard.press("Enter");
+    expect(asked).toBe(before + 1);
+    busy = fails;
     go();
-    if (press === 2) await expect(again).not.toHaveAttribute("aria-disabled");
+    if (fails) await expect(again).not.toHaveAttribute("aria-disabled");
   }
   await expect(card(page, "analysis 0")).toBeVisible();
-  expect(asked).toBe(3);
   // The next key goes to the first analysis, not to one further down.
   await expect(page.getByRole("main")).toBeFocused();
   await page.keyboard.press("Tab");

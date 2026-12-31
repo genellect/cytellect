@@ -22,7 +22,7 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
   let serial=0;
   const adapter={
     restore:vi.fn(async()=>({record:{id:"w"},fields:[input],revisions:[...revisions].map(([id,recipe])=>({id,state:"succeeded",created:1,config:{recipe,field_ids:["f1"]}})),jobs:[],selection:{version:1,entries:[{id:"f1",field_id:"f1",revision_id:adopted.get("nuclei")?.revision||null}]}})),
-    getChannelAssignments:vi.fn(async()=>assignments),isSelectionCurrent:vi.fn(async()=>true),
+    show:vi.fn(),getChannelAssignments:vi.fn(async()=>assignments),isSelectionCurrent:vi.fn(async()=>true),
     run:vi.fn(async(_workspace:string,_field:string,recipe:Recipe,_progress?:unknown,_measurement?:unknown,options?:{adopt?:boolean})=>{const saved=result(`run${++serial}`);revisions.set(saved.revision,recipe);const key=target(recipe);if(options?.adopt!==false){adopted.set(key,saved);if(key==="nuclei"){adopted.delete("nucleoli");adopted.delete("nucleoplasm");}}return saved;}),
     editMask:vi.fn(async(_workspace:string,_source:SavedResult,recipe:Recipe)=>{const saved=result(`edit${++serial}`);revisions.set(saved.revision,recipe);adopted.set(target(recipe),saved);return saved;}),
     selectRevision:vi.fn(async(_workspace:string,id:string)=>{const saved=result(id);adopted.set(target(revisions.get(id)!),saved);return saved;}),

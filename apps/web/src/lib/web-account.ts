@@ -6,6 +6,7 @@
 import {createContext, useEffect, useRef, useState} from "react";
 import {flushSync} from "react-dom";
 import {cloudMessage} from "./cloud-messages";
+import {askedByHead} from "./unanswered";
 import {closeForAll, forgetWork, noteAnswer, noteRefusal, onSessionChange, openFor, sessionTrouble, unknown} from "./web-session";
 
 export type Role = "owner" | "admin" | "member";
@@ -101,7 +102,7 @@ export function useSignedIn() {
       window.location.replace(address);
     };
     const signIn = () => leave(withReturn("/login/", currentPath()));
-    const check = (first: boolean) => webAccount.me().then(value => {
+    const check = (first: boolean) => askedByHead(webAccount.me).then(value => {
       if (!current) return;
       const key = accountKey(value);
       if (!first && key === shown.current) {noteAnswer(); return;}

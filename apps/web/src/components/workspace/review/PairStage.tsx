@@ -23,7 +23,7 @@ import styles from "./pair-stage.module.css";
 type Runtime=ReturnType<typeof useWorkspaceRuntime>;
 /** How the two panes are drawn: one shared brightness range, or each image's own when that fails or the stains are
  * merged (`composite`: each stain in its own preview's range). */
-export type PairDisplay={shared:boolean;black?:number;white?:number;fields?:string[];composite?:boolean;stains?:Array<{name:string;black:number;white:number}>};
+export type PairDisplay={shared:boolean;/** The images are not all there yet, and none is shown. */waiting?:boolean;black?:number;white?:number;fields?:string[];composite?:boolean;stains?:Array<{name:string;black:number;white:number}>};
 interface Props {
   /** The part of a field's name that differs from the others' (#326 U09). */
   shortName?:(field:{id:string;label:string})=>string;
@@ -109,7 +109,12 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
   const layerSlots=[usePairChannel(panes,channelsOf(stains[0])),usePairChannel(panes,channelsOf(stains[1])),usePairChannel(panes,channelsOf(stains[2])),usePairChannel(panes,channelsOf(stains[3]))];
   const layersOf=(field:ReviewField,index:number)=>compositeLayers(field,overlay(field)).map(layer=>{const slot=layerSlots[stains.indexOf(named.of(field.id,layer.channel))];return {...layer,src:slot?.urls[index]??layer.src};});
   const layerRanges=stains.map((id,position)=>{const slot=layerSlots[position];return slot&&slot.shared.status==="shared"&&!slot.failed&&!slot.own?{channel:id,black:(slot.range??slot.shared).black,white:(slot.range??slot.shared).white}:null;});
-  const display:PairDisplay|null=!run?null:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
+  // The two images open together: one alone would stand on its own range first, and change its brightness when the other one comes.
+  const there=(field:ReviewField)=>[channelOf(field).channel,...(merged?compositeStains(field,overlay(field)).map(layer=>layer.channel):[])].every(id=>!!field.previews[id]||!!field.missing?.includes(id));
+  const together=panes.every(pane=>!pane.field||there(pane.field))&&!(merged?layerSlots.some(slot=>slot.own):own),[opened,setOpened]=useState("");
+  if(run&&together&&opened!==run.id)setOpened(run.id);
+  const waiting=!!run&&!together&&opened!==run.id;
+  const display:PairDisplay|null=!run?null:waiting?{shared:false,waiting,fields:shownFields}:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
       stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels.filter(item=>named.of(pane.field!.id,item.id)===value.channel)??[])[0]??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
@@ -187,7 +192,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
         {field&&<WaitingEditLine key={field.id} runtime={r} field={field.id} target={target} onTarget={onTarget} brief/>}</div>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shownNucleus} onSelect={selectNucleus}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
         <div className={styles.paneBody} ref={index===0?body:undefined}>
-        <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:urls[index]&&(!merged||compositeReady(field,overlay(field)))&&layout.scale>0?<ReviewImageCanvas
+        <div className={styles.paneImage}>{!field?<p className={styles.empty}>{layoutPanes.unassigned?"選択した視野は層が未設定のため、並べて表示しません。「実験」で層を設定してください。":stratumName?`この実験回の層「${stratumName}」には、この群の画像がありません。`:"この実験回の画像がありません。"}</p>:!waiting&&urls[index]&&(!merged||compositeReady(field,overlay(field)))&&layout.scale>0?<ReviewImageCanvas
           src={urls[index]!} width={field.width} height={field.height} contours={value?.masks.regions||[]}
           values={values&&requested?{label:requestName,text:id=>values.get(id)?.text,excluded:id=>!!values.get(id)?.excluded,every:!demo}:undefined}
           // Values of each nucleus are written at the nuclei of the same run (candidates or adopted), also where the

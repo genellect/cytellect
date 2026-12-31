@@ -1,6 +1,7 @@
 /** Real workspace transport. Pixels, masks, summaries and figures remain server-owned. */
 import type {AcquisitionOverview} from "./acquisition";
 import { API, API_CONFIGURED, ApiError, CLOUD_MODE, errorCodeMessage, fetchBlob, post, request } from "../api";
+import {unanswered} from "../unanswered";
 import {read} from "./early-reads";
 import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
@@ -186,7 +187,6 @@ export async function readJob(client: Pick<Transport, "request">, workspace: str
 export const heldBack = (job: {state: string; waiting?: string | null}): string | undefined => job.state === "queued" ? WAITING_MESSAGES[String(job.waiting)] : undefined;
 /** How often a job that is held back is read: it can be for days, until the month's budget is back. */
 export const HELD_POLL_MS = 5000;
-const unanswered = (error: unknown) => connectionLost(error) || error instanceof ApiError && (error.status >= 500 || error.status === 429);
 /** Follows a job to its end; undefined when there is none. The next request of the screen can depend on it, so one that is
  * held back is followed as well, however long, and a read that got no answer meanwhile (the computer slept, the service was
  * replaced) is repeated. `onJob` gets each reading, `delay` the wait before the next one. */
@@ -266,6 +266,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     post: (path, body) => {check(); return transport.post(path, body);},
     blob: (path, signal) => {check(); return transport.blob(path, signal);},
   };
+  /** The selection that the screen shows: what is saved is compared with it before anything is decided on what is seen. */
   let selection: WorkspaceSelection | null = null;
   async function loadSelection(workspace: string) {selection = await client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`); return selection;}
   async function saveSelection(workspace: string, entries: SelectionEntry[]) {
@@ -329,6 +330,8 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   return {
     async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
     selection: () => selection,
+    /** The screen shows what was read with this selection from now on. */
+    show(value: WorkspaceSelection) {selection = value;},
     /** The selection saved with a comparison (null for a comparison made without one). */
     async comparisonSelection(revision: string) {
       try {return await client.request<WorkspaceSelection>(`/v1/revisions/${revision}/workspace-selection`);}
@@ -396,12 +399,12 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     cancelWorkspaceRun(workspace:string,id:string){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/cancel`,{});},
     readResult,
     /** What is saved of a workspace. `results`: the summary of every result its fields use; the recorded demo has the
-     * `revisions` instead, whose results are read one by one. */
+     * `revisions` instead, whose results are read one by one. Nothing of it counts as shown before `show`. */
     async restore(workspace: string): Promise<SavedWorkspace> {
       const [record, fields, adopted, revisions, results] = await Promise.all([
         client.request<Workspace>(`/v1/workspaces/${workspace}`),
         client.request<ImportedField[]>(`/v1/workspaces/${workspace}/region-fields`),
-        loadSelection(workspace),
+        client.request<WorkspaceSelection>(`/v1/workspaces/${workspace}/selection`),
         recorded() ? client.request<RevisionRecord[]>(`/v1/workspaces/${workspace}/revisions`) : [],
         recorded() ? undefined : client.request<FieldResult[]>(`/v1/workspaces/${workspace}/adopted-results`),
       ]);

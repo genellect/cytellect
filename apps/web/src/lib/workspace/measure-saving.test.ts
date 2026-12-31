@@ -35,7 +35,7 @@ function world() {
   const adapter = {
     restore: async (id: string) => over(() => ({record: {id}, fields: [input(id)], revisions: [...revisions].map(([revision, value]) => ({id: revision, state: "succeeded", created: 1, config: {recipe: value, field_ids: ["f1"]}})), jobs: [],
       selection: {version: 1, entries: [{id: "f1", field_id: "f1", revision_id: adopted.get("nuclei")!.revision}]}})),
-    getChannelAssignments: async () => over(() => ({version: 1, assignments: [{channel_id: "c4", stain: "DAPI", role: "nuclear"}]})), isSelectionCurrent: async () => over(() => true),
+    show() {}, getChannelAssignments: async () => over(() => ({version: 1, assignments: [{channel_id: "c4", stain: "DAPI", role: "nuclear"}]})), isSelectionCurrent: async () => over(() => true),
     run: async (_workspace: string, _field: string, value: Recipe) => over(() => {const own = result(`run${++serial}`);revisions.set(own.revision, value);adopted.set("nuclei", own);return own;}),
     editMask: vi.fn(async (_workspace: string, _source: SavedResult, value: Recipe) => over(() => {const own = result(`edit${++serial}`);revisions.set(own.revision, value);adopted.set("nuclei", own);return own;})),
     draft: async () => over(() => ({proposal: {draft, needs_confirmation: []}, message: answer})), recordEffect: async () => null, listMessages: async () => [], selection: () => ({version: 1, entries: []}), warmEngine: async () => undefined};

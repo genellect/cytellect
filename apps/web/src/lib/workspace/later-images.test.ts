@@ -27,7 +27,7 @@ function workspace(measured: boolean, target: "nuclei" | "nucleoli" = "nucleoli"
   const adapter = {
     restore: vi.fn(async () => ({record: {id: "w"}, fields: ids.map(id => ({id, workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c4", label: "DAPI", stain: "DAPI"}, {channel_id: "c5", label: names.get(id), stain: names.get(id)}]}})),
       revisions: Object.entries(recipes).map(([id, recipe]) => ({id, state: "succeeded", created: 1, config: {recipe, field_ids: ["f1"]}})), jobs: [], selection: {version: records, entries}})),
-    getChannelAssignments: vi.fn(async () => ({version, assignments: [], global_field_ids: [], groups})), isSelectionCurrent: vi.fn(async () => true), selection: () => ({version: records, entries}), warmEngine: vi.fn(async () => undefined), listMessages: vi.fn(async () => []),
+    show() {}, getChannelAssignments: vi.fn(async () => ({version, assignments: [], global_field_ids: [], groups})), isSelectionCurrent: vi.fn(async () => true), selection: () => ({version: records, entries}), warmEngine: vi.fn(async () => undefined), listMessages: vi.fn(async () => []),
     saveChannelAssignments: vi.fn(async (_workspace: string, body: {assignments: ChannelAssignment[]; field_ids: string[]}) => {
       version++;groups = [...groups.map(group => ({...group, field_ids: group.field_ids.filter(id => !body.field_ids.includes(id))})).filter(group => group.field_ids.length), {id: `g${version}`, field_ids: body.field_ids, channel_ids: ["c4", "c5"], assignments: body.assignments}];}),
     editMask: vi.fn(async (_workspace: string, source: SavedResult) => {const own = result(`${source.revision}+edit`, "f1");recipes[own.revision] = nuclei;edited.push(own.revision);return own;}),

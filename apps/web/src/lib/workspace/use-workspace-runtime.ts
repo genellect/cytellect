@@ -91,6 +91,8 @@ const RESULT_CACHE_LIMIT=240;
 /** How many fields keep their images and regions after leaving the screen: scrolling through a thousand fields does not
  * gather them all in the browser's memory. */
 const FIELDS_KEPT=120;
+/** How long the cards and tables of the screen wait for its picture. */
+const PICTURE_WAIT_MS=4000;
 /** How many cards of a list read their image at once. */
 const CARDS_AT_ONCE=4;
 type Adapter = ReturnType<typeof createApiAdapter>;
@@ -428,6 +430,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       for(const value of known.values()){const {edit,source}=value,target=edit.target as ReviewTarget;
         if(source&&targets.get(edit.field_id)?.[target]?.result.revision===edit.revision_id){history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];value.source=undefined;}}
       delete next.source;
+      adapter.show(saved.selection);
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,unread:unreadImages(saved.selection?.entries??[])});replaceData(next);
     }catch(error){releasePreview(next,state.data);throw error;}
     // What came on the screen while this was read, or was read beside it, is not in it.
@@ -833,10 +836,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function readField(id:string){
     const field=fieldOf(id);if(!field)return;
     const wanted=stainsShown[id],first=lacking(field).filter(channel=>!wanted||wanted.includes(channel));
-    if(first.length)firstReads++;
+    const pictured=first.length?waitsFor(id):undefined;
     const [came,place]=await Promise.all([Promise.all(first.map(channel=>readStain(id,channel))),readRegions(id)]);
     place?.();giveImages(id,came);
-    if(first.length&&!--firstReads){readCards();for(const go of behindPicture.splice(0))go();}
+    pictured?.();
     const now=displayed.has(id)?fieldOf(id):undefined;
     if(now)await Promise.all(lacking(now).map(async channel=>giveImages(id,[await readStain(id,channel)])));
   }
@@ -849,10 +852,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   /** Reads what the fields on screen lack. */
   function readShown(){for(const id of displayed)void readWhole(id);}
-  /** How many fields on screen wait for what they show, and how many cards are being read. */
-  let firstReads=0,cardsRead=0;
-  /** What goes on once they have it: the service has more time for the picture. */
-  const behindPicture:Array<()=>void>=[];
+  let cardsRead=0;
+  /** The fields that wait for what the screen shows of them. The cards and the tables come behind that, while the field is on the screen and
+   * for a few seconds at most: a picture that never arrives holds up nothing else. */
+  const pictures:string[]=[],behindPicture:Array<()=>void>=[];
+  const pictureWaits=()=>pictures.some(id=>displayed.has(id));
+  function goOn(){if(pictureWaits())return;readCards();for(const go of behindPicture.splice(0))go();}
+  /** Until what it returns is called. */
+  function waitsFor(id:string){
+    pictures.push(id);let timer:ReturnType<typeof setTimeout>|undefined;
+    const done=()=>{if(timer===undefined)return;clearTimeout(timer);timer=undefined;pictures.splice(pictures.indexOf(id),1);goOn();};
+    timer=setTimeout(done,PICTURE_WAIT_MS);return done;
+  }
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){
     const key=`${id}\u0000card`;reading.add(key);let url="",blank=false;
@@ -865,7 +876,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Reads the images of the cards in view, a few at a time and behind what the screen shows large; a card that left the view before its turn
    * is passed over. */
   function readCards(){
-    if(firstReads)return;
+    if(pictureWaits())return;
     for(const id of cards){if(cardsRead>=CARDS_AT_ONCE)return;
       const field=fieldOf(id),channel=field&&listChannel(field);if(!field||!channel||(recorded()?listImage(field,channel):field.listImages?.[channel])||reading.has(`${id}\u0000card`)||unread.has(`${id}\u0000card`))continue;
       cardsRead++;void readCard(id,channel).finally(()=>{cardsRead--;readCards();});}
@@ -1507,11 +1518,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** The fields on screen, and the stains that it shows of each (all, where it does not say): those are read first. */
     showFields(ids:readonly string[],stains:Readonly<Record<string,readonly string[]>>={}){
       const back=ids.filter(id=>!displayed.has(id));for(const key of [...unread])if(back.some(id=>key.startsWith(`${id}\u0000`)&&!key.endsWith("\u0000card")))unread.delete(key);
-      displayed=new Set(ids);stainsShown=stains;keepSeen(ids);readShown();},
+      displayed=new Set(ids);stainsShown=stains;keepSeen(ids);readShown();goOn();},
     /** The table of a field's nuclei, read behind the picture. */
     async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){
       await Promise.resolve(); // The screen says in the same step which fields it shows.
-      if(firstReads)await new Promise<void>(go=>{behindPicture.push(go);});
+      if(pictureWaits())await new Promise<void>(go=>{behindPicture.push(go);});
       return adapter.nucleusTable(...given);
     },
     /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */

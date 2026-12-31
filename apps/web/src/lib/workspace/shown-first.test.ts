@@ -87,3 +87,21 @@ it("reads the table of the nuclei behind the picture", async () => {
   await give("a regions");await read;expect(table).toHaveBeenCalledWith("a", "r-a");
   await runtime.nucleusTable("b", "r-b");expect(table).toHaveBeenCalledTimes(2);
 });
+
+it("does not let a picture that never arrives hold up the list and the table of the next field", async () => {
+  const {runtime} = await open(), table = vi.spyOn(runtime.adapter, "nucleusTable").mockResolvedValue({} as never);
+  runtime.showFields(["a"], {a: ["dapi"]});void runtime.nucleusTable("a", "r-a");await vi.waitFor(() => expect(asked).toHaveLength(2));
+  runtime.showFields(["b"], {b: ["dapi"]});const read = runtime.nucleusTable("b", "r-b");runtime.showCards(["b"]);
+  await give("b dapi");await give("b regions");await read;
+  expect(table).toHaveBeenLastCalledWith("b", "r-b");expect(api.preview.mock.calls.filter(([path]) => String(path).includes("size=small"))).toHaveLength(1);
+});
+
+it("lets the list and the table of a field go on after some seconds without its picture", async () => {
+  const {runtime} = await open(), table = vi.spyOn(runtime.adapter, "nucleusTable").mockResolvedValue({} as never);
+  vi.useFakeTimers();
+  try {
+    runtime.showFields(["a"], {a: ["dapi"]});void runtime.nucleusTable("a", "r-a");
+    await vi.advanceTimersByTimeAsync(3900);expect(table).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);expect(table).toHaveBeenCalledTimes(1);
+  } finally {vi.useRealTimers();}
+});

@@ -1,5 +1,6 @@
 /** The analyses of a laboratory as its first screen shows them: the last used first, each with its figure, groups and images. */
 import {ApiError, fetchBlob, request} from "./api";
+import {askedByHead} from "./unanswered";
 import {FIRST_CARDS} from "./first-cards";
 import type {components} from "./generated";
 import {drawsFigure, newestFigure, newestOf} from "./seen-figures";
@@ -15,7 +16,7 @@ type Card = components["schemas"]["WorkspaceCard"];
 type ListedJob = Card["jobs"][number];
 
 export async function listAnalyses(): Promise<Analysis[]> {
-  const listed = await request<Listed[]>("/v1/workspaces");
+  const listed = await askedByHead(() => request<Listed[]>("/v1/workspaces"));
   return listed.filter(value => !value.deleted).map(({id, title, created, updated}) => ({id, title, used: updated ?? created})).sort((a, b) => b.used - a.used);
 }
 

@@ -13,8 +13,8 @@ const recipe = { id: "region-2d", version: "1.7.0", source: "stardist_nuclear", 
   detector: { engine: "fiji-stardist-2d", model: "Versatile (fluorescent nuclei)", probability: 0.5, nms: 0.3, percentile_low: 1, percentile_high: 99.8 } };
 const regions = [1, 2, 3].map(id => ({ id, points: [[id * 8, 8], [id * 8 + 5, 8], [id * 8 + 5, 14]] }));
 const measurement = { version: "1.1.0", mode: "raw_intensity" };
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
-const answers: Record<string, unknown> = {
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAAHElEQVR42u3BAQEAAAgCoOz/aB+4AMg9AAAAwFQPOiB+0xK4rQAAAABJRU5ErkJggg==", "base64");
+const records: Record<string, unknown> = {
   "": { id: ID, title: "EdU", created: 1, expires: 9e9, deleted: false },
   "/region-fields": fields.map(id => ({ id, workspace_id: ID, display_name: `field ${id}`, metadata: {}, image_info: { shape: [64, 64], channels } })),
   "/adopted-results": fields.map(id => ({ field_id: id, revision_id: `r-${id}`, recipe, measurement, protocol_version: "3.0.0", exclusions: [], backgrounds: {}, confirmed_channel_ids: [], mask_revision_id: `r-${id}`, regions: 3,
@@ -26,8 +26,17 @@ const answers: Record<string, unknown> = {
   "/acquisition": { settings: { state: "absent", field_count: 2, recorded_field_ids: [], differences: [] }, channels: {}, pixel_sizes: { state: "absent", field_count: 2, known_field_ids: [] }, dates: {} },
   "/jobs": [{ id: "drawn", kind: "statistics", state: "succeeded", revision_id: "cohort", created: 2 }],
 };
+/** What the image says of its range: each field has another one. */
+const range = (field: string, channel: string) => ({ version: "1.0.0", field_id: field, requested_channel: channel, composite: false, gain: 1, scope: "whole-plane", mode: "per-plane-percentile", low_percentile: 0.5, high_percentile: 99.5, planes: [{ channel_id: channel, dtype: "uint8", value_basis: "native-grayscale", constant_plane: false,
+  source_min: 0, source_max: 200, percentile_low_value: 0, percentile_high_value: field === "a" ? 100 : 200, normalization_span: field === "a" ? 100 : 200, display_black_value: 0, display_white_value: field === "a" ? 100 : 200 }] });
+const settings = {nuclearMaxSide:null,nuclearProbability:.5,nuclearNms:.3,nucleolarDefinition:{source:"dapi_poor",marker:"",pixelUm:null,relative:.7,algorithm:null},cellDefinition:{source:"manual",channel:""},nucleolarSigma:null,nucleolarRim:null,nucleolarMinimumArea:null,nucleolarMaximumArea:null,background:"raw"};
+/** Two groups side by side, one image each. */
+const pair = { version: 1, spec: { schema_version: "1.0.0", channel_assignment_version: 1, target: "nuclei", settings, processing: null, measurement, experiment: { version: "1.0.0", layout: "pair", control_group_id: "c", independence_confirmed: false,
+  groups: [{ id: "c", label: "Control" }, { id: "t", label: "Treated" }], runs: [{ id: "r1", label: "Run1", performed_on: null, acquired_on: null }],
+  fields: { a: { group_id: "c", run_id: "r1", sample: null, acquired_on: null }, b: { group_id: "t", run_id: "r1", sample: null, acquired_on: null } } } } };
 /** The analysis of these records. `asked`: what was asked for, in this order. `hold(part)`: that waits until the function that it returns is called. */
-async function analysis(page: Page) {
+async function analysis(page: Page, more: Record<string, unknown> = {}) {
+  const answers = { ...records, ...more };
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   const { user, lab } = await (await page.request.get("/v1/auth/web/me")).json(), headers = { "X-Cytellect-Account": `${user}.${lab.id}` };
@@ -42,8 +51,9 @@ async function analysis(page: Page) {
   });
   await page.route("**/v1/region-fields/*/preview?*", async route => {
     const url = new URL(route.request().url());
-    await note(`${url.searchParams.get("size") ?? "image"} ${url.pathname.split("/")[3]} ${url.searchParams.get("channel_id")}`);
-    await route.fulfill({ headers, contentType: "image/png", body: PNG });
+    const field = url.pathname.split("/")[3], channel = url.searchParams.get("channel_id")!;
+    await note(`${url.searchParams.get("size") ?? "image"} ${field} ${channel}`);
+    await route.fulfill({ headers: { ...headers, "X-Cytellect-Preview-Display": JSON.stringify(range(field, channel)) }, contentType: "image/png", body: PNG });
   });
   await page.route("**/v1/revisions/**", async route => {
     const url = new URL(route.request().url()), field = url.searchParams.get("field_id") ?? "a", what = url.pathname.split("/").pop()!;
@@ -104,4 +114,27 @@ test("a link to the saved figure shows it before any image is asked for", async 
   figure();
   await expect(page.getByText("Saved figure")).toBeVisible();
   await expect.poll(() => asked.some(name => name.startsWith("image a"))).toBe(true);
+});
+
+test("two groups open side by side in one step, on the range that they share", async ({ page }) => {
+  const { asked, hold } = await analysis(page, { "/analysis-spec": pair }), second = hold("image b dapi");
+  // Every picture that a pane has shown.
+  await page.addInitScript(() => {
+    const seen = (window as unknown as { seen: Set<string> }).seen = new Set<string>();
+    const look = () => { for (const image of document.querySelectorAll("section[aria-label^=Control] svg image")) seen.add(image.getAttribute("href") ?? ""); requestAnimationFrame(look); };
+    look();
+  });
+  await page.goto(`/workspace/?id=${ID}`);
+  const panes = page.locator("section[aria-label^=Control], section[aria-label^=Treated]"), pictures = panes.locator("svg image");
+  await expect.poll(() => asked).toEqual(expect.arrayContaining(["image a dapi", "image b dapi", "region-result a"]));
+  await page.waitForTimeout(500);
+  await expect(panes.getByText("画像を読み込み中…")).toHaveCount(2);
+  await expect(pictures).toHaveCount(0);
+  await expect(page.getByText("表示範囲：画像ごと")).toHaveCount(0);
+  second();
+  await expect(pictures).toHaveCount(2);
+  await expect(page.locator("summary", { hasText: "共通の表示範囲" })).toBeVisible();
+  // Never first on a range of its own.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => (window as unknown as { seen: Set<string> }).seen.size)).toBe(1);
 });
