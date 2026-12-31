@@ -38,7 +38,8 @@ which of them are [one image](#which-files-are-one-field); it covers the files o
 after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and
 what was chosen with them is an import of its own: new names never change what was read from the names of images that are
 there. That is so only where every chosen file that has the folder name and the file name of one of the import is the same: one that
-has arrived holds the same (`lib/workspace/file-content.ts`), and one that is missing was changed at the same time. Else the
+has arrived holds the same (`lib/workspace/file-content.ts`), and one that is missing was changed at the same time. A file
+chosen without its folder is the one of its name, size and time, where there is only one. Else the
 whole choice is an import of its own, as the next day's experiment often has the same names. Only a file that is given to an import
 from its line in the list can complete one of its images
 (`lib/workspace/later-plan.ts`). The service finds the images inside

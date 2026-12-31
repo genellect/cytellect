@@ -110,15 +110,13 @@ describe("a file that cannot be sent", () => {
     expect(item()).toMatchObject({stage: "done", failed: [{path: "short.tif", why: "unreadable"}, {path: "gone.tif", why: "unreadable"}].sort(() => item().failed[0].path === "short.tif" ? 0 : -1)});
     expect(paths(window)).toEqual(["a.tif"]);expect(whys(window)).toEqual([["not_received", "gone.tif", "short.tif"]]);
   });
-  it("is found with its folder; chosen alone, it is an image of its own, and the missing one stays named", async () => {
+  it("is found by its name when it is chosen alone, and not with its folder", async () => {
     const {world, window, imports, item, choose} = await opened();
     world.unreadable.add("day 1/a.tif");
     void imports.add(choose(["day 1/a.tif", "image 1"], ["day 1/b.tif", "image 2"]));await world.rest();
     world.unreadable.clear();
     void imports.complete(item().key, choose(["a.tif", "image 1"]));await world.rest();
-    expect(paths(window).sort()).toEqual(["a.tif", "day 1/b.tif"]);expect(whys(window)).toEqual([["not_received", "day 1/a.tif"]]);
-    void imports.complete(item().key, choose(["day 1/a.tif", "image 1"]));await world.rest();
-    expect(whys(window)).toEqual([]);
+    expect(paths(window).sort()).toEqual(["day 1/a.tif", "day 1/b.tif"]);expect(item()).toMatchObject({failed: [], view: {without_picture: []}});
   });
 });
 
@@ -310,6 +308,16 @@ describe("files that are chosen again", () => {
     const lost = all.slice(4).map(([path]) => path);
     expect(await again(all, lost, files, way)).toEqual({places: Object.fromEntries(all.map(([path, own]) => [path, own])), beside: [], sent: 2});
   });
+  it.each(WAYS)("go on by their time where they are chosen without their folder: each is that of its own folder (%s)", async way => {
+    const whole = Object.fromEntries(FIRST.map(([path, own]) => [path, own])), without = (...paths: string[]) => ({...whole, ...Object.fromEntries(paths.map(path => [path, ""]))});
+    expect(await again(FIRST, LOST, [["2.tif", "image 1-two", 12]], way)).toEqual({places: without("KO/3.tif"), beside: [], sent: 1});
+    expect(await again(FIRST, LOST, [["2.tif", "image 1-two", 12], ["3.tif", EMPTY, 13]], way)).toEqual({places: whole, beside: [], sent: 2});
+    // That of WT is there, and never that of KO; of the import that lacks others nothing is left to do for it.
+    for (const file of [FIRST[1], FIRST[2]]) {
+      const [name, own, time] = [file[0].slice(3), file[1], file[2]];
+      expect(await again(FIRST, LOST, [[name, own, time]], way)).toEqual({places: without(...LOST), beside: way === "add" ? [[name, own]] : [], sent: way === "add" ? 1 : 0});
+    }
+  });
   it("go on where they stopped also beside another day with the same names", async () => {
     const first = twoDays("day 1", FIRST), next = changed(twoDays("day 2", FIRST), path => path, later, own => own.replace("-", "+"));
     expect(await again(first, LOST.map(path => `day 1/${path}`), [...first, ...next], "add")).toEqual({places: Object.fromEntries(first.map(([path, own]) => [path, own])), beside: next.map(([path, own]) => [path, own]), sent: 8});
@@ -317,8 +325,11 @@ describe("files that are chosen again", () => {
   it.each(WAYS.flatMap(way => ([
     ["a copy with new times", FIRST, changed(FIRST, path => path, later)],
     ["folders with other names", FIRST, changed(FIRST, path => path.replace("/", " copy/"))],
-    ["one file without its folder", FIRST, [["3.tif", EMPTY, 13]]],
-    ["the same file of the other folder, without it", FIRST, [["2.tif", "image 0-two", 12]]],
+    ["one file without its folder, with a new time", FIRST, [["2.tif", "image 1-two", 1012]]],
+    ["one without its folder, when the files of both have one time", changed(FIRST, path => path, () => 7), [["2.tif", "image 1-two", 7]]],
+    ["that of the other folder, when both have one time", changed(FIRST, path => path, () => 7), [["2.tif", "image 0-two", 7]]],
+    ["one without its folder that is not what has come with its time", FIRST, [["2.tif", "image 0-Two", 2]]],
+    ["two without their folder, one of which is not what has come", FIRST, [["1.tif", "image 1-One", 11], ["2.tif", "image 1-two", 12]]],
     ["one with another name", FIRST, [["x.tif", "image 0-one", 1]]],
     ["images gathered in one folder", FIRST, [["selected/1.tif", "image 1-one", 11], ["selected/2.tif", "image 0-two", 2]]],
     ["images gathered in a folder that is called nearly like one", folders("A", "B"), [["DATA/1.tif", "image 1-one", 11], ["DATA/2.tif", "image 0-two", 12], ["DATA/3.tif", EMPTY, 13]]],

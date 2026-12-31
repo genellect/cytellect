@@ -401,6 +401,9 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     for (const file of chosen) {
       const path = intakePath(file), one = nearest(path, theirs.get(placeOf(path)) ?? [], ({path}) => path);
       if (one && nearest(one.path, ours.get(placeOf(path))!, intakePath) === file) found.set(file, one);
+      // Asked for one file, the researcher chooses it alone, and not with its folder: its time says which it is, where only one has it.
+      const alike = one || path.includes("/") ? [] : kept.filter(({path: other, bytes, modified}) => nameOf(other) === path && bytes === file.size && modified === file.lastModified);
+      if (alike.length === 1 && !ours.has(placeOf(alike[0].path))) found.set(file, alike[0]);
     }
     const whole = ({received, bytes}: FileView) => received >= bytes, timely = (file: File, one: FileView) => file.lastModified === one.modified;
     /** Whether that speaks against the choice. A copy of a file that gave no image may differ. */
