@@ -186,7 +186,17 @@ Images that come later get their stains in the same way, and nothing of the imag
 replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
 the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
-and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
+and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for no
+detection and for no opening: it shows a new, empty analysis at once. The service goes on with the detection of the one before, which shows
+what was found when it is opened again, and nothing of that one can come to the new one. A save, a correction, an undo or the
+making of a workspace needs the page for a moment and comes to its end first: the press is kept and said in a line of its own
+(「終わりしだい新しいワークスペースを開きます」; in the Web service, where the button leads to the list, 「新しい解析」), and an error is shown
+instead of leaving. While a measurement, a trial or an answer of the assistant runs or waits for its turn, and while anything waits for the detection, the button is off and its
+tooltip says what for; one that begins after a press was kept is done, and the press is taken back in words. While an outline is drawn the
+button is off, as all others. Chosen or dropped files are always for the analysis that was on the screen, also when it is left before they
+are read or sent, or before its workspace is made; what is dropped while a press is kept is not taken, and that is said. In the
+local edition 「戻る」 of the browser brings back the analysis that was left, as long as its workspace was made; the page is read anew
+for it. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 
