@@ -1356,6 +1356,8 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     await runtime.acceptRun("nuclei");
     // Each run is asked for what the screen shows of it, and nothing is said of newer outlines.
     expect(acceptWorkspaceRun.mock.calls.map(call=>[call[1],...(call as unknown[]).slice(2)]).sort()).toEqual([["preview",["f2","f3"],undefined],["trial",undefined,"nuclei"]]);
+    // The screen stays with the region of the press, also where another one is saved.
+    expect([runtime.specification().spec?.target,runtime.getSnapshot().activeTarget]).toEqual(["nucleoli","nuclei"]);
     expect(runtime.getSnapshot().error).toBe("");expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei"))).toEqual([undefined,undefined,undefined]);
     expect(runtime.candidateResult("f1","nucleoli")?.revision).toBe("rev-f1-nucleoli");
     await runtime.acceptRun("nucleoli");expect(acceptWorkspaceRun.mock.calls.at(-1)?.slice(0,2)).toEqual(["w","trial"]);

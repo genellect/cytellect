@@ -721,7 +721,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       await refresh(workspace());
       // Found with the outlines that are used now: they still belong to them.
       for(const [id,key,value] of waits)candidateStore.set(id,{...candidateStore.get(id),[key]:{...value,settingsFingerprint:candidateSignature(id),...(value.record===undefined?{}:{record:adoptionRecord(id)})}});
-      if(waits.length)publish({});return true;}
+      // Read again, the workspace is that of the region that is saved: the screen stays with the one that was used.
+      publish({activeTarget:target});return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
     for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
