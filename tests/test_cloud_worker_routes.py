@@ -73,6 +73,11 @@ def web(tmp_path, storage):
     return Web(tmp_path, storage)
 
 
+def forged(ticket):
+    """The ticket with another signature. One signature in 1,024 ends in AA already."""
+    return ticket[:-2] + ("BB" if ticket.endswith("AA") else "AA")
+
+
 def made(web, work, folder):
     """The files of a result, made with nothing but what the answer to `start` gave."""
     folder.mkdir()
@@ -137,7 +142,7 @@ def test_a_changed_signature_environment_or_use_is_refused(web, monkeypatch):
     (ticket,) = web.tickets.asked
     version, content, signature = ticket.split(".")
     said = tickets.read(KEY, ticket, use="start", environment="staging", now=0)
-    other = {"signature": f"{version}.{content}.{signature[:-2]}AA", "content": tickets.make(KEY, {**said, "job": uid()}).split(".")[1],
+    other = {"signature": forged(ticket), "content": tickets.make(KEY, {**said, "job": uid()}).split(".")[1],
              "environment": tickets.make(KEY, {**said, "env": "production"}), "use": tickets.make(KEY, {**said, "use": "session"}),
              "over": tickets.make(KEY, {**said, "exp": 1}), "key": tickets.make("B" * 43, said), "form": "v1.x", "none": "", "é": "v1.é.é"}
     other["content"] = f"{version}.{other['content']}.{signature}"
@@ -185,8 +190,7 @@ def test_the_database_is_not_asked_for_a_ticket_that_is_not_ours(web, monkeypatc
     web.analysis()
     (ticket,) = web.tickets.asked
     monkeypatch.setattr(Store, "now", lambda *_arguments: pytest.fail("asked"))
-    other = "BB" if ticket.endswith("AA") else "AA"  # One signature in 1,024 ends like the first.
-    for wrong in ("v1.a.b", ticket[:-2] + other, ""):
+    for wrong in ("v1.a.b", forged(ticket), ""):
         for route in ("start", "heartbeat", "outputs", "finish"):
             assert web.ask(route, wrong, 401) == {"detail": "ticket_invalid"}
 
