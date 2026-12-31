@@ -1,8 +1,8 @@
 {
-  "version": "0.1.0-local.139",
+  "version": "0.1.0-local.140",
   "asset": "installer",
-  "url": "https://github.com/genellect/cytellect/releases/download/v0.1.0-local.139/Cytellect-Setup-0.1.0-local.139.exe",
-  "sha256": "273d1824dd87f7b2c207be8a083ed394b8e3556f9d209acb53193d912feea5ed",
-  "source_commit": "2a6f3d6c9263ec770a7c46d1a62f4dadd8a91f0d",
-  "size_bytes": 1080484388
+  "url": "https://github.com/genellect/cytellect/releases/download/v0.1.0-local.140/Cytellect-Setup-0.1.0-local.140.exe",
+  "sha256": "e6c3bfb0786e541b18e7ebe1c7b03ad4d4e8a9441c27603c67c2b221eafd68b6",
+  "source_commit": "93a41c44247f9b2e88c1767bf83af69a37abec78",
+  "size_bytes": 1080485127
 }
