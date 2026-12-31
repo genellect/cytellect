@@ -941,6 +941,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return {...field,error:[...new Set([...existing,...failures])].join("\n")||undefined};
     })}});}else publish({});
   }
+  /** The older runs that the analysis was opened with. Their outlines are read after the page is open, and have not just come. */
+  let openedWith:ReadonlySet<string>=new Set();
   /** `left`: the opening that asks for it was left; the one after it recovers the run. */
   async function recoverRun(left=()=>false){
     if(!state.data?.workspaceId||!("currentRun" in adapter))return;
@@ -950,6 +952,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const problems:unknown[]=[],waitingRuns=async()=>{try{return "waitingRuns" in adapter?await adapter.waitingRuns(workspace()):[];}catch(error){problems.push(error);return [];}};
     const [latest,waiting]=await Promise.all([adapter.currentRun(workspace(),specification.version),waitingRuns()]);
     if(left())return;
+    if(state.loading)openedWith=new Set(waiting.map(run=>run.id));
     const underWay=!!latest&&["queued","running"].includes(latest.state);
     // Its images say from the first moment on that they are looked at.
     publish({looked:new Set([...latest?.steps??[],...waiting.flatMap(run=>run.steps)].map(step=>step.field_id)),...(underWay?{progress:{...state.progress,...fieldProgress(latest)},stages:fieldStages(latest,targetName)}:{})});
@@ -1433,6 +1436,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     broughtWith(field:string,target:ReviewTarget):Array<["手作業の修正"|"除外",number]>{const value=shownCandidate(field,target);if(!value)return [];
       const left=new Set(value.result.exclusions.flatMap(one=>one.field_id===field&&one.region_id!==null?[one.region_id]:[])).size;
       return ([["手作業の修正",value.corrections??0],["除外",left]] as const).flatMap(([name,count])=>count?[[name,count]]:[]);},
+    /** Whether a candidate waited already when the analysis was opened. */
+    waitedBefore(field:string,target:ReviewTarget){return openedWith.has(candidate(field,target)?.runId??"");},
     /** What is in use of a region where the screen shows other outlines, or none. */
     inUse(field:string,target:ReviewTarget){const used=fieldOf(field)?.used?.[target],entry=used&&adapter.selection?.()?.entries.find(value=>value.field_id===field);
       if(!used||![entry?.revision_id,...Object.values(entry?.target_revisions??{})].includes(used.revision))return undefined;

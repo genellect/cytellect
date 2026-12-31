@@ -280,6 +280,12 @@ test("the candidates are read out once when they arrive, and the keyboard goes o
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(3);await expect(said).toHaveText("検出候補：3 視野");
   // Opened again, the analysis has them already: nothing has come.
   await page.reload();await expect(candidates()).toHaveCount(3);await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();await page.waitForTimeout(800);await expect(said).toHaveText("",{timeout:1});
+  // So it is where a run goes on, with which the page opens before they are read, and which ends without anything found.
+  let goes="running";const extra=()=>({...state.runs.at(-1)!,id:"run-90",created:99,updated:99,spec_current:true,state:goes,steps:[{...state.runs.at(-1)!.steps[0],state:goes,revision_id:null,recipe:null}]});
+  await page.route(/\/v1\/workspaces\/w\/runs(\/run-90(\?.*)?)?$/,async route=>{if(!goes||route.request().method()!=="GET")return route.fallback();
+    const all=[extra(),...state.runs.map(run=>({...run,spec_current:true}))];await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(new URL(route.request().url()).pathname.endsWith("/runs")?all:extra())});});
+  await page.reload();await expect(said).toContainText("保存した処理を再開中");goes="cancelled";await expect(candidates()).toHaveCount(2);await expect(page.getByRole("button",{name:"測定",exact:true})).toBeEnabled();await page.waitForTimeout(800);await expect(said).toHaveText("",{timeout:1});
+  goes="";await page.reload();await expect(candidates()).toHaveCount(3);
   const measure=page.getByRole("button",{name:"測定",exact:true});await cards(page).nth(1).click();await measure.focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-2")).toBe("c1");await expect(measure).toBeFocused();
   await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).nth(0)).toBeFocused();
   await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(3);await measureAll(page);await expect.poll(()=>inUse(state,"field-1")).toBe("c2");await expect(said).toHaveText("");

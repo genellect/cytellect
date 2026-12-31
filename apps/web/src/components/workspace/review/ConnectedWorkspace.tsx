@@ -689,7 +689,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
     if(r.loading||first||r.busy){if(r.loading||first)waitingBefore.current={target,revisions:waitingKey};setReadOut("");return;}
     const before=waitingBefore.current,known=new Set(before.revisions.split(","));waitingBefore.current={target,revisions:waitingKey};
     const changed=waitingNow.reduce((sum,value)=>sum+correctionsOf(value.id,target),0);
-    setReadOut(waitingKey&&before.target===target&&waitingKey.split(",").some(id=>!known.has(id))?`検出候補：${waitingNow.length} 視野${changed?`・手作業の修正 ${changed}`:""}`:"");},[r.busy,r.loading,target,waitingKey]);// eslint-disable-line react-hooks/exhaustive-deps
+    setReadOut(before.target===target&&waitingNow.some(value=>!known.has(r.candidateResult(value.id,target)!.revision)&&!r.waitedBefore(value.id,target))?`検出候補：${waitingNow.length} 視野${changed?`・手作業の修正 ${changed}`:""}`:"");},[r.busy,r.loading,target,waitingKey]);// eslint-disable-line react-hooks/exhaustive-deps
   // A button that was pressed is off while it works, or goes: the keyboard goes on from it, or from the image whose outlines are used.
   const measureButton=useRef<HTMLButtonElement>(null),fieldList=useRef<HTMLDivElement>(null),[goesOn,setGoesOn]=useState<"measure"|"card"|null>(null);
   useEffect(()=>{if(!goesOn||actionBusy)return;setGoesOn(null);if(mode!=="image"||document.activeElement!==document.body)return;
