@@ -11,13 +11,27 @@ import {existsSync, readFileSync, renameSync, writeFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {coloursIn, groupNames, levelsOf, meant, unitNames} from "./flow-names.mjs";
 import {behind, contents, isWanted, measuresIt, reading, truthOf, wrongs} from "./flow-judge.mjs";
-import {NeverAtRest, checked, together} from "./flow-shape.mjs";
+import {HeldBack, NeverAtRest, checked, together} from "./flow-shape.mjs";
 
 /** The screens that can be measured, by the names that scripts/flow_yardsticks.py gives them. */
 const SCREENS = {workspace: () => import("./flow-screen.mjs")};
 /** No way leads on. */
 export class Stop extends Error {constructor(why, says) {super(says);this.why = why;}}
 const stem = path => path.replaceAll("\\", "/").split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
+
+/** For a record: an address of the storage names the account and is signed, and that of the service is not for everybody. */
+export const withoutAddresses = text => text.replace(/\bhttps?:\/*[^\s"'<>\\）」]+/g, "（住所）");
+
+/** How the browser goes out: to a service elsewhere through the proxy of this environment, which may add the session on the way. */
+export const wayOut = (origin, {HTTPS_PROXY: server}) => server && !["localhost", "127.0.0.1"].includes(new URL(origin).hostname) ? {proxy: {server}} : {};
+
+/** What signs the browser in to the Web service. A `__Host-` cookie goes to no other host, and Secure to none without https but this computer. */
+export function sessionCookie(value, origin) {
+  const {protocol, hostname} = new URL(origin);
+  if (protocol !== "https:" && !["localhost", "127.0.0.1"].includes(hostname)) throw new Error("A session goes over https, or to this computer");
+  // The browser takes such a cookie from an address with https alone, and gives it to this computer without, too.
+  return {name: "__Host-cytellect-session", value, url: origin.replace(/^http:/, "https:"), httpOnly: true, secure: true, sameSite: "Strict"};
+}
 
 /** One experiment on one screen. `open` gives the side of the screen, `note` is called after every event, `picture` when a figure
  * is shown; `late` says whether the time for the experiment is over, `gone` what has become of the page when something breaks: null while
@@ -182,10 +196,10 @@ export async function research(task, open, {note = () => {}, picture = async () 
     screen = checked(await open(act));
     await play();record.reached = "wanted";
   } catch (error) {
-    const message = String(error).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600);
+    const message = withoutAddresses(String(error)).replace(/\u001b\[\d+m/g, "").split("\n").slice(0, 3).join(" ").slice(0, 600);
     // A product that never comes to rest, or whose page is gone, has failed. While the page answers, what breaks is the tool's own fault, and
     // nothing is measured.
-    const failed = error instanceof Stop ? null : error instanceof NeverAtRest || late() ? ["hangs", "いつまでも終わらない"] : await gone().then(why => why && ["crashes", why]);
+    const failed = error instanceof Stop || error instanceof HeldBack ? null : error instanceof NeverAtRest || late() ? ["hangs", "いつまでも終わらない"] : await gone().then(why => why && ["crashes", why]);
     Object.assign(record, error instanceof Stop ? {stopped: error.why, says: error.message} : failed ? {stopped: failed[0], says: failed[1], error: message} : {broken: message});
   }
   return {record, screen};
@@ -195,10 +209,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , taskFile, recordFile] = process.argv, task = JSON.parse(readFileSync(taskFile, "utf8")), began = Date.now();
   // The record is on the disk after every event. Until the end it says that it is not complete: whatever ends this program, what was seen stays.
   const save = (record, more) => {
-    writeFileSync(`${recordFile}.part`, JSON.stringify({...record, ...more, seconds: Math.round((Date.now() - began) / 1000)}, null, 1));renameSync(`${recordFile}.part`, recordFile);
+    writeFileSync(`${recordFile}.part`, withoutAddresses(JSON.stringify({...record, ...more, seconds: Math.round((Date.now() - began) / 1000)}, null, 1)));renameSync(`${recordFile}.part`, recordFile);
   };
   const {chromium} = await import("@playwright/test"), {openScreen} = await SCREENS[task.view](), {CYTELLECT_CHROMIUM_EXECUTABLE: executablePath} = process.env;
-  const browser = await chromium.launch(executablePath ? {executablePath} : {}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(existsSync(task.state) ? {storageState: task.state} : {})}), page = await context.newPage();
+  // The session of the Web service comes in the environment, goes to its own address alone, and is not kept with the state of the browser.
+  const {CYTELLECT_WEB_SESSION: session, CYTELLECT_WEB_SESSION_ADDED: added} = process.env, own = !session && !added;delete process.env.CYTELLECT_WEB_SESSION;
+  const browser = await chromium.launch({...(executablePath ? {executablePath} : {}), ...wayOut(task.origin, process.env)}), context = await browser.newContext({viewport: {width: 1440, height: 900}, ...(own && existsSync(task.state) ? {storageState: task.state} : {})});
+  if (session) await context.addCookies([sessionCookie(session, task.origin)]);
+  const page = await context.newPage();
   page.setDefaultTimeout(60_000);
   let crashed = false;
   page.on("crash", () => {crashed = true;});
@@ -207,10 +225,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const picture = name => task.picture ? page.screenshot({path: `${task.picture}-${name}.png`}) : null;
   const until = began + task.minutes * 60_000, {record, screen} = await research(task, async act => {
     const side = await openScreen(page, {origin: task.origin, invitation: task.invitation, act, until});
-    await context.storageState({path: task.state});return side;
+    if (own) await context.storageState({path: task.state});
+    return side;
   }, {note: own => save(own, {broken: "途中で終わった"}), picture: async own => picture(own.events.filter(event => event.figure).length)?.catch(() => {}), late: () => Date.now() > until, gone});
   await picture("end")?.catch(() => {});
   save(record);
-  if (!task.keep) await screen?.leave().catch(() => {});
+  const stayed = task.keep ? [] : await screen?.leave() ?? [];
+  if (stayed.length) console.error(`${task.experiment.id}: ${stayed.length} analyses could not be deleted and are still in the service: ${stayed.join(", ")}`);
   await browser.close();
 }

@@ -37,6 +37,8 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0].update(draw=None), "the draw it comes from"),
     (lambda images: images[0].update(exception={"plane": "middle"}), "has no reason"),
     (lambda images: images[0].update(colours=["DAPI", "GFP"]), "has no reason"),
+    (lambda images: images[0].update(colours_not_in_file=True), "and none is listed"),
+    (lambda images: images[0].update(resolution_um=0.26), "a resolution beside the recorded size"),
     (lambda images: images[0]["files"][0].update(part_of="other.vsi"), "part of one that is not listed"),
     (lambda images: images[0]["kinds"].update(target="ほかの何か"), "unknown kind ほかの何か"),
     (lambda images: [images.remove(image) for image in list(images) if "ピンぼけ" in image["kinds"]["look"]], "ピンぼけ has no image and no reason"),

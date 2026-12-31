@@ -28,6 +28,8 @@ export interface ReviewField {
   label: string;
   /** Defining channel of the loaded, adopted nucleus revision; never a stain inference. */
   nuclearChannelId?: string;
+  /** Where it has saved stain roles: its channels as its own file has them. */
+  fileChannels?: ReviewChannel[];
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
@@ -114,13 +116,14 @@ export function reviewField(input: ImportedField, position: number, assignments:
       stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
       stainSource: assignment ? "assignment" as const : channel.identity_source, ...(matched.has(channel.channel_id) ? {matched: matched.get(channel.channel_id)} : {})};
   });
+  const fileChannels = assigned.size ? input.image_info.channels.map((channel, at): ReviewChannel => ({...channels[at], label: channel.label, stain: channel.stain, role: null, stainSource: channel.identity_source})) : undefined;
   const displayName = input.display_name;
   return {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${position + 1}`,
     metadata: input.metadata, kind: link?.kind ?? "analysis", referenceFor: link?.reference_for_field_id ?? null, width: input.image_info.shape[1], height: input.image_info.shape[0],
     pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
     pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
     ...(input.image_info.reading ? {paths: input.image_info.reading.sources.map(({path}) => path), read: {lines: input.reading_lines ?? [], note: input.axis_note ?? null, how: input.image_info.reading}} : {}),
-    channels, previews: {}, previewDisplay: {}, results: {}};
+    channels, ...(fileChannels ? {fileChannels} : {}), previews: {}, previewDisplay: {}, results: {}};
 }
 /** Reads the images of a field's channels that `field` does not hold yet (all of them, or `only` those), into the maps it
  * is given. Whether every one could be read. */

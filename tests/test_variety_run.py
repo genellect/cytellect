@@ -43,7 +43,7 @@ def through(tmp_path, monkeypatch):
         folder.mkdir(parents=True, exist_ok=True)
         for one in (path, *more):
             shutil.copy(one, folder)
-        failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out"), [image])
+        failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out", again=True), [image])
         record = json.loads((tmp_path / "out/results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert bool(failed) == bool(record["failures"] or record["answer"] == "absent")  # where nothing ran the run fails, too
         return record, variety_run.report({**variety.load("catalog.json"), "images": [image]}, tmp_path / "out")
@@ -199,6 +199,26 @@ def test_one_stain_for_every_colour_that_nobody_named_fails(through, films, tmp_
     monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, [
         {**one, "label": f"c{number}", "stain": "DAPI"} for number, one in enumerate(channels, 1)], *more))
     assert kinds(through(path, **RGB)[0]) == {"names"}  # the screen shows the stain: DAPI three times
+
+
+def test_a_value_of_the_resolution_that_the_list_does_not_have_fails(through, tmp_path):
+    for unit, size in ((3, 1e4 / 0.26), (1, 1 / 0.26)):
+        path = tmp_path / f"{unit}.tif"
+        tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, resolution=(size, size), resolutionunit=unit, metadata={"axes": "CYX"})
+        assert kinds(through(path, **RGB)[0]) == {"size"}
+        assert (kinds(through(path, **RGB, resolution_um=0.26)[0]) == set()) == (unit == 3)
+
+
+def test_a_name_that_only_the_list_knows_may_be_a_number_and_is_said(through, tmp_path, monkeypatch):
+    path, whole, facts = tmp_path / "a_GFP-x_RFP-y.tif", variety_run.Way.named, {**RGB, "colours": ["GFP", "RFP", "DAPI"], "colours_why": "…"}
+    tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, metadata={"axes": "CYX"})
+    record, _ = through(path, **facts)
+    assert kinds(record) == {"names"}  # that the file has no names is for the list to say
+    facts["colours_not_in_file"] = True
+    record, _ = through(path, **facts)
+    assert record["failures"] == [] and sum("番号だけ" in one for one in record["unchecked"]) == 3
+    monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, [{**one, "label": "GFP"} for one in channels], *more))
+    assert kinds(through(path, **facts)[0]) == {"names"}
 
 
 def test_a_right_name_may_have_one_letter():

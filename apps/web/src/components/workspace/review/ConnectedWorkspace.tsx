@@ -63,7 +63,7 @@ import {heldImport,imagesUnderWay,underWay} from "@/lib/workspace/imports";
 import {planOf} from "@/lib/workspace/import-plan";
 import {useImports} from "@/lib/workspace/use-imports";
 import {putAway,savedTold,saveTold,type Told} from "@/lib/workspace/import-report";
-import {addedTo,byNames,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
+import {addedTo,byNames,noted,savedPlaces,savePlaces,toPlace,unattended,withPlaced,type Places} from "@/lib/workspace/import-places";
 import {axisNote,choiceOf,type ReadingChoice} from "@/lib/flow/image-reading";
 import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
@@ -879,7 +879,12 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const groupOf=(id:string)=>experiment?.groups.find(group=>group.id===experiment.fields?.[id]?.group_id)?.label;
   // Images that were added to a cell stand there as soon as they come; they are saved with what the names say, or with the
   // researcher's next change of the experiment.
-  const cells=demo?[]:toPlace(places,imports.views,experiment,new Set(fields.map(value=>value.id)));
+  // What has stood in the saved experiment is not put there again: whoever took it out wants it out, in whatever order the answers come.
+  const placedIds=JSON.stringify(Object.keys(experiment?.fields??{})),[stood,setStood]=useState<ReadonlySet<string>>(new Set()),viewed=JSON.stringify(imports.views.map(view=>[view.client_import_id,view.fields.length]));
+  useEffect(()=>{const ids=JSON.parse(placedIds) as string[];setStood(previous=>ids.every(id=>previous.has(id))?previous:new Set([...previous,...ids]));},[placedIds]);
+  const noteStanding=useEffectEvent(()=>setPlaces(previous=>noted(previous,imports.views,stood)));
+  useEffect(()=>{noteStanding();},[stood,viewed]);
+  const cells=demo?[]:toPlace(places,imports.views,experiment,new Set(fields.map(value=>value.id)),stood);
   const arranged=cells.reduce((design,cell)=>design&&assignFields(design,cell.fields,cell.target),experiment);
   const setup=<ExperimentSetup unused={unused} design={arranged} fields={fields.filter(value=>value.kind!=="reference").map(value=>{const ch=listChannel(value),nuclear=r.currentResult(value.id,"nuclei");return {id:value.id,label:value.label,preview:listImage(value,ch),nuclei:nuclear?adoptedNuclei(nuclear):null,measured:!!nuclear||!!r.currentResult(value.id,"cell"),excluded:!!value.exclusionReason,
       paths:addedNames.get(value.id)??[],channels:value.channels.map(channelName),acquiredOn:value.acquiredOn};})}
@@ -892,11 +897,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // 実験, the panes' headers). Fields added in this session are also placed in a design that exists already.
   const [added,setAdded]=useState<ReadonlySet<string>>(new Set());
   // An image is placed by its names once: one that stood in the design and was taken out stays out.
-  const placedIds=JSON.stringify(Object.keys(experiment?.fields??{}));
   useEffect(()=>{const placed=new Set(JSON.parse(placedIds) as string[]);setAdded(previous=>[...previous].some(id=>placed.has(id))?new Set([...previous].filter(id=>!placed.has(id))):previous);},[placedIds]);
   // What another window brings is prepared by that one: two would save over each other.
   const theirs=new Set(imports.items.flatMap(item=>item.theirs?item.view?.fields.map(value=>value.field_id)??[]:[]));
-  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,paths:addedNames.get(value.id)??[],...takenAs(value),
+  const setupFields:SetupField[]=fields.filter(value=>!theirs.has(value.id)).map(value=>({id:value.id,label:value.label,channels:value.channels,...(value.fileChannels?{file:value.fileChannels}:{}),paths:addedNames.get(value.id)??[],...takenAs(value),
     nuclearChannelId:value.nuclearChannelId,excluded:!!value.exclusionReason,reference:value.kind==="reference",added:added.has(value.id)}));
   const named=demo||r.loading||!data?.workspaceId?null:automaticSetup(setupFields,arranged),pendingSetup=named||cells.length?{stains:named?.stains??[],design:named?.design??(cells.length?arranged:null)}:null;
   const setupKey=pendingSetup?JSON.stringify([data?.workspaceId,pendingSetup]):"";
@@ -932,7 +936,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const waited=demo?{all:[],arrange:[]}:unattended(imports.items,r.looked,experiment);
   const taken=useRef(new Set<string>()),arrived=[...new Set([...imports.arrived,...waited.all.filter(id=>!r.hasAnalysis(id))])].filter(id=>fields.some(value=>value.id===id)).join("\n");
   const takeArrived=useEffectEvent((ids:string[])=>{const fresh=ids.filter(id=>!taken.current.has(id));if(!fresh.length)return;for(const id of fresh)taken.current.add(id);
-    setAdded(previous=>new Set([...previous,...byNames(fresh.filter(id=>imports.arrived.includes(id)||waited.arrange.includes(id)),brought,previous)]));queueDetection(fresh);});
+    setAdded(previous=>new Set([...previous,...byNames(fresh.filter(id=>imports.arrived.includes(id)||waited.arrange.includes(id)),brought,previous).filter(id=>!stood.has(id))]));queueDetection(fresh);});
   const [settled,setSettled]=useState("");
   useEffect(()=>{if(arrived)takeArrived(arrived.split("\n"));setSettled(arrived);},[arrived]);
   /** The fields without a result whose nuclei were detected, or wait to be: a change of the stain detects them again. */

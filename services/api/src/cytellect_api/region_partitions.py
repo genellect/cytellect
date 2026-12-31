@@ -251,8 +251,9 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
         raise ValueError("partition_nuclear_source_required")
     validate_nuclear_role_evidence(n["recipe"], n["info"])
     identity = image_pixel_identity(n["info"].model_dump(mode="json"))
+    current = RegionImageInfo.model_validate(field_record["image_info"])  # both as this version reads them
     if (field_record["id"] != fid or field_record["workspace_id"] != nuclear["workspace_id"]
-            or identity != image_pixel_identity(field_record["image_info"])):
+            or identity != image_pixel_identity(current.model_dump(mode="json"))):
         raise ValueError("partition_current_image_mismatch")
     if any(source["info"].input_mode != "native" or image_pixel_identity(source["info"].model_dump(mode="json")) != identity
            for source in sources):
@@ -269,7 +270,7 @@ def build_partition_table(store, nuclear, target, reference, field_record, fid, 
         raise ValueError("partition_memberships_overlap")
     core = region_partition(nuclei, targets, references, pixels, background["median"])
     # The field's current pixel size, as every other table of the field uses (genellect/cytellect#337).
-    calibration = RegionImageInfo.model_validate(field_record["image_info"]).calibration
+    calibration = current.calibration
     pixel_area = None if calibration is None else calibration.pixel_size_x_um * calibration.pixel_size_y_um
     parents = {item["nucleus_id"] for item in core["rows"]}
     exclusions_by_parent: dict[int, list[dict]] = {}

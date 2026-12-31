@@ -47,7 +47,8 @@ def test_compartment_uses_canonical_parent_masks_and_preserves_parent(tmp_path, 
 
 
 def test_an_image_that_is_read_again_keeps_the_use_of_its_nuclei(tmp_path, monkeypatch):
-    """The type of its planes is recorded now, and says nothing new of its pixels. Other pixels are another image."""
+    """The type of its planes is recorded now, and files that were added since are of the same place: that says nothing new of its pixels.
+    Other pixels are another image."""
     store, settings, config = nuclear_fields(tmp_path)
     install_detector(monkeypatch)
     execute(store, settings, config, "nuclear")
@@ -56,6 +57,8 @@ def test_an_image_that_is_read_again_keeps_the_use_of_its_nuclei(tmp_path, monke
     child = copy.deepcopy(compartment_config(config))
     info = child["field_snapshot"]["f1"]["image_info"]
     info["plane_types"] = {channel["channel_id"]: "uint16" for channel in info["channels"]}
+    info["reading"] = {"import_id": "i1", "sources": [{"path": "a.tif", "sha256": "0" * 64, "bytes": 1}], "format": "TIFF", "reader": "tifffile", "form": "TIFF C1",
+                       "colours": [{"channel_id": info["channels"][0]["channel_id"], "number": 0}], "same_place": ["b.tif"]}
     with store.transaction() as connection:
         connection.execute(update(fields).where(fields.c.id == "f1").values(image_info=info))
     report = execute(store, settings, child, "child")

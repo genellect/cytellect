@@ -98,6 +98,7 @@ GO_ON = {
     "worker/imports.py import_loop": "tries it again a little later, and tells no one of a result",
     "api/cloud/maintenance.py remove_expired": "notes it, and the call fails after it has removed the others",
     "api/cloud/dispatch.py advance_all": "notes it, and the call fails after the other runs have gone on",
+    "api/cloud/maintenance.py load_late": "loads libraries, and asks the storage for nothing",
     "api/cloud/worker_routes.py hand_over": "asks for containers, and tells no one of a result",
     "api/cloud/worker_routes.py bundled": "says which of them ended the job",
     "api/cloud/worker_routes.py declared": "compares rows",

@@ -57,7 +57,7 @@ export default function AnalysisCard({analysis: {id, title, used, when}, kept, w
     // What is running goes on while the list is looked at. Once it is done, there may be a figure.
     const follow = () => {timer = setTimeout(() => {
       if (document.hidden || !near) follow();
-      else readProgress(id, read.get(id)!.facts.images).then(running => {
+      else readProgress(id).then(running => {
         if (!current) return;
         if (!running) return next();
         const {facts} = read.get(id)!;
@@ -67,21 +67,23 @@ export default function AnalysisCard({analysis: {id, title, used, when}, kept, w
     }, PROGRESS_MS);};
     const last = read.get(id), stands = !attempt && last?.used === used && last.stage === stage && !last.facts.unread;
     if (stands && last.facts.running) follow();
-    let asked = stands;
+    // The first cards that somebody sees do not pass by.
+    let asked = stands, stays = attempt || last ? STAYS_MS : 0;
     const observer = new IntersectionObserver(entries => {
       near = entries.at(-1)!.isIntersecting;
       if (asked) return;
       clearTimeout(timer);
       if (near) timer = setTimeout(() => {
         asked = true;
-        readFacts(id).then(value => {
+        readFacts(id, read.get(id)?.facts.figure, show).then(value => {
           show(value);
           if (!current) return;
           if (value.unread) again();
           else if (value.running) follow();
           // An analysis that is gone leaves the list when that is read again.
         }, failure => {if (current && !gone(failure)) again();});
-      }, STAYS_MS);
+      }, stays);
+      stays = STAYS_MS;
     }, {rootMargin: "400px"});
     observer.observe(card.current!);
     return () => {current = false; observer.disconnect(); ended.abort(); clearTimeout(timer);};

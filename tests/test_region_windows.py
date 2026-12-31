@@ -16,10 +16,11 @@ from cytellect_analysis.nucleolar_detector_v2 import (
     NucleolarDetectorV22,
     _detection_signals,
     detect_nucleoli_v2,
-    rolling_ball,
 )
 from cytellect_analysis.region_windows import grown, inside
 from scipy import ndimage as ndi
+from skimage import restoration
+from skimage.restoration import rolling_ball
 
 PUBLIC = Path(__file__).resolve().parents[1] / "fixtures/public"
 A09 = "IXMtest_A09_s1_w1CE70AD49-290D-4312-82E6-CDC717F32637"
@@ -125,7 +126,7 @@ def test_a_window_is_filtered_as_in_the_whole_image(parameters):
 def test_the_filters_read_the_windows_or_the_image_once(corner, reads, monkeypatch):
     image, nuclei = public_corner(*corner)
     sizes = []
-    monkeypatch.setattr(nucleolar_detector_v2, "rolling_ball",
+    monkeypatch.setattr(restoration, "rolling_ball",
                         lambda raw, radius: sizes.append(raw.size) or rolling_ball(raw, radius=radius))
     both_ways(monkeypatch, lambda: detect_nucleoli_v2(image, image, nuclei, NucleolarDetectorV21()))
     whole, *new = sizes

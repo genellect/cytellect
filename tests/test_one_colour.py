@@ -83,6 +83,18 @@ def test_a_colour_without_a_name_is_known_by_its_place_in_images_taken_alike():
     assert len(colours_of([*two, known, image("y", ("dapi", "DAPI"), ("c2", "FBL"), nuclear="dapi")])) == 4
 
 
+def test_unnamed_colours_are_one_only_where_their_files_name_the_same_stain():
+    """The stain in the name of a file with several colours is the name of none of them, and red of one stain is not red of another."""
+    def exported(name, stain, *ids, before=False):
+        """``before``: as such a picture was read until 2026-12-30, with the stain in the name of each colour."""
+        return Image(name, [{"channel_id": cid, "label": f"{stain} {shade}" if before else shade, "stain": None, "identity_source": "filename" if before else "ome_metadata",
+                             **({} if before else {"of_file": f"{stain} {shade}"})} for cid, shade in zip(ids, ("Red", "Green"), strict=True)])
+    images = [exported("old", "GFP", "gfp", "gfp-2", before=True), exported("new", "GFP", "gfp", "gfp-2"), exported("other", "RFP", "red", "green")]
+    assert sorted(sorted(colour.ids.items()) for colour in colours_of(images)) == [
+        [("new", "gfp"), ("old", "gfp")], [("new", "gfp-2"), ("old", "gfp-2")], [("other", "green")], [("other", "red")]]
+    assert {colour.name for colour in colours_of(images[1:])} == {"Red", "Green"}
+
+
 def test_equal_numbers_are_decided_by_the_order_on_the_screen_and_images_left_out_by_nobody():
     def shown(*names, **left):
         images = [image(str(n), ("dna", "DAPI"), ("c2", name), nuclear="dna", left_out=str(n) in left.get("out", ())) for n, name in enumerate(names)]
