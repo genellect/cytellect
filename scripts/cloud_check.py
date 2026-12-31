@@ -41,6 +41,7 @@ class Answer(NamedTuple):
     status: int
     text: str
     version: str | None  # Of the API, where it answered itself: it names its version on every answer (api/cloud/app.py).
+    location: str | None = None  # Where it leads instead of answering.
 
     def field(self, name: str) -> str:
         """A field of the JSON object that was answered, or nothing."""
@@ -64,7 +65,8 @@ def ask(address: str, path: str, *, method: str = "GET", headers: dict[str, str]
         except urllib.error.HTTPError as error:
             answer = error
         with answer:
-            return Answer(answer.status, answer.read().decode("utf-8", "replace"), answer.headers.get("X-Cytellect-Version"))
+            return Answer(answer.status, answer.read().decode("utf-8", "replace"), answer.headers.get("X-Cytellect-Version"),
+                          answer.headers.get("Location"))
     except (OSError, http.client.HTTPException):
         return None
 
@@ -77,21 +79,33 @@ def code_of(part: str, answer: Answer | None) -> str:
     return f"{part}_{answer.status}" + (f"_{reason}" if re.fullmatch(r"[a-z_]{1,40}", reason) else "")
 
 
+# Where the entry sends someone without a session, and the mark of a session that is nobody's: with it the entry gives the screen, and it
+# opens nothing (services/app-worker/src/index.ts, HERE).
+SIGN_IN = "/login/?next=%2F"
+NOBODYS = f"__Host-cytellect-here={'0' * 64}"
+
+
 def check_page(origin: str, commit: str | None, version: str | None, closed: bool, screens_only: bool = False) -> None:
-    """The first screen, one of its scripts, the version of the screens, and whether the API is ready. The version of the API is
-    not compared: during a release the two differ."""
+    """The first screen, for someone with a session and for someone without, one of its scripts, the version of the screens, and
+    whether the API is ready. The version of the API is not compared: during a release the two differ."""
     headers = {"Cloudflare-Workers-Version-Overrides": ", ".join(f'{name}="{version}"' for name in ENTRIES)} if version else {}
 
-    def found(part: str, path: str) -> Answer:
-        answer = ask(origin, path, headers=headers)
+    def found(part: str, path: str, **more: str) -> Answer:
+        answer = ask(origin, path, headers={**headers, **more})
         if answer is None or answer.status != 200:
             raise Failed(code_of(part, answer))
         return answer
 
-    script = re.search(r'src="(/_next/static/[^"]+\.js)"', found("screen", "/").text)
+    script = re.search(r'src="(/_next/static/[^"]+\.js)"', found("screen", "/", Cookie=NOBODYS).text)
     if script is None:
         raise Failed("screen_without_script")
     found("script", script[1])
+    # Without a session the entry leads to the sign-in. One of before 2026-12-31, which a release can put back, gives the screen itself.
+    out = ask(origin, "/", headers=headers)
+    if out is None or (out.status, out.location) != (302, SIGN_IN) and out.status != 200:
+        raise Failed(code_of("signed_out", out))
+    if "/_next/static/" not in found("login", "/login/").text:
+        raise Failed("login_without_script")
     screens = found("version", "/version.json").field("commit")
     if commit not in (None, screens):
         raise Failed("version_differs")

@@ -11,14 +11,15 @@ workers_dev = false
 preview_urls = false
 
 # scripts/assets.mjs makes dist of the static export of apps/web, with the headers and the parts of earlier versions
-# (docs/web.md, "Web service build"). Its files, and its 404 page for any other address outside /v1, are served without
-# running the Worker: they cost nothing and are not counted.
+# (docs/web.md, "Web service build"). Its files, and its 404 page for any other address, are served without running the Worker, which
+# costs nothing and is not counted, but for those of the list below: the screens, which without a session are the sign-in, and the
+# files that a browser keeps for good (src/index.ts, `file`).
 [assets]
 directory = "dist"
 binding = "ASSETS"
 html_handling = "auto-trailing-slash"
 not_found_handling = "404-page"
-run_worker_first = ["/v1", "/v1/*"]
+run_worker_first = ["/v1", "/v1/*", "/", "/workspace/", "/account/", "/login/", "/_next/static/*"]
 
 # Run next to the API in Tokyo. This does not move the files or the relay.
 [placement]

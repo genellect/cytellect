@@ -35,7 +35,9 @@ export async function signOut(page: Page) {
 }
 /** The home is there: with analyses the button in the bar, without any the first of the two in the middle. */
 export const start = (page: Page) => page.getByRole("button", { name: /^(新しい解析|フォルダーを選ぶ)$/ }).first();
-export const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
+/** The frame stands before its scripts have come: from here on it answers. */
+export const answers = (page: Page) => page.waitForFunction(() => Object.keys(document.querySelector("header") ?? {}).some(key => key.startsWith("__react")));
+export const drop = (page: Page, given = IMAGES) => answers(page).then(() => page.evaluate(images => {
   const files = images.map(({ name, bytes }) => new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], name));
   const entry = { isDirectory: true, isFile: false, createReader: () => { const rest = [files.map(file => ({ isDirectory: false, isFile: true, fullPath: `/EdU_inhibitor/${file.name}`, file: (done: (file: File) => void) => done(file) })), []]; return { readEntries: (done: (entries: unknown[]) => void) => done(rest.shift()!) }; } };
   const event = new DragEvent("drop", { bubbles: true, cancelable: true });
@@ -44,7 +46,7 @@ export const drop = (page: Page, given = IMAGES) => page.evaluate(images => {
   [...document.querySelectorAll("header")].find(bar => bar.checkVisibility())!.dispatchEvent(event);
   // What the page does not take, the browser opens in its place.
   return event.defaultPrevented;
-}, given);
+}, given));
 /** Answers to `path` wait until the function that this returns is called. */
 export async function hold(page: Page, path: string | RegExp) {
   let go!: () => void;

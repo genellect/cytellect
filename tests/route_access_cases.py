@@ -214,6 +214,7 @@ OPEN: dict[tuple[str, str], Open] = {
     ("GET", "/v1/ready"): Open("asked by the machines that watch the service", nobody=200),
     ("GET", "/v1/session"): Open("says that this person is known"),
     ("GET", "/v1/workspaces"): Open("lists the analyses of the laboratory that asks, and no other"),
+    ("GET", "/v1/workspace-cards"): Open("says of the last used of them what the list shows, and of others only where they are named (FOREIGN)"),
     ("POST", "/v1/workspaces"): Open("makes one of the laboratory that asks", 201, case=Case({"title": "w"})),
     ("GET", "/v1/ai/status"): Open("says whether the service of the AI is set up"),
     ("POST", "/v1/ai/check"): Open("asks that service which version it has"),
@@ -265,6 +266,7 @@ _NOT_THAT_READING = "only a reading of the same import that was stopped before i
 _PATH_COUNTS = "the revision in the path is the one that is used"
 
 FOREIGN: dict[tuple[str, str], dict[str, At]] = {
+    ("GET", "/v1/workspace-cards"): {"ids": At({"ids": [HERE]}, "workspace")},
     ("POST", "/v1/workspaces/{wid}/current"): {"revision_id": At({"revision_id": HERE}, "single")},
     ("POST", "/v1/workspaces/{wid}/selection"): {
         "entries.field_id": At({"entries": [{"id": "another", "field_id": HERE}]}),
