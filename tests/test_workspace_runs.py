@@ -593,12 +593,10 @@ def test_what_waits_is_read_whatever_run_it_lies_in(growing):
     again = growing.start(4)
     growing.finish()
     assert growing.waiting() == [(again, {4}), (first, {2})]
-    # Another stain, or an image that is left out, takes its own result away and no other one.
+    # Another stain takes its own result away and no other one.
     growing.name(4, dapi="Hoechst")
     assert growing.waiting() == [(first, {2})]
     growing.name(4)
-    growing.exclude(2)
-    assert growing.waiting() == [(again, {4})]
     growing.save_conditions(probability=.7)
     assert growing.waiting() == []
 
@@ -663,9 +661,11 @@ def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing)
 
     assert earlier() == ["found-nucleoli"]
     assert growing.ask("POST", f"runs/{run}/accept", {"target": "cell"}, status=422) == {"detail": "analysis_run_target_mismatch"}
+    growing.exclude(2)
     taken = growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"})
     assert row() == {"nuclei": "found-nuclei"} and [step["target"] for step in taken["steps"]] == ["nuclei"] and "kept" not in taken
     assert growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"}) == taken
+    growing.exclude(2, reason=None)
     assert [step["target"] for step in growing.ask("GET", f"runs/{run}")["steps"]] == ["nucleoli"] and earlier() == ["found-nucleoli"]
     # Of nuclei that are corrected since they say nothing: the screen that opens does not have them, until the nuclei are those again.
     with store.transaction() as conn:
@@ -677,17 +677,42 @@ def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing)
         growing.ask("POST", "selection", selection)
         assert [step["target"] for step in growing.ask("GET", "runs/current")["steps"]] == shown
         assert [step["target"] for one in growing.ask("GET", "runs/waiting") for step in one["steps"]] == shown
+    # Nor does it matter that the image was left out when its nuclei were used.
+    assert store.one(workspace_analysis_runs, id=run)["selection_snapshot"]["entries"][0]["exclusion_reason"] == "out of focus"
     used = growing.ask("POST", f"runs/{run}/accept")
     assert row() == {"nuclei": "found-nuclei", "nucleoli": "found-nucleoli"} and "kept" not in used
+
+
+@pytest.mark.parametrize("before", ["alone", "with the others", "nothing"])
+def test_an_image_that_was_left_out_and_taken_back_has_what_was_found_of_it(growing, before):
+    """What can be used is what is shown, and the other way round: one rule (changed_fields) says both, whatever was used meanwhile."""
+    growing.add(2, 3, 4)
+    run = growing.start(2, 3, 4)
+    growing.finish()
+    growing.exclude(4)
+    assert growing.waiting() == [(run, {2, 3, 4})] and len(growing.ask("GET", "runs/current")["steps"]) == 3
+    if before == "alone":
+        growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[2]]})
+        assert growing.waiting() == [(run, {3, 4})]
+    elif before == "with the others":
+        growing.ask("POST", f"runs/{run}/accept")
+    growing.exclude(4, reason=None)
+    if before == "with the others":  # its outlines were used with those of the others, while it stayed out
+        assert growing.waiting() == [] and growing.adopted() == {2, 3, 4}
+        return
+    assert 4 in growing.waiting()[0][1] and 4 in {width for width, fid in growing.fields.items() if fid in {
+        step["field_id"] for step in growing.ask("GET", "runs/current")["steps"]}}
+    growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]})
+    assert 4 in growing.adopted() and growing.detected == [2, 3, 4]
 
 
 def test_an_image_is_taken_from_a_run_whatever_became_of_the_others(growing):
     growing.add(2, 3, 4)
     run = growing.start(2, 3, 4)
     growing.finish()
-    growing.exclude(4)
-    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
-    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]}, status=409) == {"detail": "workspace_selection_changed"}
+    growing.name(4, dapi="Hoechst")
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "channel_assignments_changed"}
+    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]}, status=409) == {"detail": "channel_assignments_changed"}
     growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[2]]})
     assert growing.adopted() == {2}
     # Run once more for those that are left, the image is not detected again.
@@ -750,15 +775,35 @@ def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing,
     assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
-def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
-    client, app, settings, wid, fid, path, body = setup(tmp_path)
-    run = client.post(path, headers=HEADERS, json=body).json()
-    complete(app, settings)
-    selection = client.get(f"/v1/workspaces/{wid}/selection").json()
-    selection["entries"][0]["exclusion_reason"] = "explicit researcher decision"
-    assert client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection).status_code == 200
-    response = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
-    assert response.status_code == 409 and response.json()["detail"] == "workspace_selection_changed"
+def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unusable(growing):
+    """Nor its own: it stays out, and has them when it is taken back. A comparison is made of all its images, and refuses it (same_sources)."""
+    growing.add(3, 4)
+    run = growing.start(3, 4)
+    growing.finish()
+    growing.exclude(4)
+    assert growing.ask("POST", f"runs/{run}/accept")["state"] == "adopted"
+    rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
+    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, True]
+    assert [rows[growing.fields[width]]["exclusion_reason"] for width in (3, 4)] == [None, "out of focus"]
+
+
+@pytest.mark.parametrize("state", ["failed", "succeeded"])
+def test_an_image_that_failed_holds_up_the_others_only_until_it_is_left_out(growing, state):
+    from cytellect_api.db import workspace_analysis_runs
+    from sqlalchemy import select, update
+    growing.add(3, 4)
+    run = growing.start(3, 4)
+    growing.finish()
+    with growing.app.state.store.transaction() as conn:
+        runs = workspace_analysis_runs
+        steps = conn.execute(select(runs.c.steps).where(runs.c.id == run)).scalar_one()
+        steps = [{**step, **({"state": "failed"} if state == "failed" else {"background_pending": True})} if step["field_id"] == growing.fields[4] else step for step in steps]
+        conn.execute(update(runs).where(runs.c.id == run).values(state=state, steps=steps))
+    growing.ask("POST", f"runs/{run}/accept", status=409)
+    growing.exclude(4)
+    growing.ask("POST", f"runs/{run}/accept")
+    rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
+    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, False]
 
 
 def test_claimed_step_reads_running_with_its_start_and_records_its_finish(tmp_path):
@@ -1029,7 +1074,7 @@ def test_a_changed_pixel_size_neither_detects_again_nor_closes_the_adoption(tmp_
 
 
 def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(tmp_path, monkeypatch):
-    """Newest first, and each once. A run that found the field otherwise adopted or excluded is passed over; one made before
+    """Newest first, and each once. A run that found the field otherwise adopted is passed over; one made before
     the field was added ends the search."""
     store, read = Store(tmp_path), []
     monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", {})
@@ -1084,11 +1129,13 @@ def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(
             assert asked() == reads and list(kept) == ["newest", "cancelled"]
 
 
-def test_what_a_field_was_found_with_holds_every_adopted_result_and_the_exclusion():
+def test_what_a_field_was_found_with_holds_every_adopted_result_and_not_the_exclusion():
     plain = {"revision_id": "r", "target_revisions": {"nuclei": "n", "cell": "c"}, "exclusion_reason": None}
     assert adoption(plain) == adoption({"target_revisions": {"cell": "c", "nuclei": "n"}, "revision_id": "r"})
     assert len({adoption(row) for row in (plain, {**plain, "revision_id": "s"}, {**plain, "target_revisions": {"nuclei": "n"}},
-                                          {**plain, "target_revisions": {"nuclei": "m", "cell": "c"}}, {**plain, "exclusion_reason": "blurred"})}) == 5
+                                          {**plain, "target_revisions": {"nuclei": "m", "cell": "c"}})}) == 4
+    # Left out and taken back, it is not detected again.
+    assert adoption({**plain, "exclusion_reason": "blurred"}) == adoption(plain)
 
 
 def test_the_entries_of_many_fields_are_those_of_each():
@@ -1326,15 +1373,11 @@ def test_changed_stains_of_an_image_of_the_run_refuse_its_candidates(growing, mo
     assert growing.ask("POST", f"runs/{waiting}/accept", status=409) == {"detail": "analysis_run_not_complete"}
 
 
-def test_a_change_of_what_is_adopted_or_excluded_counts_for_its_own_image_only(growing):
+def test_an_image_that_a_run_does_not_have_changes_nothing_for_it(growing):
     growing.add(2, 3, 4)
     run = growing.start(2, 3)
     growing.finish()
     growing.exclude(4)
-    growing.exclude(3)
-    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
-    # As it was again: the run found it so.
-    growing.exclude(3, reason=None)
     growing.ask("POST", f"runs/{run}/accept")
     assert growing.adopted() == {2, 3}
     # Conditions that changed since still refuse the candidates of every image.

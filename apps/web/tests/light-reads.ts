@@ -64,7 +64,7 @@ export async function lightReads(page: Page) {
     if (path.endsWith("/runs/waiting")) {
       // Of each image the newest that nobody uses, where nothing of it is in use (what a run began with is not known here).
       const [runs, spec, selection] = [await list(route, `/v1/workspaces/${workspace}/runs`), await ask(route, `/v1/workspaces/${workspace}/analysis-spec`), await ask(route, `/v1/workspaces/${workspace}/selection`)];
-      const seen = new Set((selection?.entries ?? []).filter((row: any) => row.revision_id || row.exclusion_reason).map((row: any) => row.field_id)), waiting = [];
+      const seen = new Set((selection?.entries ?? []).filter((row: any) => row.revision_id).map((row: any) => row.field_id)), waiting = [];
       for (const run of runs.filter(value => value.state === "succeeded" && (value.spec_current ?? value.spec_version === spec?.version)).sort((a, b) => b.created - a.created)) {
         const steps = (run.steps ?? []).filter((step: any) => !seen.has(step.field_id));for (const step of steps) seen.add(step.field_id);
         if (steps.length) waiting.push(await withResults(route, {...run, steps}));}

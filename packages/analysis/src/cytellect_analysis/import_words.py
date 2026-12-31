@@ -229,7 +229,7 @@ def aside_reason(why: str, of: str | None = None, count: int = 1) -> str:
         return (f"先に入れた{whose}と同じところの画像。こちらを使うと、{whose}は外れる" if count == 1
                 else f"先に入れた{whose}など {count} 枚と同じところの画像。こちらを使うと、その {count} 枚は外れる")
     return {
-        "regions": "領域の番号が入った画像。測る画像ではなく、輪郭の絵",
+        "regions": "領域や輪郭の画像（マスク）。測る画像ではない",
         "overview": "スライド全体やラベルの写真",
         "reduced": f"{whose}を縮小した写し",
         "tiles": f"{whose}に、つなぎ合わせてある区画 {count} 枚",

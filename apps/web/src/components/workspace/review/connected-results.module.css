@@ -8,7 +8,9 @@
 .output{grid-column:1;grid-row:1;overflow:auto;padding:20px;min-width:0;background:#fafbfc}.figure{display:block;width:100%;height:auto;background:#fff;margin-bottom:20px}.empty{display:grid;place-items:center;min-height:280px;color:#66717f}.output>details{margin:18px 0}.output>details>button{margin:6px}
 /* 設定 gives its column to the AI until both fit (#347): one press of the switch brings it back. */
 @media(min-width:1051px) and (max-width:1699.98px){.root[data-ai=true]{grid-template-columns:minmax(0,1fr)}.root[data-ai=true]>.settings{display:none}}
-@media(max-width:850px){.root{grid-template-columns:1fr;height:auto}.settings{grid-column:1;grid-row:1;border-left:0;border-bottom:1px solid #e0e5eb}.output{grid-column:1;grid-row:2;min-height:300px}}
+/* Too narrow for two columns: the result, and 設定 with its whole height below it, scroll as one page (their order is that of the page). */
+@media(max-width:850px){.root{display:block;height:100%;overflow:auto}.settings{overflow:visible;border-left:0;border-top:1px solid #e0e5eb}.output{overflow:visible;min-height:200px}}
+.above{padding:6px 16px;border-bottom:1px solid #e0e5eb;font-size:14px}.above summary{padding:6px 0}.above p{margin:4px 0}
 .figureParts{display:flex;gap:3px}.figureParts button{padding:6px;flex:1;font-size:14px}.figureParts button[aria-pressed=true]{background:#eaf1fb;border-color:#2468cc}.editableFigure{background:white;cursor:pointer;outline:1px solid transparent}.editableFigure:focus-visible{outline:2px solid #2468cc}.editableFigure svg{width:100%;height:auto;display:block}.editableFigure svg *{stroke-linejoin:round;stroke-linecap:butt}.editableFigure [data-figure-id^="matplotlib.axis_"]:hover{opacity:.65}.figureHistory{max-width:300px;margin-bottom:16px}
 
 .plain{border:0;margin:0;padding:0;min-width:0;display:contents}
@@ -52,6 +54,8 @@
 /* The one piece of earlier work a result waits for (decision 11): an action in the amber of 実験's warning marks. */
 .root .remaining{border-color:#e2c27a;background:#fffaf0;color:#4a3700;min-height:36px;text-align:left}
 /* Candidates not adopted yet (#326 D4): the count, a reason when they cannot be adopted, and the next action. */
+.leftOut{font-size:14px}.leftOut summary{padding:4px 0}.leftOut p{margin:6px 0 2px;font-size:13px}
+.namedImages ul{max-height:8.5em;margin:0 0 6px;padding:0;overflow:auto;list-style:none;font-size:13px;overflow-wrap:anywhere}
 .root .candidates{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.root .candidates p{margin:0}.root .candidates small{flex-basis:100%;color:#4a3700}
 .missingLead{margin:6px 0 10px;padding:6px 10px;border-left:3px solid #d9a441;background:#fffaf0;font-size:14px}.missingLead p{margin:2px 0}.missing{margin:10px 0;font-size:13px}.missing p{margin:4px 0;color:#4a4130}.missing table{font-size:13px;margin:4px 0}.missing th[scope=row]{white-space:nowrap}.missingWarning{color:#7a4b00;font-weight:600}
 

@@ -36,7 +36,7 @@ describe("the actions of an answer follow its kind of request (#284 W7, plan 5.6
   });
   it("a run request names its target fields and offers 「適用して実行」", () => {
     const html = render({intent: "run", scope: "all", choices: [], assignments: 0, applies: true}, {scope: "all", fields: [{id: "a", label: "A01"}, {id: "b", label: "A02"}], excluded: 1});
-    expect(html).toContain("対象：全視野 · 2 視野 · 対象外 1");
+    expect(html).toContain("対象：全視野 · 2 視野 · 除外 1");
     expect(html).toContain("適用して実行");
     expect(html).not.toContain("設定を適用");
   });

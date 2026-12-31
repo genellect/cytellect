@@ -5,7 +5,7 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {NOT_MEASURED, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {decidedBy,effectiveChannelAssignments,standsBehind} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -253,13 +253,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   const intentOf=(id:string)=>answers.get(id)?.draft.intent??null;
   /** The images that a field's stains are saved for with it: those with the same channels whose stains are the same now, or, where
-   * nothing is saved yet, are called the same by their own files. (Colours without a stain are what the name of the file says.) */
+   * nothing is saved yet, are called the same by their own files. (Colours without a stain are what the name of the file says.) Not those that
+   * are left out: nobody sees them change, and they are not counted beside the choice. */
   function stainedAlike(fieldId:string):string[]{
     const selected=registered.get(fieldId);if(!selected)throw new Error("登録した画像が見つかりません。");
     const kind=(field:ImportedField)=>{const saved=effectiveChannelAssignments(state.assignments,field.id),own=field.image_info.channels;
       const paths=own.some(channel=>channel.stain)?undefined:field.image_info.reading?.sources.map(source=>source.path);
       return fingerprint({mode:field.image_info.input_mode??"native",...(paths?{pattern:patternOf(paths)}:{}),channels:own.map(channel=>channel.channel_id).sort(),stains:(saved.length?saved.map(value=>[value.channel_id,value.stain,value.role]):own.map(channel=>[channel.channel_id,channel.stain??null])).map(value=>value.join("\u0000")).sort()});};
-    const alike=kind(selected);return [...registered.values()].filter(field=>kind(field)===alike).map(field=>field.id);
+    const alike=kind(selected);return [...registered.values()].filter(field=>field.id===fieldId||!fieldOf(field.id)?.exclusionReason&&kind(field)===alike).map(field=>field.id);
   }
   /** Saves the stains of these images and of no other. Only what depended on stains that are others now is given up: the settings of
    * the detection, the steps back and the candidates of the other images stay, also when images are added. */
@@ -511,6 +512,25 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
+  /** Leaves images out, or takes them back (`null`), one press after the other. `chosen`: asked when its turn has come, of the selection as it
+   * is saved then. The images are not read again: nothing else of them changes. */
+  let leaving:Promise<unknown>=Promise.resolve();
+  function leaveOut(chosen:()=>readonly string[],reason:string|null){
+    const before=leaving,place=state.data?.workspaceId;
+    // Something that began in the moment of the press, such as a calculation of the page's own, is waited for: the press is not lost by it.
+    // A detection that is asked for but still waits behind another save lets nothing be saved beside it yet. Every new try comes after a pause:
+    // without one, what is waited for would never get its turn.
+    const inTurn=async(task:()=>Promise<void>)=>{for(;;){while(state.busy&&!detectionRunning&&!closed)await pause(60);
+      if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
+      try{return await arrange("解析対象を更新中",task);}catch(error){if(!(error instanceof Error&&error.message===BUSY)||closed)throw error;await pause(60);}}};
+    const own=(async()=>{await before;
+      await inTurn(async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
+        if(entries.length<ids.size)throw new Error("保存した視野の登録状態を確認できません。");
+        if(!entries.length)return;
+        await adapter.excludeField(workspace(),entries.map(value=>value.id),reason);
+        changeFields(ids,value=>({...value,exclusionReason:reason??undefined}));});})();
+    leaving=own.catch(()=>undefined);return own;
+  }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
   async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
     if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
@@ -625,6 +645,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(left.length)candidateStore.set(field,Object.fromEntries(left));else candidateStore.delete(field);
   }
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
+  /** Whether outlines of an image are being looked for, or will be as soon as the detection comes to it: it has no measurement yet, which is
+   * no reason to leave it out. (What a run that was stopped had not begun keeps its last word: that counts only while something runs.) */
+  function expectsOutlines(id:string){
+    const value=state.progress[id],runs=background!==null||state.busy||following;
+    return value==="準備中"||value==="採用中"||runs&&(value==="待機"||value==="検出中")||background!==null&&value===undefined&&!!confirmedNuclear(id);
+  }
+  function withoutMeasurement(id:string){
+    if(expectsOutlines(id))return false;
+    const entry=adapter.selection()?.entries.find(value=>value.field_id===id);
+    return !!entry&&!entry.exclusion_reason&&!entry.revision_id&&!Object.values(entry.target_revisions??{}).some(Boolean)&&!Object.values(candidateStore.get(id)??{}).some(Boolean);
+  }
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value&&saysOf(value.settingsFingerprint,target)===saysOf(candidateSignature(field),target)?value:undefined;}
   /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
    * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
@@ -668,8 +699,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Runs that lost an image: it was read in another way since, taken out, or given other stains. What they found of the others is shown, but
    * the service adopts a run whole. */
   const stainsOf=(signature:string|undefined)=>signature?.split("\n")[1];
-  const brokenRuns=()=>new Set([...candidateStore].flatMap(([id,values])=>Object.values(values).flatMap(value=>value?.runId&&(!registered.has(id)||stainsOf(value.settingsFingerprint)!==stainsOf(candidateSignature(id)))?[value.runId]:[])));
-  /** What the record of adoption says of a field: the results that are used, and whether it is excluded. The service adopts a run while this
+  const brokenRuns=()=>new Set([...candidateStore].flatMap(([id,values])=>Object.values(values).flatMap(value=>value?.runId&&!fieldOf(id)?.exclusionReason&&(!registered.has(id)||stainsOf(value.settingsFingerprint)!==stainsOf(candidateSignature(id)))?[value.runId]:[])));
+  /** What the record of adoption says of a field: the results that are used, and whether it is excluded (which says nothing against its outlines). The service adopts a run while this
    * is as it was for the run's own fields (workspace_runs.same_for_fields); what is adopted of another field, or an image that is added,
    * changes nothing for them. */
   let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
@@ -681,22 +712,27 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * that can: images that came later were looked at in a run of their own. */
   function adoptionOf(target:ReviewTarget):CandidateAdoption|null{
     const fields=state.data?.fields??[],runs=new Map<string,string[]>();
-    for(const field of fields){const value=candidate(field.id,target);if(value){const run=value.runId??"",own=runs.get(run);if(own)own.push(field.id);else runs.set(run,[field.id]);}}
+    for(const field of fields){const value=field.exclusionReason?undefined:candidate(field.id,target);if(value){const run=value.runId??"",own=runs.get(run);if(own)own.push(field.id);else runs.set(run,[field.id]);}}
     const all=[...runs].sort((a,b)=>b[1].length-a[1].length).map(([runId,ids])=>runAdoption(target,runId,ids)),first=all[0];
     if(first?.state!=="ready"||all.length===1)return first??null;
     const ready=new Set(all.flatMap(value=>value.state==="ready"?value.fields:[]));
     return {...first,fields:fields.flatMap(({id})=>ready.has(id)?[id]:[])};
   }
+  /** Whether a run failed for no other image than those that were left out since. */
+  const onlyLeftOutFailed=(runId:string,state:string|undefined)=>{const failures=runFailures.get(runId)??[];return state==="failed"&&failures.length>0&&failures.every(id=>!!fieldOf(id)?.exclusionReason);};
+  /** Of an `adoptionRecord` the results alone: whether the image is left out, its first line, is no reason against them. */
+  const usedOf=(record:string,target:ReviewTarget)=>saysOf(record,target).split("\n").slice(1).join("\n");
   function runAdoption(target:ReviewTarget,runId:string,ids:string[]):CandidateAdoption{
     if(!runId)return {fields:ids,state:"ready",blocking:[]};
     const values=ids.map(id=>candidate(id,target)!),runState=values[0].runState;
     if(runState==="queued"||runState==="running")return {fields:ids,state:"running",blocking:[]};
-    if(runState!=="succeeded"&&runState!=="adopted")return {fields:ids,state:"failed",blocking:runFailures.get(runId)??[]};
+    // An image that was left out since holds up none of the others: their outlines do not depend on it.
+    const failures=runFailures.get(runId)??[],blocking=failures.filter(id=>!fieldOf(id)?.exclusionReason);
+    if(runState!=="succeeded"&&runState!=="adopted"&&!onlyLeftOutFailed(runId,runState))return {fields:ids,state:"failed",blocking};
     const waiting=ids.filter(id=>[...Object.values(candidateStore.get(id)??{})].some(value=>value?.runId===runId&&value.backgroundPending));
     if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
-    // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
-    const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fieldOf(id)?.exclusionReason).map(([id])=>id);
-    if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&saysOf(value.record,target)!==saysOf(adoptionRecord(ids[index]),target)))return {fields:ids,state:"changed",blocking:excluded};
+    // Another adoption since the run changed what it was made from: the server refuses it.
+    if(brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&usedOf(value.record,target)!==usedOf(adoptionRecord(ids[index]),target)))return {fields:ids,state:"changed",blocking:[]};
     return {fields:ids,state:"ready",blocking:[]};
   }
   /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
@@ -712,9 +748,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * those of the images whose outlines on the screen come from the same run. What is not used stays a candidate. */
   async function acceptPrepared(field:string,target:ReviewTarget,alone=false){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted"&&!onlyLeftOutFailed(serverRun,run.state))return false;
       const own=new Set(run.steps.map(step=>step.field_id).filter(id=>id===field||!alone&&candidateStore.get(id)?.[target]?.runId===serverRun)),later=childTargets[target]??[];
-      const rest=run.steps.some(step=>later.includes(step.target)),part=run.steps.some(step=>!own.has(step.field_id));
+      const rest=run.steps.some(step=>later.includes(step.target)),part=run.steps.some(step=>!own.has(step.field_id)&&(alone||!fieldOf(step.field_id)?.exclusionReason));
       const kept=await acceptOthers(serverRun,part?[...own]:undefined,rest?target:undefined);
       rememberRunAdoption({...run,steps:run.steps.filter(step=>!later.includes(step.target))},id=>own.has(id)&&!kept.has(id));
       const waits=[...own].flatMap(id=>{const left=kept.has(id)?[]:later.flatMap(key=>{const value=candidateStore.get(id)?.[key];return value?.runId===serverRun?[[key,value] as const]:[];});dropCandidates(id,target);return left.map(value=>[id,...value] as const);});
@@ -1302,8 +1338,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return taking??=(async()=>{
         publish({arriving:true});
         for(let tries=0;fieldsWanted&&!closed&&state.data?.workspaceId;){
-          // A detection saves its conditions as it starts; from then on it changes nothing that is read here.
-          if(refreshing||state.loading||state.busy&&!following&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
+          // A detection saves its conditions as it starts; from then on it changes nothing that is read here. What the researcher saves
+          // beside it does (the design, which images are left out): that is written first, and then read.
+          if(refreshing||arranging||state.loading||state.busy&&!following&&(!runtime.detecting||!activeRunId)){await pause(60);continue;}
           fieldsWanted=false;
           // The stains of the first images settle what a nucleolus is, unless something has settled it before.
           if(!registered.size&&definitionUntouched())definitionOpen=true;
@@ -1394,8 +1431,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const broken=brokenRuns(),left=(state.data?.fields??[]).flatMap(({id})=>{const value=candidate(id,"nuclei");return value?.runId&&broken.has(value.runId)&&!currentTargets.get(id)?.nuclei?[id]:[];});
       publish({startingDetection:true});
       const run=exclusive(BACKGROUND_DETECTION,async()=>{interrupted=false;
-        // Its turn may have come after another action, which measured some of them: those are not made candidates again.
-        const still=[...ready.filter(id=>!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id)),...left.filter(id=>!currentTargets.get(id)?.nuclei)];if(!still.length)return;
+        // Its turn may have come after another action, which measured some of them, or left them out: those are not made candidates again.
+        const still=[...ready.filter(id=>!fieldOf(id)?.exclusionReason&&!currentTargets.get(id)?.nuclei&&!candidate(id,"nuclei")&&!!confirmedNuclear(id)),...left.filter(id=>!currentTargets.get(id)?.nuclei)];if(!still.length)return;
         try{await runInternal("nuclei",still,true);}catch(error){if(!interrupted)throw error;
           // Ended for other stains: no image says any more that it waits for this run.
           const progress={...state.progress};for(const id of still)if(["準備中","待機","検出中"].includes(progress[id]??""))delete progress[id];publish({progress});}}).then(()=>ready);
@@ -1432,7 +1469,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     adoptEdit(edit:WaitingEdit){return exclusive("直した輪郭を採用中",async()=>{await checkCurrent();const target=edit.target as ReviewTarget,source=bound(edit.field_id,target,edit.corrected_revision_id),result=await adapter.selectRevision(workspace(),edit.revision_id,edit.field_id);
       history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);await refresh(workspace());void followEdits();});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
-    excludeField(field:string,reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entry=adapter.selection()?.entries.find(value=>value.field_id===field);if(!entry)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entry.id,reason);await refresh(workspace());});},
+/** Saved at once, also while nuclei are detected: no outline depends on which images are left out (workspace_runs.same_for_fields). */
+    excludeField(field:string|readonly string[],reason:string|null){return leaveOut(()=>[field].flat(),reason);},
+    /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted,
+     * and none is being looked for. */
+    withoutMeasurement,expectsOutlines,
+    /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
+    leaveOutUnmeasured(ids:readonly string[]){return leaveOut(()=>ids.filter(withoutMeasurement),NOT_MEASURED);},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,
     undoProposal(){return exclusive("AIによる設定変更を戻しています",async()=>{await checkCurrent();
       // An answer that changed the figure alone takes back that alone: what was saved since stays.
