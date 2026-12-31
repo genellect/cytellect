@@ -947,6 +947,6 @@ pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the sta
 
 `cloud_stack.py` joins the screens, the entry, the relay, the API, an object store and what reads the chosen images, with two invented
 laboratories. The analyses wait in it, unless `--analyses <number of containers>` runs them on this computer; `--session-file <outside the
-checkout>` keeps the session of the first person there, for [the tools that take images through the service](varied-images.md#画像を取る動かすくじで選ぶ). It needs no account and no
+checkout>` keeps the session of the first of these made-up people there, for [the tools that take images through the service](varied-images.md#画像を取る動かすくじで選ぶ). It needs no account and no
 network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
 cookie without HTTPS.

@@ -209,21 +209,32 @@ def test_a_session_reaches_the_browser_and_no_file(played, tmp_path):
     assert not any(b"of nobody" in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
 
 
+@pytest.mark.parametrize("more", [[], ["--invitation", "code"]])
+def test_a_service_elsewhere_is_entered_as_the_check_person_alone(tmp_path, monkeypatch, more):
+    """The proxy of the environment adds the session to every request for it, whether or not the tool speaks of one."""
+    monkeypatch.delenv("CYTELLECT_WEB_SESSION", raising=False)
+    monkeypatch.setattr(yard.urllib.request, "build_opener", None)
+    monkeypatch.setattr(yard, "play", None)
+    with pytest.raises(SystemExit, match="--session-added"):
+        yard.main(["run", "--cache", str(tmp_path), "--origin", "https://app.example", "--id", "F09", *more])
+
+
 def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(yard.__file__).parent))
     import web_access
 
-    versions, played = [], []
+    versions, played, who = [], [], ["u1.l1"]
 
     def said():
         if (version := versions.pop(0)) is None:
             raise web_access.Silent("the service does not answer (503)")
         return version
 
-    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=said))
-    monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
+    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=said, account="u1.l1", who=lambda: who[0]))
+    monkeypatch.setattr(yard.urllib.request, "build_opener", None)  # A service is first asked who the tool is there, and nothing before that.
 
-    def play(listed, experiment, args, cache, session):
+    def play(listed, experiment, args, cache, session, account=None):
+        assert account == "u1.l1"
         played.append(args.version)
         path = cache / "records" / args.view / f"{experiment['id']}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +253,17 @@ def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="does not answer: F09 is not recorded"):
         yard.main(run)
     assert not (tmp_path / "records/workspace/F09.json").exists()
-    versions[:] = ["development", "development"]
+    versions[:], who[0], count = ["1" * 40, "1" * 40], "u2.l2", len(played)
+    with pytest.raises(SystemExit, match="somebody else"):
+        yard.main(run)
+    assert len(played) == count  # nothing was begun in another laboratory
+    versions[:], who[0] = ["1" * 40, "1" * 40], "u1.l1"
+    monkeypatch.setattr(yard, "play", lambda *given: who.__setitem__(0, "u2.l2") or play(*given))
+    with pytest.raises(SystemExit, match="somebody else.*F09 is not recorded"):
+        yard.main(run)
+    assert not (tmp_path / "records/workspace/F09.json").exists()
+    monkeypatch.setattr(yard, "play", play)
+    versions[:], who[0] = ["development", "development"], "u1.l1"
     yard.main(run)
     assert played[-1].startswith("development (")  # not put together with those of another run
 
