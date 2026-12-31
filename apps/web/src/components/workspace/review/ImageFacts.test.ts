@@ -11,7 +11,7 @@ const absent = {settings: {state: "absent", field_count: 6, recorded_field_ids: 
 /** What is read out: the words without the elements that only place them. */
 const said = (overview: AcquisitionOverview, limit: {limit: string; from: string | null} | null) =>
   /撮影設定：.*/.exec(renderToStaticMarkup(createElement(ImageFacts, {fields: [field()], selected: "f", overview, limit, groupOf: () => null, disabled: false,
-    onPixelSize: async () => undefined, onRead: () => undefined})).replace(/<span data-blank="true">.*?<\/span><\/span>/, "").replace(/<[^>]*>/g, ""))![0];
+    onPixelSize: async () => undefined, onRead: () => undefined})).replace(/<span data-blank="true">.*?<\/span><\/span>/, "").split(/<[^>]*>/).join(""))![0];
 
 describe("the limit of the brightness below the image", () => {
   const limit = {limit: "4,095", from: "画素の値から"};
