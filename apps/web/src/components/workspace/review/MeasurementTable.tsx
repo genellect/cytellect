@@ -1,5 +1,6 @@
 "use client";
-import {useEffect,useRef} from "react";
+import {useRef} from "react";
+import {useChosenRowInView} from "./chosen-row";
 import type {MeasurementRow} from "@/lib/workspace/api-adapter";
 import styles from "./nucleus-table.module.css";
 
@@ -19,7 +20,7 @@ export {shown as shownRegionValue};
 /** `first`: the column of the measure asked for (#317 B6), shown first after the region. */
 export function MeasurementTable({rows,selected,onSelect,first}:{rows:MeasurementRow[];selected?:number;onSelect:(n:number)=>void;first?:Column|null}){
   const body=useRef<HTMLTableSectionElement>(null);
-  useEffect(()=>{if(selected!==undefined)body.current?.querySelector("tr[aria-selected=true]")?.scrollIntoView({block:"nearest"});},[selected]);
+  useChosenRowInView(body,selected);
   const corrected=rows.some(row=>"mean_corrected" in row);
   const listed:Column[]=["area_px","mean","integrated",...(corrected?["mean_corrected","integrated_corrected"] as const:[])];
   const columns=first&&listed.includes(first)?[first,...listed.filter(column=>column!==first)]:listed;
