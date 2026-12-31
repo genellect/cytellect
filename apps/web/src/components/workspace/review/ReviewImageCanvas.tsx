@@ -366,7 +366,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     const active = document.activeElement;drew.current = !!active && active !== document.body && !frameRef.current?.contains(active);
     setDraft({sent: id, identity: drawnOn(operation), operation, polygon, region, merged, on});onEditingChange?.(true);
   });
-  useEffect(() => {comesBack();}, [refused?.id, !draft, away]);
+  const refusedId = refused?.id, idle = !draft;
+  useEffect(() => {comesBack();}, [refusedId, idle, away]);
   // The button that starts a drawing gives way to the drawing's own, so the image takes the focus: Escape, Enter and
   // Backspace work from the start (#347). When the drawing ends, its buttons are gone too: the focus goes back to 領域を描画 once that can be pressed (saving
   // measures the regions again first), unless the researcher has moved on to something else.
@@ -450,8 +451,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (event.key === "Escape" && draft) {event.preventDefault(); cancelEdit(); return;}
     if (interactionBlocked || stale) return;
     if (draft) {
-      // Enter on one of the drawing's own buttons presses it.
-      if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {event.preventDefault(); void commitEdit();}
+      // Enter on one of the drawing's own buttons, or on the one beside the reason of a refusal, presses it.
+      if (event.key === "Enter" && !editToolbarRef.current?.contains(event.target as Node) && !(event.target as Element).closest("[role=alert]")) {event.preventDefault(); void commitEdit();}
       if (event.key === "Backspace" && draft.operation !== "merge") {event.preventDefault(); setDraft({...draft, polygon: draft.polygon.slice(0, -1)});}
       return;
     }
