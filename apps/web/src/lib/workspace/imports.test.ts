@@ -271,6 +271,53 @@ describe("files that are chosen again", () => {
     void imports.add(choose(["a.tif", "image 2", 8]));await world.rest();
     expect(window.state().items.map(({stage}) => stage)).toEqual(["waiting", "done"]);expect(world.service.imports()).toHaveLength(2);
   });
+  /** A folder of which the page had sent some files when it was closed, those of `there`. */
+  async function broken(files: Array<[string, string, number]>, there: string[]) {
+    const world = createWorld(), first = await opened(world), arrived = () => world.service.imports()[0]?.files.filter(({content, bytes}) => content.length === bytes).map(({path}) => path) ?? [];
+    for (const [path] of files) if (!there.includes(path)) world.faults.set(path, {code: "internal_error", status: 500});
+    void first.imports.add(first.choose(...files));await until(world, () => there.every(path => arrived().includes(path)));
+    world.close(first.window);world.faults.clear();
+    expect(arrived().sort()).toEqual([...there].sort());
+    return {...await opened(world), content: () => world.service.imports().map(({files}) => files.map(({path, content}) => [path, new TextDecoder().decode(content)]))};
+  }
+  const day = (folder: string, time: number): Array<[string, string, number]> => ["a", "b", "c", "d"].map(name => [`${folder}/${name}.tif`, `image ${name}`, time]);
+  it("are known by what they hold, whatever they are called now and whenever they were copied: nothing that is there is sent again", async () => {
+    const {world, window, imports, asked, choose, content} = await broken(day("day 1", 7), ["day 1/a.tif", "day 1/b.tif"]), sent = asked("PUT").length;
+    void imports.add(choose(...day("copy", 9).map(([path, own, time]): [string, string, number] => [path.replace("a.tif", "first.tif"), own, time])));await world.rest();
+    expect(content()).toEqual([day("day 1", 7).map(([path, own]) => [path, own])]);
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done"]);expect(paths(window).sort()).toEqual(day("day 1", 7).map(([path]) => path));
+    expect(asked("PUT").slice(sent).every(line => /files\/[23]\?/.test(line))).toBe(true);
+  });
+  it("are others with one other byte, also under the same name, of the same size and time", async () => {
+    const {world, window, imports, choose, content} = await broken(day("day 1", 7), ["day 1/a.tif", "day 1/b.tif"]);
+    void imports.add(choose(...day("day 1", 7).map(([path, own, time]): [string, string, number] => [path, path.endsWith("a.tif") ? "image A" : own, time])));await world.rest();
+    expect(content()).toEqual([day("day 1", 7).map(([path, own]) => [path, own]), [["day 1/a.tif", "image A"]]]);
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done", "done"]);
+  });
+  it("are others with one other byte also where they are given to the import itself", async () => {
+    const {world, window, imports, item, choose, content} = await broken(day("day 1", 7), ["day 1/a.tif", "day 1/b.tif"]), changed = day("day 1", 7).map(([path, own, time]): [string, string, number] => [path, path.endsWith("a.tif") ? "image A" : own, time]);
+    for (let turn = 0; turn < 2; turn++) {
+      void imports.complete(item().key, choose(...changed));await world.rest();
+      expect(content()).toEqual([[...day("day 1", 7).map(([path, own]) => [path, own]), ["day 1/a.tif", "image A"]]]);expect(world.service.fields()).toHaveLength(5);
+    }
+    expect(window.state().items.map(({stage}) => stage)).toEqual(["done"]);
+  });
+  it("are not those of another folder because of one small file that every folder has", async () => {
+    const folder = (name: string, time: number): Array<[string, string, number]> => [[`${name}/a.tif`, `image ${name} a`, time], [`${name}/b.tif`, `image ${name} b`, time], [`${name}/settings.xml`, "text", time]];
+    const {world, window, imports, choose, content} = await broken(folder("WT", 7), ["WT/a.tif", "WT/settings.xml"]);
+    void imports.add(choose(...folder("KO", 8)));await world.rest();
+    expect(content()[1]).toEqual(folder("KO", 8).map(([path, own]) => [path, own]));expect(window.state().items.map(({stage}) => stage)).toEqual(["waiting", "done"]);
+    // Nor when both are chosen together, as one folder.
+    void imports.add(choose(...folder("WT", 7), ...folder("HET", 9)));await world.rest();
+    expect(content()[0]).toEqual(folder("WT", 7).map(([path, own]) => [path, own]));expect(content()[2]).toEqual(folder("HET", 9).map(([path, own]) => [path, own]));
+  });
+  it("are those of another day when only the names and the sizes are the same", async () => {
+    const {world, window, imports, choose, content} = await broken(day("Ki67", 7), ["Ki67/a.tif", "Ki67/b.tif"]);
+    const later = day("Ki67", 9).map(([path, own, time]): [string, string, number] => [path, own.toUpperCase().replace("IMAGE", "image"), time]);
+    void imports.add(choose(...later));await world.rest();
+    expect(window.state().items.map(({stage, missing}) => [stage, missing])).toEqual([["waiting", ["Ki67/c.tif", "Ki67/d.tif"]], ["done", []]]);
+    expect(content()[1]).toEqual(later.map(([path, own]) => [path, own]));
+  });
   it("are read when all of them had arrived already", async () => {
     const world = createWorld(), first = await opened(world);
     void first.imports.add(first.choose(["a.tif", "image 1"]));await until(world, () => world.pending().some(({what}) => what.endsWith("/start")));world.close(first.window);

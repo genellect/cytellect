@@ -37,7 +37,9 @@ stays behind with its reason, and the others are read. Files of one colour, heig
 which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
 after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and
 what was chosen with them is an import of its own: new names never change what was read from the names of images that are
-there. Only a file that is given to an import from its line in the list can complete one of its images
+there. Those that have arrived are known by what they hold (`lib/workspace/file-content.ts`): a copied folder or a file with
+another name goes on without being sent again, and one other byte makes another image. Only a file that is given to an import
+from its line in the list can complete one of its images
 (`lib/workspace/later-plan.ts`). The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on

@@ -220,7 +220,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 ```
 
 - 研究室、解析、画像、取り込み、表、試行の番号はすべて UUID。ファイル名、条件、染色の名前を、オブジェクトの名前とメタデータに入れない。研究者が選んだファイルの名前にも、画像の面の名前（取り込みは、色の番号をファイルの記録から作る。例：`channel-alexa488-tubulin.npy`）にも、結果のファイル名（`background-<染色>.npy`）にも、染色や条件が入るため。
-- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。取り込みで選ばれたファイルの `sha256` は、読むまで `null`（W13-2。送る時は大きさだけを確かめ、W13-3 の読み取りが値を入れる）。もう一度送ったものには `copy`（何回目か）を足す。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 6 つの列をすべて見る。
+- ファイルの名前とオブジェクトの名前の対応は、DB の `fields.storage`、`numerical_tables.storage`、`job_attempts.outputs` と、取り込みの `replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` だけに置く。どれも同じ形：`{"<名前>": {"key", "codec", "sha256", "bytes", "stored_bytes"}}`。`<名前>` は PC 版のファイルの名前（`imports.storage` だけは、選んだファイルの番号）。`codec` は `cyz` か `none`、`sha256` と `bytes` は元のファイルの値。取り込みで選ばれたファイルの `sha256` は、読むまで `null`（W13-2。送る時は大きさだけを確かめ、W13-3 の読み取りが値を入れる）。もう一度送ったものには `copy`（何回目か）を、ブラウザーが中身を伝えたものには `content` を足す（W14-3。元のファイルの SHA-256。16 MiB を超えるものは、16 MiB ごとの SHA-256 を並べたものの SHA-256。選び直したファイルを見分けるためだけに使い、読む時の照合には使わない）。縮小画像（K14）の項目だけは、`display` と `reduction` を足す。登録した TIFF の元画像の項目には、その配列を作った読み取りの番号 `reader` を足す（下）。消す、掃除する、量を数える、写す、戻す処理（K16、K5-3、K19）は、いつもこの 6 つの列をすべて見る。
 - 画像のファイルのうち、保管するものと、要る時に作り直すもの（`api/stored_arrays.py` の `kept_files`、`original_of`）：
 
   | 画像 | 保管するもの | 作り直すもの |

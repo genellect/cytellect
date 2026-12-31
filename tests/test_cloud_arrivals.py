@@ -116,6 +116,23 @@ def test_the_chosen_files_lie_in_the_storage_as_they_are_whatever_their_length(l
     assert not (lab.store.root / "workspaces").exists()
 
 
+def test_what_the_browser_says_that_it_has_sent_is_known_when_it_is_chosen_again(lab):
+    contents = [SOURCE.randbytes(100), SOURCE.randbytes(PIECE + 1), SOURCE.randbytes(100), SOURCE.randbytes(100)]
+    said = [hashlib.sha256(content).hexdigest() for content in contents]
+    iid = lab.choose(*contents)["id"]
+    lab.send(iid, 0, 1, 2)
+    assert [one["received"] for one in lab.of(iid, "/arrived", json={"numbers": [0, 1, 2, 3], "contents": [*said[:2], None, said[3]]})] == [100, PIECE + 1, 100, 0]
+    assert [lab.saved(iid)[number].get("content") for number in "012"] == [*said[:2], None]
+
+    def known(*files):
+        return lab.of(iid, "/files/known", json={"files": [{"bytes": size, "content": content, "number": number} for size, content, number in files]})
+
+    # Under whatever name; and of a file of which nothing was said, its path, size and time of change decide.
+    assert known((100, said[0], None), (PIECE + 1, said[1], 1), (100, said[2], 2), (100, said[2], None)) == [0, 1, 2, None]
+    assert known((100, said[3], 0), (99, said[0], None), (100, said[3], None)) == [None, None, None]
+    lab.of(iid, "/files/known", 422, json={"files": [{"bytes": 1, "content": "x"}]})
+
+
 def test_after_a_break_only_what_is_missing_is_sent(lab):
     contents = [SOURCE.randbytes(3 * PIECE + 1), SOURCE.randbytes(100), SOURCE.randbytes(100)]
     iid = lab.choose(*contents)["id"]

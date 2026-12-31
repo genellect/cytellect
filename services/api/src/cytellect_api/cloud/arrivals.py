@@ -129,6 +129,12 @@ class CloudArrivals:
             found[number] = _short(come, record["files"][number]["bytes"]), False
         return found
 
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int], wanted: Collection[str] | None = None) -> dict[int, str]:
+        """As the browser has said when it had sent them: the API does not read the files."""
+        with self._store.read() as conn:
+            entries = entries_of(conn, record["id"], numbers)
+        return {number: entry["content"] for number, entry in entries.items() if entry.get("content") and entry.get("copy", 0) == record["files"][number].get("copy", 0)}
+
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
         """The copy that comes has a name of its own."""
 
@@ -169,9 +175,9 @@ class CloudArrivals:
 
         return self._together(one, asked)
 
-    def arrived(self, record: Mapping[str, Any], numbers: Iterable[int]) -> list[dict[str, Any]]:
+    def arrived(self, record: Mapping[str, Any], numbers: Iterable[int], contents: Mapping[int, str | None]) -> list[dict[str, Any]]:
         """Notes which of these files are there whole, and says of no other one that all of it is there. What came with another size than
-        it was announced with is not there. Where the storage refuses one file, the others are noted all the same."""
+        it was announced with is not there. `contents`: what the browser says that they hold. Where the storage refuses one file, the others are noted all the same."""
         asked = list(dict.fromkeys(numbers))
         lab, there = self._known(record, asked)
         sending = self._sending(lab, record["id"]) if any(record["files"][number]["bytes"] > PIECE for number in asked if number not in there) else {}
@@ -205,13 +211,13 @@ class CloudArrivals:
         # Said below as not there, but where nothing was answered at all, or of an empty file, which no number can call missing.
         refused = [answer for answer in found.values() if isinstance(answer, StorageError)]
         new = [number for number in asked if number not in there and found[number] == record["files"][number]["bytes"]]
-        noted = there | (self._note(lab, record, new) if new else set())
+        noted = there | (self._note(lab, record, new, contents) if new else set())
         if refused and (len(refused) == len(asked) or any(isinstance(found[number], StorageError) and not record["files"][number]["bytes"] for number in asked)):
             raise refused[0]
         return [{"number": number, "bytes": (size := record["files"][number]["bytes"]),
                  "received": size if number in noted else 0 if isinstance(come := found[number], StorageError) else _short(come, size)} for number in asked]
 
-    def _note(self, lab: str, record: Mapping[str, Any], new: Collection[int]) -> set[int]:
+    def _note(self, lab: str, record: Mapping[str, Any], new: Collection[int], contents: Mapping[int, str | None]) -> set[int]:
         """Returns the files that are noted: one may have been taken out meanwhile, or is to come once more."""
         iid = record["id"]
         with self._store.transaction() as conn:
@@ -223,7 +229,8 @@ class CloudArrivals:
             for number in new:
                 size, copy = record["files"][number]["bytes"], record["files"][number].get("copy", 0)
                 if number in now and now[number].get("copy", 0) == copy and number not in choices.get("out", ()):
-                    kept[number] = {"key": self._key(lab, record, number), "codec": "none", "sha256": None, "bytes": size, "stored_bytes": size} | ({"copy": copy} if copy else {})
+                    kept[number] = {"key": self._key(lab, record, number), "codec": "none", "sha256": None, "bytes": size, "stored_bytes": size,
+                                    **({"copy": copy} if copy else {}), **({"content": content} if (content := contents.get(number)) else {})}
             if kept:
                 note(conn, iid, kept)
         old = [before[number]["key"] for number, entry in kept.items() if number in before and before[number]["key"] != entry["key"]]
@@ -319,4 +326,4 @@ def connect_arrival_routes(api, store, owner, workspace, touch) -> None:
         record = one_import(wid, iid, body.numbers)
         with store.transaction() as conn:
             touch(conn, wid)
-        return arrivals().arrived(record, body.numbers)
+        return arrivals().arrived(record, body.numbers, dict(zip(body.numbers, body.contents, strict=False)))

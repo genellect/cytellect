@@ -34,7 +34,9 @@ function check(world: World, window: Window) {
       if (item.stage === "waiting") expect(item.holds).toBe(false);
       continue;
     }
-    expect(item.stage).toBe("done");expect(view.state).toBe("done");
+    // (Files that were given to it and that the service has not heard of, as a stop came first, wait here.)
+    if (item.stage === "stopped") expect([item.holds, item.missing.length > missing.length]).toEqual([true, true]);else expect(item.stage).toBe("done");
+    expect(view.state).toBe("done");
     // Every file is an image, or lies aside, or is named with a reason.
     // (Of files that are one image, the first one names what lies aside. One that cannot be opened now keeps the image that it gave before.)
     const without = view.without_picture.filter(({kept}) => !kept), old = new Set(view.without_picture.flatMap(({kept, numbers}) => kept ? numbers : []));
@@ -49,9 +51,12 @@ function check(world: World, window: Window) {
     for (const {id, set} of own.found.aside) expect([id, own.use.includes(id)]).toEqual([id, read.some(({key}) => key === set)]);
   }
 }
-/** What was sent is what was chosen. */
+/** What was sent is what was chosen: one file of that name and size, and never parts of two. */
 function checkContent(world: World, chosen: Map<string, string>) {
-  for (const own of world.service.imports()) for (const file of own.files) if (file.content.length) expect([file.path, new TextDecoder().decode(file.content)]).toEqual([file.path, chosen.get(`${file.path} ${file.modified}`)!.slice(0, file.content.length)]);
+  for (const own of world.service.imports()) for (const file of own.files) if (file.content.length) {
+    const sent = new TextDecoder().decode(file.content), meant = [...chosen].filter(([key, content]) => key.slice(0, key.lastIndexOf(" ")) === file.path && content.length === file.bytes).map(([, content]) => content.slice(0, sent.length));
+    expect([file.path, sent, meant.includes(sent) || meant]).toEqual([file.path, sent, true]);
+  }
 }
 
 async function play(seed: number, tell: (world: World) => void) {
@@ -148,14 +153,15 @@ async function play(seed: number, tell: (world: World) => void) {
     const [window] = windows();
     world.log.push("the connection is there");world.offline = false;asks(window.imports.reconnected());expect(await world.rest()).toBe(true);
     check(world, window);checkContent(world, chosen);
-    for (const {key, stage, view, failed, left} of window.state().items) {
+    for (const {key, stage, view, failed, left, holds} of window.state().items) {
       const stored = world.service.imports().find(({client}) => client === key), missing = stored?.files.filter(file => !file.out && file.content.length < file.bytes).map(({path}) => path) ?? [];
       if (!stored) {expect(left.length + failed.length).toBeGreaterThan(0);continue;}
       // Nothing ends but by the researcher's word, and that word reaches the service. Without an image, nothing is left of it,
       // unless its image went into a larger one.
       // (It waits for files when the stop came before the answer to their announcement: this page has let go of them.)
       if (halted.has(key)) {expect(RESTS).toContain(stage);expect(view!.fields.length > 0 || view!.aside.some(({why}) => why === "copy") || world.service.finished(stored.id)).toBe(true);continue;}
-      expect([stored.id, stage]).toEqual([stored.id, "done"]);
+      // (Read in another way since, it still keeps the files that it had been given just before the stop: `check`.)
+      expect([stored.id, stage]).toEqual([stored.id, stage === "stopped" && stoppedOnce.has(key) && holds && view!.state === "done" ? "stopped" : "done"]);
       // Every file that did not arrive is named with the reason why. (Of one that was stopped, the service says that it did not.)
       if (!stoppedOnce.has(key)) expect(failed.map(({path}) => path).sort()).toEqual(missing.sort());
     }
@@ -183,10 +189,12 @@ async function play(seed: number, tell: (world: World) => void) {
     const planned = planOf(own.map(([path]) => path)).fields?.map(({files}) => files.map(({path}) => path)) ?? [], alone = own.filter(([path]) => !planned.flat().includes(path)).map(([path]) => [path]);
     return [...planned, ...alone].every(paths => world.service.imports().some(({files}) => paths.every(path => files.some(file => !file.out && file.path === path && file.modified === own.find(([one]) => one === path)![2]))));
   };
-  for (const own of sets) for (let left = lacking(own); left > 0; left--) {
+  // (Or in an import that lacks the same file of the same folder, which was changed at another time.)
+  const absent = () => world.service.imports().reduce((all, {files}) => all + files.filter(({out, content, bytes}) => !out && content.length < bytes).length, 0);
+  for (const own of sets) for (let left = lacking(own), still = absent(); left > 0; left = lacking(own), still = absent()) {
     const before = known(own) ? world.service.imports().length : null;
     world.log.push(`chooses once more ${own.map(([path]) => path).join(", ")}`);asks(window.imports.add(files(own)));await calm();
-    expect(lacking(own)).toBeLessThan(left);if (before !== null) expect(world.service.imports().length).toBe(before);
+    expect([lacking(own), lacking(own) < left || absent() < still]).toEqual([lacking(own), true]);if (before !== null) expect(world.service.imports().length).toBe(before);
   }
   world.log.push("the end");stays();
   for (const own of windows()) check(world, own);

@@ -5040,6 +5040,76 @@
         }
       }
     },
+    "/v1/workspaces/{wid}/imports/{iid}/files/known": {
+      "post": {
+        "summary": "Find Known Files",
+        "description": "Which of the files that were chosen again have arrived already: the number of each in the import, or null. They are known by what\nthey hold, and not by their names or times.",
+        "operationId": "find_known_files_v1_workspaces__wid__imports__iid__files_known_post",
+        "parameters": [
+          {
+            "name": "wid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Wid"
+            }
+          },
+          {
+            "name": "iid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Iid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnownFiles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": "Response Find Known Files V1 Workspaces  Wid  Imports  Iid  Files Known Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
       "delete": {
         "summary": "Take Out File",
@@ -14845,6 +14915,61 @@
           "attempts"
         ],
         "title": "JobView"
+      },
+      "KnownFile": {
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Bytes"
+          },
+          "content": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content",
+            "description": "What a file holds, whatever it is called: its SHA-256, and of one of more than 16 MiB the SHA-256 of the SHA-256s (32 bytes each) of its blocks of 16 MiB"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "The file of the import with its path, size and time of change: it is taken for this one where nobody has noted what that holds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "bytes",
+          "content"
+        ],
+        "title": "KnownFile"
+      },
+      "KnownFiles": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/KnownFile"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "KnownFiles",
+        "description": "Files that were chosen again."
       },
       "LabelSource": {
         "properties": {
@@ -29772,6 +29897,24 @@
             "maxItems": 1000,
             "minItems": 1,
             "title": "Numbers",
+            "type": "array"
+          },
+          "contents": {
+            "default": [],
+            "description": "What the browser has sent of each, in the order of `numbers`: by it the file is known when it is chosen again",
+            "items": {
+              "anyOf": [
+                {
+                  "description": "What a file holds, whatever it is called: its SHA-256, and of one of more than 16 MiB the SHA-256 of the SHA-256s (32 bytes each) of its blocks of 16 MiB",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Contents",
             "type": "array"
           }
         },
