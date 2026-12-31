@@ -992,9 +992,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const recoloured=(before:ReturnType<typeof nuclearColours>)=>[...nuclearColours()].flatMap(([id,now])=>now&&before.has(id)&&before.get(id)!==now&&!r.currentResult(id,"nuclei")?[id]:[]);
   const recolouredIds=useRef(new Set<string>());
   /** An answer that is confirmed, applied or taken back can name another colour too. `only`: nothing is run with it, so that the nuclei are looked
-   * for also where the answer is about another region. After a run they would take the place of what it found. */
-  async function recolouring<T>(run:()=>Promise<T>,only=false){const before=nuclearColours();
-    try{return await run();}finally{const others=recoloured(before);if(only)for(const id of others)recolouredIds.current.add(id);queueDetection(others);}}
+   * for also where the answer is about another region, and again where its settings are others than the candidates were found with. After a
+   * run they would take the place of what it found. */
+  async function recolouring<T>(run:()=>Promise<T>,only=false){const before=nuclearColours(),again=only?undetected():[];
+    try{return await run();}finally{const others=[...new Set([...recoloured(before),...again.filter(id=>!r.candidateResult(id,"nuclei")&&!r.currentResult(id,"nuclei"))])];if(only)for(const id of others)recolouredIds.current.add(id);queueDetection(others);}}
   /** Another stain (染色対応, 核染色, the picked image) makes every field's candidates stale: those without a result go through
    * the detection again in one run, which one action still adopts, also when another view is opened meanwhile. So do those whose
    * result was in use: nothing is adopted or measured by itself, and what is in use stays saved, for when its colour is picked again. */

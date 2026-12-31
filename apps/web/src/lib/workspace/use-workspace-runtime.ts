@@ -293,7 +293,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const before=ids.map(id=>({id,assignments:effectiveChannelAssignments(state.assignments,id),decided:decidedBy(state.assignments,id)}));
     await storeAssignments(given,ids);
     rolesBefore={message:messageId,needed:proposal.needs_confirmation,given,before};
-    answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(value=>value!==channel)});
+    // One of the colours of this image is chosen: the others that the answer named for it are no question any more.
+    answers.set(messageId,{...proposal,needs_confirmation:proposal.needs_confirmation.filter(token=>!field.channels.some(value=>value.id===token))});
     if(lastApplicable?.proposal===proposal)lastApplicable={...lastApplicable,proposal:answers.get(messageId)!};
   }
   /** Applying an answer that names one nuclear stain, shown with it, also records that stain, as the choice of whoever applies it: also
@@ -602,13 +603,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   function adopted(field:string,target:ReviewTarget,result:SavedResult,recipe:Recipe){const targets={...currentTargets.get(field)};if(target==="nuclei"){delete targets.nucleoli;delete targets.nucleoplasm;}if(target==="nucleoli")delete targets.nucleoplasm;targets[target]={result,recipe};currentTargets.set(field,targets);}
   // A candidate answers the specification it was detected under, by content: a later save that only declares the primary
-  // measure (#257 RP-04) or changes the measure shown (#317 B6) keeps it adoptable, as the server does
+  // measure (#257 RP-04), changes the measure shown (#317 B6) or works on another region keeps it adoptable, as the server does
   // (workspace_runs.same_detection_spec); any other change does not.
   // Of the stains, only those of the field count, and not the version of the record, which every image that is added raises.
   function candidateSignature(field:string){
     const of=[state.settings,state.processing,specification.spec,state.assignments];
     // The conditions are the same for every field, and asked for by every card of the list.
-    if(!conditions||conditions.of.some((value,position)=>value!==of[position])){const detection:Record<string,unknown>={...specification.spec};for(const key of [...READING_ONLY,"channel_assignment_version"])delete detection[key];
+    if(!conditions||conditions.of.some((value,position)=>value!==of[position])){const detection:Record<string,unknown>={...specification.spec};for(const key of [...READING_ONLY,"channel_assignment_version","target"])delete detection[key];
       conditions={of,text:fingerprint({settings:state.settings,processing:state.processing,spec:unversioned(detection)}),stains:new Map()};}
     let stains=conditions.stains.get(field);if(stains===undefined){stains=fingerprint(effectiveChannelAssignments(state.assignments,field));conditions.stains.set(field,stains);}
     const used=Object.entries(currentTargets.get(field)??{}).map(([target,value])=>`${target}:${value?.result.revision}`).sort();
@@ -618,7 +619,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const saysOf=(text:string,target:ReviewTarget)=>{const lines=text.split("\n");lines.splice(target==="cell"?2:3,1);return lines.join("\n");};
   const sameOutlines=(key:string,target:ReviewTarget)=>(key==="cell")===(target==="cell");
   /** Lets go of a field's candidates of a target and of those made from the same outlines. The others stay, for when the conditions they
-   * were made under, of which the target is one, are in use again. */
+   * were made under are in use again. */
   function dropCandidates(field:string,target:ReviewTarget){
     const left=Object.entries(candidateStore.get(field)??{}).filter(([key])=>!sameOutlines(key,target));
     if(left.length)candidateStore.set(field,Object.fromEntries(left));else candidateStore.delete(field);
@@ -660,12 +661,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Whether nothing has decided the definition yet: the plain default, without settings of its own. */
   const definitionUntouched=()=>{const {nucleolarDefinition:{source,marker,relative},nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea}=state.settings,plain=defaultRuntimeSettings().nucleolarDefinition;
     return source===plain.source&&!marker&&relative===plain.relative&&!state.processing?.nucleoli&&[nucleolarSigma,nucleolarRim,nucleolarMinimumArea,nucleolarMaximumArea].every(value=>value===null);};
-  /** Whether the detection of nuclei may run by itself. A run saves its target with the specification, which every candidate
-   * is bound to: in a workspace that works on another region, or holds other candidates (an AI run's nucleoli), detecting
-   * nuclei would make those stale. */
+  /** Whether the detection of nuclei may run by itself. A run saves its target with the specification: a workspace that works on another
+   * region would open on the nuclei. */
   const OTHER_REGIONS=["nucleoli","nucleoplasm","cell"] as const;
-  const nucleiOnly=()=>{const saved=specification.spec?.target;
-    return (!saved||saved==="nuclei")&&!(state.data?.fields??[]).some(field=>OTHER_REGIONS.some(target=>candidate(field.id,target)));};
+  const nucleiOnly=()=>{const saved=specification.spec?.target;return !saved||saved==="nuclei";};
   /** Runs that lost an image: it was read in another way since, taken out, or given other stains. What they found of the others is shown, but
    * the service adopts a run whole. */
   const stainsOf=(signature:string|undefined)=>signature?.split("\n")[1];

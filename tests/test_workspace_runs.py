@@ -561,6 +561,24 @@ def test_one_image_of_a_run_is_taken_into_use_and_the_others_keep_their_candidat
     assert growing.detected == [2, 3, 4] and len(growing.app.state.store.rows(jobs)) == made and growing.current()[1] == run
 
 
+def test_what_was_found_stays_usable_when_another_region_is_worked_on(growing):
+    """The region is how a run was asked for, and says nothing of the outlines. A run of the region that is saved is what the screen opens with."""
+    growing.add(2, 3)
+    first, second = growing.start(2), growing.start(3)
+    growing.finish()
+    growing.save_conditions(target="nucleoli")
+    assert growing.current() == ({first, second}, second)
+    with growing.app.state.store.transaction() as conn:
+        spec = growing.ask("GET", "analysis-spec")["spec"]
+        conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == first).values(spec_snapshot=spec, target="nucleoli"))
+    assert growing.current() == ({first, second}, first)
+    growing.ask("POST", f"runs/{second}/accept")
+    assert growing.adopted() == {3} and growing.detected == [2, 3]
+    # Other conditions still refuse what was found under these.
+    growing.save_conditions(probability=.7, target="nucleoli")
+    assert growing.ask("POST", f"runs/{first}/accept", status=409) == {"detail": "analysis_spec_changed"}
+
+
 def test_an_image_is_taken_from_a_run_whatever_became_of_the_others(growing):
     growing.add(2, 3, 4)
     run = growing.start(2, 3, 4)
@@ -1028,8 +1046,8 @@ class Growing:
                 entry["exclusion_reason"] = reason
         self.ask("POST", "selection", selection)
 
-    def save_conditions(self, probability=.5):
-        spec = {"channel_assignment_version": self.ask("GET", "channel-assignments")["version"], "target": "nuclei",
+    def save_conditions(self, probability=.5, target="nuclei"):
+        spec = {"channel_assignment_version": self.ask("GET", "channel-assignments")["version"], "target": target,
                 "settings": {"nuclearMaxSide": 128, "nuclearProbability": probability}}
         return self.ask("PUT", "analysis-spec", {"version": self.ask("GET", "analysis-spec")["version"], "spec": spec})["version"]
 

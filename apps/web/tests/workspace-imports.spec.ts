@@ -290,7 +290,10 @@ for(const way of ["confirmed among several","taken back"] as const)test(`a colou
   await askFor(page,several?"核染色に c2 を指定":"設定を適用");await expect.poll(runs).toEqual([["nuclei",2]]);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");
   if(!several){await page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true}).click();await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");
     await expect.poll(runs).toEqual([["nuclei",2],["nuclei",2]]);expect(state.runs.at(-1)!.steps[0].recipe.defining_channel_id).toBe("c1");}
-  await page.getByRole("combobox",{name:"領域",exact:true}).selectOption({label:"核"});await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  // What was found stays when the same answer is applied, or another message is sent, which save the region that is worked on.
+  if(several){await page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"設定を適用",exact:true}).click();await expect(page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true})).toBeVisible();await expect(colourOf(page).locator("option:checked")).toHaveText("c2");}
+  else{await page.getByRole("textbox",{name:"AIへの指示"}).fill("もう一度");await page.getByRole("button",{name:"AIへ送信"}).click();await expect(page.getByRole("list",{name:"AI との会話"}).getByText("もう一度",{exact:true})).toBeVisible();}
+  await page.waitForTimeout(1500);await page.getByRole("combobox",{name:"領域",exact:true}).selectOption({label:"核"});await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

@@ -156,10 +156,11 @@ def same_detection_spec(current, snapshot):
     a difference in any other item refuses them. Content decides, not the version number: a save that changes
     nothing else keeps them too. Neither does the version of the stains: those of a run's own fields are compared
     themselves (`same_for_fields`). Which version measures raw values follows from what the analysis holds
-    (region_enqueue.raw_version_of), so of the measurement only its kind counts."""
+    (region_enqueue.raw_version_of), so of the measurement only its kind counts. The region is what a run was asked for: each
+    of its steps says which one it found, and working on another one changes nothing for them."""
     if not current or not snapshot:
         return False
-    apart = {*READING_ONLY, "channel_assignment_version"}
+    apart = {*READING_ONLY, "channel_assignment_version", "target"}
 
     def content(spec):
         return {k: v for k, v in spec.items() if k not in apart} | {"measurement": (spec.get("measurement") or {}).get("mode")}
@@ -591,14 +592,16 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/runs/current")
     def current_run(wid: str, who: Owner):
         """The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
-        the list), with the results of its finished steps; null when there is none."""
+        the list), with the results of its finished steps; null when there is none. One of the region that is saved goes first."""
         workspace(wid, who)
         with store.read() as conn:
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
             runs, adopted = workspace_analysis_runs.c, None
             newer: set[str] = set()
-            for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
-                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
+            made = conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot, runs.target)
+                                .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)).all()
+            region = (current["spec"] or {}).get("target")
+            for row in sorted(made, key=lambda row: row.target != region):
                 if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()

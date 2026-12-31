@@ -1343,6 +1343,18 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     expect(["f1","f2","f3"].map(id=>!!runtime.candidateResult(id,"nuclei"))).toEqual([true,false,true]);
     expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
   });
+  it("keeps what was found of a region while another one is worked on, as its own and no other region's",async()=>{
+    const {runtime,adapter,startWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));await runtime.load("w");await runtime.preview("f1","nuclei");
+    await runtime.saveSettings("nucleoli");
+    expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual(["rev-f1","rev-f2","rev-f3"]);expect(runtime.candidateResult("f2","nucleoli")).toBeUndefined();expect(runtime.adoption("nucleoli")).toBeNull();
+    expect(runtime.adoption("nuclei")?.state).toBe("ready");
+    // Cells that wait do not keep the nuclei of new images from being looked for, and stay.
+    const cells={id:"region-2d",version:"1.8.0",source:"cellpose_cell",region_set_id:"cell",label:"細胞",defining_channel_id:"c4",nuclear_channel_id:"c4",nuclear_revision_id:"n"} as unknown as Recipe;
+    startWorkspaceRun.mockImplementationOnce(async()=>({id:"cells",workspace_id:"w",spec_version:1,target:"cell",state:"succeeded",created:3,updated:3,steps:[{field_id:"f2",target:"cell",state:"succeeded",revision_id:"rev-cell",job_id:null,recipe:cells,error:null}]}) as never);
+    const wait=(adapter as unknown as {waitWorkspaceRun:ReturnType<typeof vi.fn>}).waitWorkspaceRun;wait.mockImplementationOnce(async()=>({id:"cells",workspace_id:"w",spec_version:1,target:"cell",state:"succeeded",created:3,updated:3,steps:[{field_id:"f2",target:"cell",state:"succeeded",revision_id:"rev-cell",job_id:null,recipe:cells,error:null}]}));
+    await runtime.preview("f2","cell");expect(runtime.candidateResult("f2","cell")?.revision).toBe("rev-cell");
+    await runtime.saveSettings("nuclei");expect(runtime.candidateResult("f2","cell")?.revision).toBe("rev-cell");expect(runtime.detectsNuclei()).toBe(true);
+  });
   it("offers the whole run once it is done and adopts it only from the researcher's action, leaving no candidate behind",async()=>{
     const {runtime,adapter,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
     await runtime.load("w");
@@ -1398,7 +1410,7 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual(["measure"]);
     expect(runtime.candidateResult("f2","nuclei")?.revision).toBe("rev-f2");
   });
-  it.each(["accept","measure"] as const)("keeps the candidates of cells for their own conditions when nuclei of the same images are adopted: %s",async way=>{
+  it.each(["accept","measure"] as const)("keeps the candidates of cells when nuclei of the same images are adopted: %s",async way=>{
     const {runtime,adapter,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>[step(recipe,"f3")]),start=startWorkspaceRun.getMockImplementation()!;
     const cells={id:"cells",workspace_id:"w",spec_version:1,target:"cell",state:"succeeded",created:1,updated:1,
       steps:[step({id:"region-2d",version:"1.0.0",source:"manual",region_set_id:"cell",label:"細胞ROI",defining_channel_id:"c4"} as Recipe,"f3","succeeded",{target:"cell",revision_id:"rev-cells"})]} as Run;
@@ -1409,8 +1421,8 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     if(way==="accept"){await runtime.preview("f3","nuclei");await runtime.acceptRun("nuclei");}else await runtime.run("nuclei",["f3"]);
     expect(acceptWorkspaceRun.mock.calls.map(call=>call[1])).toEqual([way==="accept"?"preview":"measure"]);
     expect(runtime.candidateResult("f3","nuclei")).toBeUndefined();
-    // The saved target is part of the conditions: asked for cells again, the screen has them while the run starts.
-    expect(runtime.candidateResult("f3","cell")).toBeUndefined();
+    // Which region is saved is no part of the conditions: they stay, also while cells are asked for again.
+    expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells");
     startWorkspaceRun.mockImplementation(()=>new Promise(()=>{}));void runtime.preview("f3","cell").catch(()=>undefined);
     await vi.waitFor(()=>expect(runtime.candidateResult("f3","cell")?.revision).toBe("rev-cells"));
   });
