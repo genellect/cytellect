@@ -603,6 +603,39 @@ def test_what_waits_is_read_whatever_run_it_lies_in(growing):
     assert growing.waiting() == []
 
 
+def test_what_was_found_of_an_image_that_was_corrected_since_is_not_shown_when_the_screen_opens(growing):
+    """Of the newest run too: the others of it wait as before, and with none left there is nothing to show."""
+    growing.add(2, 3, 4)
+    run = growing.start(2, 3, 4)
+    growing.finish()
+
+    def newer(width):
+        """Outlines of this image that are newer than the run's: a correction, or another window."""
+        selection = growing.ask("GET", "selection")
+        entry = next(entry for entry in selection["entries"] if entry["field_id"] == growing.fields[width])
+        entry.update(revision_id=drawn[width], target_revisions={"nuclei": drawn[width]})
+        growing.ask("POST", "selection", selection)
+
+    drawn = {}
+    for width in (2, 3, 4):
+        drawn[width] = f"corrected-{width}"
+        with growing.app.state.store.transaction() as conn:
+            conn.execute(revisions.insert().values(id=drawn[width], workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0, config={
+                "field_ids": [growing.fields[width]], "recipe": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"}}))
+
+    def shown():
+        names = {fid: width for width, fid in growing.fields.items()}
+        found = growing.ask("GET", "runs/current")
+        return found and {names[step["field_id"]] for step in found["steps"]}
+
+    assert shown() == {2, 3, 4}
+    newer(3)
+    assert shown() == {2, 4} and growing.waiting() == [(run, {2, 4})]
+    newer(2)
+    newer(4)
+    assert shown() == set() and growing.waiting() == []
+
+
 def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing):
     """These wait on, are used later without a run, and are found again by a later run."""
     growing.add(2)
@@ -634,6 +667,16 @@ def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing)
     assert row() == {"nuclei": "found-nuclei"} and [step["target"] for step in taken["steps"]] == ["nuclei"] and "kept" not in taken
     assert growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"}) == taken
     assert [step["target"] for step in growing.ask("GET", f"runs/{run}")["steps"]] == ["nucleoli"] and earlier() == ["found-nucleoli"]
+    # Of nuclei that are corrected since they say nothing: the screen that opens does not have them, until the nuclei are those again.
+    with store.transaction() as conn:
+        conn.execute(revisions.insert().values(id="corrected", workspace_id=growing.wid, state="succeeded", reviewed=False, created=2.0,
+                                               config={"field_ids": [fid], "recipe": recipes["nuclei"], "reuse_revision": "found-nuclei"}))
+    for nuclei, shown in (("corrected", []), ("found-nuclei", ["nucleoli"])):
+        selection = growing.ask("GET", "selection")
+        next(entry for entry in selection["entries"] if entry["field_id"] == fid).update(revision_id=nuclei, target_revisions={"nuclei": nuclei})
+        growing.ask("POST", "selection", selection)
+        assert [step["target"] for step in growing.ask("GET", "runs/current")["steps"]] == shown
+        assert [step["target"] for one in growing.ask("GET", "runs/waiting") for step in one["steps"]] == shown
     used = growing.ask("POST", f"runs/{run}/accept")
     assert row() == {"nuclei": "found-nuclei", "nucleoli": "found-nucleoli"} and "kept" not in used
 

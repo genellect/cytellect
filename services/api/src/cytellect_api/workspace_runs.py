@@ -583,8 +583,18 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
         record(step, state="failed", error=code if code in allowed else "analysis_run_settings_invalid")
 
 
+def usable_steps(conn, run, selection, assignments, seen=frozenset()) -> tuple[set[str], list[dict[str, Any]]]:
+    """Of a finished run: the images whose results can still be used as things are now, and what of these is not in use yet. `seen`: the
+    images that a newer run had, each with whether it was for cells."""
+    own = {step["field_id"] for step in run["steps"] if (step["field_id"], step["target"] == "cell") not in seen}
+    own -= changed_fields(conn, run, selection, assignments, own)
+    rows = rows_by_field(selection)
+    return own, [step for step in run["steps"] if step["field_id"] in own and step["revision_id"] not in outlines_of(rows[step["field_id"]])]
+
+
 def current_run_at(conn, wid):
-    """The newest run that answers the saved specification and the stains of its fields as they are now, or None."""
+    """The newest run that answers the saved specification and the stains of its fields as they are now, or None. Of one that has ended
+    well, with what can still be used of it (`usable_steps`): what was found of an image that was corrected since is not shown again."""
     current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
     runs, adopted = workspace_analysis_runs.c, None
     newer: set[str] = set()
@@ -592,7 +602,8 @@ def current_run_at(conn, wid):
                             .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
         if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
             continue
-        found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
+        found = conn.execute(select(workspace_analysis_runs, workspace_selections.c.entries.label("used")).outerjoin(
+            workspace_selections, workspace_selections.c.workspace_id == runs.workspace_id).where(runs.id == row.id)).mappings().one()
         fields_of_run = {step["field_id"] for step in found["steps"]}
         older = bool(newer & fields_of_run)
         newer |= fields_of_run
@@ -602,6 +613,11 @@ def current_run_at(conn, wid):
                 continue
             adopted = adopted or selection_at(conn, wid)
         if same_for_fields(found, adopted if older else None, assignments, conn=conn) is None:
+            if found["state"] == "succeeded":
+                # A row is saved with the first change: an image without one uses nothing.
+                rows = {fid: {"field_id": fid} for fid in fields_of_run} | rows_by_field({"entries": found["used"] or ()})
+                _, steps = usable_steps(conn, found, adopted or {"entries": [*rows.values()]}, assignments)
+                return run_view({**found, "steps": steps})
             return run_view(found, conn)
     return None
 
@@ -642,15 +658,14 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
         workspace(wid, who)
         with store.read() as conn:
             current, assignments, selection = analysis_spec_at(conn, wid), assignments_at(conn, wid), selection_at(conn, wid)
-            runs, used, seen, waiting = workspace_analysis_runs.c, {fid: outlines_of(row) for fid, row in rows_by_field(selection).items()}, set(), []
+            runs, waiting = workspace_analysis_runs.c, []
+            seen: set[tuple[str, bool]] = set()
             for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot).where(
                     runs.workspace_id == wid, runs.state == "succeeded").order_by(runs.created.desc(), runs.id)).all():
                 if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
                     continue
                 run = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
-                own = {step["field_id"] for step in run["steps"] if (step["field_id"], step["target"] == "cell") not in seen}
-                own -= changed_fields(conn, run, selection, assignments, own)
-                steps = [step for step in run["steps"] if step["field_id"] in own and step["revision_id"] not in used.get(step["field_id"], ())]
+                own, steps = usable_steps(conn, run, selection, assignments, seen)
                 seen |= {(fid, run["target"] == "cell") for fid in own}
                 if steps:
                     waiting.append(with_results(run_view({**run, "steps": steps}), conn))
