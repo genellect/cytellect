@@ -246,6 +246,35 @@ test("another colour is said to hold for the images like it: all are looked at a
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+/** The assistant's answer: the nuclei are in `channel`, and the size of the nucleoli is asked for. */
+async function answers(page:Page,channel:string){
+  const detector={engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8},messages:Array<Record<string,unknown>>=[];
+  await page.route(/\/(proposal-drafts|assistant-messages(\/\w+)?)$/,async route=>{const request=route.request(),path=new URL(request.url()).pathname,headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS"};
+    const json=(body:unknown)=>route.fulfill({headers,contentType:"application/json",body:JSON.stringify(body)});
+    if(request.method()==="OPTIONS")return route.fulfill({status:204,headers});
+    if(path.endsWith("/assistant-messages"))return json({messages});
+    if(!path.endsWith("/proposal-drafts"))return json(Object.assign(messages[0],{effect:request.postDataJSON().effect}));
+    const body=request.postDataJSON();messages.push({id:"m1",field_id:body.field_id??null,created:1,text:body.goal,state:"answered",reply:"核小体を測ります。",applicable:true,reasons:[],stage:null,effect:"none"});
+    const draft={recipe:"nuclear-intensity",channels:["c1","c2"].map(token=>({token,stain:null,role:token===channel?"nuclear":"measure",reason:""})),metrics:[{metric:"area",channel:null,region:"nucleoli"}],statistics:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null},additional_analyses:[],figures:[],missing_information:[],reference_ids:[],rationale:"",
+      processing:{version:"1.0.0",nuclei:{channel,detection_max_side_px:null,detector},nucleoli:null,signal:null,cells:null},background:{mode:"raw"},gfp_selection:null};
+    return json({proposal:{protocol:"1.1.0",origin:"llm-draft",requires_adoption:true,draft,needs_confirmation:[channel],model:"fixture",prompt_version:"fixture",context_sha256:"0".repeat(64)},channels:["c1","c2"].map(id=>({token:id,channel_id:id,stain:null})),fields:[],message:messages[0]});});
+}
+for(const [action,looked] of [["設定を適用",true],["適用して試行",false]] as const)test(`an answer of another colour that is about nucleoli, 「${action}」: ${looked?"the nuclei of all images are looked for again":"what the trial finds is not replaced"}`,async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),started:Array<{target:string;purpose:string;field_ids:string[]}>=[];await answers(page,"c2");
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/runs"))started.push(request.postDataJSON());});
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の大きさを測って");await page.getByRole("button",{name:"AIへ送信"}).click();
+  const confirm=page.getByRole("button",{name:"確認して送信"}),button=page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:action,exact:true});
+  await expect(confirm.or(button).first()).toBeVisible();if(await confirm.isVisible())await confirm.click();await button.click();
+  const runs=()=>started.map(({target,purpose,field_ids})=>[target,purpose,field_ids.length]);
+  if(looked){await expect.poll(runs).toEqual([["nuclei","preview",2]]);
+    // Taken back, the colour of before shows what is in use again, and nothing else is run.
+    await page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true}).click();await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");await page.waitForTimeout(1500);expect(runs()).toHaveLength(1);}
+  else{await expect.poll(runs).toEqual([["nucleoli","preview",1]]);await page.waitForTimeout(1500);expect(runs()).toHaveLength(1);}
+  expect(["field-1","field-2"].map(id=>inUse(state,id))).toEqual(["c1","c1"]);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("using the outlines leaves the colours that are shown",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);

@@ -635,7 +635,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   }
   // The message whose settings were applied offers the undo, also when a field then failed (the failure is reported after).
   const applied=(id:string)=>{if(r.getSnapshot().messages.find(item=>item.id===id)?.effect!=="none")setAppliedMessage(id);};
-  const applyAnswer=(id:string,trial:boolean)=>void act(async()=>{try{await recolouring(()=>r.applyAnswer(id,trial,field?.id));}finally{applied(id);}});
+  const applyAnswer=(id:string,trial:boolean)=>void act(async()=>{try{await recolouring(()=>r.applyAnswer(id,trial,field?.id),!trial);}finally{applied(id);}});
   // 「適用して実行」 of a run request (#284 W7): candidates on its target fields; adopting them stays the researcher's.
   // The run's results are read on the images, which the AI panel would narrow (two panes at 1440 px: about 210 px each
   // instead of 350): the panel closes as the run starts, and the answer and its adoption stay one click away (AI). The
@@ -991,8 +991,10 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const nuclearColours=()=>new Map((r.getSnapshot().data?.fields??[]).map(value=>[value.id,value.channels.find(({role})=>role==="nuclear")?.id]));
   const recoloured=(before:ReturnType<typeof nuclearColours>)=>[...nuclearColours()].flatMap(([id,now])=>now&&before.has(id)&&before.get(id)!==now&&!r.currentResult(id,"nuclei")?[id]:[]);
   const recolouredIds=useRef(new Set<string>());
-  /** An answer that is applied, or taken back, can name another colour too. */
-  async function recolouring<T>(run:()=>Promise<T>){const before=nuclearColours();try{return await run();}finally{queueDetection(recoloured(before));}}
+  /** An answer that is applied, or taken back, can name another colour too. `only`: nothing is run with it, so that the nuclei are looked
+   * for also where the answer is about another region. After a run they would take the place of what it found. */
+  async function recolouring<T>(run:()=>Promise<T>,only=false){const before=nuclearColours();
+    try{return await run();}finally{const others=recoloured(before);if(only)for(const id of others)recolouredIds.current.add(id);queueDetection(others);}}
   /** Another stain (染色対応, 核染色, the picked image) makes every field's candidates stale: those without a result go through
    * the detection again in one run, which one action still adopts, also when another view is opened meanwhile. So do those whose
    * result was in use: nothing is adopted or measured by itself, and what is in use stays saved, for when its colour is picked again. */
