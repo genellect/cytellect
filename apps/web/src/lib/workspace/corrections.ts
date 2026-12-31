@@ -34,7 +34,8 @@ export function correctedMasks(before: readonly Outline[], {changed, removed_ids
 export interface Drawing {operation: MaskOperation | "delete"; polygon: Point[]; region?: number; merged: number[]; on: Record<number, string>}
 /** One that is on its way, or that was refused and is kept until it is saved again or given up. `ids`: the regions that it corrects;
  * `reload`: something else was saved elsewhere, and is to be read first. */
-export interface SentDrawing extends Drawing {id: number; ids: number[]; state: "waiting" | "saving" | "refused"; reason: string; reload: boolean}
+export interface SentDrawing extends Omit<Drawing, "operation"> {/** An undo or a redo waits for its turn as well. */ operation: Drawing["operation"] | "undo" | "redo"; id: number; ids: number[]; state: "waiting" | "saving" | "refused"; reason: string; reload: boolean}
+export const isStep = (operation: SentDrawing["operation"]): operation is "undo" | "redo" => operation === "undo" || operation === "redo";
 export const drawnIds = ({operation, region, merged}: Pick<Drawing, "operation" | "region" | "merged">) => operation === "add" || region === undefined ? operation === "merge" ? [...merged] : [] : operation === "merge" ? [...merged] : [region];
 /** The outlines of these regions, by which it is told whether they are still the same. */
 export const outlinesOf = (regions: readonly Outline[], ids: readonly number[]): Record<number, string> =>
@@ -57,5 +58,10 @@ export function stillAdopted<T extends {result: {revision: string}}>(results: Pa
 const CHANGED = ["workspace_selection_changed", "channel_assignments_changed", "stale_region_mask"];
 /** What is said where the saved outlines or stains are no longer those on screen, whoever changed them. */
 export const CONTENT_CHANGED = "保存されている内容が、画面に出ているものと違います。再読み込みしてください。";
+/** Why a drawing was not saved, as short as it stands on the image; `reload`: what is saved is to be read first. */
+export function whyRefused(error: unknown, text: string): {reason: string; reload: boolean} {
+  const code = error instanceof ApiError ? error.code : "", reload = text.includes("再読み込み");
+  return {reason: text === CONTENT_CHANGED ? "保存されている内容が、画面と違います。" : code === "overlap_requires_explicit_merge" ? "ほかの領域と重なっています。" : text, reload};
+}
 export const contentChanged = (error: unknown) => error instanceof ApiError && CHANGED.includes(error.code);
 export const said = (error: unknown) => contentChanged(error) ? new Error(CONTENT_CHANGED) : error;

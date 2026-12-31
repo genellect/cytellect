@@ -257,8 +257,21 @@ describe("a correction as one request (K13-3)", () => {
   it("offers to read again only where something was changed elsewhere, and the drawing is there after it", async () => {
     const saved = service(true), runtime = await open();saved.elsewhere();
     runtime.saveDrawing("f1", "nuclei", drawing(runtime));await vi.waitFor(() => expect(list(runtime)[0]?.[1]).toBe("refused"));
-    expect(runtime.getSnapshot().drawings[0]).toMatchObject({reload: true, reason: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。"});
+    expect(runtime.getSnapshot().drawings[0]).toMatchObject({reload: true, reason: "保存されている内容が、画面と違います。"});
     await runtime.reload();expect(runtime.getSnapshot().drawings).toEqual([expect.objectContaining({state: "refused", reload: false, reason: "", polygon: drawn})]);
+  });
+  it("does every undo and redo that was pressed, in turn, and no more than there are", async () => {
+    const {log} = service(true), runtime = await open(), all = [revisionOf(runtime, "nuclei")];
+    for (let more = 3; more--;) {await edit.add(runtime, "nuclei");all.push(revisionOf(runtime, "nuclei"));}
+    log.length = 0;const undone = [1, 2, 3].map(() => runtime.undo("f1", "nuclei"));expect(runtime.stepsLeft("f1", "nuclei")).toEqual({undo: 0, redo: 3});
+    const redone = runtime.redo("f1", "nuclei");expect(runtime.stepsLeft("f1", "nuclei")).toEqual({undo: 1, redo: 2});
+    await Promise.all([...undone, redone]);await quiet();expect(revisionOf(runtime, "nuclei")).toBe(all[1]);expect(log).toHaveLength(4);expect(runtime.stepsLeft("f1", "nuclei")).toEqual({undo: 1, redo: 2});
+  });
+  it("gives up the steps that wait when one is refused, says why, and keeps nothing of them", async () => {
+    const saved = service(true), runtime = await open();await edit.add(runtime, "nuclei");await edit.add(runtime, "nuclei");saved.elsewhere();const before = shown(runtime);
+    const steps = [runtime.undo("f1", "nuclei"), runtime.undo("f1", "nuclei")].map(one => one.then(() => "done", () => "refused"));
+    expect(await Promise.all(steps)).toEqual(["refused", "refused"]);expect(runtime.getSnapshot()).toMatchObject({busy: false, drawings: [], error: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。"});
+    expect(shown(runtime)).toEqual(before);expect(runtime.stepsLeft("f1", "nuclei")).toEqual({undo: 2, redo: 0});
   });
   it("drops a refused deletion when the analysis is read again: there is nothing of it to be kept", async () => {
     const saved = service(true), runtime = await open();saved.elsewhere();

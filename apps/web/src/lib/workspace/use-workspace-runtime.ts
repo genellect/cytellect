@@ -5,7 +5,7 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {contentChanged, drawnChange, drawnIds, outlineChange, said, sameOutlinesOn, stillAdopted, type CorrectionChange, type Drawing, type SentDrawing} from "./corrections";
+import {contentChanged, drawnChange, drawnIds, isStep, outlineChange, said, sameOutlinesOn, stillAdopted, whyRefused, type CorrectionChange, type Drawing, type SentDrawing} from "./corrections";
 import {EXCLUDED_BY_HAND, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {decidedBy,effectiveChannelAssignments,standsBehind} from "./channel-assignments";
@@ -1216,7 +1216,24 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let drawnBefore=0,savingDrawings=false;
   const drawingIs=(id:number,change:Partial<SentDrawing>|null)=>publish({drawings:state.drawings.flatMap(one=>one.id!==id?[one]:change?[{...one,...change}]:[])});
   // Why one was refused stands at the drawing, not in the line of the page.
-  const refuse=(id:number,error:unknown)=>{const reason=message(error);drawingIs(id,{state:"refused",reason,reload:reason.includes("再読み込み")});};
+  const refuse=(id:number,error:unknown)=>drawingIs(id,{state:"refused",...whyRefused(error,message(error))});
+  // An undo or a redo that is refused is said there: nothing of it is kept, nor of the steps after it.
+  const steps=new Map<number,{done:()=>void;failed:(error:unknown)=>void}>();
+  function endSteps(error?:unknown,only?:number){
+    const ended=state.drawings.filter(one=>isStep(one.operation)&&(only===undefined||one.id===only));
+    publish({drawings:state.drawings.filter(one=>!ended.includes(one)),...(error===undefined?{}:{error:message(error)})});
+    for(const {id} of ended){const step=steps.get(id);steps.delete(id);if(error===undefined)step?.done();else step?.failed(error);}
+  }
+  /** What is left to go back or forth, after the steps that wait. */
+  function stepsLeft(field:string,target:ReviewTarget){
+    const stack=history(field,target),waiting=(kind:"undo"|"redo")=>state.drawings.filter(one=>one.operation===kind&&one.field===field&&one.target===target).length,back=waiting("undo")-waiting("redo");
+    return {undo:stack.undo.length-back,redo:stack.redo.length+back};
+  }
+  function step(field:string,target:ReviewTarget,operation:"undo"|"redo"){
+    if(stepsLeft(field,target)[operation]<1)return Promise.resolve();
+    const id=++drawnBefore;publish({drawings:[...state.drawings,{operation,polygon:[],merged:[],on:{},id,ids:[],field,target,state:"waiting",reason:"",reload:false}]});
+    const ended=new Promise<void>((done,failed)=>{steps.set(id,{done,failed});});void saveDrawings();return ended;
+  }
   const nextDrawing=()=>state.drawings.find(one=>one.state==="waiting");
   async function saveDrawings(){
     if(savingDrawings)return;savingDrawings=true;
@@ -1226,14 +1243,15 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         while(state.busy&&!detectionRunning&&!closed)await pause(60);
         if(closed||!nextDrawing())return;
         try{await exclusive("領域を保存・再測定中",async()=>{for(let own=nextDrawing();own;own=nextDrawing()){
-          publish({correcting:own.field,changing:null});drawingIs(own.id,{state:"saving"});
-          try{await saveDrawn(own);drawingIs(own.id,null);}catch(error){refuse(own.id,error);}}},undefined,nextDrawing()!.field);}
-        catch(error){for(const {id} of state.drawings.filter(one=>one.state!=="refused"))refuse(id,error);publish({error:""});}
+          const back=isStep(own.operation);publish({correcting:own.field,changing:null,operation:!back?"領域を保存・再測定中":own.operation==="undo"?"前の版に戻しています":"次の版を採用しています"});drawingIs(own.id,{state:"saving"});
+          try{await saveDrawn(own);if(back)endSteps(undefined,own.id);else drawingIs(own.id,null);}catch(error){if(back)endSteps(error);else refuse(own.id,error);}}},undefined,nextDrawing()!.field);}
+        catch(error){publish({error:""});for(const {id} of state.drawings.filter(one=>one.state!=="refused"&&!isStep(one.operation)))refuse(id,error);if(state.drawings.some(one=>isStep(one.operation)))endSteps(error);}
       }
     }finally{savingDrawings=false;}
   }
   async function saveDrawn({field,target,operation,ids,polygon,region,merged,on}:RuntimeSnapshot["drawings"][number]){
-    assertNoEditWaits(field,target);const now=bound(field,target);
+    assertNoEditWaits(field,target);if(isStep(operation))return travelNow(field,target,operation);
+    const now=bound(field,target);
     // The outlines of an image that left the screen long ago were given back.
     if(isPartial(now.result))currentTargets.set(field,{...currentTargets.get(field),[target]:{...now,result:await resultOf(now.result.revision,field,now.recipe)}});
     if(!sameOutlinesOn(on,bound(field,target,now.result.revision).result.masks.regions))throw new Error("直す領域が、別の輪郭に変わっています。");
@@ -1249,7 +1267,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       return adapter.adoptHeld(workspace(),back[target]!.result,Object.fromEntries([target,...childTargets[target]??[]].map(key=>[key,back[key as ReviewTarget]?.result.revision])));});
     stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);await showAdopted(field,back);
   }
-  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);if(oneRequest())return travelNow(field,target,direction);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());},undefined,oneOf(field));}
+  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){if(oneRequest()){assertNoEditWaits(field,target);return step(field,target,direction);}
+    return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());});}
   const runtime={
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;warmedAt=0;
@@ -1505,7 +1524,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     /** Saves what was drawn, or a deletion, after those before it. It is in `drawings` until it is there, also when it is refused. */
     saveDrawing(field:string,target:ReviewTarget,drawing:Drawing){
       publish({drawings:[...state.drawings,{...drawing,id:++drawnBefore,ids:drawnIds(drawing),field,target,state:"waiting",reason:"",reload:false}]});void saveDrawings();},
-    dropDrawing(id:number){drawingIs(id,null);},
+    stepsLeft,dropDrawing(id:number){drawingIs(id,null);},
     /** Whether the numbers of an image are those of outlines that are being changed. */
     updating(field:string){return state.correcting===field||state.drawings.some(one=>one.field===field&&one.state!=="refused");},
     waitingEdit,

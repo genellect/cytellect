@@ -4,7 +4,7 @@ import {Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, u
 import type {Point} from "@/lib/types";
 import type {MaskOperation} from "@/lib/workspace/api-adapter";
 import {compoundOutlines} from "../../../lib/workspace/compound-outlines";
-import {drawnIds, outlinesOf, sameOutlinesOn, type Drawing, type SentDrawing} from "../../../lib/workspace/corrections";
+import {drawnIds, isStep, outlinesOf, sameOutlinesOn, type Drawing, type SentDrawing} from "../../../lib/workspace/corrections";
 import {contextLabel, enclosedRegions, enclosingOutline, outerRings, pickEnclosedRegion, type ContextNames} from "../../../lib/workspace/context-pick";
 import {placeValueLabels, regionAnnotations, regionBoxes, valueLabelCap, valueLabelSize, VALUE_FONT_PX, type ScreenRect} from "../../../lib/workspace/image-viewport";
 import styles from "./review-image.module.css";
@@ -103,6 +103,7 @@ function tint(color: string) {
 type Camera = {scale: number; x: number; y: number};
 type Size = {width: number; height: number};
 export type ReviewImageViewport = {scale: number; centerX: number; centerY: number};
+const HELD = "この領域は保存中です。";
 type EditDraft = {/** Of the refused drawing that it was. */ sent?: number; on?: Drawing["on"]; identity: string; operation: MaskOperation | "background"; polygon: Point[]; region?: number; merged: number[]};
 
 /** Screen geometry only. Source pixels and saved contour coordinates are never altered. */
@@ -187,7 +188,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [said, setError] = useState("");
   // The enclosing outline the visitor clicked, and the region that click selected (none when it encloses none). It
   // stands while that selection does; another selection forgets it.
   const [picked, setPicked] = useState<{identity: string; id: number; region: number | undefined} | null>(null);
@@ -202,6 +203,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const pending = useRef(false);
   const focusedSelection = useRef("");
   const drawingPointer = useRef<number | null>(null);
+  // A drawing that comes back takes no point at once: a press of that moment was meant for something else.
+  const opens = useRef(0);
   const drag = useRef<{pointer: number; x: number; y: number; camera: Camera; moved: boolean} | null>(null);
   const suppressClick = useRef(false);
   const source = `${src}:${width}:${height}`;
@@ -223,12 +226,16 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   // While a save is in flight the adopted revision changes before the draft closes; that is not a stale edit.
   const stale = !!draft && !saving && (draft.identity !== drawnOn(draft.operation) || !!draft.on && !sameOutlinesOn(draft.on, contours));
   // What was refused is drawn on where the image takes corrections now. Of a deletion only the reason is said.
-  const refusals = onSave ? drawings?.filter(one => one.state === "refused") ?? [] : [], refused = refusals.find(one => one.operation !== "delete"), undeleted = refusals.find(one => one.operation === "delete");
-  const underWay = drawings?.filter(one => one.state !== "refused") ?? [], coming = underWay.length ? underWay.flatMap(one => one.polygon.length ? [one.polygon] : []) : changing?.outlines ?? [];
+  const refusals = onSave ? drawings?.filter(one => one.state === "refused") ?? [] : [], refused = refusals.find((one): one is SentDrawing & {operation: MaskOperation} => one.operation !== "delete" && !isStep(one.operation)), undeleted = refusals.find(one => one.operation === "delete");
+  const underWay = drawings?.filter(one => one.state !== "refused") ?? [], step = !underWay.some(one => one.state === "saving" && !isStep(one.operation)) ? changing : null;
+  const coming = [...underWay.flatMap(one => one.polygon.length ? [one.polygon] : []), ...step?.outlines ?? []];
   /** The outlines that the corrections being saved take away or change. */
-  const leaving = underWay.length ? underWay.flatMap(one => one.operation === "split" ? [] : one.ids) : changing?.ids ?? [], quiet = underWay.length > 0 || !!changing;
+  const leaving = [...underWay.flatMap(one => one.operation === "split" ? [] : one.ids), ...step?.ids ?? []];
+  // A region whose own correction is not saved yet is left alone until then: what is drawn for it now would not fit it afterwards.
+  const held = new Set([...underWay.flatMap(one => one.ids), ...leaving]), locked = selected !== undefined && held.has(selected), quiet = underWay.length > 0 || !!changing;
   const selectedExists = selected !== undefined && contours.some(contour => contour.id === selected);
   const canSave = !!draft && !stale && !blocked && (draft.operation === "merge" ? draft.merged.length >= 2 : new Set(draft.polygon.map(point => point.join(","))).size >= 3);
+  const error = said === HELD && !held.size ? "" : said;
   const whyNot = [undeleted, refused].flatMap(one => one?.reason ? [[one === undeleted ? "削除できませんでした。" : draft && draft.sent !== one.id ? "前の描画を保存できませんでした。" : "保存できませんでした。", one.reason]] : []);
   const outlines = useMemo(() => contours.map(contour => ({outline: {id: String(contour.id), points: contour.points}, state: "included" as const})), [contours]);
   const regions = useMemo(() => compoundOutlines(outlines), [outlines]);
@@ -356,6 +363,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const cancelEdit = () => {if (pending.current) return; if (draft?.sent) onDrop?.(draft.sent); if(draft?.operation==="background")backgroundEdit?.onCancel();setDraft(null); setError(""); drawingPointer.current = null; onEditingChange?.(false);};
   const startEdit = (operation: MaskOperation) => {
     if (blocked || !onEdit || (operation !== "add" && !selectedExists)) return;
+    if (operation !== "add" && locked) {setError(HELD); return;}
     const merged = operation === "merge" && selected !== undefined ? [selected] : [];
     if (undeleted) onDrop?.(undeleted.id);
     setDraft({identity: drawnOn(operation), operation, polygon: [], region: selected, merged, ...(place ? {on: outlinesOf(contours, drawnIds({operation, region: selected, merged}))} : {})});
@@ -363,11 +371,11 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   };
   // One that was refused is drawn on, when nothing else is.
   const comesBack = useEffectEvent(() => {
-    if (away || draft || !refused || refused.operation === "delete") return;
+    if (away || draft || !refused) return;
     const {id, operation, polygon, region, merged, on} = refused;
     // Its keys work at once, unless the researcher is somewhere else by now.
     const active = document.activeElement;drew.current = !!active && active !== document.body && !frameRef.current?.contains(active);
-    setDraft({sent: id, identity: drawnOn(operation), operation, polygon, region, merged, on});onEditingChange?.(true);
+    opens.current = performance.now() + 500; setDraft({sent: id, identity: drawnOn(operation), operation, polygon, region, merged, on});onEditingChange?.(true);
   });
   const refusedId = refused?.id, idle = !draft;
   useEffect(() => {comesBack();}, [refusedId, idle, away]);
@@ -418,11 +426,13 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (selected === undefined || !onDelete || blocked) return;
     if (!onSave) {void runAction(() => onDelete(selected)); return;}
     if (undeleted) onDrop?.(undeleted.id);
-    if (!leaving.includes(selected)) onSave({operation: "delete", polygon: [], region: selected, merged: [], on: outlinesOf(contours, [selected])});
+    if (locked) setError(HELD);
+    else onSave({operation: "delete", polygon: [], region: selected, merged: [], on: outlinesOf(contours, [selected])});
   };
   const chooseRegion = (id: number) => {
     if (suppressClick.current || interactionBlocked || stale) return;
-    if (draft?.operation === "merge") setDraft({...draft, merged: draft.merged.includes(id) ? draft.merged.filter(value => value !== id) : [...draft.merged, id], ...(draft.on ? {on: {...draft.on, ...outlinesOf(contours, [id])}} : {})});
+    if (draft?.operation === "merge" && held.has(id)) setError(HELD);
+    else if (draft?.operation === "merge") setDraft({...draft, merged: draft.merged.includes(id) ? draft.merged.filter(value => value !== id) : [...draft.merged, id], ...(draft.on ? {on: {...draft.on, ...outlinesOf(contours, [id])}} : {})});
     else if (!draft) onSelect(id);
   };
   // A nucleolus covers little of its nucleus, so a click on the nucleus reaches the nucleolus nearest to it.
@@ -467,6 +477,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       onPointerDown={event => {
         if (event.button !== 0) return;
         if (draft) {
+          if (performance.now() < opens.current) return;
           if (!blocked && !stale && draft.operation !== "merge") {const point = sourcePoint(event); if (point) {event.preventDefault(); event.currentTarget.focus(); drawingPointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); setDraft({...draft, polygon: [...draft.polygon, point]});}}
           return;
         }
@@ -523,8 +534,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       {values && !contextNames && visible && <p className={styles.notice} role="status">{(() => {const id = hoveredAnchor && valueOf(hovered) !== undefined ? hovered : valueOf(selected) !== undefined ? selected : undefined;
         return id === undefined ? "" : `${id} · ${values.label}：${valueOf(id)}`;})()}</p>}
       {failedSource === src && <p className={styles.error} role="alert">画像を読み込めませんでした</p>}
-      {(error || stale || whyNot.length > 0) && <p className={styles.error} role="alert" onPointerDown={event => event.stopPropagation()}>{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : whyNot.map(([what, why], index) => `${what}${why === whyNot[index + 1]?.[1] ? "" : why}`).join("") || error}
-        {!stale && [undeleted, refused].some(one => one?.reload) && onReload && <button type="button" onClick={onReload}>再読み込み</button>}</p>}
+      {(error || stale || whyNot.length > 0) && <p className={styles.error} role="alert">{stale ? "画像または領域が更新されました。描画を取り消してから再編集してください。" : whyNot.map(([what, why], index) => `${what}${why === whyNot[index + 1]?.[1] ? "" : why}`).join("") || error}
+        {!stale && [undeleted, refused].some(one => one?.reload) && onReload && <button type="button" onPointerDown={event => event.stopPropagation()} onClick={onReload}>再読み込み</button>}</p>}
     </div>
     <div ref={toolbarRef} className={[styles.toolbar, margin >= CONTROL_COLUMN && available.height >= VIEW_COLUMN ? styles.beside : ""].join(" ")} role="toolbar" aria-label={`${label}の表示操作`}>
       <button type="button" title="縮小" aria-label="縮小" disabled={!measured || camera.scale <= whole.scale} onClick={() => changeZoom(1 / 1.5)}>−</button>
@@ -549,8 +560,8 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
         <button type="button" title="描画の取り消し" aria-label="描画の取り消し" disabled={saving} onClick={cancelEdit}><Icon kind="cancel"/></button>
       </Fragment> : <Fragment key="tools">
         {onEdit && <button ref={drawButton} type="button" title="領域を描画" aria-label="領域を描画" disabled={blocked} onClick={() => startEdit("add")}><Icon kind="add"/></button>}
-        {onEdit && selectedExists && ([{operation: "replace", title: "輪郭を再描画"}, {operation: "split", title: "領域を分割"}, {operation: "merge", title: "領域を結合"}] as const).map(({operation, title}) => <button key={operation} type="button" title={title} aria-label={title} disabled={blocked} onClick={() => startEdit(operation)}><Icon kind={operation}/></button>)}
-        {onDelete && selectedExists && <button type="button" title="選択領域を削除" aria-label="選択領域を削除" disabled={blocked} onClick={deleteSelected}><Icon kind="delete"/></button>}
+        {onEdit && selectedExists && ([{operation: "replace", title: "輪郭を再描画"}, {operation: "split", title: "領域を分割"}, {operation: "merge", title: "領域を結合"}] as const).map(({operation, title}) => <button key={operation} type="button" title={locked ? HELD : title} aria-label={title} disabled={blocked} aria-disabled={locked || undefined} onClick={() => startEdit(operation)}><Icon kind={operation}/></button>)}
+        {onDelete && selectedExists && <button type="button" title={locked ? HELD : "選択領域を削除"} aria-label="選択領域を削除" disabled={blocked} aria-disabled={locked || undefined} onClick={deleteSelected}><Icon kind="delete"/></button>}
         {onUndo && <button type="button" title="元に戻す" aria-label="元に戻す" disabled={blocked || !canUndo} onClick={() => void runAction(onUndo)}><Icon kind="undo"/></button>}
         {onRedo && <button type="button" title="やり直す" aria-label="やり直す" disabled={blocked || !canRedo} onClick={() => void runAction(onRedo)}><Icon kind="redo"/></button>}
       </Fragment>}

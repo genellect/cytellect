@@ -58,7 +58,7 @@ describe("a correction that is being saved", () => {
     const onSave = vi.fn(), onDrop = vi.fn((_id: number) => {void _id;again([]);}), onReload = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop, onReload}, again = (drawings: Sent[]) => act(() => root.render(createElement(ReviewImageCanvas, {...BASE, ...own, drawings}))), refused = waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"});
     draw({...own, drawings: [refused]});
     expect(polygon()).toBe(TRIANGLE);expect(alert()).toBe("保存できませんでした。ほかの領域と重なっています。");expect(document.activeElement).toBe(box());
-    await act(async () => {box().dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true}));});expect(polygon()).toBe("30,30 40,30");point(40, 40);
+    await act(async () => {box().dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true}));});expect(polygon()).toBe("30,30 40,30");await act(async () => {await new Promise(resolve => setTimeout(resolve, 520));});point(40, 40);
     await press("描画を保存");expect(onDrop).toHaveBeenCalledWith(1);expect(onSave).toHaveBeenCalledTimes(1);
     draw({...own, drawings: [{...refused, id: 2, reload: true, reason: "再読み込みしてください。"}]});const again_ = host.querySelector<HTMLButtonElement>("[role=alert] button")!, was = polygon();
     // The box lies on the image: a press on it, or Enter, is none on the image.
@@ -80,6 +80,26 @@ describe("a correction that is being saved", () => {
     const onEditingChange = vi.fn(), drawings = [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})];
     draw({onEditingChange, drawings});expect(onEditingChange).not.toHaveBeenCalled();expect(polygon()).toBeUndefined();expect(alert()).toBeUndefined();
     draw({onEdit: vi.fn(), onSave: vi.fn(), onEditingChange, drawings});expect(polygon()).toBe(TRIANGLE);
+  });
+  it("leaves a region alone whose correction is not saved yet, says so, and lets the others be corrected", async () => {
+    const onSave = vi.fn(), own = {onEdit: vi.fn(), onDelete: vi.fn(), onSave}, tool = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!, SAVING = "この領域は保存中です。";
+    for (const waiting of [{operation: "replace" as const, ids: [1], polygon: triangle}, {operation: "split" as const, ids: [1], polygon: triangle}, {operation: "merge" as const, ids: [1, 3], merged: [1, 3]}]) {
+      draw({...own, drawings: [waitingFor(waiting)]});
+      for (const name of ["輪郭を再描画", "領域を分割", "領域を結合", "選択領域を削除"]) {expect([tool(name).getAttribute("aria-disabled"), tool(name).title]).toEqual(["true", SAVING]);await press(name);}
+      await act(async () => {box().dispatchEvent(new KeyboardEvent("keydown", {key: "Delete", bubbles: true}));});
+      expect(onSave).not.toHaveBeenCalled();expect(host.querySelector("[data-drawing=true]")).toBeNull();expect(alert()).toBe(SAVING);expect(tool("領域を描画").getAttribute("aria-disabled")).toBeNull();
+    }
+    // It is no part of a merge either.
+    draw({...own, selected: 2, drawings: [waitingFor({operation: "replace", ids: [1], polygon: triangle})]});await press("領域を結合");await act(async () => {host.querySelector('[data-region="1"]')!.dispatchEvent(new MouseEvent("click", {bubbles: true}));});
+    expect(tool("描画を保存").disabled).toBe(true);await press("描画の取り消し");await press("選択領域を削除");expect(onSave).toHaveBeenCalledTimes(1);
+    draw({...own, drawings: []});expect(alert()).toBeUndefined();expect(tool("輪郭を再描画").getAttribute("aria-disabled")).toBeNull();
+  });
+  it("takes no point in the moment in which it comes back: that press was meant for something else", async () => {
+    vi.useFakeTimers({toFake: ["performance"]});
+    try {
+      const own = {onEdit: vi.fn(), onSave: vi.fn()};draw({...own, drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]});
+      point(5, 50);expect(polygon()).toBe(TRIANGLE);vi.advanceTimersByTime(600);point(5, 50);expect(polygon()).toBe(`${TRIANGLE} 5,50`);
+    } finally {vi.useRealTimers();}
   });
   it("leaves the drawing that goes on alone when the one before is refused, says so, and brings that one after it", async () => {
     const onSave = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop: vi.fn()}, first = waitingFor({polygon: square(20)});

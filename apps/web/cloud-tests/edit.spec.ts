@@ -86,7 +86,7 @@ test("a refusal says what happened and keeps the drawing, which is saved once th
   await page.bringToFront(); await save(page);
   // Why stands at the drawing, with what helps, and nowhere else.
   const why = page.getByRole("alert").filter({ hasText: /./ });
-  await expect(why).toHaveCount(1); await expect(why).toContainText("保存できませんでした。保存されている内容が、画面に出ているものと違います。再読み込みしてください。"); await expect(sent(page)).toHaveCount(0);
+  await expect(why).toHaveCount(1); await expect(why).toContainText("保存できませんでした。保存されている内容が、画面と違います。"); await expect(sent(page)).toHaveCount(0);
   await why.getByRole("button", { name: "再読み込み" }).click(); await expect(why).toHaveCount(0); await expect(button(page, "描画を保存")).toBeEnabled(); await expect(outlines(page)).toHaveCount(2);
   await save(page); await expect(outlines(page)).toHaveCount(3); await page.reload(); await expect(outlines(page)).toHaveCount(3);
 });
@@ -107,8 +107,10 @@ test("the next one is drawn while one is saved, and saved after it", async ({ pa
 test("a drawing over another region comes back with the reason, the keys work, and nothing moves", async ({ page }) => {
   const image = page.locator("[data-review-frame]").filter({ visible: true }), place = async () => { const { x, y, width } = (await image.boundingBox())!; return [x, y, width]; }, before = await place(), why = page.getByRole("alert").filter({ hasText: /./ });
   await draw(page, 60, 60); await save(page); await expect(why).toHaveCount(1);
-  await expect(why).toHaveText("保存できませんでした。ほかの領域と重なっています。重ならないように描くか、「領域を結合」を使ってください。"); expect(await place()).toEqual(before);
+  await expect(why).toHaveText("保存できませんでした。ほかの領域と重なっています。"); expect(await place()).toEqual(before);
   const points = () => page.locator("svg polygon").filter({ visible: true }).last().getAttribute("points"), four = (await points())!.split(" ").length;
+  // The reason lies on the image, and lets the presses through; the first moment takes none.
+  await page.waitForTimeout(600); const line = (await why.boundingBox())!; await page.mouse.click(line.x + line.width - 20, line.y + line.height / 2); expect((await points())!.split(" ")).toHaveLength(four + 1); await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace"); expect((await points())!.split(" ")).toHaveLength(four - 1); await page.keyboard.press("Escape");
   await expect(why).toHaveCount(0); await expect(button(page, "領域を描画")).toBeEnabled(); await expect(outlines(page)).toHaveCount(1);
   // Refused while another screen is open, it is said there, and one press leads to it.
@@ -141,6 +143,19 @@ test("an undo and a redo show on the image what they change while they are saved
   await button(page, "元に戻す").click(); await expect(leaving).toHaveCount(1); await expect(leaving).toHaveAttribute("data-region", "2"); await expect(sent(page)).toHaveCount(0);
   go(); await expect(outlines(page)).toHaveCount(1); await expect(leaving).toHaveCount(0);
   await button(page, "やり直す").click(); await expect(outlines(page)).toHaveCount(2); await expect(sent(page)).toHaveCount(0);
+  // Every press counts, however quick.
+  await draw(page, 320, 200); await save(page); await expect(outlines(page)).toHaveCount(3); await page.locator("[data-review-frame] > [tabindex]").filter({ visible: true }).focus();
+  await page.evaluate(() => { for (let more = 3; more--;) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); });
+  await expect(outlines(page)).toHaveCount(0); await expect(button(page, "元に戻す")).toBeDisabled();
+});
+
+test("a region is left alone until its own correction is saved", async ({ page }) => {
+  const go = await hold(page, "**/region-corrections"), redraw = button(page, "輪郭を再描画"), why = page.getByRole("alert").filter({ hasText: /./ });
+  await outlines(page).first().dispatchEvent("click"); await redraw.click(); const image = (await page.locator('[data-drawing="true"]').boundingBox())!, scale = image.width / 640;
+  for (const [x, y] of [[40, 40], [100, 40], [100, 100]]) await page.mouse.click(image.x + x * scale, image.y + y * scale);
+  await save(page); await expect(sent(page)).toHaveCount(1); await expect(redraw).toHaveAttribute("aria-disabled", "true"); await redraw.click({ force: true });
+  await expect(why).toHaveText("この領域は保存中です。"); await expect(button(page, "描画を保存")).toHaveCount(0);
+  go(); await expect(sent(page)).toHaveCount(0); await expect(why).toHaveCount(0); await redraw.click(); await expect(button(page, "描画を保存")).toBeVisible();
 });
 
 test("a correction whose answer is lost is not made twice", async ({ page }) => {
