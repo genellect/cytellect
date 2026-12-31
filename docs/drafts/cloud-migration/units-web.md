@@ -1180,6 +1180,7 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 | `leave` | できる | できる | できる | 自分が抜ける。同じ `leaveLab` を使う |
 | `move`（`invitation`） | できる | できる | できる | 1 つの `db.batch` で、いまの研究室から抜け、招待された研究室に入る |
 
+- **確認用の利用者**（アドレスが `@cytellect.invalid`。[W23](units-operations.md#w23-2-つの研究室での通しの試験)）は、代表でも、上の 6 つの操作のどれもできない（403 `role_required`）。このアドレスへの招待も作れない（422 `account_email_invalid`）。招かれた人は自分のセッションを持つので `check-person --revoke` では終わらず、確認用の利用者がほかの研究室へ移れば、その研究室の解析が見えるため。
 - 最後の代表は、外す、抜ける、移る、役割を下げる、のどれもできない（409 `last_owner`）。権限がない操作は 403 `role_required`。研究室のメンバーでない番号は 404 `member_not_found`。
 - W05-2 の `joinLab` は、最初の人を代表、あとの人をメンバーにする。招待から入る時のために、役割を渡せるようにする。
 - 招待は、メールアドレスに結び付く。住所に鍵を入れない（転送されたメールで、ほかの人が入れないように）。どの研究室にも入っていない人が、招待されたメールアドレスの Google アカウントでログインした時に（アドレスの確かめ方は [W29](#w29-google-のログイン)と同じ）、期限内の最も新しい招待で研究室に入る。招待があれば、オーナーの登録は要らない。`me` の答えに `"invitation": {"id", "lab", "expires_at"} | null` を足す（`lab` は研究室の名前。`move` に使う）。
@@ -1187,9 +1188,9 @@ CREATE INDEX lab_invitations_email ON lab_invitations (email);
 - 回数：研究室ごとに 1 日 20 通まで、期限内の招待は 30 件まで（429 `account_rate_limited`、409 `invitation_limit`）。
 - 招かれた人にも、PC 版のクラウド機能の許可（`users.state`）は与えない。
 
-**試験** `lab-members.test.ts`：上の表の全部の組（役割 3 つ × 操作 6 つ）。抜けた人の `me` がすぐ 401 になる。同じ人が 2 つの研究室に同時に入れない（2 つの `move` を同時に送る）。期限切れと取り消した招待では入れない。別の研究室の代表が、番号を知っていても操作できない。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/app-worker test`
+**試験** `lab-members.test.ts`：上の表の全部の組（役割 3 つ × 操作 6 つ）。確認用の利用者は、代表でも 6 つとも断られ、そのアドレスへの招待も作れず、どの行も変わらない。抜けた人の `me` がすぐ 401 になる。同じ人が 2 つの研究室に同時に入れない（2 つの `move` を同時に送る）。期限切れと取り消した招待では入れない。別の研究室の代表が、番号を知っていても操作できない。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`pnpm --filter @cytellect/app-worker test`
 
-**完了の条件** 抜けた人は、5 分以内にすべての窓口で断られる（入口が使い回す身元の書類が、最長 5 分で切れるため）。その人が作った解析は、研究室に残る。
+**完了の条件** 確認用の利用者が、自分の研究室に人を入れることも、ほかの研究室に移ることもできない。抜けた人は、5 分以内にすべての窓口で断られる（入口が使い回す身元の書類が、最長 5 分で切れるため）。その人が作った解析は、研究室に残る。
 
 **戻し方** RB-5。招待だけを止める時は、D1 の `lab_invitations` の期限内の行を取り消す（RB-12）。
 

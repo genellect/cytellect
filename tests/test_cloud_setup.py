@@ -224,7 +224,7 @@ class Setup:
         patch.setattr(self.tool, "repository_number", lambda: 4242)
         patch.setattr("builtins.input", self.answer)
         patch.setattr(self.tool.getpass, "getpass", self.answer)
-        self.words = ""
+        self.words, self.terminal = "", True
         patch.setattr(self.tool, "subprocess", SimpleNamespace(run=self.process, DEVNULL=subprocess.DEVNULL))
 
     def process(self, command, *, input=None, env=None, **options):
@@ -254,6 +254,7 @@ class Setup:
             patch.setenv("CLOCK_AT", str(time.time() + self.later))
             for name, value in environment.items():
                 patch.setenv(name, value)
+            patch.setattr(sys.stdout, "isatty", lambda: self.terminal, raising=False)
             code = self.tool.main(list(command))
         said = self.capsys.readouterr()
         self.words = said.out + said.err
@@ -1651,7 +1652,9 @@ def test_the_session_stands_in_one_place_of_the_terminal_and_nowhere_else(placed
     ("INSERT INTO labs (id, name, created_at) VALUES ('22222222-2222-4222-8222-222222222222', '確認用Ａ', 1)", "2 つ以上"),
     ("UPDATE labs SET name = 'ほか'", "ほかの研究室「ほか」"),
     ("INSERT INTO users (id, email, state, created_at) VALUES ('new', 'new@example.org', 'pending', 1);"
-     "INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT id, 'new', 'member', 1 FROM labs", "ほかの人が入っています")])
+     "INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT id, 'new', 'member', 1 FROM labs", "ほかの人が使ったことがある"),
+    ("INSERT INTO users (id, email, state, created_at) VALUES ('new', 'new@example.org', 'pending', 1);"
+     "INSERT INTO lab_members (lab_id, user_id, role, joined_at, removed_at) SELECT id, 'new', 'owner', 1, 2 FROM labs", "ほかの人が使ったことがある")])
 def test_a_check_person_or_a_laboratory_that_is_not_as_expected_changes_nothing(placed, before, words):
     placed.run("check-person")
     change(placed, before)
@@ -1661,16 +1664,80 @@ def test_a_check_person_or_a_laboratory_that_is_not_as_expected_changes_nothing(
     assert placed.run("check-person", "--revoke") == 0 and rows(placed, "SELECT * FROM web_sessions WHERE revoked_at IS NULL") == []
 
 
-def test_a_laboratory_of_that_name_with_somebody_else_in_it_is_not_entered(placed):
-    as_somebody(placed, PERSON, LAB)
+@pytest.mark.parametrize("name", [LAB, "確認用Ａ"])
+@pytest.mark.parametrize("left", [False, True])
+def test_a_laboratory_in_which_somebody_else_has_ever_been_is_not_used(placed, name, left):
+    """Their analyses stay with the number of the laboratory, also when they have left it."""
     placed.run("person")
+    change(placed, f"UPDATE labs SET name = '{name}'" + ("; UPDATE lab_members SET removed_at = 2" if left else ""))  # `person` itself takes nobody in there.
     there = everything(placed)
-    assert placed.run("check-person") == 1 and "ほかの人が入っています" in placed.words and everything(placed) == there
-    assert take_out(placed) == 0 and placed.run("check-person") == 0 and len(rows(placed, "SELECT * FROM labs")) == 1, "as it says"
+    assert placed.run("check-person") == 1 and "ほかの人が使ったことがある" in placed.words and "何も変えていません" in placed.words
+    assert "--remove" not in placed.words and "__Host" not in placed.words and everything(placed) == there
+    [(theirs,)] = rows(placed, "SELECT id FROM labs")
+    text = (ROOT / "docs/drafts/cloud-migration/runbooks.md").read_text(encoding="utf-8")
+    [rename] = re.findall(r"`(UPDATE labs SET name = '[^']+' WHERE id = '<番号>';)`", text)
+    change(placed, rename.replace("<番号>", theirs))
+    assert placed.run("check-person") == 0, "as the runbook says"
+    assert let_in(placed, value_of(placed))[4] != theirs and mixed(placed) == []
+
+
+def mixed(setup) -> list[tuple]:
+    """The laboratories in which the check person and somebody else have ever been, at whatever time."""
+    return rows(setup, f"SELECT DISTINCT a.lab_id FROM lab_members a JOIN users u ON u.id = a.user_id JOIN lab_members b ON b.lab_id = a.lab_id AND b.user_id <> a.user_id WHERE u.email = '{CHECK}'")
+
+
+@pytest.mark.parametrize(("email", "name"), [(PERSON, LAB), (PERSON, "確認用Ａ"), (PERSON, "確認用a"), (CHECK, "検証"), (CHECK, LAB)])
+@pytest.mark.parametrize("before", [False, True])
+def test_person_leaves_the_check_person_and_its_laboratory_alone(placed, email, name, before):
+    if before:
+        assert placed.run("check-person") == 0
+    there = everything(placed) if before else None
+    as_somebody(placed, email, name)
+    assert placed.run("person") == 1 and "check-person" in placed.words and "何も変えていません" in placed.words
+    assert everything(placed) == there if before else rows(placed, "SELECT * FROM users") == []
+
+
+ENTERS, ANOTHER, LEAVES = ("person", LAB), ("person", "検証"), ("person", "--remove")
+
+
+@pytest.mark.parametrize("order", [
+    [ENTERS, LEAVES, ("check-person",)],
+    [ANOTHER, ("check-person",), ENTERS, LEAVES, ("check-person",)],
+    [("check-person",), ENTERS, ("check-person",)],
+    [("check-person",), LEAVES, ENTERS, ("check-person",)],
+    [("check-person",), LEAVES, ANOTHER, ("check-person",), LEAVES, LEAVES, ("check-person",)],
+    [("check-person",), ("check-person", "--revoke"), ENTERS, ("check-person",), ("release",), ENTERS],
+    [ANOTHER, LEAVES, ("check-person", "--revoke"), ("check-person",), ("release", "--stop"), ANOTHER, LEAVES],
+])
+def test_in_no_order_of_the_commands_does_the_check_person_share_a_laboratory(placed, order):
+    placed.typed["外す人の番号"] = "1"
+    for step, (command, *more) in enumerate(order):
+        placed.later = 60 * step
+        if command == "person" and more != ["--remove"]:
+            as_somebody(placed, PERSON, *more)
+            more = []
+        placed.run(command, *more)
+        if (placed.home / "relay.db").exists():
+            assert mixed(placed) == [], (step, placed.words)
+            live = rows(placed, f"SELECT count(*) FROM web_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = '{CHECK}' AND s.revoked_at IS NULL")
+            assert live <= [(1,)]
+    assert placed.run("check-person") == 0 and let_in(placed, value_of(placed))[5] == LAB and mixed(placed) == []
+
+
+def test_the_session_is_made_only_where_a_person_reads_it(placed):
+    placed.terminal = False
+    since = len(placed.state["calls"])
+    assert placed.run("check-person") == 1 and "端末" in placed.words and "何も変えていません" in placed.words and "__Host" not in placed.words
+    assert len(placed.state["calls"]) == since
+    placed.terminal = True
+    placed.run("check-person")
+    placed.terminal = False
+    assert placed.run("check-person", "--revoke") == 0 and "終わらせました" in placed.words
 
 
 @pytest.mark.parametrize("meanwhile", ["UPDATE labs SET state = 'closed'", "UPDATE users SET state = 'revoked' WHERE email LIKE 'check%'",
-                                       "INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT l.id, u.id, 'member', 1 FROM labs l, users u WHERE l.name = '確認用 A' AND u.email LIKE 'free%'"])
+                                       "INSERT INTO lab_members (lab_id, user_id, role, joined_at) SELECT l.id, u.id, 'member', 1 FROM labs l, users u WHERE l.name = '確認用 A' AND u.email LIKE 'free%'",
+                                       "INSERT INTO lab_members (lab_id, user_id, role, joined_at, removed_at) SELECT l.id, u.id, 'member', 1, 2 FROM labs l, users u WHERE l.name = '確認用 A' AND u.email LIKE 'free%'"])
 def test_what_changes_after_the_look_undoes_all_of_it(placed, meanwhile):
     placed.run("check-person")
     value = value_of(placed)
@@ -1696,7 +1763,26 @@ def test_a_failure_leaves_the_session_from_before_and_shows_none(placed, fails):
     placed.run("check-person")
     value, there = value_of(placed), everything(placed)
     assert placed.run("check-person", FAIL=fails) == 1 and "__Host" not in placed.words and everything(placed) == there
+    assert ("前の値は、もう使えないことがあります。もう一度動かしてください" in placed.words) == (fails == "--file")
     assert placed.run("check-person", "--revoke", FAIL=fails) == 1 and "終わらせました" not in placed.words and let_in(placed, value)
+
+
+def test_after_the_change_was_sent_every_failure_says_what_may_have_changed(placed):
+    real = placed.tool.import_rows
+
+    def cut(error):
+        def sent(*given):
+            real(*given)
+            raise error
+        return sent
+
+    for error in (KeyboardInterrupt(), placed.tool.Stop("D1 の答えを読めません")):
+        assert placed.run("check-person") == 0
+        value = value_of(placed)
+        with placed.patch.context() as patch:
+            patch.setattr(placed.tool, "import_rows", cut(error))
+            assert placed.run("check-person") == 1 and "前の値は、もう使えないことがあります。もう一度動かしてください" in placed.words and let_in(placed, value) is None
+            assert placed.run("check-person", "--revoke") == 1 and "確かめられていません。もう一度動かしてください" in placed.words
 
 
 def test_a_session_whose_answer_was_lost_is_found_by_reading_and_one_that_cannot_be_read_is_not_shown(placed):
@@ -1718,6 +1804,7 @@ def test_revoke_ends_the_session_at_once_and_the_person_can_come_back(placed):
     assert placed.run("check-person", "--revoke") == 0 and "何も変えていません" in placed.words and placed.state["rows"] == since
     assert placed.run("check-person") == 0 and let_in(placed, value_of(placed)) and let_in(placed, value) is None
     assert take_out(placed) == 0 and "代表 " in placed.words and "c***@cytellect.invalid を、研究室「確認用 A」から外しました" in placed.words
+    assert "確認用の利用者だけのものです" in placed.words and "登録した人が、代表" not in placed.words
     assert placed.run("check-person") == 0 and rows(placed) == [(CHECK, "pending", LAB, "owner", 1)]
 
 

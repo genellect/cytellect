@@ -1385,6 +1385,8 @@ def person(notes: Notes, remove: bool) -> None:
     if len(email) > 254:
         raise Stop("メールアドレスが長すぎます。何も登録していません")
     name = lab_name(line("研究室の名前（Enter だけなら「検証」）: ") or "検証")
+    if email == CHECK_EMAIL or plain_name(name) == plain_name(CHECK_LAB):
+        raise Stop(f"確認用の利用者と、研究室「{CHECK_LAB}」は、check-person だけが使います。何も変えていません。別の名前にしてください")
     known = before.who(email)
     if known and known["state"] == "revoked":
         raise Stop("この人の利用は、前に止められています。この道具では戻しません。何も変えていません")
@@ -1465,7 +1467,9 @@ def take_out(worker: Worker, before: Registered) -> None:
     left = [one["role"] for one in after.people.values() if one["lab_id"] == lab]
     if "owner" in left:
         return
-    if not joinable(after.labs, name):
+    if plain_name(name) == plain_name(CHECK_LAB):
+        print("この名前の研究室は、確認用の利用者だけのものです。person では、だれも登録できません。")
+    elif not joinable(after.labs, name):
         print("この研究室は閉じられているか、同じ名前の研究室がほかにもあるので、person ではもう登録できません。\n"
               "次の人は、person で別の名前の研究室に登録してください。その研究室の最初の人が、代表になります。")
     elif left:
@@ -1478,22 +1482,37 @@ def take_out(worker: Worker, before: Registered) -> None:
 # ever exist (RFC 2606): nobody can have a Google account with it, and no mail arrives.
 CHECK_EMAIL, CHECK_LAB = "check-a@cytellect.invalid", "確認用 A"
 CHECK_SESSIONS = f"SELECT s.hash FROM web_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = '{CHECK_EMAIL}' AND s.revoked_at IS NULL"
+# A laboratory in which anybody else has ever been holds their analyses, also when they have left: these stay with its number.
+CHECK_OTHERS = f"SELECT DISTINCT m.lab_id FROM lab_members m JOIN users u ON u.id = m.user_id WHERE u.email <> '{CHECK_EMAIL}'"
 SESSION_MS = 90 * 24 * 60 * 60 * 1000  # `deviceTtl` of the relay, which counts it anew from each use
 
 
-def check_sessions(worker: Worker) -> list[str]:
-    """The hashes of the check person's sessions that have not been ended."""
-    answers = said(list, *worker.command("d1", "execute", RELAY, "--remote", "--json", "--command", CHECK_SESSIONS), environment=worker.place)
+def column(worker: Worker, statement: str, name: str) -> list[str]:
+    """What stands under this name in the rows that D1 answers."""
+    answers = said(list, *worker.command("d1", "execute", RELAY, "--remote", "--json", "--command", statement), environment=worker.place)
     try:
         [answer] = answers
         if answer["success"] is not True:
             raise ValueError
-        return [str(row["hash"]) for row in answer["results"]]
+        return [str(row[name]) for row in answer["results"]]
     except (KeyError, TypeError, ValueError):
         raise Stop("ログインの記録（D1）の答えを読めません") from None
 
 
+def imported(worker: Worker, values: Mapping[str, str | int], names: tuple[str, ...], live: list[str], unsure: str) -> None:
+    """Sends the files, after which the check person has these sessions and no other. Whatever fails from here on may have changed
+    something, and says so with `unsure`."""
+    try:
+        failed = import_rows(worker, values, *names)
+        if column(worker, CHECK_SESSIONS, "hash") != live:
+            raise failed or Stop("ログインの記録（D1）が、頼んだとおりになっていません")
+    except (Stop, KeyboardInterrupt) as reason:
+        raise Stop(f"{str(reason) or '中止しました'}。{unsure}もう一度動かしてください") from None
+
+
 def check_person(notes: Notes, revoke: bool) -> None:
+    if not revoke and not sys.stdout.isatty():
+        raise Stop("値を表示するので、check-person は端末で動かしてください。出力をファイルやほかの命令に渡すと、値がそこに残ります。何も変えていません")
     if revoke:
         print("確認用の利用者のセッションを、すべて終わらせます。", COSTS_OF_D1, sep="\n")
     else:
@@ -1504,12 +1523,10 @@ def check_person(notes: Notes, revoke: bool) -> None:
     worker, origin = sign_ins(notes)
     now = int(time.time() * 1000)
     if revoke:
-        if not check_sessions(worker):
+        if not column(worker, CHECK_SESSIONS, "hash"):
             print("生きているセッションはありません。何も変えていません。")
             return
-        failed = import_rows(worker, {"email": CHECK_EMAIL, "now": now}, "end-sessions.sql")
-        if check_sessions(worker):
-            raise failed or Stop("終わっていないセッションがあります。もう一度動かしてください")
+        imported(worker, {"email": CHECK_EMAIL, "now": now}, ("end-sessions.sql",), [], "セッションが終わったことは、確かめられていません。")
         until = datetime.fromtimestamp(time.time() + 300, JAPAN)  # A statement of the relay lasts that long (STATEMENT_SECONDS).
         print(f"確認用の利用者のセッションを、すべて終わらせました。開いている画面も、日本時間 {until:%H:%M:%S} まで（5 分以内）に使えなくなります。\n"
               "それまでに渡した画像の住所は、渡してから 15 分で切れます。\n"
@@ -1526,14 +1543,13 @@ def check_person(notes: Notes, revoke: bool) -> None:
     if known and known["lab_id"] and known["lab_id"] not in same:
         raise Stop(f"確認用の利用者が、ほかの研究室「{shown(before.labs[known['lab_id']]['name'])}」に入っています。"
                    "person --remove で外してから、もう一度動かしてください。何も変えていません")
-    if any(one["lab_id"] in same and one["email"] != CHECK_EMAIL for one in before.people.values()):
-        raise Stop(f"研究室「{CHECK_LAB}」に、ほかの人が入っています。person --remove で外してから、もう一度動かしてください。何も変えていません")
+    if set(same) & set(column(worker, CHECK_OTHERS, "lab_id")):
+        raise Stop(f"研究室「{CHECK_LAB}」は、ほかの人が使ったことがあるので、使いません。その人の解析が残っているためです。何も変えていません。"
+                   "その研究室の名前を変えると、新しい研究室を作れます（手順書の 21 の後）")
     value = secrets.token_urlsafe(32)  # as `token` of the relay makes it. It goes nowhere but to the terminal; D1 gets the hash.
     digest = hashlib.sha256(value.encode()).hexdigest()
-    failed = import_rows(worker, {"email": CHECK_EMAIL, "name": CHECK_LAB, "lab": same[0] if same else str(uuid.uuid4()), "hash": digest,
-                                  "now": now, "expires": now + SESSION_MS}, "join-lab.sql", "end-sessions.sql", "add-session.sql")
-    if check_sessions(worker) != [digest]:
-        raise failed or Stop("作ったセッションが見えません。もう一度動かしてください")
+    imported(worker, {"email": CHECK_EMAIL, "name": CHECK_LAB, "lab": same[0] if same else str(uuid.uuid4()), "hash": digest, "now": now,
+                      "expires": now + SESSION_MS}, ("join-lab.sql", "end-sessions.sql", "add-session.sql"), [digest], "前の値は、もう使えないことがあります。")
     print("確認用の利用者のセッションを作りました。値を表示するのは、この 1 回だけです。\n"
           "Claude の環境の設定を開き、Network secrets に、次のとおり登録してください。チャット、ファイル、GitHub には書かないでください。\n"
           f"  接続先（ホスト）: {origin.removeprefix('https://')}\n"
