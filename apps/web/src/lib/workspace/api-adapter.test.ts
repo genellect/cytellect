@@ -91,6 +91,9 @@ describe("real workspace transport boundaries", () => {
     // What is saved next names every image that is there.
     await adapter.excludeField("w1", "f1", "重複");
     expect(written).toEqual([{version: 3, entries: [{...kept, exclusion_reason: "重複"}, fresh]}]);
+    // Several are left out in one save.
+    await adapter.excludeField("w1", ["f1", "f2"], "未測定");
+    expect(written.slice(1)).toEqual([{version: 3, entries: [{...kept, exclusion_reason: "未測定"}, {...fresh, exclusion_reason: "未測定"}]}]);
     saved = {version: 3, entries: [{...kept, exclusion_reason: "重複"}, {...fresh, revision_id: "r9"}]};
     expect(await adapter.isSelectionCurrent("w1")).toBe(false);
   });

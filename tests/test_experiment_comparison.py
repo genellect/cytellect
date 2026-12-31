@@ -39,6 +39,7 @@ from cytellect_analysis.experiment_comparison_images import PIXELS, SETTINGS, ST
 from cytellect_analysis.experiment_comparison_result import with_record
 from cytellect_analysis.figure_images import representative_fields
 from cytellect_analysis.nuclear_scale import TARGET_DIAMETER_PX
+from cytellect_analysis.region_contracts import NOT_MEASURED
 from pydantic import ValidationError
 from scipy import stats
 from statsmodels.stats.oneway import anova_oneway
@@ -1596,6 +1597,12 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     away = {"version": 1, "entries": [{"id": name, "field_id": name, "exclusion_reason": "out of focus"} for name in ("gone1", "gone2")]}
     config.pop("left_out")
     assert said(cohort_sources={}, workspace_selection=away) == ["Two images were left out by the researcher; no outline was corrected by hand"]
+    away["entries"].append({"id": "gone3", "field_id": "gone3", "exclusion_reason": NOT_MEASURED})
+    assert said(cohort_sources={}, workspace_selection=away) == ["Three images were left out by the researcher; one image that was left out had no measurement; no outline was corrected by hand"]
+    places = [{"field_id": "gone3", "condition": "drug", "experimental_unit": "p1", "pair": "p1"}]
+    told = with_record(analyze_region_comparison(report, config, asked), report, {**config, "cohort_sources": {}, "workspace_selection": {**away, "entries": away["entries"][2:]}, "left_out": places}, provenance)
+    assert told["record"]["left_out"] == [{"unit": "p1", "images": 1, "kept": 2}] and told["selection"]["left_out_without_measurement"] == 1
+    assert experiment_comparison_text.by_hand(told) == ["One image of p1 was left out by the researcher; one image that was left out had no measurement"]
     assert said() == ["No outline was corrected by hand"]
     assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]
     # A corrected outline is told in the legend too, also where no image was left out.

@@ -158,8 +158,10 @@ describe("the workspace while corrections wait", () => {
     Object.assign(adapter, {startWorkspaceRun: async () => run, waitWorkspaceRun: async () => {await new Promise<void>(resolve => {end = resolve as never;});return {...run, state: "succeeded", steps: []};}});
     const detected = runtime.detectNuclei(["f3"]);await vi.waitFor(() => expect(now().busy).toBe(true));
     set("edit2", "succeeded");await vi.waitFor(() => expect(now().edits).toEqual([]));
-    const excluded = runtime.excludeField("f2", "blurred");await vi.waitFor(() => expect(now().waiting).not.toBe(""));
-    end();await detected;await excluded;
+    // Leaving an image out waits for nothing; what does wait goes on afterwards.
+    await runtime.excludeField("f2", "blurred");expect(now().busy).toBe(true);
+    const saved = runtime.saveResultDraft({} as never);await vi.waitFor(() => expect(now().waiting).not.toBe(""));
+    end();await detected;await saved;
     await vi.waitFor(() => expect(adopted()).toBe("r2"));expect([now().error, selection().entries[1].exclusion_reason, runtime.canUndo("f1", "nuclei")]).toEqual(["", "blurred", true]);
   });
   it.each(["one of three", "the only one"])("adopts a run without the field whose correction came first, and says so (%s)", async fields => {
