@@ -90,6 +90,8 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     runs:[] as Array<{id:string;state:string;purpose:string;created:number;steps:Array<{field_id:string;revision_id:string;recipe:{defining_channel_id:string}}&Record<string,unknown>>}&Record<string,unknown>>,
     /** What single images were given of a run of several. */
     taken:[] as Array<{created:number;steps:Array<{field_id:string;revision_id:string;recipe:{defining_channel_id:string}}&Record<string,unknown>>}>,
+    /** How many outlines were corrected by hand in what is found of an image in a colour (`field-1_c1`), as the service says it. */
+    corrections:{} as Record<string,number>,
     /** The code with which the images are answered instead, as by a service with a fault. */
     failing:"",
     specification:{version:0,spec:null} as {version:number;spec:{experiment?:ExperimentDesign}|null},roles:{version:0,groups:[] as Array<{id:string;field_ids:string[];channel_ids:string[];assignments:unknown[];decided?:Decided}>}};
@@ -140,7 +142,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     const recipe=(channel="c1")=>({id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:channel,nuclear_role_source:"recorded_stain"});
     if(path.endsWith("/runs")&&method==="POST"){const {field_ids:ids,purpose}=request.postDataJSON() as {field_ids:string[];purpose:string},at=state.runs.length+1;state.detected.push(ids);
       const run={id:`run-${at}`,workspace_id:"w",spec_version:state.specification.version,target:"nuclei",purpose,state:"succeeded",created:at,updated:at,
-        steps:ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}_${nuclear(id)}`,job_id:`job-${id}`,recipe:recipe(nuclear(id)),error:null}))};
+        steps:ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}_${nuclear(id)}`,job_id:`job-${id}`,recipe:recipe(nuclear(id)),error:null,...(state.corrections[`${id}_${nuclear(id)}`]?{corrections:state.corrections[`${id}_${nuclear(id)}`]}:{})}))};
       state.runs.push(run);return json(run,202);}
     const asked=/\/runs\/(run-\d+)(\/accept|\/cancel)?$/.exec(path),run=asked&&state.runs.find(({id})=>id===asked[1]);
     if(run&&asked[2]==="/accept"){const only=(request.postDataJSON() as {field_ids?:string[]}|null)?.field_ids,used=run.steps.filter(step=>!only||only.includes(step.field_id)),left=run.steps.filter(step=>!used.includes(step));state.version++;const own=new Map(used.map(step=>[step.field_id,step.revision_id]));

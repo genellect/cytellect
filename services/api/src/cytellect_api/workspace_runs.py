@@ -59,7 +59,9 @@ RUN_STEPS_PER_PASS = 100
 # only taking a part of one into use is: a run of a thousand fields looks for earlier results after each of them. A run of a thousand
 # fields takes about 0.6 MB here.
 EARLIER_RUNS_KEPT = 50
-_earlier_runs: dict[str, tuple[float, dict[str, bytes], dict[tuple[str, str], dict]]] = {}
+# `updated`, a hash of what each field had in use, the finished steps by field and region, and the rows that had something in use.
+EarlierRun = tuple[float, dict[str, bytes], dict[tuple[str, str], dict], dict[str, dict[str, Any]]]
+_earlier_runs: dict[str, EarlierRun] = {}
 
 
 def run_step_limits(settings):
@@ -350,7 +352,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
     if pending:
         position = {fid: index for index, fid in enumerate(of_field)}
         adopted = rows_by_field(run["selection_snapshot"])
-        earlier = cache(lambda: _earlier_steps(conn, run))
+        earlier, used = cache(lambda: _earlier_steps(conn, run)), cache(lambda: _last_used(conn, run))
         scale = cache(lambda: nuclear_scale_of(conn, wid) or settings.nuclear_scale)
         raw_version = cache(lambda: raw_version_of(conn, wid))
         # Settings a step's request does not read are left out: the design and the statistics name every field.
@@ -381,7 +383,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
                 record(step, state="failed", error="analysis_run_image_gone")
                 continue
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
-            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, raw_version, specification, context,
+            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, used, scale, raw_version, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
     terminal = all(step["state"] in DONE for step in steps)
     state = (
@@ -422,19 +424,22 @@ def _take_finished(conn, waiting, record, left_queue) -> None:
         record(step, state=state, error=error, finished=time.time(), **({"started": attempt["created"]} if attempt else {}))
 
 
-def _earlier_run(conn, rid, updated: float, near: frozenset[str]) -> tuple[float, dict[str, bytes], dict[tuple[str, str], dict]]:
-    """What a later run asks of a finished one: what it found adopted of each field (`adoption`, as a hash), and its finished
-    steps by field and region. The runs of `near`, the newest, are kept for the next pass."""
+def _earlier_run(conn, rid, updated: float, near: frozenset[str]) -> EarlierRun:
+    """What a later run asks of an earlier one: what it found adopted of each field (`adoption`, as a hash, and the row), and its
+    finished steps by field and region. The runs of `near`, the newest, are kept for the next pass."""
     kept = _earlier_runs.get(rid)
     if kept is None or kept[0] != updated:
         runs = workspace_analysis_runs.c
         recipes: dict[str, dict] = {}  # The fields of a run mostly share one.
         snapshot, steps = conn.execute(select(runs.selection_snapshot, runs.steps).where(runs.id == rid)).one()
-        kept = (updated, {fid: adoption(row) for fid, row in rows_by_field(snapshot).items()},
+        rows = rows_by_field(snapshot)
+        kept = (updated, {fid: adoption(row) for fid, row in rows.items()},
                 {(step["field_id"], step["target"]): {
                     "revision_id": step["revision_id"], "background_pending": bool(step.get("background_pending")),
                     "recipe": recipes.setdefault(json.dumps(step.get("recipe"), sort_keys=True), step.get("recipe"))}
-                 for step in steps if step["state"] in ("succeeded", "reused")})
+                 for step in steps if step["state"] in ("succeeded", "reused")},
+                {fid: {"revision_id": row.get("revision_id"), "target_revisions": row.get("target_revisions") or {}}
+                 for fid, row in rows.items() if outlines_of(row)})
         if rid in near:
             for other in [key for key in list(_earlier_runs) if key not in near]:
                 if len(_earlier_runs) < EARLIER_RUNS_KEPT:
@@ -473,7 +478,7 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
             row = next(unread, None) if everywhere is None or fid in everywhere else None
             if row is None:
                 return
-            _, found, made = _earlier_run(conn, row.id, row.updated, near)
+            _, found, made, _ = _earlier_run(conn, row.id, row.updated, near)
             everywhere = set(found) if everywhere is None else everywhere & found.keys()
             for (other, of), step in made.items():
                 if other in everywhere:
@@ -484,7 +489,55 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return finished
 
 
-def _start_step(store, settings, conn, run, step, preceding, entry, earlier, scale, raw_version, specification, context, position,
+def _last_used(conn, run) -> Callable[[str, str], Iterator[dict]]:
+    """The results that a field had in use for a region before this run, asked for by both, the last one first. Each run says what was
+    in use when it began, and what replaces something in use was found by a run that began with it: what was in use last under
+    other stains or settings is known, and a correction that was undone is not among it."""
+    runs, wid = workspace_analysis_runs.c, run["workspace_id"]
+    before = conn.execute(select(runs.id, runs.updated).where(
+        runs.workspace_id == wid, runs.id != run["id"], runs.created <= run["created"]).order_by(runs.created.desc(), runs.id)).all()
+    unread, near = iter(before), frozenset(row.id for row in before[:EARLIER_RUNS_KEPT])
+    known: dict[str, dict] = {}
+    # Of each field the rows that it had, the last one first: the runs are read as far back as is asked, each once for all fields.
+    rows: dict[str, list[dict]] = {}
+    fields_then: set[str] | None = None  # Of the run that was read last; one that it does not name was added later.
+
+    def used(fid, target):
+        nonlocal fields_then
+        said, place = set(), 0
+        while True:
+            while place < len(rows.get(fid, ())):
+                entry = rows[fid][place]
+                place += 1
+                known.update(rows_by_id(conn, revisions, [rid for rid in outlines_of(entry) if rid not in known]))
+                found = adopted_of(known, wid, fid, entry).get(target)
+                if found and found["id"] not in said:
+                    said.add(found["id"])
+                    yield found
+            row = next(unread, None) if fields_then is None or fid in fields_then else None
+            if row is None:
+                return
+            _, found_then, _, in_use = _earlier_run(conn, row.id, row.updated, near)
+            fields_then = set(found_then)
+            for other, entry in in_use.items():
+                own = rows.setdefault(other, [])
+                if not own or outlines_of(own[-1]) != outlines_of(entry):
+                    own.append(entry)
+    return used
+
+
+def corrections_in(conn, revision) -> int:
+    """How many outlines of this result were changed by hand since they were found: each region that was added, deleted, drawn again,
+    split or merged, as the column of the statistics counts them (mask_corrections.py). Leaving a region out changes no outline."""
+    count = 0
+    while revision and (before := revision["config"].get("reuse_revision")):
+        if edit := revision["config"].get("region_edit"):
+            count += len(edit["ids"]) if edit["operation"] in ("delete", "merge") else 1
+        revision = rows_by_id(conn, revisions, [before], revisions.c.config).get(before)
+    return count
+
+
+def _start_step(store, settings, conn, run, step, preceding, entry, earlier, used, scale, raw_version, specification, context, position,
                 record, entered_queue) -> None:
     """Takes over a result that answers the step's request, or queues its analysis."""
     from .run_recipes import build_run_request
@@ -506,21 +559,26 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
                              "measurement": None, "backgrounds": {},  # None: raw values
                              "confirmed_channel_ids": []}
             step["background_pending"] = True
-        request = build_run_request(
-            specification,
-            step["target"],
-            fid,
-            parents,
-            step_assignments(run["assignments_snapshot"], step),
-            scale(),
-            raw_version(),
-        )
+        def requested(parents):
+            return build_run_request(specification, step["target"], fid, parents, step_assignments(run["assignments_snapshot"], step), scale(), raw_version())
+
+        request = requested(parents)
         existing = parents.get(step["target"])
 
         def reusable_recipe(candidate):
             return same_recipe(candidate["config"]["recipe"], request.recipe) or can_rebind_compartment(
                 store, candidate["config"]["recipe"], request.recipe.model_dump(mode="json"), wid, [fid],
             )
+        if (not existing or not reusable_recipe(existing)) and request.recipe.source != "manual":
+            # What was last in use under these stains and settings comes back, with what was corrected by hand. It is asked for as if
+            # it were in use, so that it keeps the versions that it was found with.
+            plain = request
+            for last in used()(fid, step["target"]):
+                request = requested({**parents, step["target"]: last})
+                if reusable_recipe(last):
+                    existing = last
+                    break
+                request = plain
         # A selected-field preview can supply the same candidate to a later
         # batch. An unchanged adopted mask (including corrections) wins.
         if not existing or not reusable_recipe(existing):
@@ -546,7 +604,10 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
                 ):
                     existing = candidate
                     break
+        corrected = {}
         if existing and reusable_recipe(existing):
+            # Said with the candidate: whoever sees it did not see the corrections a moment ago.
+            corrected = {"corrections": count} if (count := corrections_in(conn, existing)) else {}
             old_policy = existing["config"].get("measurement")
             requested_policy = request.measurement.model_dump(mode="json") if request.measurement else None
             if (
@@ -558,7 +619,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
                 )["assignments"]
                 == effective_assignments(run["assignments_snapshot"], fid)["assignments"]
             ):
-                record(step, state="reused", revision_id=existing["id"], recipe=existing["config"]["recipe"], error=None)
+                record(step, state="reused", revision_id=existing["id"], recipe=existing["config"]["recipe"], error=None, **corrected)
                 return
             request = type(request).model_validate(
                 {
@@ -570,7 +631,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
         place = {"run": run["id"], "created": run["created"], "field": position, "step": len(preceding)}
         submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False, run_step=place,
                                    proposed_nuclear=step.get("nuclear_channel"), context=context)
-        record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None)
+        record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None, **corrected)
         entered_queue()
     except HTTPException as error:
         record(step, state="failed", error=str(error.detail))

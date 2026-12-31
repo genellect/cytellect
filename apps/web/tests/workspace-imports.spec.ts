@@ -246,6 +246,19 @@ test("another colour is said to hold for the images like it: all are looked at a
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("the outlines that come back with their colour say that they hold corrections by hand",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(2);await measureAll(page);
+  await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-1")).toBe("c2");
+  // The service finds what was last in use with the first colour.
+  state.corrections["field-1_c1"]=2;await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(2);
+  const said=async()=>{await expect(cards(page).nth(0)).toHaveText(/核 0（候補）修正 2$/);await expect(cards(page).nth(1)).toHaveText(/核 0（候補）$/);await expect(page.getByText("核 · 検出候補 · 手作業の修正 2",{exact:true})).toBeVisible();};
+  await said();expect(inUse(state,"field-1")).toBe("c2");await page.reload();await said();
+  await cards(page).nth(1).click();await expect(page.getByText("核 · 検出候補",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).filter({hasText:"修正"})).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 /** The assistant's answer: the nuclei are in `channel`, or in one of several, and the size of the nucleoli is asked for. */
 async function answers(page:Page,channel:string,among=[channel]){
   const detector={engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8},messages:Array<Record<string,unknown>>=[];

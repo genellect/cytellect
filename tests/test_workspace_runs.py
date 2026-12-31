@@ -1075,7 +1075,7 @@ def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(
     with store.read() as conn:
         assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and asked() == []
         # More runs than are kept: a pass still reads each once for all fields, and the newest stay for the next one.
-        kept = {"of another workspace": (0.0, {}, {})}
+        kept = {"of another workspace": (0.0, {}, {}, {})}
         monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", kept)
         monkeypatch.setattr("cytellect_api.workspace_runs.EARLIER_RUNS_KEPT", 2)
         for reads in (["newest", "cancelled", "adopted", "first", "oldest"], ["adopted", "first", "oldest"]):

@@ -94,7 +94,7 @@ const CARDS_AT_ONCE=4;
 type Adapter = ReturnType<typeof createApiAdapter>;
 /** `record`: what was adopted of the field when the run started (`adoptionRecord`); a later change of it (an exclusion, another
  * adoption) makes the server refuse to adopt the run. Unknown for a run read back after a reload. */
-export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;record?:string}
+export interface RuntimeCandidate {result:SavedResult;recipe:Recipe;settingsFingerprint:string;runId?:string;runState?:WorkspaceRun["state"];backgroundPending?:boolean;/** How many of its outlines were changed by hand. */corrections?:number;record?:string}
 /** The candidates one action adopts together (one run and those that are just as ready), and why it cannot when it cannot (#326 D4): the run is still
  * going, a field failed, a field waits for its background region, or what is analysed changed after the run (the
  * server refuses each). `blocking` names the fields concerned: failed, waiting for their background, or excluded since. */
@@ -847,7 +847,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const values={...candidateStore.get(step.field_id)};
       // A child from an earlier run does not stay beside the new parent it was not detected in.
       for(const child of childTargets[step.target]??[])if(values[child]&&values[child]!.runId!==run.id)delete values[child];
-      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending,record:records?.get(step.field_id)};
+      values[step.target]={result,recipe:step.recipe!,settingsFingerprint:signatures?.get(step.field_id)??candidateSignature(step.field_id),runId:run.id,runState:run.state,backgroundPending:step.background_pending,...(step.corrections?{corrections:step.corrections}:{}),record:records?.get(step.field_id)};
       candidateStore.set(step.field_id,values);
     }
     function pump(){
@@ -1367,6 +1367,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     shownCandidate(field:string,target:ReviewTarget){return shownCandidate(field,target)?.result;},
+    /** How many outlines of the candidate were changed by hand: it was in use before, with its corrections. */
+    corrections(field:string,target:ReviewTarget){return shownCandidate(field,target)?.corrections??0;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */
