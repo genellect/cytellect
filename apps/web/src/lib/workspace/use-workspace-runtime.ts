@@ -24,6 +24,7 @@ const BACKGROUND_DETECTION="核を検出中",ASKING="AIに送信中",SAVING_MEAS
 /** How long an action waits for the measure on screen to be saved. */
 const MEASURE_WAIT_MS=10_000;
 import type {AutomaticSetup} from "./automatic-setup";
+import {createWorkspaceScreen} from "./workspace-screen";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -108,7 +109,7 @@ const picked = (id:string, choice?:FieldChoice) => choice===undefined || (typeof
 const READING_ONLY=["primary_outcome","requested_metric","metrics","selection","statistics","additional_analyses","figure_proposals","figure","figure_presentation","experiment"] as const;
 export interface RuntimeSpecification {version:number; /** Why a threshold that was typed in is found automatically now, in the service's words. */ threshold_note?:string|null; experiment_sha256?:string; spec:({channel_assignment_version:number;target:ReviewTarget;settings:RuntimeSettings;processing:ProposalProcessing|null;measurement:typeof rawMeasurement|null;selection?:unknown;statistics?:unknown;figure?:unknown;metrics?:unknown[];additional_analyses?:unknown[];figure_proposals?:unknown[];figure_presentation?:unknown;experiment?:ExperimentDesign|null;requested_metric?:RequestedMetric|null;backgrounds?:Record<string,Record<string,{polygon:Point[];confirmed:true}>>;confirmed_channel_ids?:string[]})|null}
 
-type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
+type Dependencies = {adapter?:Adapter; /** The name a new workspace gets. */ title?:string; /** It begins empty, and opens nothing. */ begun?:boolean; loadPreview?:typeof loadReviewPreview; releasePreview?:typeof releaseReviewPreview;
   readSpecification?:(workspace:string)=>Promise<RuntimeSpecification>; writeSpecification?:(workspace:string,value:RuntimeSpecification)=>Promise<RuntimeSpecification>};
 const emptyData = (): ReviewData => ({workspaceId:"",title:"画像解析",fields:[],channels:[]});
 const labels = {nuclei:"核",nucleoli:"核小体",nucleoplasm:"核質",cell:"細胞ROI"};
@@ -207,7 +208,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A screen that is closed follows its run no longer: the service goes on with it.
   const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
+  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -1158,7 +1159,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     /** Hide the last message (used for demo notices, which need no reload). */
     dismissError(){setupFailed="";if(state.error)publish({error:""});},
-    newWorkspace(){if(state.busy)throw new Error("現在の処理が終わるまでお待ちください。");++epoch;beforeProposal=null;beforeFigure=null;runRequests.clear();warmedAt=0;histories.clear();candidateStore.clear();currentTargets.clear();registered.clear();displayed=new Set();cards=new Set();seen=[];unread.clear();specification={version:0,spec:null};publish({assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),processing:null,proposal:null,error:"",unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null});answers.clear();resultCache.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;replaceData(emptyData());},
+    /** Something that the researcher asked for, or that the screen saves of the images, is not done yet, and would not be done without this
+     * page: another analysis waits for it. A detection behind the work, and one that is followed since the opening, go on at the service;
+     * an opening can be left. */
+    unfinished():boolean{return !!state.waiting||!!asking||!!arranging||!!settingUp||state.busy&&!state.loading&&!following&&!runtime.detecting;},
+    /** Another analysis takes the screen. A measure that waits for the end of a detection is saved now. */
+    leave(){if(!requestDeferred||state.loading)return;requestDeferred=false;void (detectionStart??Promise.resolve()).then(saveMeasure);},
     resume(){closed=false;},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
     nclDetector(field:string){
@@ -1529,17 +1535,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   return runtime;
 }
 
-/** `title`: the name of the analysis, if this workspace is a new one that already has a name. */
-export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string){
-  const [runtime]=useState(()=>createWorkspaceRuntime({title}));
+/** The analysis that the screen shows: the one that the address names, or one that was begun here (`beginNew`). `title`: the name of the
+ * analysis, if this workspace is a new one that already has a name. `count`: how many were begun here. */
+export function useWorkspaceRuntime(address?:string,title?:string){
+  const [screen]=useState(()=>createWorkspaceScreen(begun=>createWorkspaceRuntime(begun?{begun}:{title})));
+  const {runtime,count}=useSyncExternalStore(screen.subscribe,screen.getSnapshot,screen.getSnapshot);
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
   useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
-  useEffect(()=>{
-    // Recording a newly created ID in the URL must not reload its live inputs,
-    // settings or candidate masks. Actual route changes still restore saved data.
-    const current=runtime.getSnapshot().data;
-    if(current&&(current.workspaceId||undefined)===initialWorkspaceId)return;
-    void runtime.load(initialWorkspaceId).catch(()=>{});
-  },[runtime,initialWorkspaceId]);
-  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined};
+  useEffect(()=>{screen.visit(address);},[screen,address]);
+  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,beginNew:()=>screen.beginNew(address),
+    workspaceForImages:screen.workspaceForImages,takeFields:screen.takeFields,
+    /** False for what an analysis that was left still had to do. */
+    isShown:()=>screen.getSnapshot().runtime===runtime};
 }

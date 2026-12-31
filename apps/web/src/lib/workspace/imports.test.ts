@@ -53,6 +53,13 @@ describe("images on their way", () => {
     expect(JSON.parse(sent[0]).plan).toEqual(plan);
     expect(imports.getSnapshot().items).toMatchObject([{stage: "done", view: {fields: [{name: "WT"}]}}]);window.imports.dispose();
   });
+  it("belong to the workspace that was open when they were chosen, also when a dropped folder is read only after it was left", async () => {
+    const {world, window, imports, choose} = await opened();
+    void imports.open(null);void imports.add(choose(["a.tif", "image 1"]), undefined, [], "w");await world.rest();
+    // (The next workspace has no image, and none is made for them.)
+    expect(world.service.fields().map(({name}) => name)).toEqual(["a"]);expect(window.state().views).toEqual([]);
+    void imports.open("w");await world.rest();expect(paths(window)).toEqual(["a.tif"]);
+  });
   it.each(["the screen", "the import"])("belong to the workspace that is just being opened, also when %s knows it first", async first => {
     const {world, choose, window: earlier} = await opened();
     void earlier.imports.add(choose(["broken.tif", "broken"]));await world.rest();world.close(earlier);

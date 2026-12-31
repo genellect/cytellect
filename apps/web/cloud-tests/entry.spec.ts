@@ -315,6 +315,17 @@ test("「戻る」 after a drop shows the list while the images go on, and nothi
   await expect(added(page)).toHaveCount(1);
 });
 
+test("the + of an analysis leads to a new one also while its nuclei wait to be detected, and that goes on", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  await dropFolder(page);
+  await expect(page.locator("header").getByRole("status").first()).toContainText("核の検出を開始中", { timeout: 60_000 });
+  const { pathname, search } = new URL(page.url());
+  await page.getByRole("button", { name: "新しいワークスペース" }).click();
+  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(`a[href="${pathname}${search}"]`)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
+});
+
 test("the list follows the images that this page sends, and a new analysis inside another one ends no sending", async ({ page, context }) => {
   await signIn(page, SUZUKI);
   await expect(start(page)).toBeVisible();

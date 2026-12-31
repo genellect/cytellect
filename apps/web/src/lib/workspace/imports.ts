@@ -693,11 +693,12 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     /** What other windows did meanwhile. */
     async refresh() {if (opened && listed) await list().catch(() => {/* it is asked for again */});},
     /** Sends the files and has their pictures taken out. `named` is told the import that they are in, before the first image comes.
-     * `unopened`: what was dropped with them and could not be opened. */
-    async add(list: ArrayLike<File>, named?: (key: string) => void, unopened: readonly string[] = []) {
+     * `unopened`: what was dropped with them and could not be opened. `into`: the workspace that was open when they were chosen, for it can
+     * be left while a dropped folder is read; none for an empty one. */
+    async add(list: ArrayLike<File>, named?: (key: string) => void, unopened: readonly string[] = [], into: string | null = null) {
       const chosen = Array.from(list), files = chosen.filter(file => !surelyNoImage(intakePath(file)));
       if (!chosen.length && !unopened.length) return;
-      const own = make(crypto.randomUUID(), opened);
+      const own = make(crypto.randomUUID(), into ?? opened);
       own.files = new Map(files.entries());own.named = named;
       own.left = [...chosen.filter(file => !files.includes(file)).map(intakePath), ...unopened.filter(surelyNoImage)];own.unopened = unopened.filter(path => !surelyNoImage(path));
       owns.push(own);
