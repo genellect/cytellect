@@ -212,7 +212,8 @@ what was found when it is opened again, and nothing of that one can come to the 
 making of a workspace needs the page for a moment and comes to its end first: the press is kept and said in a line of its own
 (「終わりしだい新しいワークスペースを開きます」; in the Web service, where the button leads to the list, 「新しい解析」), and an error is shown
 instead of leaving. While a measurement, a trial or an answer of the assistant runs or waits for its turn, and while anything waits for the detection, the button is off and its
-tooltip says what for; one that begins after a press was kept is done, and the press is taken back in words. While an outline is drawn the
+tooltip says what for; one that begins after a press was kept is done, and the press is taken back in words. A 核の色 that is being saved, or
+waits for its turn, is a save like the others; the images that it changes are looked at again in the analysis that is left. While an outline is drawn the
 button is off, as all others. Chosen or dropped files are always for the analysis that was on the screen, also when it is left before they
 are read or sent, or before its workspace is made; what is dropped while a press is kept is not taken, and that is said. In the
 local edition 「戻る」 of the browser brings back the analysis that was left, as long as its workspace was made; the page is read anew

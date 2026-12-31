@@ -494,12 +494,17 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // 「新しいワークスペース」 is pressed: at once, also while an analysis is opened or its nuclei are detected, for the service goes on with that. What
   // is being saved comes to its end first: the press is kept and said, and an error is shown instead. While something runs that can take
   // minutes and needs this page the button is off and says why. Should that begin after a press, it is done, and the press is taken back in words.
-  function newWorkspace(){if(long)return;r.dismissError();setLocalError("");if(r.unfinished())setLeaving("kept");else onNew();}
-  const leave=useEffectEvent(()=>{const rest=held?.wait?"long":r.unfinished();
+  // (A colour that waits for its turn is saved after what it waits for: that is counted itself. After it the images are put into the queue.)
+  const unfinished=()=>held?.wait?"long":r.unfinished()??(colour||savingStains?"short":null);
+  /** Images whose 核の色 was changed and whose detection has not begun, for others are still being sent, are looked at now: of an analysis that
+   * is opened again only new images are, where another region is worked on. */
+  function begin(){const left=detectable.filter(id=>recolouredIds.current.has(id));if(left.length)detect(left);onNew();}
+  function newWorkspace(){if(long)return;r.dismissError();setLocalError("");if(unfinished())setLeaving("kept");else begin();}
+  const leave=useEffectEvent(()=>{const rest=unfinished();
     if(leaving==="back"){if(rest!=="long")setLeaving(null);}
     else if(r.error||localError||place?.shown===false)setLeaving(null);
     else if(rest==="long")setLeaving("back");
-    else if(!rest){setLeaving(null);onNew();}});
+    else if(!rest){setLeaving(null);begin();}});
   useEffect(()=>{if(leaving)leave();});
   // The keyboard stays at the button that began this analysis.
   const newButton=useRef<HTMLButtonElement>(null),begun=r.count>0;
@@ -585,13 +590,14 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     return()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};},[]);
   /** 測定 that waits for the colour that shows the nuclei: it goes on with the answer. */
   const [measureNext,setMeasureNext]=useState<{wanted:string[];target:ReviewTarget}|null>(null),pickerArea=useRef<HTMLElement>(null),pickerAsked=useRef(false);
-  async function chooseNuclei(item:NuclearItem,channel:string){
+  /** The measurement that waited for the colour is one step with it. */
+  const chooseNuclei=(item:NuclearItem,channel:string)=>r.together(async()=>{
     await saveStains(rolesOf(item,channel),item.fieldIds);
     if(!measureNext)return;
     // Images of another kind wait for an answer of their own.
     const now=measureNext.wanted.filter(id=>item.fieldIds.includes(id)),rest=measureNext.wanted.filter(id=>!now.includes(id));setMeasureNext(rest.length?{...measureNext,wanted:rest}:null);
     if(channel&&now.length)await runMeasure(measureNext.target,now);
-  }
+  });
   /** The measurement finds the nuclei itself: left in the queue, they would be detected once more, and their images be candidates again. */
   async function runMeasure(of:ReviewTarget,ids:string[],all=false){
     setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
@@ -1082,15 +1088,16 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     if(next==="keep")return;
     setHeld(next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
   useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,imports.error,aiAccess.available]);
-  useEffect(()=>{
-    if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
-    const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
+  function detect(ids:string[]){setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
     const asked=new Set(ids.filter(id=>recolouredIds.current.delete(id)));
     r.detectNuclei(ids,asked).catch(error=>{
       // Another action took the runtime first: the fields go back to the queue and start once it is free.
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。"){for(const id of asked)recolouredIds.current.add(id);setDetectQueue(previous=>[...new Set([...previous,...ids])]);return;}
       // Any other failure is reported by the runtime's error line; each field is tried once.
-    });
+    });}
+  useEffect(()=>{
+    if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
+    detect(detectable);
   },[demo,detectableKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
   // In the Web service this can stand behind the list, and is closed there once it has nothing more to do by itself: its images are sent and
   // read, and the detection that follows is in the queue of the service, or does not start without the researcher (no nuclear stain, an error).

@@ -738,8 +738,8 @@ test("what an earlier version could not read is named, and its record is taken a
 });
 
 /** Files that are chosen are for the analysis that is seen. `w` has images; `next` is the one that is made when a new one gets its first. */
-async function beside(page:Page,context:BrowserContext){
-  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),next=await importWorkspace(page,context,{id:"next",find:()=>stained});
+async function beside(page:Page,context:BrowserContext,find:()=>Found=()=>stained){
+  const state=await importWorkspace(page,context,{existing:true,find}),next=await importWorkspace(page,context,{id:"next",find});
   const asked:string[]=[];page.on("request",request=>{const id=/\/v1\/workspaces\/([^/]+)\/imports$/.exec(new URL(request.url()).pathname)?.[1];if(id&&request.method()==="POST")asked.push(id);});
   return {state,next,asked,button:page.getByRole("button",{name:"新しいワークスペース",exact:true}),start:page.getByRole("region",{name:"画像を追加",exact:true}),
     choose:(...names:string[])=>page.getByTestId("file-input").setInputFiles(names.map(name=>chosenFile(name))),
@@ -860,6 +860,50 @@ test("新しいワークスペース is pressed while something is saved: the pr
   await expect.poll(()=>asked).toBe(1);answer();await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(1);await expect(kept).toHaveCount(0);await expect(cards(page)).toHaveCount(2);await expect(start).toHaveCount(0);
   refuse=false;await use.click();await expect(use).toBeDisabled();await button.click();await expect(kept).toBeVisible();await expect.poll(()=>asked).toBe(2);answer();
   await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await expect(kept).toHaveCount(0);expect(state.service.sent()).toEqual(["A.czi","B.czi"]);none();
+});
+
+/** The run that was started last: its images, and the colour in which their nuclei are looked for. */
+const lastRun=(state:Imported)=>{const run=state.runs.at(-1);return run&&[run.purpose,...run.steps.map(({field_id,recipe})=>`${field_id} ${recipe.defining_channel_id}`)];};
+/** The next saving of stains waits until `save`. */
+async function heldStains(page:Page){
+  let save!:()=>void;const free=new Promise<void>(done=>{save=done;}),told={save:()=>save(),asked:0};
+  await page.route("**/v1/workspaces/w/channel-assignments",async route=>{if(route.request().method()==="PUT"){told.asked++;await free;}await route.fallback();});
+  return told;
+}
+test("新しいワークスペース is pressed while another 核の色 is saved: it follows, and the images whose nuclei were in use are looked at again, once",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1")),candidates=()=>cards(page).filter({hasText:"（候補）"}),kept=page.locator("main p[role=status]").filter({hasText:"終わりしだい新しいワークスペースを開きます"});
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");await expect(candidates()).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");await expect(button).not.toHaveAttribute("aria-disabled");
+  const stains=await heldStains(page),runs=state.runs.length;await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>stains.asked).toBe(1);
+  await button.click();await expect(kept).toBeVisible();await expect(cards(page)).toHaveCount(2);
+  stains.save();await expect(start).toBeVisible();await expect.poll(()=>lastRun(state)).toEqual(["preview","field-1 c2","field-2 c2"]);
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");expect(next.service.sent()).toEqual(["new.czi"]);
+  await page.goBack();await expect(candidates()).toHaveCount(2);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");
+  await page.waitForTimeout(800);expect(state.runs).toHaveLength(runs+1);expect(inUse(state,"field-1")).toBe("c1");none();
+});
+
+test("新しいワークスペース is pressed after another 核の色, while more images are being sent: at once, and the images with that colour are looked at again",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  // Another region is worked on: an analysis that is opened again looks for no nuclei by itself then.
+  state.specification={version:state.specification.version+1,spec:{...state.specification.spec,target:"nucleoli"} as NonNullable<typeof state.specification.spec>};await page.reload();await expect(cards(page)).toHaveCount(2);await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");
+  let send!:()=>void;const free=new Promise<void>(done=>{send=done;});let asked=0;await page.route("**/v1/workspaces/w/imports/*/files/**",async route=>{asked++;await free;await route.fallback();});
+  await choose("c.czi");await expect.poll(()=>asked).toBeGreaterThan(0);const runs=state.runs.length,roles=state.roles.version;
+  await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>state.roles.version).toBe(roles+1);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");await page.waitForTimeout(300);expect(state.runs).toHaveLength(runs);
+  await button.click();await expect(start).toBeVisible({timeout:2000});await expect.poll(()=>lastRun(state)).toEqual(["preview","field-1 c2","field-2 c2"]);
+  send();await expect.poll(()=>state.service.fields.length).toBe(3);none();
+});
+
+test("新しいワークスペース is pressed while the colour is saved that 測定 waits for: that measurement is done, and the press is taken back in words",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamed),said=page.locator("main p[role=status]");
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");const picker=page.getByRole("region",{name:"核の色",exact:true});await expect(picker).toBeVisible();await expect(cards(page)).toHaveCount(2);await measureAll(page);
+  // The question alone keeps nobody.
+  await expect(button).toBeEnabled();await expect(button).not.toHaveAttribute("aria-disabled");
+  const stains=await heldStains(page);let end!:()=>void;const ended=new Promise<void>(done=>{end=done;});await page.route("**/v1/workspaces/w/runs/run-*",async route=>{await ended;await route.fallback();});
+  await picker.getByRole("button",{name:"c1",exact:true}).click();await expect.poll(()=>stains.asked).toBe(1);
+  await button.click();await expect(said.filter({hasText:"終わりしだい"})).toBeVisible();stains.save();
+  await expect(said.filter({hasText:"新しいワークスペースは、これが終わると開けます"})).toBeVisible();await expect(button).toHaveAttribute("aria-disabled","true");end();
+  await expect.poll(()=>inUse(state,"field-2")).toBe("c1");expect(lastRun(state)).toEqual(["measurement","field-1 c1","field-2 c1"]);
+  await expect(button).not.toHaveAttribute("aria-disabled");await expect(start).toHaveCount(0);await expect(cards(page)).toHaveCount(2);none();
 });
 
 test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{
