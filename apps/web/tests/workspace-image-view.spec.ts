@@ -279,6 +279,10 @@ for(const [width,height] of [[1440,900],[1100,700],[1920,1080],[1440,520]] as co
     await expect(last).toBeInViewport();expect((await chosen(page)).top).toBe(top);
     await last.click();await expect(image.getByRole("button",{name:/^領域 300( |$)/})).toHaveAttribute("aria-pressed","true");
     expect(await chosen(page)).toEqual({top,row:"300",seen:true});
+    // Going up by the keyboard, no focused number stops under the header.
+    await table.getByRole("button",{name:"200",exact:true}).focus();
+    for(let step=0;step<30;step++){await page.keyboard.press("Shift+Tab");
+      expect(await page.evaluate(()=>{const one=document.activeElement!,box=one.getBoundingClientRect();return [one.textContent,one.contains(document.elementFromPoint(box.left+box.width/2,box.top+2))];})).toEqual([String(199-step),true]);}
     // So it is with the table of the channel, and of the nucleoli.
     await page.getByRole("button",{name:"このチャンネル"}).click();await image.getByRole("button",{name:/^領域 150( |$)/}).click();
     await expect.poll(()=>chosen(page)).toEqual({top,row:"150",seen:true});
@@ -289,7 +293,10 @@ test("on a phone in two views a chosen nucleus is brought into its table without
   await imageWorkspace(context,page,{many:300,pair:true});await page.goto("/workspace?id=w");
   const nucleus=page.getByRole("button",{name:/^領域 274( |$)/}).first();await nucleus.waitFor();
   const {top}=await chosen(page);await nucleus.click();
-  await expect.poll(async()=>(await chosen(page)).row).toBe("274");expect((await chosen(page)).top).toBe(top);
+  // The image stays, and its table shows the row: whole, once one scrolls down to the table.
+  await expect.poll(()=>chosen(page)).toMatchObject({top,row:"274"});
+  await page.locator("tr[aria-selected=true]").first().evaluate(row=>{let box=row.parentElement!;while(!/auto|scroll/.test(getComputedStyle(box).overflowY))box=box.parentElement!;box.scrollIntoView({block:"end"});});
+  expect(await chosen(page)).toMatchObject({row:"274",seen:true});
 });
 
 test("side by side, each pane offers the outline tools of one field",async({page,context})=>{
