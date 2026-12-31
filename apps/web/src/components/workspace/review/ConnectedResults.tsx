@@ -366,7 +366,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // The button that was pressed goes: the keyboard goes on at the one that takes back what it did.
   const narrow=useNarrow(850);
   const leaveButton=useRef<HTMLButtonElement>(null),leftOutSummary=useRef<HTMLElement>(null),pressed=useRef(false);
-  useEffect(()=>{if(!pressed.current||busy)return;pressed.current=false;if(document.activeElement===document.body)(leaveButton.current??leftOutSummary.current)?.focus();},[busy]);
+  useEffect(()=>{if(!pressed.current||busy)return;pressed.current=false;if(document.activeElement!==document.body)return;
+    // In a list that is folded the button cannot be reached: its line is.
+    const next=leaveButton.current??leftOutSummary.current;(next?.closest("details:not([open])")?.querySelector("summary")??next)?.focus();},[busy]);
   const change=(doing:string,action:()=>Promise<unknown>|undefined)=>{pressed.current=true;setBusy(doing);void Promise.resolve(action()).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));};
   // 統計 asks for no confirmation (genellect/cytellect#257 decision 11, #337): what a request states comes from 画像, the
   // files and the choice about the runs.
@@ -849,7 +851,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     /* Leaving the settings saves them, but not while another operation runs (an adoption started here takes the focus
        from its button): the save would only be refused, and the settings are saved with the calculation anyway. The
        switch to the AI leaves them too: it hides this column (#347). */
-    <div key="settings" className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
+    <div key="settings" className={styles.settings} data-result-settings role="group" aria-label={mode==="figure"?"グラフの設定":"統計の設定"} tabIndex={-1} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       {sideSwitch}
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount&&(demo||!onTakeBack)?` · 除外 ${excludedCount}`:""}</span></header>
       {!narrow&&leftOutNames}

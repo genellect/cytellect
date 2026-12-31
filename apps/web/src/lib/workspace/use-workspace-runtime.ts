@@ -460,6 +460,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const errorAt=(way?:Way)=>way==="turn"?setupFailed:"";
   const arranged=async()=>{while(arranging)await arranging.catch(()=>undefined);};
   const BUSY="現在の処理が終わるまでお待ちください。",RUN_STOPPED="処理を中止しました。採用済みの領域は保持されています。",SWITCHED="ワークスペースが切り替わったため、操作を中止しました。";
+  const NONE_TO_LEAVE_OUT="除外できる視野がありません。検出中か、測定または除外が済んでいます。";
   const analyses=(operation:string)=>/(解析|試行|実行|プレビュー)中$/.test(operation);
   // The measure on screen is saved behind the researcher's work: no operation is shown, no button closes, and what they
   // start meanwhile begins once it is written. Both write the same settings, so they never run side by side. A save that
@@ -526,7 +527,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const own=(async()=>{await before;
       await inTurn(async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
         if(entries.length<ids.size)throw new Error("保存した視野の登録状態を確認できません。");
-        if(!entries.length)return;
+        if(!entries.length)throw new Error(NONE_TO_LEAVE_OUT);  // Measured, or being looked at, since the button was drawn: a press never goes without a word.
         await adapter.excludeField(workspace(),entries.map(value=>value.id),reason);
         changeFields(ids,value=>({...value,exclusionReason:reason??undefined}));});})();
     leaving=own.catch(()=>undefined);return own;
@@ -646,9 +647,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
   /** Whether outlines of an image are being looked for, or will be as soon as the detection comes to it: it has no measurement yet, which is
-   * no reason to leave it out. (What a run that was stopped had not begun keeps its last word: that counts only while something runs.) */
+   * no reason to leave it out. (What a run that was stopped had not begun keeps its last word: that counts only while a run is on. Another
+   * action, such as saving which images are left out, is none.) */
   function expectsOutlines(id:string){
-    const value=state.progress[id],runs=background!==null||state.busy||following;
+    const value=state.progress[id],runs=background!==null||activeRunId!==null||following;
     return value==="準備中"||value==="採用中"||runs&&(value==="待機"||value==="検出中")||background!==null&&value===undefined&&!!confirmedNuclear(id);
   }
   function withoutMeasurement(id:string){

@@ -163,6 +163,15 @@ test("without a design, the typed groups and runs are compared at once, and one 
       return [!!(result.compareDocumentPosition(settings)&Node.DOCUMENT_POSITION_FOLLOWING),settings.clientHeight>=settings.scrollHeight];})).toEqual([true,true]);
     if(!await away.isVisible())await opens.click();
     await away.getByRole("button").scrollIntoViewIfNeeded();await expect(away.getByRole("button")).toBeInViewport({ratio:1});
+    await away.getByRole("button").click();await expect.poll(reasons).toEqual([null,null,null,null]);await expect(left.getByRole("button")).toBeFocused();
+    // Names are not cut in the middle of a line.
+    expect(await left.getByRole("list").evaluate(list=>{const line=parseFloat(getComputedStyle(list).lineHeight);return parseFloat(getComputedStyle(list).maxHeight)%line;})).toBe(0);
+    await left.getByRole("button").click();await expect.poll(reasons).toEqual([null,null,why,why]);await expect(opens).toBeFocused();
+    // The settings are far below the result: the button at the top goes there.
+    await panel.evaluate(root=>root.scrollTo(0,0));await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+    await expect(panel.getByRole("group",{name:"統計の設定",exact:true})).toBeFocused();
+    expect(await panel.evaluate(root=>{const own=root.querySelector("[data-result-settings]")!;return Math.round(own.getBoundingClientRect().top-root.getBoundingClientRect().top);})).toBeLessThan(40);
+    await panel.evaluate(root=>root.scrollTo(0,0));
   }
   await page.setViewportSize({width:1440,height:1000});await expect(panel.locator("[class*=settings]").getByText("除外 2",{exact:true})).toBeVisible();await opens.click();
   await expect(away.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
@@ -192,6 +201,11 @@ test("without a design, the typed groups and runs are compared at once, and one 
   await expect(panel.getByText("実験回が 1 回のため、p 値なし",{exact:true})).toBeVisible();
   await expect(panel.getByRole("group",{name:/ の細胞$/})).toHaveCount(0);
   expect(fixture.cohort()).toMatchObject({sources:[{field_id:"f1",revision_id:"r1"},{field_id:"f2",revision_id:"r2"}],workspace_selection:{entries:JSON.parse(JSON.stringify(fixture.selection().entries))}});
+  // Taken back beside a result, the button that leaves them out is in a list that is folded: the keyboard goes on at its line.
+  await page.setViewportSize({width:720,height:844});await panel.getByText("除外 2",{exact:true}).click();
+  await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+  await expect.poll(reasons).toEqual([null,null,null,null]);
+  await expect(panel.getByText("測定のない視野 2",{exact:true})).toBeFocused();
   // The distribution was begun by itself as soon as nothing was waited for; this fixture has none.
   expect(fixture.unexpected.filter(value=>!value.endsWith("/descriptive"))).toEqual([]);
 });
