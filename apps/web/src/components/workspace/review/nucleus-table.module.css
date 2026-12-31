@@ -16,6 +16,10 @@ table td.requested{color:#173f8a;font-weight:600}
 .cells th:first-child,.cells td:first-child{position:sticky;left:0;z-index:1;background:#fff;min-width:2.6em;width:2.6em}
 .cells th.requested,.cells td.requested{position:sticky;left:2.6em;z-index:1;background:#fff;box-shadow:2px 0 0 #e8ebef}
 .cells th.requested{background:#eef4ff}
+/* In the chosen row they take its colour. */
+.cells tr[aria-selected=true] td:is(:first-child,.requested){background:#eaf1fd}
+/* Their headers stay above their own numbers when the rows scroll. */
+.cells thead th:is(:first-child,.requested){z-index:2}
 /* A header takes two lines where the columns do not fit, so more of them do (#347); each part stays whole. The two lines are
    set close, so the table keeps the rows it showed under one (N-08). */
 .cells.cells.cells thead th{white-space:normal;padding-block:2px;font-size:13px;line-height:14px;vertical-align:bottom}.cells thead th span{white-space:nowrap}
