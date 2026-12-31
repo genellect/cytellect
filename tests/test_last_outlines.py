@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from cytellect_analysis.compartment_engine import derive_compartment_masks
 from cytellect_api.db import jobs, revisions, workspace_analysis_runs
-from sqlalchemy import update
+from cytellect_api.workspace_runs import advance_workspace_runs
+from sqlalchemy import event, update
 from test_api_worker import HEADERS
 from test_workspace_runs import Growing
 
@@ -81,6 +82,35 @@ def test_the_number_is_that_of_the_outlines_that_were_changed(growing):
     growing.found(4, use=True)
     growing.name(4)
     assert growing.found(4) == [("reused", last, 5)]
+
+
+def test_many_images_with_many_corrections_ask_for_them_together(growing):
+    """The other writers of the service wait meanwhile: one question for each correction in a row, however many images have as many, and none
+    where the corrected outlines are in use, for nobody reads the number then."""
+    def taken(widths, corrections):
+        growing.add(*widths)
+        growing.found(*widths, use=True)
+        for width in widths:
+            for left in range(corrections):
+                growing.correct(width, polygon=[[13, 1 + left], [14, 1 + left], [14, 2 + left], [13, 2 + left]])
+        counted = []
+        for colour in (None, 1, 0):  # in use, then the other colour, then back
+            for width in widths if colour is not None else ():
+                growing.name(width, nuclei=colour)
+            run, asked = growing.start(*widths), []
+            event.listen(growing.app.state.store.engine, "before_cursor_execute", note := lambda _c, _cursor, statement, *_, asked=asked: asked.append(statement) if statement.startswith("SELECT") else None)
+            advance_workspace_runs(growing.app.state.store, growing.settings)
+            event.remove(growing.app.state.store.engine, "before_cursor_execute", note)
+            growing.finish()
+            assert {step.get("corrections") for step in growing.ask("GET", f"runs/{run}")["steps"]} == {corrections if colour == 0 else None}
+            growing.ask("POST", f"runs/{run}/accept")
+            counted.append(len(asked))
+        return counted[0], counted[2]
+
+    # One image more takes the same few more, whether it was corrected often or once.
+    (one, _), (two, back_two), (often, back_often), (more, back_more) = taken([3], 1), taken([4, 5], 1), taken([6, 7], 6), taken([8, 9, 10], 6)
+    assert often == two and more - often == two - one
+    assert back_often == back_two + 5 and back_more - back_often <= two - one + 1
 
 
 def test_an_undo_that_no_run_has_seen_is_seen_before_the_other_colour_is_used(growing):

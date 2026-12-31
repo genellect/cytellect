@@ -169,8 +169,8 @@ beside the image is the saved one until another one is saved, for the outlines, 
 変わる」). All of them are detected again as candidates (「核 164（候補）」), those too whose nuclei were in use, also while another region is worked on.
 Nothing is measured or adopted by itself: what is in use stays saved with the corrections by hand and comes back with its colour, also after the
 page was opened again. 測定 (全視野) or 「この輪郭を使う」 takes the new nuclei into use. Picked again after that, a colour shows the outlines that were last in
-use with it as the candidate, without a new detection: with the corrections by hand, whose number stands beside it (「検出候補 · 手作業の修正 2」, the outlines
-that were changed), and without those that were undone. So do earlier settings of the detection; other settings find the nuclei anew. Nucleoli that were
+use with it as the candidate, without a new detection: with the corrections by hand, whose number stands beside it (「検出候補 · 手作業の修正 2 · 除外 1」: the outlines
+that were changed, and the regions that are left out), and without those that were undone. So do earlier settings of the detection; other settings find the nuclei anew. Nucleoli that were
 found in these nuclei come back in the same way, when they are measured. A result records it as well:
 `nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
 recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe

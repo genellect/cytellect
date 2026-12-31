@@ -1367,8 +1367,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     },
     candidates:candidate, candidateResult(field:string,target:ReviewTarget){return candidate(field,target)?.result;},
     shownCandidate(field:string,target:ReviewTarget){return shownCandidate(field,target)?.result;},
-    /** How many outlines of the candidate were changed by hand: it was in use before, with its corrections. */
-    corrections(field:string,target:ReviewTarget){return shownCandidate(field,target)?.corrections??0;},
+    /** What a candidate that was in use before brings with it: how many of its outlines were changed by hand, and how many of its regions are
+     * left out, in the words of 統計. */
+    broughtWith(field:string,target:ReviewTarget):Array<["手作業の修正"|"除外",number]>{const value=shownCandidate(field,target);if(!value)return [];
+      const left=new Set(value.result.exclusions.flatMap(one=>one.field_id===field&&one.region_id!==null?[one.region_id]:[])).size;
+      return ([["手作業の修正",value.corrections??0],["除外",left]] as const).flatMap(([name,count])=>count?[[name,count]]:[]);},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */

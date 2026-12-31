@@ -195,7 +195,7 @@ const unnamedColours=(likely?:string):Found=>({channels:["c1","c2"].map(id=>({ch
 const colourOf=(page:Page)=>page.getByRole("combobox",{name:/^核の色/});
 type Imported=Awaited<ReturnType<typeof importWorkspace>>;
 /** The colour in which the nuclei of an image are in use. */
-const inUse=(state:Imported,id:string)=>state.entries.find(entry=>entry.field_id===id)?.revision_id?.split("_")[1];
+const inUse=(state:Imported,id:string)=>state.entries.find(entry=>entry.field_id===id)?.revision_id?.split("_")[1]?.replace("~corrected","");
 const measureAll=async(page:Page)=>{await page.getByRole("combobox",{name:"測定する視野",exact:true}).selectOption({label:"全視野"});await page.getByRole("button",{name:"測定",exact:true}).click();};
 
 test("a guess says that it is one until a person picks a colour, also the same one",async({page,context})=>{
@@ -246,16 +246,16 @@ test("another colour is said to hold for the images like it: all are looked at a
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("the outlines that come back with their colour say that they hold corrections by hand",async({page,context})=>{
+test("the outlines that come back with their colour say that they hold corrections by hand, and regions that are left out",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),candidates=()=>cards(page).filter({hasText:"（候補）"});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(2);await measureAll(page);
   await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-1")).toBe("c2");
   // The service finds what was last in use with the first colour.
-  state.corrections["field-1_c1"]=2;await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(2);
-  const said=async()=>{await expect(cards(page).nth(0)).toHaveText(/核 0（候補）修正 2$/);await expect(cards(page).nth(1)).toHaveText(/核 0（候補）$/);await expect(page.getByText("核 · 検出候補 · 手作業の修正 2",{exact:true})).toBeVisible();};
+  state.corrections["field-1_c1"]=2;Object.assign(state.leftOut,{"field-1_c1":1,"field-2_c1":3});await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(2);
+  const said=async()=>{await expect(cards(page).nth(0)).toHaveText(/核 0（候補）修正 2・除外 1$/);await expect(cards(page).nth(1)).toHaveText(/核 0（候補）除外 3$/);await expect(page.getByText("核 · 検出候補 · 手作業の修正 2 · 除外 1",{exact:true})).toBeVisible();};
   await said();expect(inUse(state,"field-1")).toBe("c2");await page.reload();await said();
-  await cards(page).nth(1).click();await expect(page.getByText("核 · 検出候補",{exact:true})).toBeVisible();
-  await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).filter({hasText:"修正"})).toHaveCount(0);
+  await cards(page).nth(1).click();await expect(page.getByText("核 · 検出候補 · 除外 3",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).filter({hasText:/修正|除外/})).toHaveCount(0);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 

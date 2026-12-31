@@ -4,8 +4,8 @@ import hashlib
 import json
 import math
 import time
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator
 from functools import cache
 from itertools import islice
 from typing import Annotated, Any, Literal
@@ -352,7 +352,10 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
     if pending:
         position = {fid: index for index, fid in enumerate(of_field)}
         adopted = rows_by_field(run["selection_snapshot"])
-        earlier, used = cache(lambda: _earlier_steps(conn, run)), cache(lambda: _last_used(conn, run))
+        earlier = cache(lambda: _earlier_steps(conn, run))
+        used = cache(lambda: _last_used(conn, run, list(dict.fromkeys(step["field_id"] for step in pending))[:RUN_STEPS_PER_PASS]))
+        # The steps that take over a result which is not in use: its corrections come with it, and nobody saw them a moment ago.
+        brought: list[tuple[dict, dict]] = []
         scale = cache(lambda: nuclear_scale_of(conn, wid) or settings.nuclear_scale)
         raw_version = cache(lambda: raw_version_of(conn, wid))
         # Settings a step's request does not read are left out: the design and the statistics name every field.
@@ -384,7 +387,11 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
                 continue
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
             _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, used, scale, raw_version, specification, context,
-                        position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
+                        position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}), lambda *found: brought.append(found))
+        corrections = corrections_in(conn, {result["id"]: result for _, result in brought})
+        for step, result in brought:
+            if corrections[result["id"]]:
+                step["corrections"] = corrections[result["id"]]
     terminal = all(step["state"] in DONE for step in steps)
     state = (
         ("failed" if any(step["state"] in ("failed", "blocked") for step in steps) else "succeeded")
@@ -489,15 +496,17 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return finished
 
 
-def _last_used(conn, run) -> Callable[[str, str], Iterator[dict]]:
+def _last_used(conn, run, wanted: Collection[str]) -> Callable[[str, str], Iterator[dict]]:
     """The results that a field had in use for a region before this run, asked for by both, the last one first. Each run says what was
     in use when it began, and what replaces something in use was found by a run that began with it: what was in use last under
-    other stains or settings is known, and a correction that was undone is not among it."""
+    other stains or settings is known, and a correction that was undone is not among it. `wanted`: the fields that will be asked for;
+    their results are read together."""
     runs, wid = workspace_analysis_runs.c, run["workspace_id"]
     before = conn.execute(select(runs.id, runs.updated).where(
         runs.workspace_id == wid, runs.id != run["id"], runs.created <= run["created"]).order_by(runs.created.desc(), runs.id)).all()
     unread, near = iter(before), frozenset(row.id for row in before[:EARLIER_RUNS_KEPT])
     known: dict[str, dict] = {}
+    read: set[str] = set()  # also those that are not there any more
     # Of each field the rows that it had, the last one first: the runs are read as far back as is asked, each once for all fields.
     rows: dict[str, list[dict]] = {}
     fields_then: set[str] | None = None  # Of the run that was read last; one that it does not name was added later.
@@ -509,7 +518,10 @@ def _last_used(conn, run) -> Callable[[str, str], Iterator[dict]]:
             while place < len(rows.get(fid, ())):
                 entry = rows[fid][place]
                 place += 1
-                known.update(rows_by_id(conn, revisions, [rid for rid in outlines_of(entry) if rid not in known]))
+                if outlines_of(entry) - read:
+                    new = {rid for of in (fid, *wanted) for row in rows.get(of, ()) for rid in outlines_of(row)} - read
+                    known.update(rows_by_id(conn, revisions, new))
+                    read.update(new)
                 found = adopted_of(known, wid, fid, entry).get(target)
                 if found and found["id"] not in said:
                     said.add(found["id"])
@@ -526,19 +538,26 @@ def _last_used(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return used
 
 
-def corrections_in(conn, revision) -> int:
-    """How many outlines of this result were changed by hand since they were found: each region that was added, deleted, drawn again,
-    split or merged, as the column of the statistics counts them (mask_corrections.py). Leaving a region out changes no outline."""
-    count = 0
-    while revision and (before := revision["config"].get("reuse_revision")):
-        if edit := revision["config"].get("region_edit"):
-            count += len(edit["ids"]) if edit["operation"] in ("delete", "merge") else 1
-        revision = rows_by_id(conn, revisions, [before], revisions.c.config).get(before)
+def corrections_in(conn, results: dict[str, dict]) -> Counter[str]:
+    """How many outlines of these results (by id) were changed by hand since they were found: each region that was added, deleted, drawn
+    again, split or merged, as the column of the statistics counts them (mask_corrections.py). Leaving a region out changes no outline.
+    Every correction is a result made from the one before it: those of all are read together, one step back at a time."""
+    count: Counter[str] = Counter()
+    configs, reached = {rid: result["config"] for rid, result in results.items()}, {rid: rid for rid in results}
+    while reached:
+        back = {}
+        for rid, at in reached.items():
+            if edit := configs[at].get("region_edit"):
+                count[rid] += len(edit["ids"]) if edit["operation"] in ("delete", "merge") else 1
+            if before := configs[at].get("reuse_revision"):
+                back[rid] = before
+        configs = {rid: row["config"] for rid, row in rows_by_id(conn, revisions, back.values(), revisions.c.config).items()} if back else {}
+        reached = {rid: before for rid, before in back.items() if before in configs}
     return count
 
 
 def _start_step(store, settings, conn, run, step, preceding, entry, earlier, used, scale, raw_version, specification, context, position,
-                record, entered_queue) -> None:
+                record, entered_queue, brought_back) -> None:
     """Takes over a result that answers the step's request, or queues its analysis."""
     from .run_recipes import build_run_request
 
@@ -604,10 +623,9 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, use
                 ):
                     existing = candidate
                     break
-        corrected = {}
         if existing and reusable_recipe(existing):
-            # Said with the candidate: whoever sees it did not see the corrections a moment ago.
-            corrected = {"corrections": count} if (count := corrections_in(conn, existing)) else {}
+            if existing["id"] not in outlines_of(entry):
+                brought_back(step, existing)
             old_policy = existing["config"].get("measurement")
             requested_policy = request.measurement.model_dump(mode="json") if request.measurement else None
             if (
@@ -619,7 +637,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, use
                 )["assignments"]
                 == effective_assignments(run["assignments_snapshot"], fid)["assignments"]
             ):
-                record(step, state="reused", revision_id=existing["id"], recipe=existing["config"]["recipe"], error=None, **corrected)
+                record(step, state="reused", revision_id=existing["id"], recipe=existing["config"]["recipe"], error=None)
                 return
             request = type(request).model_validate(
                 {
@@ -631,7 +649,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, use
         place = {"run": run["id"], "created": run["created"], "field": position, "step": len(preceding)}
         submitted = enqueue_region(store, settings, wid, request, conn=conn, activate=False, run_step=place,
                                    proposed_nuclear=step.get("nuclear_channel"), context=context)
-        record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None, **corrected)
+        record(step, state="queued", **submitted, recipe=request.recipe.model_dump(mode="json"), error=None)
         entered_queue()
     except HTTPException as error:
         record(step, state="failed", error=str(error.detail))
