@@ -33,8 +33,21 @@ def _inside_checkout(path: Path) -> bool:
     return checkout is not None and (path == checkout or path.is_relative_to(checkout))
 
 
-def _proposal_token_from_env() -> str:
-    """An optional Docker-mounted device credential; never a provider API key."""
+def is_service_key(value: str) -> bool:
+    """The key with which the Web service asks the relay: 32 random bytes at least, in base64url. All laboratories share it, and the
+    relay keeps its hash as a plain setting, which says nothing of a key that is random and of this length."""
+    return re.fullmatch(r"[A-Za-z0-9_-]{43,200}", value) is not None
+
+
+def _proposal_token_from_env(runtime: str) -> str:
+    """An optional Docker-mounted device credential; never a provider API key. In the Web service its own key (``is_service_key``)."""
+    token = _read_proposal_token()
+    if runtime == "cloud" and token and not is_service_key(token):
+        raise ValueError("cloud_setting_invalid: CYTELLECT_PROPOSAL_TOKEN")
+    return token
+
+
+def _read_proposal_token() -> str:
     direct = os.environ.get("CYTELLECT_PROPOSAL_TOKEN", "")
     secret_file = os.environ.get("CYTELLECT_PROPOSAL_TOKEN_FILE", "")
     if not secret_file:
@@ -172,11 +185,13 @@ CLOUD_REQUIRED: dict[str, Callable[[str, str], bool]] = {
     # The service accounts that may call the maintenance (cloud/maintenance.py).
     "CYTELLECT_MAINTENANCE_CALLERS": lambda value, _: all(re.fullmatch(r"[a-z0-9._-]+@[a-z0-9.-]+", one) for one in value.split(",")),
 }
-# The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting.
+# The same of the settings that have a value (Settings) where nobody gives one: a misspelt one would leave every job waiting. Without a
+# service key the AI is off.
 CLOUD_OPTIONAL: dict[str, Callable[[str, str], bool]] = {
     "CYTELLECT_DISPATCH_MODE": lambda value, _: value in ("push", "pull", "off"),
     "CYTELLECT_CPU_CONTAINERS": lambda value, _: re.fullmatch(r"[1-9][0-9]{0,2}", value) is not None,
     "CYTELLECT_GPU_CONTAINERS": lambda value, _: re.fullmatch(r"0|[1-9][0-9]{0,2}", value) is not None,
+    "CYTELLECT_PROPOSAL_TOKEN": lambda value, _: is_service_key(value),
 }
 
 
@@ -230,7 +245,7 @@ class Settings:
     # How new runs choose the size of the nuclear detection copy; None is the present way (run_recipes.py).
     nuclear_scale: str | None = None
     proposal_url: str = ""
-    proposal_token: str = ""
+    proposal_token: str = field(default="", repr=False)
     # The laboratory that a request to the service is for. Never configured: each request of the Web service sets it from the
     # owner of the analysis (proposals.effective_settings).
     proposal_lab: str | None = None
@@ -319,7 +334,7 @@ class Settings:
                                                   int(os.environ.get("CYTELLECT_WORKER_MEMORY_MB", "4096"))),
             nuclear_scale=os.environ.get("CYTELLECT_NUCLEAR_SCALE") or None,
             proposal_url=os.environ.get("CYTELLECT_PROPOSAL_URL", ""),
-            proposal_token=_proposal_token_from_env(),
+            proposal_token=_proposal_token_from_env(runtime),
             proposal_timeout_seconds=int(os.environ.get("CYTELLECT_PROPOSAL_TIMEOUT_SECONDS", "300")),
             proposal_prompt_version=os.environ.get("CYTELLECT_PROPOSAL_PROMPT_VERSION", PROPOSAL_PROMPT_VERSION),
             discussion_prompt_version=os.environ.get("CYTELLECT_DISCUSSION_PROMPT_VERSION", DISCUSSION_PROMPT_VERSION),
