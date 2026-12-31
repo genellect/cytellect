@@ -105,7 +105,7 @@ def run_common_statistics(store, job, output):
         raise
     except (EOFError, OSError, ValueError):
         images = {}
-    result["figure"] = render_common_statistics(result, output, images=images, validated=True,
+    result["figure"] = render_common_statistics(result, output, images=images, validated=True, list_order=rev["config"].get("list_order") or (),
                                                 **({"formats": tuple(formats)} if formats else {}))
     write_json(output / "source-review.json", accepted)
     write_result(output, result)

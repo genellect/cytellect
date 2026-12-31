@@ -327,6 +327,7 @@ def _figure(found: _Collected, job: Mapping[str, Any]) -> None:
     for row in (source, *([max(same, key=lambda row: row["created"])] if same else [])):
         found.add(jobs, row)
         found.files(row["result_dir"], ["result.json"])
+    found.row(revisions, source["revision_id"])  # In which order the images are listed (list_order.py). A figure of a table has none.
     result = found._read(source, "result.json", read_json)
     found.pictures(None, {**result, "spec": {"plot": job["payload"].get("plot")}})
 
