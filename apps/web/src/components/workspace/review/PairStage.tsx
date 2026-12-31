@@ -172,6 +172,8 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
       const requestName=requested?requested.base!==undefined&&field?`${requested.base}${requested.candidate?.(field.id)?"（候補）":""}`:requested.label:"";
       const label=`${pane.group.label}${pane.group.id===design.control_group_id?"（対照）":""}`;
       // The run's state of the field, as the header and the field list say it (#317 A3).
+      // Outlines that are in use while another colour is tried.
+      const hidden=pane.ids.reduce((sum,id)=>sum+(r.inUse(id,target)?.regions??0),0);
       const progress=field?progressText(r.progressOf(field.id,target),r.stageOf(field.id)):"";
       return <section key={pane.group.id} className={styles.pane} aria-label={label} data-strip={domain&&requested?"":undefined}>
         <div><header className={styles.paneHead}>
@@ -182,7 +184,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
             // The chosen field is also the selected one, so measuring and candidates act on what is shown.
             const next=fields.find(value=>value.id===id);onSelect(id,next?channelOf(next).channel:channel);}}>
             {pane.ids.map((id,position)=>{const known=fields.find(item=>item.id===id);return <option key={id} value={id} disabled={!known}>{known?shortName(known):`視野 ${position+1}（読み込み中）`}</option>;})}</select>}
-          <small>{pane.ids.length} 視野{count===null?progress?"":" · 未測定":` · ${targets[target]} ${count}${basis?`（${basis}）`:""}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
+          <small>{pane.ids.length} 視野{count===null?progress?"":hidden?` · 使用中：${targets[target]} ${hidden}`:" · 未測定":` · ${targets[target]} ${count}${basis?`（${basis}）`:""}`}{saved?" · 図の保存時の版":progress?` · ${progress}`:candidate?" · 検出候補":""}</small>
         </header>
         {field&&<WaitingEditLine key={field.id} runtime={r} field={field.id} target={target} onTarget={onTarget} brief/>}</div>
         {domain&&requested&&(values?<RequestedStrip label={requestName} values={values} domain={domain} selected={shownNucleus} onSelect={selectNucleus}/>:<div className={styles.strip}><span className={styles.stripLabel}>{requestName}</span><span>{field?"値なし":""}</span></div>)}
@@ -210,7 +212,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
           style={{width:field.width*layout.scale,height:field.height*layout.scale,flex:"none"}}
           context={savedView?.context??(target==="nucleoli"||target==="nucleoplasm"?((candidate||!value?r.shownCandidate(field.id,"nuclei"):undefined)??r.currentResult(field.id,"nuclei"))?.masks.regions:undefined)}
           contextSelected={savedView?.nucleus??requested?.selection?.selected(field.id)} contextNames={target==="nucleoli"?NUCLEOLUS_CONTEXT:undefined} onDeselect={nucleus=>{if(requested?.selection)requested.selection.select(field.id,nucleus);else onSelect(field.id,channel,undefined);}} active={!!field&&field.id===selectedField}/>:<p className={styles.empty}>画像を読み込み中…</p>}</div>
-        {tablesShown&&field&&!value&&!nuclear&&<div className={styles.paneTable}><p className={styles.tableEmpty}>{progress||"未測定"}</p></div>}
+        {tablesShown&&field&&!value&&!nuclear&&<div className={styles.paneTable}><p className={styles.tableEmpty}>{progress||(r.inUse(field.id,target)?"":"未測定")}</p></div>}
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}

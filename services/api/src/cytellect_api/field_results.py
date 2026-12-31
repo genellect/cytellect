@@ -3,14 +3,17 @@
 The values and the outlines of the regions are read for the fields on screen (`region-result`). Everything else about the
 results of a workspace comes from here, in one answer and from the database alone, however many fields it has.
 """
+from collections import Counter
+from collections.abc import Iterable
 from typing import Annotated, Any
 
 from cytellect_analysis.region_policy import PROTOCOL_BY_MODE
 from fastapi import Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from .acquisition import read_missing_records
-from .db import revisions, rows_by_id
+from .db import in_pieces, revisions, rows_by_id
 from .outcomes import outcome_with_fields
 from .workspace_selection import selection_at
 
@@ -35,6 +38,22 @@ class FieldResult(BaseModel):
     channel_provenance: list[dict[str, Any]] = Field(description="What each channel, named by its ID, was measured from")
     stains: dict[str, str | None] = Field(description="Each channel's stain as the analysis recorded it")
     failure: str | None
+    corrections: int | None = Field(default=None, description="How many outlines were changed by hand (`corrections_in`), of a result in use")
+
+
+def corrections_in(conn, results: Iterable[str]) -> Counter[str]:
+    """How many outlines of these results (by id) were changed by hand since they were found: each region that was added, deleted, drawn
+    again, split or merged, as the column of the statistics counts them (mask_corrections.py). Leaving a region out changes no outline.
+    Every correction is a result made from the one before it: those of all are followed back in one question."""
+    count: Counter[str] = Counter()
+    edit, before = revisions.c.config["region_edit"], revisions.c.config["reuse_revision"].as_string()
+    for some in in_pieces(dict.fromkeys(results)):
+        made = select(revisions.c.id.label("result"), edit.label("edit"), before.label("before")).where(revisions.c.id.in_(some)).cte("made", recursive=True)
+        made = made.union_all(select(made.c.result, edit, before).join(made, revisions.c.id == made.c.before))
+        for rid, change in conn.execute(select(made.c.result, made.c.edit)):
+            if change:
+                count[rid] += len(change["ids"]) if change["operation"] in ("delete", "merge") else 1
+    return count
 
 
 def field_result(store, revision, fid) -> FieldResult:
@@ -74,4 +93,5 @@ def register_field_result_routes(api, store, owner, workspace):
         with store.read() as conn:
             wanted = [(rid, entry["field_id"]) for entry in selection_at(conn, wid)["entries"] if entry["field_id"]
                       for rid in dict.fromkeys([entry.get("revision_id"), *(entry.get("target_revisions") or {}).values()]) if rid]
-            return field_results(store, conn, wid, wanted)
+            count = corrections_in(conn, [rid for rid, _ in wanted])
+            return [result.model_copy(update={"corrections": count[result.revision_id]}) for result in field_results(store, conn, wid, wanted)]

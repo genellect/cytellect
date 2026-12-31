@@ -259,6 +259,34 @@ test("the outlines that come back with their colour say that they hold correctio
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("while another colour is tried the image says which outlines are in use, and is never called unmeasured",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(2);await measureAll(page);
+  await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(page.getByText(/^使用中/)).toHaveCount(0);state.corrections["field-1_c1"]=2;
+  // The detection cannot start: what is in use is all there is to say.
+  let refused=true;await page.route("**/v1/workspaces/w/runs",async route=>route.request().method()==="POST"&&refused?route.fulfill({status:503,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:'{"detail":"analysis_unavailable"}'}):route.fallback());
+  await colourOf(page).selectOption({label:"c2"});await expect(cards(page).nth(0)).toHaveText(/核 0（使用中）$/);await expect(cards(page).nth(1)).toHaveText(/核 0（使用中）$/);
+  const line=page.getByText("使用中：c1 の核 0・修正 2",{exact:true});await expect(line).toBeVisible();await expect(page.getByText(/未測定/).filter({visible:true})).toHaveCount(0);
+  refused=false;await page.reload();await colourOf(page).selectOption({label:"c1"});await expect(cards(page).filter({hasText:/使用中|候補/})).toHaveCount(0);
+  await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(2);await expect(line).toBeVisible();
+  await page.setViewportSize({width:390,height:844});await expect(line).toBeInViewport({ratio:1});expect((await line.boundingBox())!.height).toBeLessThan(26);await page.setViewportSize({width:1280,height:720});
+  // Used, the new ones are what is in use.
+  await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(()=>inUse(state,"field-1")).toBe("c2");await expect(page.getByText(/^使用中/)).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the candidates are read out once when they arrive, and the keyboard goes on after 測定 and after 「この輪郭を使う」",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),candidates=()=>cards(page).filter({hasText:"（候補）"}),said=page.locator("header [role=status]").first();
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(3);await expect(said).toHaveText("検出候補：3 視野");
+  const measure=page.getByRole("button",{name:"測定",exact:true});await cards(page).nth(1).click();await measure.focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-2")).toBe("c1");await expect(measure).toBeFocused();
+  await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).focus();await page.keyboard.press("Enter");await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await expect(cards(page).nth(0)).toBeFocused();
+  await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(3);await measureAll(page);await expect.poll(()=>inUse(state,"field-1")).toBe("c2");await expect(said).toHaveText("");
+  state.corrections["field-1_c1"]=2;await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(3);await expect(said).toHaveText("検出候補：3 視野・手作業の修正 2");
+  // 統計 says how many corrections wait as well.
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();await expect(page.getByRole("group",{name:"検出した輪郭",exact:true}).getByText("検出した輪郭：3 視野 · 手作業の修正 2",{exact:true})).toBeVisible();
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 /** The assistant's answer: the nuclei are in `channel`, or in one of several, and the size of the nucleoli is asked for. */
 async function answers(page:Page,channel:string,among=[channel]){
   const detector={engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8},messages:Array<Record<string,unknown>>=[];

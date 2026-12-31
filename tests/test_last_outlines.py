@@ -84,8 +84,22 @@ def test_the_number_is_that_of_the_outlines_that_were_changed(growing):
     assert growing.found(4) == [("reused", last, 5)]
 
 
+def test_what_is_in_use_says_how_much_of_it_was_changed_by_hand_also_under_another_colour(growing):
+    def said():
+        return {result["revision_id"]: result["corrections"] for result in growing.ask("GET", "adopted-results")}
+    growing.add(6, 7)
+    [(_, one, _), (_, other, _)] = growing.found(6, 7, use=True)
+    assert said() == {one: 0, other: 0}
+    growing.correct(6)
+    two = growing.correct(6, "delete", [], [1])
+    assert said() == {two: 2, other: 0}
+    growing.name(6, nuclei=1)
+    growing.found(6)
+    assert said() == {two: 2, other: 0}
+
+
 def test_many_images_with_many_corrections_ask_for_them_together(growing):
-    """The other writers of the service wait meanwhile: one question for each correction in a row, however many images have as many, and none
+    """The other writers of the service wait meanwhile: one question, however many images have corrections and however many, and none
     where the corrected outlines are in use, for nobody reads the number then."""
     def taken(widths, corrections):
         growing.add(*widths)
@@ -110,7 +124,7 @@ def test_many_images_with_many_corrections_ask_for_them_together(growing):
     # One image more takes the same few more, whether it was corrected often or once.
     (one, _), (two, back_two), (often, back_often), (more, back_more) = taken([3], 1), taken([4, 5], 1), taken([6, 7], 6), taken([8, 9, 10], 6)
     assert often == two and more - often == two - one
-    assert back_often == back_two + 5 and back_more - back_often <= two - one + 1
+    assert back_often == back_two and back_more - back_often <= two - one + 1
 
 
 def test_an_undo_that_no_run_has_seen_is_seen_before_the_other_colour_is_used(growing):

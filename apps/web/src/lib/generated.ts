@@ -4575,6 +4575,11 @@ export interface components {
             };
             /** Failure */
             failure: string | null;
+            /**
+             * Corrections
+             * @description How many outlines were changed by hand (`corrections_in`), of a result in use
+             */
+            corrections?: number | null;
         };
         /**
          * FieldSummarySelection

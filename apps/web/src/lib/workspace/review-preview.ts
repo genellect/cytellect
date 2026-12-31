@@ -34,6 +34,9 @@ export interface ReviewField {
   adopted?: boolean;
   /** The colours that show the nuclei which these results rest on, as the record says, whatever could be read or is hidden now. */
   restsOn?: string[];
+  /** What is in use of each region, also while other stains or settings hide it: its defining channel, its regions, and how many of its
+   * outlines were changed by hand. */
+  used?: Partial<Record<ReviewTarget, {revision: string; channel: string; regions: number; corrections: number}>>;
   metadata?: Record<string,string|number|null>;
   kind?:"analysis"|"reference";referenceFor?:string|null;
   width: number;
@@ -235,6 +238,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
         const mapped = entry?.target_revisions?.[target];
         if (mapped && mapped !== id) return;
         const nuclei = nucleiOf(recipe);if (nuclei) field.restsOn = [...new Set([...field.restsOn ?? [], nuclei])];
+        if (summary && !summary.failure) field.used = {...field.used, [target]: {revision: id, channel: recipe.defining_channel_id, regions: summary.regions, corrections: summary.corrections ?? 0}};
         if (revision && revision.state !== "succeeded") {errors.push("採用した解析版が未完了です。"); return;}
         try {
           if (summary?.failure) throw new Error(summary.failure);

@@ -13142,6 +13142,18 @@
               }
             ],
             "title": "Failure"
+          },
+          "corrections": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrections",
+            "description": "How many outlines were changed by hand (`corrections_in`), of a result in use"
           }
         },
         "type": "object",

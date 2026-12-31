@@ -157,7 +157,7 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
     if(measured)return json({config:{recipe:recipe(measured[2]),measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{},confirmed_channel_ids:[]},masks:{regions:[],metadata:{mask_revision_id:`m-${measured[1]}`}},
       report:{revision_id:path.split("/")[3],protocol_version:"3.0.0",field_failures:[],exclusions:Array.from({length:measured[3]?state.leftOut[`${measured[1]}_${measured[2]}`]??0:0},(_,at)=>({field_id:measured[1],region_id:at+1,reason:"死んだ細胞"})),field_tables:{[measured[1]]:{rows:[]}}}});
     if(path.endsWith("/runs"))return json(state.runs.map(one=>({...one,spec_current:one.steps.every(step=>step.recipe.defining_channel_id===nuclear(step.field_id))})));
-    if(path.endsWith("/revisions"))return json([...state.runs,...state.taken].flatMap(one=>one.steps.map(step=>({id:step.revision_id,state:"succeeded",created:one.created,config:{recipe:step.recipe,field_ids:[step.field_id]}}))));
+    if(path.endsWith("/revisions"))return json([...state.runs,...state.taken].flatMap(one=>one.steps.map(step=>({id:step.revision_id,state:"succeeded",created:one.created,corrections:state.corrections[/^r-(.+?)(~corrected)?$/.exec(step.revision_id)![1]]??0,config:{recipe:step.recipe,field_ids:[step.field_id]}}))));
     if(path.endsWith("/jobs"))return json([]);
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#777"/></svg>'});
     state.unexpected.push(`${method} ${path}`);

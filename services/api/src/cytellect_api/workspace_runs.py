@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 from functools import cache
 from itertools import islice
@@ -28,7 +28,7 @@ from .db import (
     workspace_selections,
     workspaces,
 )
-from .field_results import field_results
+from .field_results import corrections_in, field_results
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
 from .region_enqueue import RunContext, enqueue_region, nuclear_scale_of, raw_version_of
@@ -384,7 +384,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
             _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, used, scale, raw_version, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}), lambda *found: brought.append(found))
-        corrections = corrections_in(conn, {result["id"]: result for _, result in brought})
+        corrections = corrections_in(conn, [result["id"] for _, result in brought])
         for step, result in brought:
             if corrections[result["id"]]:
                 step["corrections"] = corrections[result["id"]]
@@ -532,24 +532,6 @@ def _last_used(conn, run, wanted: Collection[str]) -> Callable[[str, str], Itera
                 if not own or outlines_of(own[-1]) != outlines_of(entry):
                     own.append(entry)
     return used
-
-
-def corrections_in(conn, results: dict[str, dict]) -> Counter[str]:
-    """How many outlines of these results (by id) were changed by hand since they were found: each region that was added, deleted, drawn
-    again, split or merged, as the column of the statistics counts them (mask_corrections.py). Leaving a region out changes no outline.
-    Every correction is a result made from the one before it: those of all are read together, one step back at a time."""
-    count: Counter[str] = Counter()
-    configs, reached = {rid: result["config"] for rid, result in results.items()}, {rid: rid for rid in results}
-    while reached:
-        back = {}
-        for rid, at in reached.items():
-            if edit := configs[at].get("region_edit"):
-                count[rid] += len(edit["ids"]) if edit["operation"] in ("delete", "merge") else 1
-            if before := configs[at].get("reuse_revision"):
-                back[rid] = before
-        configs = {rid: row["config"] for rid, row in rows_by_id(conn, revisions, back.values(), revisions.c.config).items()} if back else {}
-        reached = {rid: before for rid, before in back.items() if before in configs}
-    return count
 
 
 def _start_step(store, settings, conn, run, step, preceding, entry, earlier, used, scale, raw_version, specification, context, position,

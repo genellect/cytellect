@@ -29,7 +29,7 @@ export async function lightReads(page: Page) {
       mask_revision_id: masks?.metadata?.mask_revision_id ?? null, regions: new Set((masks?.regions ?? rows.map(row => ({id: row.region_id}))).map((region: any) => region.id)).size,
       channels: [...new Set(rows.map(row => row.channel_id))], saturated: [...new Set(saturated.map(row => row.channel_id))], channel_provenance: table?.channel_provenance ?? [],
       stains: Object.fromEntries((record?.config?.field_snapshot?.[field]?.image_info?.channels ?? []).map((channel: any) => [channel.channel_id, channel.stain ?? null])),
-      failure: table ? null : (report.field_failures ?? []).find((item: any) => item.field_id === field)?.reason ?? "region_field_analysis_failed"};
+      failure: table ? null : (report.field_failures ?? []).find((item: any) => item.field_id === field)?.reason ?? "region_field_analysis_failed", corrections: record?.corrections ?? 0};
   }
   async function withResults(route: Route, run: any) {
     if (!run?.steps) return run;

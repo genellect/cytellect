@@ -176,7 +176,8 @@ beside the image is the saved one until another one is saved, for the outlines, 
 Nothing is measured or adopted by itself: what is in use stays saved with the corrections by hand and comes back with its colour, also after the
 page was opened again. 測定 (全視野) or 「この輪郭を使う」 takes the new nuclei into use. Picked again after that, a colour shows the outlines that were last in
 use with it as the candidate, without a new detection: with the corrections by hand, whose number stands beside it (「検出候補 · 手作業の修正 2 · 除外 1」: the outlines
-that were changed, and the regions that are left out), and without those that were undone. So do earlier settings of the detection; other settings find the nuclei anew. Nucleoli that were
+that were changed, and the regions that are left out), and without those that were undone. While the screen shows other outlines of an image than the ones in use, or none, the line below
+the image says 「使用中：DAPI の核 250・修正 2」, and its card 「核 250（使用中）」 until there is a candidate, never 「未測定」. 統計 adds the corrections up (「検出した輪郭：3 視野 · 手作業の修正 2」). So do earlier settings of the detection; other settings find the nuclei anew. Nucleoli that were
 found in these nuclei come back in the same way, when they are measured. A result records it as well:
 `nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
 recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe
@@ -266,7 +267,7 @@ Nothing about it shows, except that an image can appear a moment after its card.
 | What | Read |
 |---|---|
 | The fields, their design and their stains | Whole, when the workspace opens and after a change |
-| Each field's adopted results | Their counts, stains and conditions (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
+| Each field's adopted results | Their counts, stains, conditions and number of corrections by hand (`GET /v1/workspaces/{id}/adopted-results`), without outlines or values |
 | The image, outlines and values of a field | When it is on the screen (one field, or the two side by side), and again when it comes back after 120 others |
 | The image of a card in a list | A small one (`size=small`) of the nuclei, or, while they are not known, of the first stain that shows anything, when the card scrolls into view, four at a time |
 | A run | The steps that changed since the last read (`?since=`), a finished one with its counts (`&results=true`) |

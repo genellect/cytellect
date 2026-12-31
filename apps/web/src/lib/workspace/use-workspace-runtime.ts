@@ -1413,6 +1413,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     broughtWith(field:string,target:ReviewTarget):Array<["手作業の修正"|"除外",number]>{const value=shownCandidate(field,target);if(!value)return [];
       const left=new Set(value.result.exclusions.flatMap(one=>one.field_id===field&&one.region_id!==null?[one.region_id]:[])).size;
       return ([["手作業の修正",value.corrections??0],["除外",left]] as const).flatMap(([name,count])=>count?[[name,count]]:[]);},
+    /** What is in use of a region where the screen shows other outlines, or none. */
+    inUse(field:string,target:ReviewTarget){const used=fieldOf(field)?.used?.[target],entry=used&&adapter.selection?.()?.entries.find(value=>value.field_id===field);
+      if(!used||![entry?.revision_id,...Object.values(entry?.target_revisions??{})].includes(used.revision))return undefined;
+      return (shownCandidate(field,target)?.result??runtime.currentResult(field,target))?.revision===used.revision?undefined:used;},
     preview(field:string,target:ReviewTarget){return exclusive("候補をプレビュー中",()=>runInternal(target,field,true));},
     /** Whether a field's nuclear stain is settled enough to detect its nuclei (one channel has the nuclear role). */
     /** The detection after registration is running: the researcher's actions stay available and wait for it. */

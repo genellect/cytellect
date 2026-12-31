@@ -103,7 +103,7 @@ export interface ConnectedResultsProps {
   onReadAgain?:()=>Promise<unknown>;
   /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
    * or still running (measuring other fields first would change what the run was made from), and its actions. */
-  candidates?:{fields:readonly string[];/** Those of which nothing is in use, of any region. */leavable?:readonly string[];adoptable:boolean;actions:ReactNode}|null;
+  candidates?:{fields:readonly string[];/** Those of which nothing is in use, of any region. */leavable?:readonly string[];/** How many outlines of a candidate were changed by hand. */corrections?:ReadonlyMap<string,number>;adoptable:boolean;actions:ReactNode}|null;
   /** The declared experiment design; its derived metadata replaces per-field typing (E-08). */
   experiment?:ExperimentDesign|null;
   /** Hash of the saved stratified design, from the API; a stratum's cohort is bound to it. */
@@ -843,7 +843,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // Outlines that wait beside images in use can be used too, or their images left out: with neither, nothing is compared. An exclusion
   // holds for all regions: it is not offered where something of the images is in use.
   const inUse=items.filter(item=>!item.excluded&&item.result).length,waitingAlone=inUse>0&&!!candidates?.leavable&&unadopted.every(item=>candidates.leavable!.includes(item.fieldId));
-  const candidateGroup=()=><div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{inUse>0&&<p>使用中：{inUse} 視野</p>}{candidates?.actions}
+  const corrected=unadopted.reduce((sum,item)=>sum+(candidates?.corrections?.get(item.fieldId)??0),0);
+  const candidateGroup=()=><div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野{corrected>0?` · 手作業の修正 ${corrected}`:""}</p>{inUse>0&&<p>使用中：{inUse} 視野</p>}{candidates?.actions}
     {waitingAlone&&onLeaveOutCandidates&&<button type="button" disabled={!!busy||disabled||leavingOff} onClick={()=>change("解析対象を更新中…",()=>onLeaveOutCandidates(unadopted.map(item=>item.fieldId)))}>この {unadopted.length} 視野を除外</button>}</div>;
   const leftOutNames=!demo&&onTakeBack&&leftOut.length>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {leftOut.length}</summary>
         {[...new Set(leftOut.map(item=>item.reason??""))].map(reason=>{const own=leftOut.filter(item=>(item.reason??"")===reason);
