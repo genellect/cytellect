@@ -176,6 +176,92 @@ def test_recorded_light_decides_before_the_order():
     assert ids(known, [Colour("CH2", dye), Colour("CH3", dye)]) == ["alexa488", "alexa488-2"] and ids(known, [Colour("CH3", dye), Colour("CH2", dye)]) == ["alexa488-2", "alexa488"]
 
 
+def said(known, *colours):
+    return known.identify([Colour(name, called=called) for name, called in colours])
+
+
+def test_a_stain_in_the_name_of_a_file_of_several_colours_tells_such_files_apart_and_names_none():
+    known = KnownColours()
+    assert said(known, (None, "GFP"), (None, "GFP")) == [("c1", "new"), ("c2", "new")]
+    assert said(known, (None, "GFP"), (None, "GFP")) == [("c1", "position"), ("c2", "position")]
+    # Another stain, and none: without the names they would have gone with those by their order.
+    assert said(known, (None, "RFP"), (None, "RFP")) == [("c1-2", "apart"), ("c2-2", "apart")]
+    assert said(known, (None, None), (None, None)) == [("c1-3", "apart"), ("c2-3", "apart")]
+    assert said(known, (None, "RFP"), (None, "RFP")) == [("c1-2", "position"), ("c2-2", "position")]
+    # A colour that is named by its own record is none of these, and DAPI is not Hoechst when nobody knows which colour it is.
+    assert said(known, ("GFP", None), ("Cy5", None)) == [("gfp", "new"), ("cy5", "new")]
+    known = KnownColours()
+    assert [how for called in ("DAPI", "Hoechst") for _, how in said(known, *((None, called),) * 2)] == ["new"] * 2 + ["apart"] * 2
+
+
+@pytest.mark.parametrize(("names", "how"), [(("Ch1", "Ch2"), "number"), (("Red", "Green"), "shade")])
+def test_numbers_and_shades_join_only_files_that_name_the_same(names, how):
+    known = KnownColours()
+    for stain, found in (("GFP", "new"), ("RFP", "apart"), ("GFP", how)):
+        assert [one for _, one in said(known, *((name, f"{stain} {name}") for name in names))] == [found] * 2
+    # In whatever order they come.
+    assert said(known, *((name, f"GFP {name}") for name in names[::-1])) == [(names[1].lower(), how), (names[0].lower(), how)]
+
+
+def test_the_wavelengths_go_before_the_names_of_the_files():
+    known = KnownColours()
+    known.identify([Colour(None, None, 405, called="GFP"), Colour(None, None, 488, called="GFP")])
+    assert known.identify([Colour(None, None, 488, called="RFP"), Colour(None, None, 405, called="RFP")]) == [("c2", "wavelength"), ("c1", "wavelength")]
+
+
+def test_the_same_stain_joins_nothing_that_the_files_themselves_tell_apart():
+    """Another detector, another light, and another number of colours."""
+    known = KnownColours()
+    assert said(known, ("Ch1", "GFP Ch1"), ("Ch2", "GFP Ch2")) == [("ch1", "new"), ("ch2", "new")]
+    assert said(known, ("Ch2", "GFP Ch2"), ("Ch3", "GFP Ch3")) == [("ch2", "number"), ("ch3", "new")]
+    known = KnownColours()
+    first, second = ([Colour(None, None, light, called="GFP") for light in lights] for lights in ((405, 488), (561, 640)))
+    assert known.identify(first) == [("c1", "new"), ("c2", "new")] and known.identify(second) == [("c1-2", "new"), ("c2-2", "new")]
+    assert known.identify(first[::-1]) == [("c2", "position"), ("c1", "position")]
+    known = KnownColours()
+    assert said(known, *((None, "GFP"),) * 2) == [("c1", "new"), ("c2", "new")] and said(known, *((None, "GFP"),) * 3) == [("c1-2", "new"), ("c2-2", "new"), ("c3", "new")]
+    # The same of an analysis that was read earlier.
+    known = KnownColours()
+    known.add_field(field_before(("GFP Ch1", "GFP Ch2"), ("gfp", "gfp-2")))
+    assert said(known, ("Ch2", "GFP Ch2"), ("Ch3", "GFP Ch3")) == [("gfp-2", "number"), ("ch3", "new")]
+
+
+@pytest.mark.parametrize(("one", "other"), [("100ms", "200ms"), ("20x", "40x"), ("488nm", "490nm"), ("488", "490"), ("ex488", "ex490"), ("50um", "80um"), ("2D", "3D")])
+def test_how_an_image_was_taken_is_no_number_of_a_detector(one, other):
+    known = KnownColours()
+    first = said(known, *((f"{name} {one}", f"GFP {name} {one}") for name in ("Ch1", "Ch2")))
+    second = said(known, *((f"{name} {other}", f"GFP {name} {other}") for name in ("Ch1", "Ch2")))
+    assert [how for _, how in first] == ["new"] * 2 and [name for name, _ in second] == [name for name, _ in first]
+    # Another detector stays another one.
+    assert said(known, *((f"{name} {other}", f"GFP {name} {other}") for name in ("Ch2", "Ch3")))[1][0] not in [name for name, _ in first]
+
+
+def field_before(names, ids, source="filename", files=1):
+    """A field as it was saved before 2026-12-30."""
+    return {"channels": [{"channel_id": one, "label": name, "stain": None, "identity_source": source} for one, name in zip(ids, names, strict=True)],
+            "reading": {"colours": [{"channel_id": one, "name": name} for one, name in zip(ids, names, strict=True)], "files": files}}
+
+
+def test_the_colours_of_an_analysis_that_is_there_are_found_again():
+    for names, ids, now in ((("GFP", "GFP"), ("gfp", "gfp-2"), (None, None)), (("GFP Ch1", "GFP Ch2"), ("gfp", "gfp-2"), ("Ch1", "Ch2")),
+                            (("DAPI Red", "DAPI Green", "DAPI Blue"), ("dapi", "dapi-2", "dapi-3"), ("Red", "Green", "Blue")),
+                            (("EdU Red", "EdU Green", "EdU Blue"), ("edured", "edugreen", "edublue"), ("Red", "Green", "Blue"))):
+        known = KnownColours()
+        known.add_field({**field_before(names, ids), "given": {ids[1]: {"role": "nuclear", "stain": "Lamin"}}})
+        assert [one for one, _ in said(known, *zip(now, names, strict=True))] == [*ids]
+        other = [name.replace(names[0].split()[0], "RFP") for name in names]
+        assert {how for _, how in said(known, *zip(now, other, strict=True))}.isdisjoint(("position", "number", "shade"))
+    # One colour has a name of its own.
+    known, before = KnownColours(), field_before(("DAPI", "GFP"), ("dapi", "gfp"))
+    before["channels"][0]["identity_source"] = "ome_metadata"
+    known.add_field(before)
+    assert said(known, ("DAPI", None), (None, "GFP")) == [("dapi", "name"), ("gfp", "position")]
+    # Two files with a colour each: these are names.
+    known = KnownColours()
+    known.add_field(field_before(("DAPI", "GFP"), ("dapi", "gfp"), files=2))
+    assert known.identify([Colour("GFP"), Colour("DAPI")]) == [("gfp", "name"), ("dapi", "name")]
+
+
 def test_exported_colours_are_their_own():
     known = KnownColours()
     known.identify(named("Red", "Green", "Blue"))

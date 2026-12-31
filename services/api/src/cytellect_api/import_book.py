@@ -13,7 +13,7 @@ from typing import Any, Protocol
 from cytellect_analysis.region_contracts import RegionFieldMetadata
 from sqlalchemy import bindparam, delete, select, update
 
-from .channel_assignments import assignments_at, entries_of
+from .channel_assignments import assignments_at, entries_of, said_by_person
 from .db import (
     FIELD_ORDER,
     fields,
@@ -81,7 +81,7 @@ class Book:
             self._used = {(row.id, key) for row in conn.execute(select(imports.c.id, imports.c.choices).where(imports.c.workspace_id == wid).order_by(imports.c.id))
                           for key in row.choices.get("use", ())}
             self.forms = self._forms(conn)
-            self.given = entries_of(assignments_at(conn, wid))
+            self.given = entries_of(said_by_person(assignments_at(conn, wid)))
             self._started = (conn.execute(select(jobs.c.payload).where(jobs.c.id == self.job["id"])).scalar_one() or {}).get("again", 0)
 
     def _forms(self, conn) -> dict[str, Any]:
@@ -219,7 +219,7 @@ class Book:
             "import_form": found["form"], "import_path": found["path"],
             "made_of": {**found["made_of"], "read": {
                 "lacks": sum(len(lost["planes"]) for lost in reading.get("not_read", ())), "passing": found["passing"],
-                "colours": [[one["number"], one["channel_id"], one.get("matched", "new")] for one in reading["colours"]]}}}
+                "colours": [[one["number"], one["channel_id"], "apart" if one.get("apart") else one.get("matched", "new")] for one in reading["colours"]]}}}
 
     @staticmethod
     def _back(found: Mapping[str, Any], former: Mapping[str, Any], same: bool) -> Back:
@@ -497,5 +497,6 @@ def brief(info, given=()) -> dict[str, Any] | None:
     if info.get("kind") != "region-2d":
         return None
     reading = info.get("reading") or {}
-    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground"))},
+    return {"channels": info["channels"], "reading": {"colours": reading.get("colours", []), "bright_ground": bool(reading.get("bright_ground")),
+                                                         "files": len(reading.get("sources", ()))},
             "given": {one["channel_id"]: {"stain": one["stain"], "role": one["role"]} for one in given}}

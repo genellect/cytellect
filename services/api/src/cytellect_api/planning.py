@@ -2,6 +2,7 @@
 from copy import deepcopy
 from typing import Annotated
 
+from cytellect_analysis.compartment_review import found_alike
 from cytellect_analysis.plan_adoption import SAFE_ERROR_CODES, resolve_plan
 from cytellect_analysis.planning import PlanInput, PlanSnapshot, snapshot_plan
 from fastapi import Depends, HTTPException
@@ -11,7 +12,7 @@ from .request_body import Checked
 
 def inherit_plan_resolution(config, parent_config):
     resolution = deepcopy(parent_config.get("plan_resolution"))
-    if resolution is not None and (config["recipe"] != parent_config["recipe"]
+    if resolution is not None and (not found_alike(config["recipe"], parent_config["recipe"])
                                    or config.get("measurement") != parent_config.get("measurement")):
         # Consent to a prior change is not consent to a different actual recipe.
         resolution["changes_acknowledged"] = False

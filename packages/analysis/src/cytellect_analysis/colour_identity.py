@@ -9,6 +9,9 @@ image and Hoechst in another one show the same (each keeps its name). What the r
 with others of such pictures. Recorded wavelengths decide before the order. Only
 between colours that no file names does the order decide, in fields of as many colours, and the reading of the field says so. One
 colour alone has no order: without a record it goes with the others that have none.
+
+What a colour is called and which colour it is are two questions. A stain in the name of a file with several colours names none of them,
+but it tells such files apart: unnamed colours of two of them go together, by their order, only when both files name the same (``called``).
 """
 from __future__ import annotations
 
@@ -19,8 +22,8 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Literal
 
-Matched = Literal["new", "name", "nuclear", "shade", "wavelength", "number", "position"]
-Relation = Literal["name", "nuclear", "shade", "wavelength", "number", "different", "unknown"]
+Matched = Literal["new", "apart", "name", "nuclear", "shade", "wavelength", "number", "position"]
+Relation = Literal["name", "word", "nuclear", "shade", "wavelength", "number", "different", "unknown"]
 
 # Dyes and proteins as microscopes and researchers write them, and the one word for each.
 STAINS: tuple[tuple[str, str], ...] = (
@@ -42,6 +45,9 @@ CAMERA = re.compile(r"camera|hamamatsu|orca|andor|zyla|ixon|coolsnap|photometric
 PART = re.compile(r"(?:ch|chs|cha|chan|channel|track|tr|cam|camera|pmt|hyd|sd|det|detector|fl|fluo|fluorescence|seq|series|img|image|mono|widefield|wf"
                   r"|confocal|conf|default|unknown|untitled|none|spinning|disk|raw|projection|sim|sted|ex|em)\d*|op\d+ch|(?:ch\d+)?(?:sk\d+)?(?:fk\d+)?(?:fl\d+)?"
                   r"|t|[23]d|\d+(?:nm|ms|um|x)|[3-8]\d\d")
+# Of these, what says how an image was taken, and not with which detector: exposure, magnification, a size, the light, "3D". It can differ
+# between two images of one colour; the light is compared as it is recorded (_light).
+TAKEN_WITH = re.compile(r"\d+(?:nm|ms|um|x)|[3-8]\d\d|(?:ex|em)\d+|[23]d")
 # Words that count in one file and name in another one: "C3" beside "C1" and "C2" is a number, beside "DAPI" a protein; "Live" is a
 # way to look at a sample, or a stain beside "Dead". They are names where another colour of the file has one.
 EITHER = re.compile(r"[cwtd]\d+|live")
@@ -99,6 +105,10 @@ class Colour:
     nuclear: bool = False  # the researcher said that it shows the nuclei
     given: bool = False  # by the researcher, and by no file
     bright: bool = False  # a part of a picture on a bright ground (DAB, H&E, a photograph): its red is no light of a dye
+    # The stain in the name of its file, of which nobody knows whether it is that of this colour, with the name that the file itself gives
+    # it: "GFP", "DAPI Red". Before 2026-12-30 such colours were called so.
+    called: str | None = None
+    among: int = 0  # how many colours its file has (together)
 
     def _named(self, text: str | None) -> tuple[frozenset[str], str]:
         words = words_of(text)
@@ -134,6 +144,10 @@ class Colour:
         return not (self.stain or self.shade or self.transmitted)
 
     @property
+    def only_called(self) -> bool:
+        return bool(self.called) and not self.stain
+
+    @property
     def silent(self) -> bool:
         return self.nameless and not (self.count or self.excitation_nm or self.emission_nm)
 
@@ -141,7 +155,22 @@ class Colour:
 def together(colours: Sequence[Colour]) -> list[Colour]:
     """The colours of one file, which are looked at together: where one has a name, "C3" and "Live" beside it are names, too."""
     names = any(colour.stain for colour in colours)
-    return [replace(colour, among_names=names) for colour in colours]
+    return [replace(colour, among_names=names, among=len(colours)) for colour in colours]
+
+
+def _same_word(one: Colour, other: Colour) -> bool:
+    return bool(one.called and other.called) and related(Colour(one.called), Colour(other.called)) in ("name", "shade")
+
+
+def _called_alike(one: Colour, other: Colour) -> bool:
+    """Whether the names of their files say the same stain, and nothing that the files themselves say speaks against it: as many colours, no
+    other light, no other number of a detector and no other shade."""
+    if not one.called or not other.called or one.among != other.among or _light(one, other) == "different":
+        return False
+    first, second = ({word for word in re.findall(r"[^\W_]+", colour.called.casefold())
+                      if SHADE.fullmatch(word) or PART.fullmatch(word) and re.search(r"\d", word) and not TAKEN_WITH.fullmatch(word)}
+                     for colour in (one, other) if colour.called)
+    return (not first or not second or first == second) and _same_word(one, other)
 
 
 def _light(one: Colour, other: Colour) -> Relation | None:
@@ -166,8 +195,12 @@ def related(one: Colour, other: Colour) -> Relation:
     """Whether two colours are the same, and by what that is known."""
     if one.bright != other.bright:
         return "different"
+    if _called_alike(one, other):
+        return "word"
     if one.transmitted and other.transmitted:
         return "name"
+    if (one.only_called or other.only_called) and not one.given and not other.given:
+        return _light(one, other) or "different"  # the names of their files differ, or only one has a name
     if _shows_nuclei(one) and _shows_nuclei(other) and one.stain != other.stain:
         return "nuclear"
     if one.stain and other.stain:
@@ -185,6 +218,17 @@ def related(one: Colour, other: Colour) -> Relation:
             return "number"
         return "different" if re.sub(r"\d+", "", one.count) == re.sub(r"\d+", "", other.count) else "unknown"
     return "unknown"
+
+
+def _called_before(image_info: Mapping[str, Any], read: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """The colours of a field that was read before 2026-12-30 which have their names from that of a file with several colours."""
+    reading, channels = image_info.get("reading") or {}, image_info.get("channels", [])
+    named = {one["channel_id"]: read[one["channel_id"]].get("name") or "" for one in channels if one.get("identity_source") == "filename" and one["channel_id"] in read}
+    # Of several files each names its own colours. Several of one name are of one file.
+    of_one = reading.get("files", len(reading.get("sources", ()))) == 1 or len(named) > 1 and len({*named.values()}) == 1
+    if len(read) < 2 or not of_one or any(read[name].get("dye") for name in named) or any(one.get("of_file") for one in read.values()):
+        return {}
+    return {name: said for name, said in named.items() if Colour(said).stain or Colour(said).shade}
 
 
 @dataclass
@@ -210,6 +254,7 @@ class KnownColours:
         """A field as it is saved, whichever way it came in."""
         reading = image_info.get("reading") or {}
         read, bright = {one["channel_id"]: one for one in reading.get("colours", [])}, bool(reading.get("bright_ground"))
+        before = _called_before(image_info, read)
         pairs, more_said = [], list[tuple[str, Colour]]()
         for channel in image_info.get("channels", []):
             name = channel["channel_id"]
@@ -217,8 +262,8 @@ class KnownColours:
             if given.get("stain") or given.get("role") == "nuclear":
                 more_said.append((name, Colour(given.get("stain"), nuclear=given.get("role") == "nuclear", given=True, bright=bright)))
             if more := read.get(name):
-                pairs.append((name, Colour(more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"), bool(more.get("transmitted")),
-                                           bright=bright)))
+                pairs.append((name, Colour(None if name in before else more.get("name"), more.get("dye"), more.get("excitation_nm"), more.get("emission_nm"),
+                                           bool(more.get("transmitted")), bright=bright, called=before.get(name) or more.get("of_file"))))
             else:
                 pairs.append((name, Colour(channel.get("label") if channel.get("label") != name else None, channel.get("stain"))))
         if pairs:
@@ -230,9 +275,9 @@ class KnownColours:
     def relation(self, colour: Colour, name: str) -> Relation:
         """What a colour is to all that is known of an id."""
         found = {related(colour, other) for other in self.said[name]}
-        if "different" in found and found.isdisjoint(("name", "nuclear", "shade")):
+        if "different" in found and found.isdisjoint(("name", "word", "nuclear", "shade")):
             return "different"
-        order: tuple[Relation, ...] = ("name", "nuclear", "shade", "wavelength", "number")
+        order: tuple[Relation, ...] = ("name", "word", "nuclear", "shade", "wavelength", "number")
         return next((one for one in order if one in found), "unknown")
 
     def _nearness(self, colour: Colour, name: str) -> tuple[int, int]:
@@ -241,8 +286,8 @@ class KnownColours:
         said = self.said[name]
         lights = {_light(colour, other) for other in said}
         light = 0 if "wavelength" in lights else 2 if lights == {"different"} else 1
-        written = {(other.name or "").casefold() for other in said}
-        return light, (colour.name or "").casefold() not in written
+        written = {(other.called or other.name or "").casefold() for other in said}
+        return light, (colour.called or colour.name or "").casefold() not in written
 
     def identify(self, given: Sequence[Colour]) -> list[tuple[str, Matched]]:
         """The id of each colour of a new field, and how it was found. The field is then known, too."""
@@ -253,13 +298,14 @@ class KnownColours:
             used.add(name)
 
         relations = {(index, name): self.relation(colour, name) for index, colour in enumerate(colours) for name in self.said}
-        levels: tuple[Matched, ...] = ("name", "nuclear", "shade", "wavelength", "number")
+        levels: tuple[Literal["name", "word", "nuclear", "shade", "wavelength", "number"], ...] = ("name", "word", "nuclear", "shade", "wavelength", "number")
         for level in levels:
             pairs = [(*self._nearness(colours[index], name), index, place, name) for place, name in enumerate(self.said)
                      for index in range(len(colours)) if relations[index, name] == level]
             for _, _, index, _, name in sorted(pairs):
                 if index not in found and name not in used:
-                    take(index, name, level)
+                    own = colours[index]  # among files that name the same: by what the file itself says of it, or by its place
+                    take(index, name, level if level != "word" else "name" if own.stain else "shade" if own.shade else "number" if own.count else "position")
         def fits(index: int, name: str) -> bool:
             """Whether a colour may have an id by its place: only when nobody names it, here and there, so that a name is never given
             to one by its place. Of one colour alone the place says nothing: all that say nothing are one."""
@@ -286,6 +332,12 @@ class KnownColours:
             taken.add(name.casefold())
             take(index, name, "new")
         result = [found[index] for index in range(len(colours))]
+        if any(how == "new" for _, how in result) and any(colour.called for said in ([*colours], *self.said.values()) for colour in said):
+            # Whether it is new for that name alone: without it, it would have gone with a colour that is there.
+            bare = KnownColours({name: [replace(one, called=None) for one in said] for name, said in self.said.items()}, list(self.orders))
+            alike = bare.identify([replace(colour, called=None) for colour in colours])
+            result = [(name, "apart" if how == "new" != other and not any(_same_word(colour, one) for one in self.said[like]) else how)
+                      for (name, how), (like, other), colour in zip(result, alike, colours, strict=True)]
         self.add((name, colour) for (name, _), colour in zip(result, colours, strict=True))
         return result
 

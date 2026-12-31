@@ -120,7 +120,7 @@ for (const {slow = false, ...viewport} of [{width:1920,height:1080},{width:1440,
   await expect(page.getByText("見本：BBBC007v1 A9 · CC0 1.0", {exact: true})).toBeVisible();
   await page.getByTestId("file-input").setInputFiles([chosenFile("A01.nd2")]);
   // No recorded name says which image shows nuclei: the researcher picks it by looking, or says there is none (#337).
-  const picker = page.getByRole("region", {name: "核の画像", exact: true});
+  const picker = page.getByRole("region", {name: "核の色",exact:true});
   await expect(picker.getByRole("heading", {name: "核が写っている画像を選ぶ"})).toBeVisible();
   await expect(picker.getByRole("button")).toHaveText(["c1", "c2", "核の画像はない"]);
   await picker.getByRole("button", {name: "核の画像はない", exact: true}).click();
@@ -144,7 +144,7 @@ for (const {slow = false, ...viewport} of [{width:1920,height:1080},{width:1440,
   if (slow) {await page.waitForTimeout(1_500); await expect(page.locator("[role=alert]").filter({hasText: /核/})).toHaveCount(0); expect(runCount).toBe(0);
     // Asked for, the measurement says what it needs; saving the stains answers that, and the detection goes on by itself.
     await page.getByRole("button", {name: "測定", exact: true}).click();
-    await expect(page.locator("[role=alert]").filter({hasText: "核の検出には、核染色の指定が必要です。"})).toBeVisible();}
+    await expect(page.locator("[role=alert]").filter({hasText: "核の検出には、核の色の指定が必要です。"})).toBeVisible();}
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();
   await page.getByRole("button", {name: "染色対応", exact: true}).click();

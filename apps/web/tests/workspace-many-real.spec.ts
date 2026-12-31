@@ -2,7 +2,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {execFileSync} from "node:child_process";
 
 /** More images than a workspace could once hold (requirement I07), with the real service: all of them come, and they are there when the
- * workspace is opened again. Each image is a plain area with a number of its own; no nuclei are looked for. */
+ * workspace is opened again. Each image is a plain area with a number of its own, in which there are no nuclei to find. */
 const python = process.env.CYTELLECT_TEST_PYTHON, api = process.env.CYTELLECT_TEST_API_ORIGIN, origin = process.env.CYTELLECT_WEB_URL, data = process.env.CYTELLECT_TEST_DATA_DIR;
 const cards = (page: Page) => page.getByRole("complementary", {name: "視野一覧"}).locator("[class*=fieldCard]");
 const images = (count: number) => (JSON.parse(execFileSync(python!, ["-B", "-c", ["import base64,io,json,sys,numpy as np,tifffile", "def one(n):", " out=io.BytesIO();tifffile.imwrite(out,np.full((64,64),n+1,np.uint16));return base64.b64encode(out.getvalue()).decode()",
@@ -21,8 +21,8 @@ for (const count of [101, 300]) test(`${count} images come and are there when th
   await expect(cards(page).first()).toBeVisible({timeout: 300_000});lap("the first image");
   await expect(page.locator("footer").getByRole("status").filter({hasText: /画像|ファイル/})).toHaveText(`画像を ${count} 枚追加`, {timeout: 900_000});lap("all images");
   await expect(cards(page)).toHaveCount(count);
-  await page.getByRole("region", {name: "核の画像"}).getByRole("button", {name: "核の画像はない", exact: true}).click();
-  await expect(page.getByRole("region", {name: "核の画像"})).toHaveCount(0, {timeout: 60_000});
+  // One colour each: nothing is asked, and nothing stands before the images.
+  await expect(page.getByRole("region", {name: "核の色",exact:true})).toHaveCount(0);
   began = Date.now();await page.reload();await expect(cards(page)).toHaveCount(count, {timeout: 120_000});lap("opened again");
   // The last one can be opened, and looks like the first.
   await cards(page).last().click();await expect(page.getByRole("group", {name: new RegExp(`^place ${count}`)})).toBeVisible({timeout: 60_000});lap("the last image");

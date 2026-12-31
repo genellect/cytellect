@@ -40,9 +40,9 @@ test("fields reach real independent-unit comparison and editable exports", async
     await expect(page.getByTestId("file-input")).toBeEnabled();
     await page.getByTestId("file-input").setInputFiles(files);
     // Unpaired groups with typed independent units: added without a form, groups are entered in statistics.
-    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の画像を選択|核\s+\d/})).toHaveCount(4, {timeout:120000});
+    await expect(page.getByRole("complementary", {name:"視野一覧"}).getByRole("button").filter({hasText:/未測定|核の色を選択|核\s+\d/})).toHaveCount(4, {timeout:120000});
     // Of real images the product finds the nuclear stain itself. Where it asks: workspace-imports.spec.ts.
-    await expect(page.getByRole("region", {name:"核の画像"})).toHaveCount(0, {timeout:120000});
+    await expect(page.getByRole("region", {name:"核の色",exact:true})).toHaveCount(0, {timeout:120000});
     // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
     await page.locator("summary[aria-label='画像の設定']").click();
     await page.getByRole("button", {name:"染色対応", exact:true}).click();

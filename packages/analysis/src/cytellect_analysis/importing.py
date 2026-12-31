@@ -75,7 +75,7 @@ from .import_sets import (
     stem,
 )
 from .import_words import MAY_HAVE_GONE
-from .nuclear_colour import that_shows_nuclei
+from .nuclear_colour import nuclei_among
 from .open_images import (
     Channel,
     ImageFile,
@@ -975,10 +975,14 @@ class Reading:
                     if words is not None and shows is not None:
                         # The stain in the name of a picture is the one of red, green and blue that shows nearly all there is.
                         colour.written, colour.stain = (words.colour, words.stain) if place == shows else (None, None)
-                    elif words is not None:
-                        # Of three colours that one file has, nobody knows which one is the stain in its name.
-                        colour.written = " ".join(filter(None, (words.colour, colour.said.name if len(colours) > 1 else None))) or None
-                        colour.stain = words.stain if len(colours) == 1 else None
+                    elif words is not None and len(colours) == 1:
+                        colour.written, colour.stain = words.colour, words.stain
+                    elif words is not None and len(views) > 1 and colour.said.name:
+                        # A name says one thing, and nobody knows of which colour of its file: that one may be named after several stains, of
+                        # which only one is known, and in another order. Among several files it still tells them apart: "DAPI Red".
+                        colour.written = " ".join(filter(None, (words.colour, colour.said.name)))
+                    elif words is not None and words.colour and ((said := Colour(words.colour)).stain or said.shade):  # and does not only count (ch00)
+                        colour.called = " ".join(filter(None, (words.colour, colour.said.name)))  # Colour.called
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
             if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
@@ -1053,7 +1057,8 @@ class Reading:
                 written.outlines[name] = saved(folder / f"outline-{name}.npy", planes.outline)
             written.channels.append(channel)
             written.colours.append({"channel_id": name, "number": colour.number, "name": own.name, "dye": own.dye, "excitation_nm": own.excitation_nm,
-                                    "emission_nm": own.emission_nm, "transmitted": own.transmitted, "matched": matched})
+                                    "emission_nm": own.emission_nm, "transmitted": own.transmitted, "matched": "new" if matched == "apart" else matched, "apart": matched == "apart",
+                                    "of_file": own.called and own.called[:120]})
             written.said.append(replace(colour.said, name=channel["label"], dye=channel["stain"], transmitted=own.transmitted))
         # One OME-TIFF has one type for all colours, and the arrays are to say the same.
         if written.kinds:
@@ -1065,12 +1070,12 @@ class Reading:
                     written.arrays[name] = saved(folder / f"channel-{name}.npy", np.load(folder / f"channel-{name}.npy").astype(written.kind))
         return written
 
-    def _nuclei(self, written: Written, folder: Path, bright: bool) -> str | None:
-        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei."""
+    def _nuclei(self, written: Written, folder: Path, bright: bool) -> tuple[str | None, str | None]:
+        """The colour that shows the nuclei by its pixels, where none is named after a stain of the nuclei, or else the likely one."""
         light = [one["channel_id"] for one in written.colours if not one["transmitted"]]
         if bright or not 1 < len(light) <= MOST_COMPARED or any(stain_of(channel["stain"]) in DNA for channel in written.channels):
-            return None
-        return that_shows_nuclei({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
+            return None, None
+        return nuclei_among({name: np.load(folder / f"{'outline' if name in written.outlines else 'channel'}-{name}.npy", mmap_mode="r") for name in light})
 
     def _ids(self, taken: Sequence[Taken], evidence: Sequence[Colour], before: Sequence[Sequence[Any]]) -> list[tuple[str, str]]:
         """The ids of the colours. An image that is only read in another way keeps those that it had."""
@@ -1096,14 +1101,17 @@ class Reading:
             bits=None if mode == "projection" and len(heights) > 1 else picture.bits, pixel_size_um=size, channels=tuple(written.said)), written.kind)
         count, times = view.sizes["Z"], view.sizes["T"]
         place = picture.place_um if picture.place_um and any(picture.place_um) else None
+        nuclei, likely = self._nuclei(written, folder, bright)
         reading = {
             "import_id": self.import_id, "sources": [{"path": file.path, "sha256": self._hash(file), "bytes": file.bytes} for file in source.files(settings)],
             "format": opened.format or "不明", **reader_of(opened), "place_um": [float(value) for value in place] if place else None, "form": seen.form,
             "colours": written.colours,
+            "resolution": {"size": picture.resolution[0], "unit": picture.resolution[1]} if picture.resolution and not picture.pixel_size_um else None,
             "heights": {"count": count, "mode": mode, "first": heights[0], "last": heights[-1],
                         "step_um": picture.z_step_um or step_between(source.stands)} if count > 1 else None,
             "times": {"count": times, "used": moment, "step_s": picture.time_step_s, "used_s": when(picture, moment)} if times > 1 else None,
-            "nuclei": self._nuclei(written, folder, bright), "axis": view.axis, "exported": exported, "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
+            "nuclei": nuclei, "nuclei_likely": likely, "axis": view.axis, "exported": exported,
+            "bright_ground": bright, "inverted": picture.inverted, "lines_over_time": view.lines, "upright": picture.upright,
             "not_read": written.lost, "cut_off": opened.cut, **{name: value for name, value in facts_of(seen, bool(written.lost)).items() if value is not None}}
         pixel = {"pixel_size_x_um": size[0], "pixel_size_y_um": size[1]} if size else None
         acquisition = record_from_ome(ElementTree.fromstring(document), ids).model_dump()
@@ -1361,10 +1369,13 @@ def named(own: str, position: str | None = None) -> str:
 def evidence_of(colour: Taken) -> tuple[Colour, str]:
     """What is known of a colour, and from where: from its file, or from the name of its file when that says more."""
     own = said_of(replace(colour.said, name=plain_text(colour.said.name) or None, dye=plain_text(colour.said.dye) or None))
-    if own.stain or own.transmitted or not (colour.written or colour.stain):
+    if own.stain or own.transmitted:
+        return own, "ome_metadata" if own.name or own.dye else "unresolved"
+    own = replace(own, called=colour.called)
+    if not (colour.written or colour.stain):
         return own, "ome_metadata" if own.name or own.dye else "unresolved"
     named_ = said_of(Channel(name=colour.written, dye=colour.stain))
-    return replace(named_, excitation_nm=own.excitation_nm, emission_nm=own.emission_nm), "filename"
+    return replace(named_, excitation_nm=own.excitation_nm, emission_nm=own.emission_nm, called=colour.called), "filename"
 
 
 def specification(name: str, said: Colour, source: str, number: int) -> dict[str, Any]:

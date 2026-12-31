@@ -361,8 +361,8 @@ test("two analyses behind the list both come to their detection; one without a n
   const free = new Promise<void>(done => { go = done; });
   await context.route(/\/incoming\//, async route => { await free; await route.continue(); });
   const addresses: string[] = [];
-  // The third one has two stains whose names say nothing of nuclei.
-  for (const images of [IMAGES, SECOND_FIELD, IMAGES.map(({ bytes }, index) => ({ name: `field-${["marker1", "marker2"][index]}.tif`, bytes }))]) {
+  // The third one has one colour each of two images that stayed apart: nothing says which of the two colours shows nuclei.
+  for (const images of [IMAGES, SECOND_FIELD, IMAGES.map(({ bytes }, index) => ({ name: ["A01_c1.tif", "B02_c2.tif"][index], bytes }))]) {
     await drop(page, images);
     await expect(page).toHaveURL(/\?id=[\w-]+$/);
     addresses.push(new URL(page.url()).search);
@@ -379,7 +379,7 @@ test("two analyses behind the list both come to their detection; one without a n
   expect(await Promise.all(addresses.map(address => runs(page, address)))).toEqual([1, 1, 0]);
   // Opened, it asks for what it needs.
   await link(addresses[2]).click();
-  await expect(page.getByText("核の画像を選択").first()).toBeVisible();
+  await expect(page.getByText("核の色を選択").first()).toBeVisible();
 });
 
 test("what one person searched is not there for the next one in the same tab", async ({ page }) => {

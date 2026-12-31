@@ -7983,6 +7983,23 @@
             },
             "type": "array",
             "title": "Assignments"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image",
+                  "as_person",
+                  "as_name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -8065,6 +8082,23 @@
               }
             ],
             "title": "Field Ids"
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "image",
+                  "as_person",
+                  "as_name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
           }
         },
         "additionalProperties": false,
@@ -9042,6 +9076,24 @@
             ],
             "title": "Matched",
             "default": "new"
+          },
+          "of_file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of File"
+          },
+          "apart": {
+            "type": "boolean",
+            "title": "Apart",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -12744,6 +12796,16 @@
             "minItems": 1,
             "title": "Colours"
           },
+          "resolution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolutionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "heights": {
             "anyOf": [
               {
@@ -12879,6 +12941,20 @@
               }
             ],
             "title": "Nuclei"
+          },
+          "nuclei_likely": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nuclei Likely"
           }
         },
         "additionalProperties": false,
@@ -25464,6 +25540,35 @@
           "field_ids"
         ],
         "title": "ResegmentInput"
+      },
+      "ResolutionRead": {
+        "properties": {
+          "size": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Size"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "size"
+        ],
+        "title": "ResolutionRead",
+        "description": "What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used."
       },
       "ReviewInput": {
         "properties": {

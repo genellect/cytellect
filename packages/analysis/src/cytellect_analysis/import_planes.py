@@ -229,6 +229,7 @@ class Taken:
     read: Callable[[], Planes]
     written: str | None = None  # the part of the name of its file that says the colour
     stain: str | None = None  # that this names
+    called: str | None = None  # Colour.called
 
 
 def _held(planes: Planes) -> Callable[[], Planes]:

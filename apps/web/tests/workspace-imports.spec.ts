@@ -76,28 +76,26 @@ async function openFromExperiment(page:Page){
   await page.getByRole("button",{name:/1 群の記述/}).click();
   await page.locator("[class*=fieldButton],[class*=unassignedTable] th button").filter({hasText:"0"}).first().click();
 }
-for(const [how,keep,given] of [
+for(const [how,keep] of [
   ["is opened by the researcher",page=>cards(page).filter({hasText:"0"}).first().click()],
   ["stands there when more files are added",page=>page.getByTestId("file-input").setInputFiles([chosenFile("B.czi")])],
   ["is opened from the experiment",openFromExperiment],
-  ["is opened from the experiment after it gave way",openFromExperiment,true],
-] as Array<[string,(page:Page)=>Promise<void>,boolean?]>)test(`an image whose nuclei nobody knows, and that ${how}, does not give way to one whose nuclei are known`,async({page,context})=>{
+] as Array<[string,(page:Page)=>Promise<void>]>)test(`an image whose nuclei nobody knows, and that ${how}, stays when one comes whose nuclei are known`,async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:unnamed}),{service}=state;
   service.until=1;
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi"].map(name=>chosenFile(name)));
-  // The page itself shows the first image, and asks about it.
-  const shown=page.getByRole("region",{name:"核の画像",exact:true});
-  await expect(cards(page)).toHaveCount(1);await expect(shown).toBeVisible();
-  if(!given)await keep(page);
+  // The first image is shown, with the choice above it.
+  const shown=page.getByRole("region",{name:"核の色",exact:true});
+  await expect(cards(page)).toHaveCount(1);await expect(shown).toBeVisible();await expect(page.getByRole("group",{name:/^0 /}).first()).toBeVisible();
+  await keep(page);
   service.until=Infinity;
   await expect(cards(page).filter({hasText:"A"}).first()).toContainText("（候補）");
-  if(given){await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await keep(page);}
-  await page.waitForTimeout(500);await expect(shown).toBeVisible();
+  await page.waitForTimeout(500);await expect(shown).toBeVisible();await expect(page.getByRole("group",{name:/^0 /}).first()).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("an image whose nuclei nobody knows gives way once: the run that it belongs to can be chosen",async({page,context})=>{
+test("an image whose nuclei nobody knows is shown in its run, and the other run can be chosen",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:unnamed});
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi"].map(name=>chosenFile(name)));
@@ -108,31 +106,32 @@ test("an image whose nuclei nobody knows gives way once: the run that it belongs
     fields:{[first]:place("r1"),[second]:place("r2")}} satisfies ExperimentDesign,spec={channel_assignment_version:state.roles.version,target:"nuclei",settings:{},processing:null,measurement:null,experiment};
   state.specification={version:state.specification.version+1,spec};
   await page.reload();
-  const runs=page.getByRole("combobox",{name:"実験回",exact:true}),question=page.getByRole("region",{name:"核の画像",exact:true});
-  await expect(runs).toHaveValue("r2");
-  await runs.selectOption("r1");
-  await page.waitForTimeout(500);await expect(question).toBeVisible();
+  const runs=page.getByRole("combobox",{name:"実験回",exact:true}),question=page.getByRole("region",{name:"核の色",exact:true});
+  // The first image stays, with the choice above it; so it is when its run is chosen again.
+  await expect(runs).toHaveValue("r1");await expect(question).toBeVisible();
+  await runs.selectOption("r2");await expect(question).toHaveCount(0);
+  await runs.selectOption("r1");await page.waitForTimeout(500);await expect(question).toBeVisible();
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("an image whose nuclei nobody knows holds no other back: it is asked about where it is opened, also while the others are looked at",async({page,context})=>{
+test("an image whose nuclei nobody knows holds no other back: it is shown, with the choice above it, and the others are looked at meanwhile",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:path=>path==="A.czi"?stained:{channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))}});
   let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
   await page.route("**/v1/workspaces/w/runs",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["0.czi","A.czi","B.czi"].map(name=>chosenFile(name)));
   await expect(cards(page)).toHaveCount(3);
-  const question=page.getByRole("region",{name:"核の画像",exact:true});
-  // One that is measured is shown first, whichever came or stands first.
-  await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await expect(question).toHaveCount(0);
+  const question=page.getByRole("region",{name:"核の色",exact:true});
+  // The first image is on screen, and the choice stands above it, not in its place.
+  await expect(page.getByRole("group",{name:/^0 /}).first()).toBeVisible();await expect(question).toBeVisible();
+  expect((await question.boundingBox())!.height).toBeLessThan((await page.getByRole("group",{name:/^0 /}).first().boundingBox())!.height);
   await cards(page).filter({hasText:"A"}).first().click();
   await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();await expect(question).toHaveCount(0);
   await expect(page.locator("header").getByRole("status").first()).toContainText("核");
   await cards(page).filter({hasText:"B"}).first().click();
   await expect(question.getByRole("button",{name:"c2",exact:true})).toBeEnabled();
-  // An image that somebody opened stays.
-  await page.waitForTimeout(500);await expect(question).toBeVisible();
-  await expect(question.getByText("ほか 1 枚も同じ")).toBeVisible();await expect(question.getByRole("list",{name:"同じ答えになる画像"}).locator("img")).toHaveCount(1);
+  await expect(page.getByRole("group",{name:/^B /}).first()).toBeVisible();
+  await expect(question.getByText("ほか 1 枚も同じ")).toBeVisible();await expect(page.getByRole("combobox",{name:/^核の色/})).toHaveCount(0);
   await question.getByRole("button",{name:"核の画像はない",exact:true}).focus();await page.keyboard.press("Enter");free();
   await expect(question).toHaveCount(0);
   // The keyboard goes on at the image: at the first control of its bar that can be used while the detection starts.
@@ -142,10 +141,206 @@ test("an image whose nuclei nobody knows holds no other back: it is asked about 
   await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
-test("the question comes first where no image is measured",async({page,context})=>{
+test("an image is shown at once, also where its nuclei are not known",async({page,context})=>{
   await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))})});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
-  await expect(cards(page)).toHaveCount(2);await expect(page.getByRole("region",{name:"核の画像",exact:true})).toBeVisible();
+  await expect(cards(page)).toHaveCount(2);await expect(page.getByRole("region",{name:"核の色",exact:true})).toBeVisible();
+  await expect(page.getByRole("group",{name:/^A /}).first()).toBeVisible();
+});
+
+test("測定 that waits for the colour of the nuclei goes on once it is picked",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))})}),runs:Array<{purpose:string;target:string;field_ids:string[]}>=[];
+  page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/v1/workspaces/w/runs"))runs.push(request.postDataJSON());});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["A.czi","B.czi"].map(name=>chosenFile(name)));
+  const question=page.getByRole("region",{name:"核の色",exact:true});await expect(question).toBeVisible();
+  await page.getByRole("button",{name:"測定",exact:true}).click();await expect(question).toBeVisible();expect(runs).toEqual([]);
+  await question.getByRole("button",{name:"c2",exact:true}).click();
+  await expect.poll(()=>runs.filter(({purpose})=>purpose==="measurement").map(({field_ids})=>[...field_ids].sort())).toEqual([["field-1"]]);
+  // The other image has the same colour, and its nuclei are found as after any addition.
+  await expect.poll(()=>runs.some(({purpose,field_ids})=>purpose==="preview"&&field_ids.includes("field-2"))).toBe(true);
+  await expect(question).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the colour of an image that is measured stays, also when its result cannot be read",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...(path==="a.czi"?{likely:"c1"}:{nuclei:"c2"})})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);
+  const nuclear=(id:string)=>(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
+  await expect.poll(()=>nuclear("field-1")).toBe("c1");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  state.entries=[{id:"field-1",field_id:"field-1",revision_id:"r-field-1",exclusion_reason:null}];state.version++;
+  const recipe={id:"region-2d",version:"1.7.0",source:"stardist_nuclear",region_set_id:"nuclei",label:"核",defining_channel_id:"c1",nuclear_role_source:"automatic_role"};
+  await page.route("**/adopted-results",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify([{field_id:"field-1",revision_id:"r-field-1",recipe,measurement:null,protocol_version:"3.0.0",exclusions:[],backgrounds:{},confirmed_channel_ids:[],mask_revision_id:"m",regions:0,channels:[],saturated:[],channel_provenance:[],stains:{},failure:"result_unavailable"}])}));
+  await page.reload();await expect(cards(page)).toHaveCount(1);
+  await page.getByTestId("file-input").setInputFiles(["b.czi","c.czi","d.czi","e.czi"].map(name=>chosenFile(name)));
+  await expect.poll(()=>["field-2","field-3","field-4","field-5"].map(nuclear)).toEqual(["c2","c2","c2","c2"]);await page.waitForTimeout(500);
+  expect(nuclear("field-1")).toBe("c1");
+});
+
+test("the colour that is shown is the saved one until another one is saved: 測定 uses it",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...(path==="a.czi"?{likely:"c1"}:{nuclei:"c2"})})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);
+  const shown=page.getByRole("combobox",{name:/^核の色/}).locator("option:checked"),nuclear=()=>(state.roles.groups.find(group=>group.field_ids.includes("field-1"))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);await expect(shown).toHaveText("c1（推測）");expect(nuclear()).toBe("c1");
+  // The others say another colour, and that is not saved yet.
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/channel-assignments",async route=>{if(route.request().method()==="PUT")await held;await route.fallback();});
+  const asked=page.waitForRequest(request=>request.method()==="PUT"&&request.url().endsWith("/channel-assignments"));
+  await page.getByTestId("file-input").setInputFiles(["b.czi","c.czi","d.czi","e.czi"].map(name=>chosenFile(name)));
+  await asked;await page.waitForTimeout(300);await expect(shown).toHaveText("c1（推測）");
+  free();await expect(shown).toHaveText("c2（推測）");expect(nuclear()).toBe("c2");
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+/** Images of two colours without a name; the pixels say of each which colour is most like nuclei. */
+const unnamedColours=(likely?:string):Found=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...(likely?{likely}:{})});
+const colourOf=(page:Page)=>page.getByRole("combobox",{name:/^核の色/});
+type Imported=Awaited<ReturnType<typeof importWorkspace>>;
+/** The colour in which the nuclei of an image are in use. */
+const inUse=(state:Imported,id:string)=>state.entries.find(entry=>entry.field_id===id)?.revision_id?.split("_")[1];
+const measureAll=async(page:Page)=>{await page.getByRole("combobox",{name:"測定する視野",exact:true}).selectOption({label:"全視野"});await page.getByRole("button",{name:"測定",exact:true}).click();};
+
+test("a guess says that it is one until a person picks a colour, also the same one",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="named.czi"?{channels:["DAPI","GFP","NPM1"].map((stain,at)=>({channel_id:`n${at}`,label:stain,stain}))}:unnamedColours("c2")});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("x.czi"),chosenFile("named.czi")]);
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);const colour=colourOf(page),chosen=()=>colour.locator("option:checked");
+  // On a phone 色分け stands beside 領域, so that 核の色 with what it says has one row, and the height is left to the image.
+  const wide=page.viewportSize()!;await page.setViewportSize({width:390,height:844});await expect(chosen()).toHaveText(/（推測）$/);
+  const [own,paint]=await Promise.all([page.getByRole("combobox",{name:"領域",exact:true}),page.getByRole("combobox",{name:"色分け",exact:true})].map(box=>box.boundingBox()));
+  expect(paint!.y).toBe(own!.y);expect(paint!.x+paint!.width).toBeLessThanOrEqual(390);expect(Math.min(own!.height,paint!.height)).toBeGreaterThanOrEqual(44);
+  await page.setViewportSize(wide);
+  await cards(page).filter({hasText:"x"}).first().click();await expect(chosen()).toHaveText("c2（推測）");
+  await cards(page).filter({hasText:"named"}).click();await expect(chosen()).toHaveText("DAPI");
+  await cards(page).filter({hasText:"x"}).first().click();const runs=state.runs.length;
+  await colour.selectOption({label:"c2"});await expect(chosen()).toHaveText("c2");await expect(colour.locator("option",{hasText:"推測"})).toHaveCount(0);
+  expect(state.roles.groups.find(group=>group.field_ids.includes("field-1"))?.decided).toBeUndefined();
+  // Nothing is looked for again: the colour is the same.
+  await page.waitForTimeout(500);expect(state.runs).toHaveLength(runs);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("測定 that is pressed while the image is prepared is not followed by another detection",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c2")});
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/channel-assignments",async route=>{if(route.request().method()==="PUT")await held;await route.fallback();});
+  await open(page,"/workspace?id=w");const saving=page.waitForRequest(request=>request.method()==="PUT"&&request.url().endsWith("/channel-assignments"));
+  await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await saving;
+  await page.getByRole("button",{name:"測定",exact:true}).click();free();
+  await expect.poll(()=>inUse(state,"field-1")).toBe("c2");await page.waitForTimeout(800);
+  expect(state.runs.at(-1)!.purpose).toBe("measurement");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(0);await expect(cards(page).first()).not.toContainText("未測定");
+  await page.reload();await expect(cards(page)).toHaveCount(1);await page.waitForTimeout(500);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(0);
+});
+
+test("another colour is said to hold for the images like it: all are looked at again, and what is in use stays until 測定",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),ids=["field-1","field-2","field-3"],used=()=>ids.map(id=>inUse(state,id)),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));
+  await expect(candidates()).toHaveCount(2);await measureAll(page);
+  await expect.poll(used).toEqual(["c1","c1",undefined]);
+  await page.getByTestId("file-input").setInputFiles([chosenFile("c.czi")]);await expect(candidates()).toHaveCount(1);
+  await expect(page.getByRole("combobox",{name:"核の色 ほか 2 枚も変わる",exact:true})).toBeVisible();await expect(page.getByText("ほか 2 枚も変わる",{exact:true})).toBeVisible();
+  await colourOf(page).selectOption({label:"c2"});
+  await expect(candidates()).toHaveCount(3);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);expect(used()).toEqual(["c1","c1",undefined]);
+  // The old colour brings back what is in use, also after the page was opened again.
+  await page.reload();await expect(candidates()).toHaveCount(3);expect(used()).toEqual(["c1","c1",undefined]);
+  await colourOf(page).selectOption({label:"c1"});await expect(candidates()).toHaveCount(1);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);expect(used()).toEqual(["c1","c1",undefined]);
+  await colourOf(page).selectOption({label:"c2"});await expect(candidates()).toHaveCount(3);await measureAll(page);
+  await expect.poll(used).toEqual(["c2","c2","c2"]);await expect(candidates()).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+/** The assistant's answer: the nuclei are in `channel`, or in one of several, and the size of the nucleoli is asked for. */
+async function answers(page:Page,channel:string,among=[channel]){
+  const detector={engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.5,nms:.3,percentile_low:1,percentile_high:99.8},messages:Array<Record<string,unknown>>=[];
+  await page.route(/\/(proposal-drafts|assistant-messages(\/\w+)?)$/,async route=>{const request=route.request(),path=new URL(request.url()).pathname,headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,OPTIONS"};
+    const json=(body:unknown)=>route.fulfill({headers,contentType:"application/json",body:JSON.stringify(body)});
+    if(request.method()==="OPTIONS")return route.fulfill({status:204,headers});
+    if(path.endsWith("/assistant-messages"))return json({messages});
+    if(!path.endsWith("/proposal-drafts"))return json(Object.assign(messages[0],{effect:request.postDataJSON().effect}));
+    const body=request.postDataJSON();messages.push({id:"m1",field_id:body.field_id??null,created:1,text:body.goal,state:"answered",reply:"核小体を測ります。",applicable:true,reasons:[],stage:null,effect:"none"});
+    const draft={recipe:"nuclear-intensity",channels:["c1","c2","c3"].map(token=>({token,stain:null,role:token===channel?"nuclear":"measure",reason:""})),metrics:[{metric:"area",channel:null,region:"nucleoli"}],statistics:{kind:"descriptive",test:null,omnibus:null,association:null,x:null,y:null},additional_analyses:[],figures:[],missing_information:[],reference_ids:[],rationale:"",
+      processing:{version:"1.0.0",nuclei:{channel,detection_max_side_px:null,detector},nucleoli:null,signal:null,cells:null},background:{mode:"raw"},gfp_selection:null};
+    return json({proposal:{protocol:"1.1.0",origin:"llm-draft",requires_adoption:true,draft,needs_confirmation:among,model:"fixture",prompt_version:"fixture",context_sha256:"0".repeat(64)},channels:["c1","c2","c3"].map(id=>({token:id,channel_id:id,stain:null})),fields:[],message:messages[0]});});
+}
+async function askFor(page:Page,action:string){
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の大きさを測って");await page.getByRole("button",{name:"AIへ送信"}).click();
+  const confirm=page.getByRole("button",{name:"確認して送信"}),button=page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:action,exact:true});
+  await expect(confirm.or(button).first()).toBeVisible();if(await confirm.isVisible())await confirm.click();await button.click();
+}
+for(const [action,looked] of [["設定を適用",true],["適用して試行",false]] as const)test(`an answer of another colour that is about nucleoli, 「${action}」: ${looked?"the nuclei of all images are looked for again":"what the trial finds is not replaced"}`,async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>unnamedColours("c1")}),started:Array<{target:string;purpose:string;field_ids:string[]}>=[];await answers(page,"c2");
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/runs"))started.push(request.postDataJSON());});
+  await askFor(page,action);
+  const runs=()=>started.map(({target,purpose,field_ids})=>[target,purpose,field_ids.length]);
+  if(looked){await expect.poll(runs).toEqual([["nuclei","preview",2]]);
+    // Taken back, the colour of before shows what is in use again, and nothing else is run.
+    await page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true}).click();await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");await page.waitForTimeout(1500);expect(runs()).toHaveLength(1);}
+  else{await expect.poll(runs).toEqual([["nucleoli","preview",1]]);await page.waitForTimeout(1500);expect(runs()).toHaveLength(1);}
+  expect(["field-1","field-2"].map(id=>inUse(state,id))).toEqual(["c1","c1"]);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+for(const way of ["confirmed among several","taken back"] as const)test(`a colour of an answer that is ${way} while nucleoli are worked on: the nuclei of all images are looked for again`,async({page,context})=>{
+  const several=way==="confirmed among several",state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})}),started:Array<{target:string;field_ids:string[]}>=[];
+  await answers(page,"c2",several?["c2","c3"]:undefined);
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi"].map(name=>chosenFile(name)));await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  if(several){await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");}
+  // The region that is saved is the nucleoli, as after a measurement of them. The cards then speak of the nucleoli.
+  state.specification={version:state.specification.version+1,spec:{...state.specification.spec,target:"nucleoli"} as NonNullable<typeof state.specification.spec>};await page.reload();await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");
+  page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/runs"))started.push(request.postDataJSON());});
+  const runs=()=>started.map(({target,field_ids})=>[target,field_ids.length]);
+  await askFor(page,several?"核染色に c2 を指定":"設定を適用");await expect.poll(runs).toEqual([["nuclei",2]]);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");
+  if(!several){await page.getByRole("button",{name:"AIによる設定変更を戻す",exact:true}).click();await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");
+    await expect.poll(runs).toEqual([["nuclei",2],["nuclei",2]]);expect(state.runs.at(-1)!.steps[0].recipe.defining_channel_id).toBe("c1");}
+  await page.getByRole("combobox",{name:"領域",exact:true}).selectOption({label:"核"});await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("using the outlines leaves the colours that are shown",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  const merged=page.getByRole("group",{name:"染色",exact:true});await expect(merged).toContainText("3/3");
+  await page.getByRole("button",{name:/輪郭を使う/}).first().click();await expect.poll(()=>inUse(state,"field-1")).toBe("c1");await page.waitForTimeout(300);
+  await expect(merged).toContainText("3/3");
+});
+
+test("測定 of all images measures what is decided, and the others with their answers, one kind after the other",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="a.czi"?unnamedColours("c1"):path==="b.czi"?unnamedColours():{channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null}))}});
+  await page.route("**/v1/workspaces/w/region-fields",async route=>route.fallback());
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["b.czi","c.czi"].map(name=>chosenFile(name)));
+  await expect(cards(page).filter({hasText:"核の色を選択"})).toHaveCount(2);const question=page.getByRole("region",{name:"核の色",exact:true});
+  await cards(page).filter({hasText:"b"}).first().click();await measureAll(page);
+  // The question has the keyboard: 測定 waits for it.
+  await expect(question.getByRole("button",{name:"c1",exact:true})).toBeFocused();
+  await question.getByRole("button",{name:"c1",exact:true}).click();await expect.poll(()=>inUse(state,"field-1")).toBe("c1");
+  await expect(page.getByRole("alert").filter({hasText:/核/})).toHaveCount(0);await expect(cards(page).filter({hasText:"失敗"})).toHaveCount(0);
+  await cards(page).filter({hasText:"c"}).last().click();await question.getByRole("button",{name:"c3",exact:true}).click();
+  await expect.poll(()=>inUse(state,"field-2")).toBe("c3");expect(state.runs.filter(({purpose})=>purpose==="measurement").map(({steps})=>steps.map(({field_id})=>field_id))).toEqual([["field-1"],["field-2"]]);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("the keyboard stays at 核の色, and a second colour waits for its turn",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  let free!:()=>void;const held=new Promise<void>(done=>{free=done;}),saved:string[]=[];
+  await page.route("**/channel-assignments",async route=>{if(route.request().method()==="PUT"){saved.push((route.request().postDataJSON().assignments as Array<{channel_id:string;role:string}>).find(({role})=>role==="nuclear")!.channel_id);await held;}await route.fallback();});
+  const colour=colourOf(page);await colour.focus();await colour.selectOption("c2");await expect.poll(()=>saved).toEqual(["c2"]);
+  await expect(colour).toBeFocused();await expect(colour).toBeEnabled();await expect(colour).toHaveValue("c2");
+  await colour.selectOption("c3");await expect(colour).toHaveValue("c3");free();
+  await expect.poll(()=>saved).toEqual(["c2","c3"]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);await expect(colour).toBeFocused();await expect(colour).toHaveValue("c3");
+  await expect(cards(page).filter({hasText:"検出待ち"})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("one colour is asked about never, and a guess is changed in one step beside the image",async({page,context})=>{
+  const unnamed=(...ids:string[])=>ids.map(id=>({channel_id:id,label:id,stain:null}));
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path==="one.czi"?{channels:unnamed("c1")}:{channels:unnamed("c1","c2"),likely:"c2"}});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("one.czi"),chosenFile("two.czi")]);
+  await expect(cards(page)).toHaveCount(2);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  const colour=page.getByRole("combobox",{name:/^核の色/}),nuclear=(id:string)=>(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id;
+  await expect(page.getByRole("group",{name:/^one/}).first()).toBeVisible();await expect(colour).toHaveCount(0);
+  await cards(page).filter({hasText:"two"}).click();await expect(colour.locator("option:checked")).toHaveText("c2（推測）");
+  expect([nuclear("field-1"),nuclear("field-2")]).toEqual(["c1","c2"]);
+  await colour.selectOption({label:"c1"});await expect.poll(()=>nuclear("field-2")).toBe("c1");expect(nuclear("field-1")).toBe("c1");
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await expect(page.getByRole("region",{name:"核の色",exact:true})).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
 /** 染色対応, which lies in the menu of the image. */
@@ -383,15 +578,16 @@ test("an image that is taken out of its group stays out, also right after its fo
 });
 
 test("images that come later are read with the nuclear stain of the ones before, and nobody is asked twice",async({page,context})=>{
-  const state=await importWorkspace(page,context,{existing:true});
+  const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null}))})});
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"c1",exact:true}).click();
+  await page.getByRole("region",{name:"核の色",exact:true}).getByRole("button",{name:"c1",exact:true}).click();
   await expect.poll(()=>state.roles.groups[0]?.field_ids).toEqual(["field-1"]);
   await page.getByTestId("file-input").setInputFiles([chosenFile("b.czi")]);
   await expect(cards(page)).toHaveCount(2);
-  await expect.poll(()=>state.roles.groups[0]?.field_ids).toEqual(["field-1","field-2"]);
-  await expect(page.getByRole("region",{name:"核の画像"})).toHaveCount(0);expect(state.pageErrors).toEqual([]);
+  // The choice is the researcher's for the first one, and follows from it for the second one.
+  await expect.poll(()=>state.roles.groups.map(({field_ids,decided,assignments})=>[field_ids,decided,(assignments as Array<{channel_id:string;role:string}>).find(({role})=>role==="nuclear")?.channel_id])).toEqual([[["field-1"],undefined,"c1"],[["field-2"],"as_person","c1"]]);
+  await expect(page.getByRole("region",{name:"核の色",exact:true})).toHaveCount(0);expect(state.pageErrors).toEqual([]);
 });
 
 test("the groups and runs come from the meaning of the names: a stain or a place is none, it is said where they were read, and what can mean several things is named",async({page,context})=>{
@@ -460,7 +656,6 @@ test("how an image was read stands below it, and is changed for all images of it
   await open(page,"/workspace?id=w");
   await page.getByTestId("file-input").setInputFiles(["stack1.czi","stack2.czi","flat.tif"].map(name=>chosenFile(name)));
   await expect(cards(page)).toHaveCount(3);
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"核の画像はない",exact:true}).click();
   await cards(page).filter({hasText:"stack2"}).click();
   const read=page.getByText("読み方：Z 14 枚：明るさは合計、輪郭は最大値");await expect(read).toBeVisible();
   const dialog=page.getByRole("dialog",{name:"画像の読み方"}),opener=page.getByRole("button",{name:"読み方を変える",exact:true});
@@ -478,6 +673,58 @@ test("how an image was read stands below it, and is changed for all images of it
   expect(state.service.changes[2].body).toMatchObject({field_id:expect.any(String),scope:"form",reading:{heights:{mode:"plane",first:2}}});
   await expect(line(page)).toHaveText("画像を 3 枚追加");await expect(page.getByText("読み方：Z 14 枚のうち、3 枚目")).toBeVisible();await expect(page.getByRole("button",{name:/^取込/})).toHaveCount(0);
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("a guess gives way when images that are surer come later, and one that a researcher has chosen stays",async({page,context})=>{
+  const two=(more:object):Found=>({channels:["c1","c2"].map(id=>({channel_id:id,label:id,stain:null})),...more});
+  const state=await importWorkspace(page,context,{existing:true,find:path=>two(path==="A.czi"?{likely:"c1"}:{nuclei:"c2"})});
+  const nuclear=()=>Object.fromEntries(state.service.fields.map(({id,display_name})=>[display_name,(state.roles.groups.find(group=>group.field_ids.includes(id))?.assignments as Array<{channel_id:string;role:string}>|undefined)?.find(value=>value.role==="nuclear")?.channel_id]));
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("A.czi")]);
+  const colour=page.getByRole("combobox",{name:/^核の色/}),shown=colour.locator("option:checked");await expect(shown).toHaveText("c1（推測）");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);
+  await page.getByTestId("file-input").setInputFiles(["B.czi","C.czi"].map(name=>chosenFile(name)));
+  await expect.poll(nuclear).toEqual({A:"c2",B:"c2",C:"c2"});await expect(shown).toHaveText("c2（推測）");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(3);
+  // The researcher's own choice stays, and holds for the images that come after it.
+  await colour.selectOption("c1");await expect.poll(nuclear).toEqual({A:"c1",B:"c1",C:"c1"});
+  expect(state.roles.groups.map(({decided})=>decided)).toEqual([undefined]);
+  await page.getByTestId("file-input").setInputFiles([chosenFile("D.czi")]);await expect.poll(nuclear).toEqual({A:"c1",B:"c1",C:"c1",D:"c1"});
+  expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+/** Holds the first detection until `end`; `cancelled`: how often the page has asked to end one. */
+async function heldDetection(page:Page){
+  let end!:()=>void;const ended=new Promise<void>(done=>{end=done;}),told={end:()=>end(),cancelled:0};
+  await page.route("**/v1/workspaces/w/runs/run-*",async route=>{await ended;await route.fallback();});
+  await page.route("**/v1/workspaces/w/runs/run-*/cancel",async route=>{if(route.request().method()==="POST"){told.cancelled++;end();}await route.fallback();});
+  return told;
+}
+test("the reading is changed while the nuclei are being detected: that detection ends, and all images are detected as they are read then",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:path=>path.startsWith("stack")?{...stained,planes:14}:stained}),detection=await heldDetection(page);
+  await open(page,"/workspace?id=w");
+  await page.getByTestId("file-input").setInputFiles(["stack.czi","flat.tif"].map(name=>chosenFile(name)));
+  await expect(cards(page)).toHaveCount(2);await expect.poll(()=>state.detected.length).toBe(1);
+  await cards(page).filter({hasText:"stack"}).click();
+  await page.getByRole("button",{name:"読み方を変える",exact:true}).click({timeout:5000});
+  const dialog=page.getByRole("dialog",{name:"画像の読み方"});
+  await dialog.getByLabel(/^Z の 1 枚だけを使う/).fill("3");await dialog.getByRole("button",{name:"使う",exact:true}).click({timeout:5000});
+  await expect(page.getByText("読み方：Z 14 枚のうち、3 枚目")).toBeVisible();expect(detection.cancelled).toBeGreaterThan(0);
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  expect(state.service.changes).toHaveLength(1);expect(state.detected[0]).toHaveLength(2);
+  // The image that was read anew has a new id, which is looked at.
+  const ids=state.service.fields.map(({id})=>id);expect(state.detected.slice(1).flat()).toContain(ids.find(id=>!state.detected[0].includes(id)));
+  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+test("the pixel size is entered while the nuclei are being detected, and is saved once they are",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),detection=await heldDetection(page),saved:unknown[]=[];
+  await page.route("**/v1/workspaces/w/calibration",async route=>{if(route.request().method()!=="PUT")return route.fallback();saved.push(route.request().postDataJSON());
+    await route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:"[]"});});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("A.czi")]);
+  await expect(cards(page)).toHaveCount(1);await expect.poll(()=>state.detected.length).toBe(1);
+  await page.getByText(/^画素：/).getByRole("button",{name:/入力/}).click({timeout:5000});
+  const form=page.getByRole("dialog").or(page.locator("form")).filter({has:page.getByRole("button",{name:"変える",exact:true})}).last();
+  await form.getByRole("textbox").or(form.getByRole("spinbutton")).first().fill("0.5");await form.getByRole("button",{name:"変える",exact:true}).click({timeout:5000});
+  await page.waitForTimeout(500);expect(saved).toEqual([]);
+  detection.end();await expect.poll(()=>saved.length).toBe(1);expect(detection.cancelled).toBe(0);expect(state.detected).toHaveLength(1);
+  await expect(page.getByRole("main").getByRole("alert").filter({hasText:/\S/})).toHaveCount(0);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
 test("what an earlier version could not read is named, and its record is taken away in one step",async({page,context})=>{

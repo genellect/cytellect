@@ -2768,6 +2768,8 @@ export interface components {
             channel_ids: string[];
             /** Assignments */
             assignments: components["schemas"]["ChannelAssignment"][];
+            /** Decided */
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /** ChannelAssignments */
         ChannelAssignments: {
@@ -2788,6 +2790,8 @@ export interface components {
             assignments: components["schemas"]["ChannelAssignment"][];
             /** Field Ids */
             field_ids?: string[] | null;
+            /** Decided */
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /**
          * ChannelBackground
@@ -3093,6 +3097,13 @@ export interface components {
              * @enum {string}
              */
             matched: "new" | "name" | "nuclear" | "shade" | "wavelength" | "number" | "position";
+            /** Of File */
+            of_file?: string | null;
+            /**
+             * Apart
+             * @default false
+             */
+            apart: boolean;
         };
         /** CommonComparisonPlot */
         CommonComparisonPlot: {
@@ -4425,6 +4436,7 @@ export interface components {
             form: string;
             /** Colours */
             colours: components["schemas"]["ColourRead"][];
+            resolution?: components["schemas"]["ResolutionRead"] | null;
             heights?: components["schemas"]["HeightsRead"] | null;
             times?: components["schemas"]["TimesRead"] | null;
             /**
@@ -4472,6 +4484,8 @@ export interface components {
             how?: ("one_place" | "several_places" | "undecided") | null;
             /** Nuclei */
             nuclei?: string | null;
+            /** Nuclei Likely */
+            nuclei_likely?: string | null;
         };
         /**
          * FieldResult
@@ -8881,6 +8895,16 @@ export interface components {
             /** Exclusions */
             exclusions?: components["schemas"]["Exclusion"][] | null;
             plan_resolution?: components["schemas"]["PlanResolution"] | null;
+        };
+        /**
+         * ResolutionRead
+         * @description What the resolution of a TIFF amounts to for one pixel, where the file does not say that this is its size. It is told and not used.
+         */
+        ResolutionRead: {
+            /** Size */
+            size: number;
+            /** Unit */
+            unit?: string | null;
         };
         /** ReviewInput */
         ReviewInput: {

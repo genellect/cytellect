@@ -51,7 +51,7 @@ import tifffile
 
 from .acquisition_record import channel_settings, light_on, scanned_by
 from .import_files import folder_of
-from .pixel_size import plausible_size, tiff_pixel_size
+from .pixel_size import beside_the_size, plausible_size, tiff_pixel_size
 
 Read = Callable[[dict[str, int]], np.ndarray]  # gives a plane by its place along the axes of the file
 METRES_TO_UM = 1e6
@@ -132,6 +132,8 @@ class Picture:
     channels: tuple[Channel, ...]
     bits: int | None = None  # that the detector used
     pixel_size_um: tuple[float, float] | None = None  # along X and Y
+    # What the resolution of a TIFF amounts to for a pixel, and its unit, where nothing says that this is the size (beside_the_size).
+    resolution: tuple[float, str | None] | None = None
     z_step_um: float | None = None
     time_step_s: float | None = None  # None also when it changes, as for a pause in the middle: then the moments differ from it
     moments_s: tuple[float, ...] = ()  # when each image along T was taken, from the first one on, where the file records it
@@ -2043,6 +2045,8 @@ class _Tiff(ImageFile):
                 found = self._pictures(one, replace(record, series=index))
                 self.pictures += found
                 self.cut = self.cut or not found[0].beside and self._ends_in(one)
+        if any(one.pixel_size_um is None for one in self.pictures) and (beside := beside_the_size(self._file)):
+            self.pictures = [replace(one, resolution=beside) if one.pixel_size_um is None else one for one in self.pictures]
 
     def _open(self) -> None:
         """Opens the file, as far as it is known. By its place only when the library has to look for the files of its set itself."""

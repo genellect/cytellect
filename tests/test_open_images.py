@@ -194,6 +194,18 @@ def test_a_laser_that_stands_before_the_colours_speaks_against_a_camera():
         assert reading._nikon_plane(colour, 0, 2, f"Metadata:\r\n {line}\r\n")["scanned"] is None
 
 
+def test_a_colour_of_leica_is_called_what_the_step_that_took_it_says():
+    """As in doi.org/10.5281/zenodo.7509202: a detector that is off in a step keeps a name there, and no picture was taken with that. A name
+    that does not fit the laser of its own step stayed from before, and is none."""
+    def step(on, line, *names):
+        return ("<ATLConfocalSettingDefinition>" + "".join(f'<Detector Channel="{number}" IsActive="{int(number == on)}"/><MultiBand Channel="{number}" DyeName="Leica/{name}"/>'
+                                                            for number, name in enumerate(names, 3)) + f'<LaserLineSetting LaserLine="{line}" IntensityDev="5"/></ATLConfocalSettingDefinition>')
+
+    image = leica("<LDM_Block_Sequential_List>", step(5, 633, "ALEXA 488", "TRITC", "Cy5"), step(3, 488, "FITC", "TRITC", "Cy5"),
+                  step(5, 561, "ALEXA 488", "TRITC", "ALEXA 488"), "</LDM_Block_Sequential_List>")
+    assert [channel.dye for channel in reading._Lif._recorded(image)] == ["Cy5", "FITC", None]
+
+
 def leica(*settings):
     return ElementTree.fromstring(f'<Element><Data><Image><Attachment Name="HardwareSetting">{"".join(settings)}</Attachment></Image></Data></Element>')
 

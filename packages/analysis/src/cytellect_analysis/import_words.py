@@ -87,6 +87,9 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
                 "one_hue": "1 つの色合いの画像：1 色として", "largest": "色つきの画像の赤、緑、青のうち、いちばん大きい値を 1 色として"}
     if reading.get("exported"):
         lines.append(exported[reading["exported"]])
+    if beside := reading.get("resolution"):
+        unit = f" {beside['unit']}" if beside.get("unit") else "（単位の記録なし）"
+        lines.append(f"画素の大きさの記録なし。TIFF の解像度の欄：1 画素 {_number(beside['size'])}{unit}")
     if reading.get("inverted"):
         lines.append("大きい値を暗く表示する設定のファイル：ここでは明るく表示する。値は同じ")
     if reading.get("bright_ground"):
@@ -105,6 +108,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
         lines.append("色の名前の記録がない画像：名前の記録がないほかの 1 色の画像と、同じ色として扱う")
     elif any(one.get("matched") == "number" for one in colours):
         lines.append("染色の名前の記録がないため、ほかの画像と、色の番号でそろえた")
+    if any(one.get("apart") for one in colours):
+        lines.append("ファイルの名前にある染色がほかの画像と違うため、色の並びの順や番号ではそろえず、別の色にした")
     if reading.get("how") == "undecided":
         lines.append("名前でも画素でも、同じ場所の別の色か、別の場所の画像かが決まらないため、別々の画像にした")
     elif reading.get("how"):

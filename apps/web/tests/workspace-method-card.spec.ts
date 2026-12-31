@@ -38,7 +38,7 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   await expect(page.getByRole("button",{name:"測定",exact:true})).toBeVisible();
   const wid=(await (await created).json()).id as string;
   await expect(page.getByRole("toolbar",{name:"画像の表示"}).getByRole("combobox",{name:"領域",exact:true})).toBeEnabled();
-  await expect(page.getByRole("region",{name:"核の画像"})).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"核の色",exact:true})).toHaveCount(0);
   await expect(page.getByLabel("AIへの指示",{exact:true})).toBeVisible();
   // 染色対応 is in the image menu (⋯), out of the way of the image work (MV-08).
   await page.locator("summary[aria-label='画像の設定']").click();

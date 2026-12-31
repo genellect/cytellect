@@ -201,6 +201,26 @@ def test_one_stain_for_every_colour_that_nobody_named_fails(through, films, tmp_
     assert kinds(through(path, **RGB)[0]) == {"names"}  # the screen shows the stain: DAPI three times
 
 
+def test_a_value_of_the_resolution_that_the_list_does_not_have_fails(through, tmp_path):
+    for unit, size in ((3, 1e4 / 0.26), (1, 1 / 0.26)):
+        path = tmp_path / f"{unit}.tif"
+        tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, resolution=(size, size), resolutionunit=unit, metadata={"axes": "CYX"})
+        assert kinds(through(path, **RGB)[0]) == {"size"}
+        assert (kinds(through(path, **RGB, resolution_um=0.26)[0]) == set()) == (unit == 3)
+
+
+def test_a_name_that_only_the_list_knows_may_be_a_number_and_is_said(through, tmp_path, monkeypatch):
+    path, whole, facts = tmp_path / "a_GFP-x_RFP-y.tif", variety_run.Way.named, {**RGB, "colours": ["GFP", "RFP", "DAPI"], "colours_why": "…"}
+    tifffile.imwrite(path, tifffile.imread(LSM), imagej=True, metadata={"axes": "CYX"})
+    record, _ = through(path, **facts)
+    assert kinds(record) == {"names"}  # that the file has no names is for the list to say
+    facts["colours_not_in_file"] = True
+    record, _ = through(path, **facts)
+    assert record["failures"] == [] and sum("番号だけ" in one for one in record["unchecked"]) == 3
+    monkeypatch.setattr(variety_run.Way, "named", lambda self, channels, *more: whole(self, [{**one, "label": "GFP"} for one in channels], *more))
+    assert kinds(through(path, **facts)[0]) == {"names"}
+
+
 def test_a_right_name_may_have_one_letter():
     assert all(variety_run.within(word, word) for word in ("A", "核", "DAPI"))
     assert not variety_run.within("D", "DAPI") and not variety_run.within("", "")
@@ -309,3 +329,37 @@ def test_the_places_that_are_outlined_do_not_overlap():
         assert 0 < top < bottom < shape[0] and 0 < left < right < shape[1] and height == shape[0]
         assert start < end <= left or right < start < end == shape[1]
         assert plane[top:bottom, left:right].any()
+
+
+@pytest.fixture
+def chooses(through, monkeypatch):
+    """The image with a screen that takes the colour of this number for the nuclei; None: it asks. The stains of the image are three."""
+    def go(number: int | None, **facts):
+        whole = variety_run.screen
+        monkeypatch.setattr(variety_run, "screen", lambda **asked: {field["id"]: "" if number is None else field["image_info"]["channels"][number]["channel_id"]
+                                                                    for field in asked["fields"]} if "fields" in asked else whole(**asked))
+        return through(LSM, **facts)
+    return go
+
+
+def test_a_guess_that_is_not_the_colour_of_the_list_fails_also_without_fiji(chooses):
+    record, said = chooses(1, nuclei=0)
+    assert kinds(record) == {"nuclear_colour"} and [one["verdict"] for one in record["chosen"]] == ["wrong"]
+    assert record["chosen"][0]["listed"] != record["chosen"][0]["colour"] and "違う 1 点（T1）" in said and "| 核の色の推測が外れる | " in said
+
+
+def test_the_colour_of_the_list_passes(chooses):
+    record, said = chooses(0, nuclei=0)
+    assert record["failures"] == [] and [one["verdict"] for one in record["chosen"]] == ["right"] and "一覧と同じ 1 点、違う 0 点" in said
+
+
+def test_a_choice_where_the_list_knows_no_nuclei_is_recorded_and_no_failure(chooses):
+    record, said = chooses(2)
+    assert record["failures"] == [] and record["answer"] == "outline" and "一覧に核の色がない 1 点：T1" in said
+    assert [(one["verdict"], one["listed"]) for one in record["chosen"]] == [("unknown", None)] and record["chosen"][0]["colour"]
+
+
+@pytest.mark.parametrize("facts", [{}, {"nuclei": 0}])
+def test_a_question_before_the_image_fails_whether_or_not_the_list_knows_the_answer(chooses, facts):
+    record, said = chooses(None, **facts)
+    assert kinds(record) == {"asked"} and record["chosen"] == [] and "尋ねる：1 点（T1）" in said

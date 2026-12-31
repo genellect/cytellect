@@ -48,6 +48,7 @@ from .region_contracts import (
     RegionSignalRecipe,
     ScaledNuclearRecipe,
     SizedNuclearRecipe,
+    role_evidence,
     scientific_specification,
 )
 from .region_measurement_v2 import measure_regions_versioned
@@ -430,7 +431,7 @@ def _region_methods(config, report, provenance):
         lines.append("Display-RGB fields: " + ", ".join(display_fields) + ".")
     if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         lines = [line.replace("a confirmed nuclear-stain channel", "the adopted nuclear-role channel") for line in lines]
-        lines.append(f"Nuclear role evidence: {request.recipe.nuclear_role_source}; adoption does not certify segmentation quality.")
+        lines.append(f"Nuclear role evidence: {role_evidence(request.recipe.nuclear_role_source, config)}; adoption does not certify segmentation quality.")
     # How the size of the detection copy was chosen. Every field says so itself: a set can hold fields that were sized
     # in different ways, each of which belongs to a version of the recipe.
     scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}

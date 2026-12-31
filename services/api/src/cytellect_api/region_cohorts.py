@@ -15,7 +15,14 @@ from cytellect_analysis.experiment_design import parse_design
 from cytellect_analysis.experiment_layout import ExperimentLayout, field_metadata
 from cytellect_analysis.experiment_strata import CohortStratum, Digest64, check_cohort_stratum, design_sha256
 from cytellect_analysis.images import sha256
-from cytellect_analysis.one_colour import Image, colours_of, common_nuclear, nuclear_channel, nuclei_in
+from cytellect_analysis.one_colour import (
+    Image,
+    channels_of,
+    colours_of,
+    common_nuclear,
+    nuclear_channel,
+    nuclei_in,
+)
 from cytellect_analysis.region_contracts import (
     RegionAnalysisRequest,
     RegionFieldMetadata,
@@ -103,7 +110,7 @@ def one_definition(images: list[Image], defining: dict[str, str | None]) -> bool
 
 
 def images_of(order: list[str], snapshot: dict, nuclei: dict[str, str | None]) -> list[Image]:
-    return [Image(fid, snapshot[fid]["image_info"]["channels"], nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
+    return [Image(fid, channels_of(snapshot[fid]["image_info"]), nuclei[fid], snapshot[fid]["image_info"].get("input_mode", "native")) for fid in order]
 
 
 def how_shown(order: list[str], nuclei: dict[str, str | None], recipe: dict | None) -> dict:
@@ -170,6 +177,7 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
             raise HTTPException(409, "cohort_all_workspace_fields_required")
         snapshot, pins, source_records, backgrounds = {}, {}, {}, {}
         exclusions: list[dict] = []
+        unsaid: dict[str, str] = {}  # whose nuclei no person pointed out
         recipes: dict[str, dict] = {}
         nuclei: dict[str, str | None] = {}  # the channel that shows them
         recipe = policy = None
@@ -223,6 +231,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                          "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(report_file),
                          "provenance_sha256": sha256(provenance_file or result_file(store, saved, "provenance.json"))}
             source_records[saved["id"]] = saved
+            if fid in config.get("nuclear_roles", {}):
+                unsaid[fid] = config["nuclear_roles"][fid]
             # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
             snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
                              "metadata": metadata[fid].model_dump(mode="json")}
@@ -257,6 +267,8 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
                   "cohort_version": "1.0.0" if policy == {"version": "1.1.0", "mode": "raw_intensity"} else "1.1.0"}
         if len(counts) > 1:
             config["nuclear_scales"] = ways
+        if unsaid:
+            config["nuclear_roles"] = unsaid
         config.update(how_shown(order, nuclei, recipe))
         if adoption:
             config["workspace_selection"] = adoption

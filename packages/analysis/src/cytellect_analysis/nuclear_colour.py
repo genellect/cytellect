@@ -7,6 +7,9 @@ or a spot is brighter than its nucleus. In doubt it says nothing: two even colou
 apart, a single cell, sections that are full of nuclei. It can be wrong in one image, so all images with the same colours are asked
 together. What it says decides where the detector looks first, and no value: the researcher sees the outlines before they are used,
 and can name another colour. How often it was right: docs/validation.md.
+
+In doubt the colour that comes first in the same order is still named, as the likely one: something has to be looked at first. It is
+kept apart, and counts only where nothing else says which colour it is.
 """
 from __future__ import annotations
 
@@ -56,15 +59,16 @@ def _parts(plane: np.ndarray) -> tuple[int, float, float, float] | None:
     return len(found), float(share @ np.array([part.solidity for part in found])), float(share @ uneven), float(areas.sum() / small.size)
 
 
-def that_shows_nuclei(planes: Mapping[str, np.ndarray]) -> str | None:
-    """The colour of an image that shows its nuclei, or None where the pixels do not tell. ``planes``: at least two of its colours,
-    without transmitted light."""
+def nuclei_among(planes: Mapping[str, np.ndarray]) -> tuple[str | None, str | None]:
+    """The colour of an image that shows its nuclei, or None where the pixels do not tell; and, only there, the one that is most like
+    it, or None where no colour shows anything. ``planes``: at least two of its colours, without transmitted light."""
     told = {name: parts for name, plane in planes.items() if (parts := _parts(plane)) is not None} if len(planes) > 1 else {}
     if not told:
-        return None
+        return None, None
     best = max(convex for _, convex, _, _ in told.values())
     near = sorted((name for name in told if best - told[name][1] < AHEAD), key=lambda name: told[name][2])
     count, convex, uneven, covered = told[near[0]]
-    if len(near) > 1 and not (uneven <= EVEN and told[near[1]][2] >= EVENER * uneven):
-        return None
-    return near[0] if count >= FEWEST and convex >= CONVEX and uneven <= UNEVEN and COVERED[0] <= covered <= COVERED[1] else None
+    evenest = len(near) == 1 or uneven <= EVEN and told[near[1]][2] >= EVENER * uneven
+    if evenest and count >= FEWEST and convex >= CONVEX and uneven <= UNEVEN and COVERED[0] <= covered <= COVERED[1]:
+        return near[0], None
+    return None, near[0]
