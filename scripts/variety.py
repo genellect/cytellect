@@ -67,6 +67,8 @@ def problems(catalog: dict) -> list[str]:
             found.append(f"{name}: not the name of a folder")
         if image["expect"]["answer"] not in ANSWERS or not image["expect"]["why"]:
             found.append(f"{name}: no expected answer with its reason")
+        if "chosen_for" in image and not image["chosen_for"]:
+            found.append(f"{name}: what it was chosen for")
         if image["licence"] not in LICENCES:
             found.append(f"{name}: licence {image['licence']}")
         # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
@@ -100,7 +102,8 @@ def problems(catalog: dict) -> list[str]:
         for kind, missing in catalog["kinds"][axis].items():
             if (kind in held) == bool(missing):  # `missing` says why no image of the kind was found.
                 found.append(f"{axis}: {kind} {'is said to be missing' if missing else 'has no image and no reason'}")
-    by_hand = [image["source"] for image in images if "draw" not in image]
+    # Those that a rule chose for one question (`chosen_for` says which) are no part of the sample that people put together.
+    by_hand = [image["source"] for image in images if "draw" not in image and "chosen_for" not in image]
     for source, count in collections.Counter(by_hand).items():
         if count * SHARE > len(by_hand):
             found.append(f"{source}: {count} of {len(by_hand)} images chosen by hand")

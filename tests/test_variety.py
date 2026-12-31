@@ -35,6 +35,8 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0].update(seen=None), "when its answer was decided"),
     (lambda images: images[0].update(draw={"seed": "7", "drawn": "2026-12-25"}), "the draw it comes from"),
     (lambda images: images[0].update(draw=None), "the draw it comes from"),
+    (lambda images: images[0].update(chosen_for=""), "what it was chosen for"),
+    (lambda images: [image.pop("chosen_for", None) for image in images], "BioImage Archive: "),
     (lambda images: images[0].update(exception={"plane": "middle"}), "has no reason"),
     (lambda images: images[0].update(colours=["DAPI", "GFP"]), "has no reason"),
     (lambda images: images[0].update(colours_not_in_file=True), "and none is listed"),
