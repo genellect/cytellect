@@ -39,12 +39,15 @@ export function declarations(source:DeclarationSource):Declarations {
 /** The one piece of work in 画像 a result still waits for, opened with →; null when nothing is missing. Fields whose
  * candidates are not adopted are named apart from those never measured (#326 D4), and first: they are adopted before
  * the others are measured, as measuring changes what the candidates' run was made from. The demo never asks. */
-export interface RemainingWork {kind:"candidates"|"unmeasured";label:string}
-export function remainingWork({demo,unmeasured,candidates=0}:Pick<DeclarationSource,"demo"|"unmeasured">&{operation?:ResultOperation;
+export interface RemainingWork {kind:"candidates"|"unread"|"unmeasured";label:string}
+export function remainingWork({demo,unmeasured,candidates=0,unread=0}:Pick<DeclarationSource,"demo"|"unmeasured">&{operation?:ResultOperation;
   /** Of the `unmeasured` fields, those with candidates not adopted yet. */
-  candidates?:number}):RemainingWork|null {
+  candidates?:number;
+  /** Fields whose adopted measurements could not be read: they are not counted as unmeasured. */
+  unread?:number}):RemainingWork|null {
   if(demo)return null;
   if(candidates>0)return {kind:"candidates",label:`画像：検出した輪郭 ${candidates} 視野`};
+  if(unread>0)return {kind:"unread",label:`読み込めない測定値：${unread} 視野`};
   if(unmeasured>0)return {kind:"unmeasured",label:`画像：未測定 ${unmeasured} 視野`};
   return null;
 }

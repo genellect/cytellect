@@ -23,7 +23,7 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
     editMask:vi.fn(async(_workspace:string,_source:SavedResult,recipe:Recipe)=>{const saved=result(`edit${++serial}`);revisions.set(saved.revision,recipe);adopted.set(target(recipe),saved);return saved;}),
     selectRevision:vi.fn(async(_workspace:string,id:string)=>{const saved=result(id);adopted.set(target(revisions.get(id)!),saved);return saved;}),
     draft:vi.fn(async()=>({proposal:{draft:{recipe:"nuclear-intensity",channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],rationale:"fixture",processing:{version:"1.0.0",nuclei:{channel:"c4",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.65,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:null,signal:null}},needs_confirmation:[]} as ValidatedProposal,message:message()})),
-    removeImports:vi.fn<(workspace:string,ids:readonly string[])=>Promise<void>>(async()=>undefined),excludeField:vi.fn<(workspace:string,id:string,reason:string|null)=>Promise<void>>(),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
+    removeImports:vi.fn<(workspace:string,ids:readonly string[])=>Promise<void>>(async()=>undefined),excludeField:vi.fn<(workspace:string,id:string|readonly string[],reason:string|null)=>Promise<void>>(),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
     warmEngine:vi.fn<(workspace:string)=>Promise<void>>(async()=>undefined),
   };
   let spec=initialSpecification;
@@ -35,6 +35,16 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
 const message=(id="m1")=>({id,field_id:null,created:1,text:"",state:"answered" as const,reply:null,applicable:true,reasons:[],stage:null,effect:"none" as const});
 async function ask(runtime:ReturnType<typeof createWorkspaceRuntime>,goal:string,field?:string,trial=true){const response=await runtime.requestProposal(goal,field);await runtime.applyAnswer(response.message.id,trial,field);return response;}
 describe("functional workspace runtime",()=>{
+  it("leaves out only images of which no region was measured, by what is saved when it does so",async()=>{
+    const {runtime,adapter}=fixture(),row=(id:string,more:Partial<SelectionEntry>={}):SelectionEntry=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null,...more});
+    let entries=[row("a"),row("nuclei only",{target_revisions:{nuclei:"r1"}}),row("one",{revision_id:"r2"}),row("out",{exclusion_reason:"ピントが合わない"}),row("b")];
+    Object.assign(adapter,{selection:()=>({version:1,entries})});await runtime.load("w");
+    const all=entries.map(entry=>entry.field_id!);expect(all.filter(id=>runtime.withoutMeasurement(id))).toEqual(["a","b"]);
+    entries=[...entries.slice(0,4),row("b",{revision_id:"r3"})];  // measured on another screen meanwhile
+    await runtime.leaveOutUnmeasured(["a","b","nuclei only"]);
+    expect(adapter.excludeField.mock.calls).toEqual([["w",["e-a"],"測定がないため、利用者が除外"]]);
+    entries=[];await runtime.leaveOutUnmeasured(["a"]);expect(adapter.excludeField).toHaveBeenCalledTimes(1);
+  });
   it("resends a failed proposal only after an explicit retry, with the same instruction",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
     adapter.draft.mockRejectedValueOnce(new ApiError("proposal_explicit_retry_required",409));
@@ -1268,5 +1278,17 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     changed.adapter.selection.mockImplementation(()=>({version:3,entries:[row("f2","adopted since"),row("f3","adopted since")]}) as never);
     expect(changed.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"changed",blocking:[]});
     await expect(changed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
+  });
+  it.each([["succeeded",[]],["failed",["f2"]]] as const)("keeps the outlines of the others usable when an image is left out, of a run that %s",async(state,failed)=>{
+    const run=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id,failed.includes(id as never)?"failed":"succeeded")),state);
+    await run.runtime.load("w");await run.runtime.preview("f1","nuclei").catch(()=>undefined);
+    expect(run.runtime.adoption("nuclei")?.state).toBe(state==="failed"?"failed":"ready");
+    const read=run.loadPreview.getMockImplementation()!;
+    run.loadPreview.mockImplementation(async(...args:Parameters<typeof read>)=>{const value=await read(...args);return {...value,fields:value.fields.map(field=>field.id==="f2"?{...field,exclusionReason:"ピントが合わない"}:field)};});
+    run.adapter.selection.mockImplementation(()=>({version:2,entries:[{id:"f2",field_id:"f2",revision_id:null,exclusion_reason:"ピントが合わない"}]}) as never);
+    await run.runtime.excludeField("f2","ピントが合わない");
+    expect(run.runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
+    await run.runtime.acceptRun("nuclei");
+    expect(run.acceptWorkspaceRun).toHaveBeenCalledExactlyOnceWith("w","preview");
   });
 });

@@ -20,6 +20,9 @@ export interface IntakeTarget {run_id: string; group_id: string; sample: string 
 /** What an earlier version recorded about the files of a row (#284), before every file was imported as it is. The names of
  * files are research data and stay on this PC. */
 export interface IntakeRecord {names: string[]; state: "pending" | "rejected" | "registered"; stage?: "inspect" | "register"; code?: string; target?: IntakeTarget; separate?: true}
+/** Why an image without any measurement is left out, when the researcher does that for all of them at once. Methods and the legend say it
+ * (NOT_MEASURED in region_contracts.py), and by it they are taken back together. */
+export const NOT_MEASURED = "測定がないため、利用者が除外";
 export interface SelectionEntry {id: string; field_id: string | null; revision_id: string | null; exclusion_reason: string | null; target_revisions?: Partial<Record<"nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell", string>>; intake?: IntakeRecord}
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}

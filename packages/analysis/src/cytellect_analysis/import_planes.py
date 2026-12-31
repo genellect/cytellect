@@ -11,7 +11,6 @@ import math
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -159,27 +158,30 @@ def colours_in(red: np.ndarray, green: np.ndarray, blue: np.ndarray) -> int:
     return max(1, len(found))
 
 
-# How files with the outlines or the areas of cells are called, and the folders that hold them.
-REGION_WORDS = frozenset("""mask masks label labels labelled labeled segmentation segmentations segmented seg outline outlines contour contours
-    foreground groundtruth annotation annotations roi rois""".split())
+def mask_of(name: str) -> str | None:
+    """The name (without its ending) of the image that a mask belongs to, where a name ends as programs call their masks: "a1_mask",
+    "a1_cp_masks", "a1Mask" are of "a1". No other word counts, and none of a folder: "ROI1", "Cy3-labeled" and "Mask_Tanaka" hold photographs."""
+    found = re.fullmatch(r"(.+?)(?:[\W_]+(?:cp|cellpose))?(?:[\W_]+(?i:masks?)|(?<=[a-z0-9])Masks?)", name)
+    return found[1] if found else None
 
 
-def called_regions(path: str) -> bool:
-    """Whether the name of a file or of one of its folders says that it holds regions. A name alone proves nothing (holds_regions)."""
-    words = [word.casefold() for word in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", path)]
-    return not REGION_WORDS.isdisjoint(words) or ("ground", "truth") in pairwise(words)
+def _solid(plane: np.ndarray) -> bool:
+    """Whether at least half of what is not background lies within areas of one value. The single photons of a dark picture do not."""
+    inner = plane[1:-1, 1:-1]
+    within = (inner == plane[:-2, 1:-1]) & (inner == plane[2:, 1:-1]) & (inner == plane[1:-1, :-2]) & (inner == plane[1:-1, 2:])
+    return 2 * int((within & (inner != 0)).sum()) >= max(int((inner != 0).sum()), 1)
 
 
 def holds_regions(plane: np.ndarray, called: bool = False) -> bool:
     """Whether a plane holds the numbers of regions and no picture. A number is a name there: nearly all of its pixels are one piece (a hand or
     a program leaves crumbs), it covers an area, and regions that touch have any two numbers. In a picture with few steps, which has areas
-    of one value too, the steps follow each other at the border of an area. ``called``: its name says that it holds regions (called_regions). Then a flat plane of
-    a few values is enough, as a mask of one value or of three that keep touching regions apart. Without such a name it is looked at as a
-    picture: a camera of one bit and a picture made black and white have two values, too."""
+    of one value too, the steps follow each other at the border of an area. ``called``: it is named as the mask of an image that lies beside
+    it (mask_of). Then a flat plane of two values is enough, or one whose areas are solid, as where three values keep touching regions apart.
+    Without that it is looked at as a picture: a camera of one bit and a picture made black and white have two values, too."""
     if plane.dtype.kind not in "ui" or plane.size < 64 or float(np.mean(plane[::4, 1:] == plane[::4, :-1])) < 0.9:
         return False
     numbers, order, pixels = np.unique(plane, return_inverse=True, return_counts=True)
-    if called and len(numbers) <= 16:
+    if called and (len(numbers) <= 2 or _solid(plane)):
         return True
     first = int(numbers[0] == 0)  # what is not background
     pixels = pixels[first:]
@@ -358,7 +360,7 @@ def said_of(channel: Channel) -> Colour:
     detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set."""
     text, dye = channel.name or "", None if re.fullmatch(r"dye ?\d*", channel.dye or "", re.I) else channel.dye
     transmitted = channel.transmitted or stain_of(dye) is None and stain_of(text) is None and bool(TRANSMITTED.search(text))
-    return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted)
+    return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted, marker=channel.marker)
 
 
 def _alike(one: Picture, other: Picture, share: float = 1e-3) -> bool:

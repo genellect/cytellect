@@ -2,7 +2,7 @@
 /* eslint-disable react-hooks/immutability, react-hooks/purity, react-hooks/refs -- these belong to the React compiler, which the
  * build does not use. They have never read this view: they gave up on it silently at a loop that it no longer has. */
 
-import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState,type ReactNode,type Ref} from "react";
 import {shortFieldNames} from "@/lib/workspace/field-names";
 import {noteFigures} from "@/lib/seen-figures";
 import {ApiError,download,errorCodeMessage,errorMessage,fetchBlob,post,request} from "@/lib/api";
@@ -51,6 +51,8 @@ import {channelGateInputSignature,channelGateName,channelGateRequest,channelGate
 export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedResult;metadata?:Metadata;excluded?:boolean;
   /** Its adopted measurement could not be read: nothing is known about it, which is no change. */
   unread?:boolean;
+  /** Why it is left out. */
+  reason?:string;
   /** The field's pixel size, and the date its file records. */
   pixelSize?:{x:number;y:number}|null;acquiredOn?:string|null}
 export interface ConnectedResultsProps {
@@ -90,8 +92,12 @@ export interface ConnectedResultsProps {
   onOpeningTarget?:(target:ReviewTarget)=>void;
   /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
   onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
-  /** Leaves these images out of the analysis, for which nothing is measured. */
-  onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;
+  /** The images without a measurement of any region. Only they can be left out here: an exclusion holds for all regions. */
+  leavable?:readonly string[];onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;onTakeBack?:(fieldIds:string[])=>Promise<unknown>;
+  /** Both wait for a detection that is under way, and are off only while another action runs. */
+  leavingOff?:boolean;
+  /** Reads the saved results again, where some could not be read. */
+  onReadAgain?:()=>Promise<unknown>;
   /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
    * or still running (measuring other fields first would change what the run was made from), and its actions. */
   candidates?:{fields:readonly string[];adoptable:boolean;actions:ReactNode}|null;
@@ -192,7 +198,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,onLeaveOut,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,onLeaveOut,onTakeBack,leavingOff=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -347,11 +353,19 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const missing=items.filter(item=>!item.excluded&&!item.result).length;
   // Of those, and of the adopted ones, the fields with candidates wait for their adoption, not for a measurement (#326 D4).
   const candidateIds=new Set(candidates?.fields??[]),unadopted=items.filter(item=>!item.excluded&&candidateIds.has(item.fieldId));
-  const unmeasured=items.filter(item=>!item.excluded&&!item.result&&!candidateIds.has(item.fieldId));
+  // What could not be read may well be measured: it is read again, and neither measured anew nor left out.
+  const unread=demo?[]:items.filter(item=>!item.excluded&&!item.result&&item.unread),unmeasured=items.filter(item=>!item.excluded&&!item.result&&!candidateIds.has(item.fieldId)&&!unread.includes(item));
+  const nothing=unmeasured.filter(item=>leavable.includes(item.fieldId));
+  const unreadKey=unread.map(item=>item.fieldId).join(),readOnce=useRef("");
+  useEffect(()=>{if(!shown||!unreadKey||disabled||busy||readOnce.current===unreadKey)return;readOnce.current=unreadKey;void onReadAgain?.().catch(()=>undefined);},[shown,unreadKey,disabled,busy,onReadAgain]);
+  // The button that was pressed goes: the keyboard goes on at the one that takes back what it did.
+  const leaveButton=useRef<HTMLButtonElement>(null),leftOutSummary=useRef<HTMLElement>(null),pressed=useRef(false);
+  useEffect(()=>{if(!pressed.current||busy)return;pressed.current=false;if(document.activeElement===document.body)(leaveButton.current??leftOutSummary.current)?.focus();},[busy]);
+  const change=(doing:string,action:()=>Promise<unknown>|undefined)=>{pressed.current=true;setBusy(doing);void Promise.resolve(action()).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));};
   // 統計 asks for no confirmation (genellect/cytellect#257 decision 11, #337): what a request states comes from 画像, the
   // files and the choice about the runs.
   const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedRuns});
-  const remaining=remainingWork({demo,unmeasured:missing,candidates:unadopted.filter(item=>!item.result).length,operation});
+  const remaining=remainingWork({demo,unmeasured:missing-unread.length,unread:unread.length,candidates:unadopted.filter(item=>!item.result).length,operation});
   // The runs a test would count: complete pairs, or the units of the smaller group. One run is described.
   const unitsOf=(condition:string)=>new Set(Object.values(fields).filter(value=>value.condition?.trim()===condition).map(value=>value.experimental_unit)).size;
   const runCount=paired?new Set(Object.values(fields).map(value=>value.pair).filter(Boolean)).size:Math.min(...(conditions.length?conditions.map(unitsOf):[0]));
@@ -820,7 +834,10 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
         switch to the AI leaves them too: it hides this column (#347). */}
     <div className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       {sideSwitch}
-      <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount?` · 除外 ${excludedCount}`:""}</span></header>
+      <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount&&(demo||!onTakeBack)?` · 除外 ${excludedCount}`:""}</span></header>
+      {!demo&&onTakeBack&&excludedCount>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {excludedCount}</summary>
+        {[...new Set(items.flatMap(item=>item.excluded?[item.reason??""]:[]))].map(reason=>{const own=items.filter(item=>item.excluded&&(item.reason??"")===reason);
+          return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={!!busy||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>}
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
           <option value="">層を選ぶ…</option>{strata.map(value=><option key={value.id} value={value.id}>{value.label}（{value.fieldIds.length} 視野）</option>)}</select></label>
@@ -895,7 +912,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasured.length} 視野の測定が未完了です。</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}
         {/* An image that cannot be measured does not hold up the others: it is left out by name, by the researcher. */}
-        {onLeaveOut&&sources.length>0&&<NotMeasured fields={unmeasured} disabled={!!busy||disabled} onLeaveOut={()=>{setBusy("解析対象を更新中…");void onLeaveOut(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}/>}</>}
+        {onLeaveOut&&sources.length>0&&nothing.length>0&&<NamedImages label="測定のない視野" fields={nothing} action={`この ${nothing.length} 視野を除外`} disabled={!!busy||leavingOff} buttonRef={leaveButton} onAction={()=>change("解析対象を更新中…",()=>onLeaveOut(nothing.map(item=>item.fieldId)))}/>}</>}
+      {unread.length>0&&<><p role="status">{unread.length} 視野の測定値を読み込めません。</p>{onReadAgain&&<button disabled={!!busy||disabled} onClick={()=>change("読み込み中…",onReadAgain)}>もう一度読み込む</button>}</>}
       {!noticesAbove&&notices}
       {saved&&!pending&&!(loading&&!demo&&saved.historical)&&<div className={styles.downloads}>{mode==="figure"&&<label className={styles.check}><input type="checkbox" checked={includeRaw} disabled={!!busy||stale} onChange={event=>setRawExport({revision:saved.revision,included:event.target.checked})}/>元画像を含める</label>}{/* Not disabled while it works, so that the focus stays. */}<button disabled={stale||disabled} aria-disabled={!!busy||!!beside.figure||!!beside[`zip:${saved.job}`]||undefined} onClick={()=>void render(true)}>保存</button>{mode==="figure"&&svgFiles.length<2&&(!!pagePng(saved.figure.source_files,svgFiles[0])||svgFiles.length>0)&&<button disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,svgFiles[0])} onClick={()=>void copyPng()}>PNG をコピー</button>}</div>}
       {/* Analysing a CSV table is another way in, not the next step of images measured here (#326 U25): it comes last. */}
@@ -913,7 +931,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
         <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
           <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!doing}><h3>{choiceLabel}</h3>
-            {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>onImages?.()}/>:mode==="statistics"||ready?
+            {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>remaining.kind==="unread"?onReadAgain&&change("読み込み中…",onReadAgain):onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>
@@ -1158,10 +1176,11 @@ const percent=(part:number,whole:number)=>whole?`${(part/whole*100).toLocaleStri
 
 /** The one piece of earlier work a result waits for (genellect/cytellect#257 decision 11), in one line that opens that
  * screen: 「画像：未測定 3 視野 →」. The arrow is a mark, not part of the name read aloud. */
-/** The images without a measurement, each by its name, and the press that leaves them out of the analysis. */
-function NotMeasured({fields,disabled,onLeaveOut}:{fields:readonly ConnectedResultItem[];disabled:boolean;onLeaveOut:()=>void}){
-  return <div className={styles.notMeasured} role="group" aria-label="未測定の視野"><ul>{fields.map(field=><li key={field.fieldId}>{field.label}</li>)}</ul>
-    <button type="button" disabled={disabled} onClick={onLeaveOut}>この {fields.length} 視野を除外</button></div>;
+const NONE:readonly string[]=[];
+/** Images by their names, and one press for all of them. */
+function NamedImages({label,fields,action,disabled,buttonRef,onAction}:{buttonRef?:Ref<HTMLButtonElement>;label:string;fields:readonly ConnectedResultItem[];action:string;disabled:boolean;onAction:()=>void}){
+  return <div className={styles.namedImages} role="group" aria-label={label}><ul>{fields.map(field=><li key={field.fieldId}>{field.label}</li>)}</ul>
+    <button type="button" ref={buttonRef} disabled={disabled} onClick={onAction}>{action}</button></div>;
 }
 
 function RemainingLine({work,onOpen}:{work:RemainingWork;onOpen:(work:RemainingWork)=>void}){

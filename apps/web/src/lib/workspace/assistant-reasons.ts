@@ -22,7 +22,7 @@ const RESEARCHER: Record<string, Omit<ReasonView, "kind">> = {
   proposal_channel_identity_conflict: {text: "視野ごとの染色名：不一致", place: "channels"},
   proposal_channel_coverage_incomplete: {text: "染色名：一部の視野で未設定", place: "channels"},
   proposal_mixed_input_modes: {text: "グレースケールと RGB 表示画像の混在", place: "images"},
-  proposal_selected_field_excluded: {text: "選択した視野：対象外", place: "images"},
+  proposal_selected_field_excluded: {text: "選択した視野：除外", place: "images"},
   proposal_measured_table_absent: {text: "測定表：なし"},
   proposal_supplied_regions_absent: {text: "領域のマスク：なし"},
   proposal_background_not_available: {text: "背景領域：未確定", place: "settings"},

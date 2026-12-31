@@ -106,7 +106,10 @@ called. Pressed while the workspace is still opening, Enter keeps the text and s
 (「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
 When the adding is stopped or breaks off, nothing is sent and the text stays; a file that gave no image holds no request. While anything else holds the sending, it says what it waits for and
 sends nothing later. Every image can be left out of the analysis (「この視野を除外」), also while it asks which stain shows the nuclei. In
-統計 the images without a measurement are named, and one press leaves them out, so that they do not hold up the others. A message does not wait for the nuclear detection after registration
+統計 and グラフ the images of which no region is measured are named, and one press leaves them out (「測定がないため、利用者が除外」), so that they do not
+hold up the others; an image without the region on screen alone is not among them, because an exclusion holds for all regions, and
+one whose saved result cannot be read is read again. 「除外 5」 opens the names of all that are left out, by their reasons, with the press that
+takes them back. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action

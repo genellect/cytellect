@@ -85,6 +85,7 @@ from .one_colour import (
     stains_of_the_nuclei,
     under_one_id,
 )
+from .region_contracts import NOT_MEASURED
 from .region_source import source_fingerprint
 from .saturation import by_condition, saturated
 
@@ -594,21 +595,26 @@ def _left_out(result, config) -> dict[str, Any]:
     rows = {row["field_id"]: row for row in result["source_field_ledger"]}
     named = {fid for fid, field in config["field_snapshot"].items() if (own := field.get("metadata") or {}).get("pair") or own.get("experimental_unit")}
     scope = (config.get("stratum") or {}).get("field_ids")
-    absent = {entry["field_id"]: {"condition": None} for entry in (config.get("workspace_selection") or {}).get("entries", [])
+    chosen = (config.get("workspace_selection") or {}).get("entries", [])
+    unmeasured = {entry["field_id"] for entry in chosen if entry["exclusion_reason"] == NOT_MEASURED}
+    absent = {entry["field_id"]: {"condition": None} for entry in chosen
               if entry["exclusion_reason"] and entry["field_id"] and (scope is None or entry["field_id"] in scope)}
     absent.update({row["field_id"]: row for row in config.get("left_out") or []})
-    places = [(row["condition"], row["experimental_unit"] if fid in named else None, row["explicitly_excluded"]) for fid, row in rows.items()]
-    places += [(row["condition"], row.get("pair") or row.get("experimental_unit"), True) for fid, row in absent.items() if fid not in rows]
+    places = [(fid, row["condition"], row["experimental_unit"] if fid in named else None, row["explicitly_excluded"]) for fid, row in rows.items()]
+    places += [(fid, row["condition"], row.get("pair") or row.get("experimental_unit"), True) for fid, row in absent.items() if fid not in rows]
     conditions, found, elsewhere = result["spec"]["conditions"], defaultdict[tuple[str | None, str | None], Counter[str]](Counter), 0
-    for condition, unit, excluded in places:
+    for fid, condition, unit, excluded in places:
         if condition is not None and condition not in conditions:
             elsewhere += excluded
             continue
         group = None if conditions == [UNGROUPED] else condition  # one name for all images says nothing
-        found[(unit, None) if unit and condition is not None else (None, group)]["images" if excluded else "kept"] += 1
+        own = found[(unit, None) if unit and condition is not None else (None, group)]
+        own["images" if excluded else "kept"] += 1
+        own["unmeasured"] += excluded and fid in unmeasured
     order = {None: len(conditions), **{name: index for index, name in enumerate(conditions)}}
     listed = sorted(((unit, group, own) for (unit, group), own in found.items() if own["images"]), key=lambda item: (item[0] is None, item[0] or "", order[item[1]]))
-    return {"left_out": [{"unit": unit, "condition": group, "images": own["images"], "kept": own["kept"]} for unit, group, own in listed],
+    return {"left_out": [{"unit": unit, "condition": group, "images": own["images"], "kept": own["kept"], **({"unmeasured": own["unmeasured"]} if own["unmeasured"] else {})}
+                         for unit, group, own in listed],
             "left_out_complete": not elsewhere and ("cohort_sources" in config or config.get("left_out") is not None)}
 
 

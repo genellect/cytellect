@@ -5,7 +5,7 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {NOT_MEASURED, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {effectiveChannelAssignments} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -581,6 +581,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(left.length)candidateStore.set(field,Object.fromEntries(left));else candidateStore.delete(field);
   }
   let conditions:{of:unknown[];text:string;stains:Map<string,string>}|null=null;
+  function withoutMeasurement(id:string){
+    const entry=adapter.selection()?.entries.find(value=>value.field_id===id);
+    return !!entry&&!entry.exclusion_reason&&!entry.revision_id&&!Object.values(entry.target_revisions??{}).some(Boolean)&&!Object.values(candidateStore.get(id)??{}).some(Boolean);
+  }
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value&&saysOf(value.settingsFingerprint,target)===saysOf(candidateSignature(field),target)?value:undefined;}
   /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
    * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
@@ -626,8 +630,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Runs that lost an image: it was read in another way since, taken out, or given other stains. What they found of the others is shown, but
    * the service adopts a run whole. */
   const stainsOf=(signature:string|undefined)=>signature?.split("\n")[1];
-  const brokenRuns=()=>new Set([...candidateStore].flatMap(([id,values])=>Object.values(values).flatMap(value=>value?.runId&&(!registered.has(id)||stainsOf(value.settingsFingerprint)!==stainsOf(candidateSignature(id)))?[value.runId]:[])));
-  /** What the record of adoption says of a field: the results that are used, and whether it is excluded. The service adopts a run while this
+  const brokenRuns=()=>new Set([...candidateStore].flatMap(([id,values])=>Object.values(values).flatMap(value=>value?.runId&&!fieldOf(id)?.exclusionReason&&(!registered.has(id)||stainsOf(value.settingsFingerprint)!==stainsOf(candidateSignature(id)))?[value.runId]:[])));
+  /** What the record of adoption says of a field: the results that are used, and whether it is excluded (which says nothing against its outlines). The service adopts a run while this
    * is as it was for the run's own fields (workspace_runs.same_for_fields); what is adopted of another field, or an image that is added,
    * changes nothing for them. */
   let entries:{of:unknown;byField:ReadonlyMap<string|null|undefined,SelectionEntry>}|null=null;
@@ -639,22 +643,25 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * that can: images that came later were looked at in a run of their own. */
   function adoptionOf(target:ReviewTarget):CandidateAdoption|null{
     const fields=state.data?.fields??[],runs=new Map<string,string[]>();
-    for(const field of fields){const value=candidate(field.id,target);if(value){const run=value.runId??"",own=runs.get(run);if(own)own.push(field.id);else runs.set(run,[field.id]);}}
+    for(const field of fields){const value=field.exclusionReason?undefined:candidate(field.id,target);if(value){const run=value.runId??"",own=runs.get(run);if(own)own.push(field.id);else runs.set(run,[field.id]);}}
     const all=[...runs].sort((a,b)=>b[1].length-a[1].length).map(([runId,ids])=>runAdoption(target,runId,ids)),first=all[0];
     if(first?.state!=="ready"||all.length===1)return first??null;
     const ready=new Set(all.flatMap(value=>value.state==="ready"?value.fields:[]));
     return {...first,fields:fields.flatMap(({id})=>ready.has(id)?[id]:[])};
   }
+  /** Whether a run failed for no other image than those that were left out since. */
+  const onlyLeftOutFailed=(runId:string,state:string|undefined)=>{const failures=runFailures.get(runId)??[];return state==="failed"&&failures.length>0&&failures.every(id=>!!fieldOf(id)?.exclusionReason);};
   function runAdoption(target:ReviewTarget,runId:string,ids:string[]):CandidateAdoption{
     if(!runId)return {fields:ids,state:"ready",blocking:[]};
     const values=ids.map(id=>candidate(id,target)!),runState=values[0].runState;
     if(runState==="queued"||runState==="running")return {fields:ids,state:"running",blocking:[]};
-    if(runState!=="succeeded"&&runState!=="adopted")return {fields:ids,state:"failed",blocking:runFailures.get(runId)??[]};
+    // An image that was left out since holds up none of the others: their outlines do not depend on it.
+    const failures=runFailures.get(runId)??[],blocking=failures.filter(id=>!fieldOf(id)?.exclusionReason);
+    if(runState!=="succeeded"&&runState!=="adopted"&&!onlyLeftOutFailed(runId,runState))return {fields:ids,state:"failed",blocking};
     const waiting=ids.filter(id=>[...Object.values(candidateStore.get(id)??{})].some(value=>value?.runId===runId&&value.backgroundPending));
     if(waiting.length)return {fields:ids,state:"background",blocking:waiting};
-    // An exclusion or another adoption since the run changed the selection it was made from: the server refuses it.
-    const excluded=[...candidateStore].filter(([id,value])=>Object.values(value).some(item=>item?.runId===runId)&&!!fieldOf(id)?.exclusionReason).map(([id])=>id);
-    if(excluded.length||brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&saysOf(value.record,target)!==saysOf(adoptionRecord(ids[index]),target)))return {fields:ids,state:"changed",blocking:excluded};
+    // Another adoption since the run changed what it was made from: the server refuses it.
+    if(brokenRuns().has(runId)||values.some((value,index)=>value.record!==undefined&&saysOf(value.record,target)!==saysOf(adoptionRecord(ids[index]),target)))return {fields:ids,state:"changed",blocking:[]};
     return {fields:ids,state:"ready",blocking:[]};
   }
   /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
@@ -668,7 +675,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   }
   async function acceptPrepared(field:string,target:ReviewTarget){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const kept=await acceptOthers(serverRun);rememberRunAdoption(run,id=>!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted"&&!onlyLeftOutFailed(serverRun,run.state))return false;const kept=await acceptOthers(serverRun);rememberRunAdoption(run,id=>!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
       // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
       for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))dropCandidates(id,target);
       await refresh(workspace());return true;}
@@ -1370,6 +1377,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);await refresh(workspace());void followEdits();});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
     excludeField(field:string|readonly string[],reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const ids=[field].flat(),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.includes(value.field_id))??[];if(entries.length<ids.length)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entries.length===1?entries[0].id:entries.map(value=>value.id),reason);await refresh(workspace());});},
+    /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted. */
+    withoutMeasurement,
+    /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
+    leaveOutUnmeasured(ids:readonly string[]){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entries=adapter.selection()?.entries.filter(entry=>!!entry.field_id&&ids.includes(entry.field_id)&&withoutMeasurement(entry.field_id))??[];
+      if(entries.length)await adapter.excludeField(workspace(),entries.map(entry=>entry.id),NOT_MEASURED);await refresh(workspace());});},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,
     undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();
       // An answer that changed the figure alone takes back that alone: what was saved since stays.

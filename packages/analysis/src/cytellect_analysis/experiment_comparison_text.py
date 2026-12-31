@@ -514,6 +514,8 @@ def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
             told.append(f"{_count(images, 'image', 'images')} of {_listed(name for name, _ in places)} {'was' if images == 1 else 'were'} left out by the researcher")
     if images := sum(own["images"] for own in record["left_out"] if own["unit"] is None and not own.get("condition")):
         told.append(f"{_count(images, 'further image' if told else 'image', 'further images' if told else 'images')} {'was' if images == 1 else 'were'} left out by the researcher")
+    if unmeasured := sum(own.get("unmeasured") or 0 for own in record["left_out"]):
+        told.append(f"{_count(unmeasured, 'image', 'images')} that {'was' if unmeasured == 1 else 'were'} left out had no measurement")
     # That there was nothing is said only where it is known, and in Methods.
     if not told and always and record.get("left_out_complete"):
         told.append("no image was left out by the researcher")

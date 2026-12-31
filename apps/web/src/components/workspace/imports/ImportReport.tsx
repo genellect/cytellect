@@ -32,7 +32,7 @@ interface Props {
 }
 const MOST = 6;
 /** In the order of their numbers, whatever order they were read in. */
-const names = (given: readonly string[]) => {const files = [...given].sort((one, other) => one.localeCompare(other, "ja", {numeric: true}));return files.length > MOST ? `${files.slice(0, MOST).join("、")} ほか ${files.length - MOST} 個` : files.join("、");};
+const names = (given: readonly string[], between = "、") => {const files = [...given].sort((one, other) => one.localeCompare(other, "ja", {numeric: true}));return files.length > MOST ? `${files.slice(0, MOST).join(between)} ほか ${files.length - MOST} 個` : files.join(between);};
 const wordsOf = (code: string) => {const words = errorCodeMessage(code);return words === code ? errorCodeMessage("import_failed") : words;};
 
 /** Forgets files that gave no image. Those of the researcher stay where they are, so nothing is asked before. The line goes with its button:
@@ -80,7 +80,7 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
     {set > 0 && <details open={open}><summary>使わなかった画像 {set} 枚</summary><ul>
       {aside.map(({key, reason, pictures}) => {
         const used = pictures.every(picture => picture.used);
-        return <li key={`${key} ${reason}`}><p>{reason}</p><small>{names(pictures.map(({path, picture}) => picture ? `${path}（${picture}）` : path))}</small>
+        return <li key={`${key} ${reason}`}><p>{reason}</p><small className={styles.lines}>{names(pictures.map(({path, picture}) => picture ? `${path}（${picture}）` : path), "\n")}</small>
           <span><button type="button" onClick={() => onUse(key, pictures.map(({id}) => id), !used)}>{label(pictures[0].why === "instead", used, pictures.length)}</button></span></li>;})}</ul></details>}
     {lacking > 0 && <details open={open}><summary>ほかの画像にある染色がない画像 {lacking} 枚</summary><ul>
       {lacks.map(({key, stains: missing, images}) => <li key={`${key} ${missing.join()}`}><p>{missing.join("、")} がない</p><small>{names(images)}</small><span><Choose onChoose={chosen => onComplete(key, chosen)}/></span></li>)}</ul></details>}

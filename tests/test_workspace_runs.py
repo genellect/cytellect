@@ -588,15 +588,35 @@ def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing,
     assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
-def test_changed_adoption_ledger_refuses_complete_candidate(tmp_path):
-    client, app, settings, wid, fid, path, body = setup(tmp_path)
-    run = client.post(path, headers=HEADERS, json=body).json()
-    complete(app, settings)
-    selection = client.get(f"/v1/workspaces/{wid}/selection").json()
-    selection["entries"][0]["exclusion_reason"] = "explicit researcher decision"
-    assert client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json=selection).status_code == 200
-    response = client.post(f"{path}/{run['id']}/accept", headers=HEADERS)
-    assert response.status_code == 409 and response.json()["detail"] == "workspace_selection_changed"
+def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unusable(growing):
+    """Nor its own: it stays out, and has them when it is taken back. A comparison is made of all its images, and refuses it (same_sources)."""
+    growing.add(3, 4)
+    run = growing.start(3, 4)
+    growing.finish()
+    growing.exclude(4)
+    assert growing.ask("POST", f"runs/{run}/accept")["state"] == "adopted"
+    rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
+    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, True]
+    assert [rows[growing.fields[width]]["exclusion_reason"] for width in (3, 4)] == [None, "out of focus"]
+
+
+@pytest.mark.parametrize("state", ["failed", "succeeded"])
+def test_an_image_that_failed_holds_up_the_others_only_until_it_is_left_out(growing, state):
+    from cytellect_api.db import workspace_analysis_runs
+    from sqlalchemy import select, update
+    growing.add(3, 4)
+    run = growing.start(3, 4)
+    growing.finish()
+    with growing.app.state.store.transaction() as conn:
+        runs = workspace_analysis_runs
+        steps = conn.execute(select(runs.c.steps).where(runs.c.id == run)).scalar_one()
+        steps = [{**step, **({"state": "failed"} if state == "failed" else {"background_pending": True})} if step["field_id"] == growing.fields[4] else step for step in steps]
+        conn.execute(update(runs).where(runs.c.id == run).values(state=state, steps=steps))
+    growing.ask("POST", f"runs/{run}/accept", status=409)
+    growing.exclude(4)
+    growing.ask("POST", f"runs/{run}/accept")
+    rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
+    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, False]
 
 
 def test_claimed_step_reads_running_with_its_start_and_records_its_finish(tmp_path):
@@ -1157,15 +1177,11 @@ def test_changed_stains_of_an_image_of_the_run_refuse_its_candidates(growing, mo
     assert growing.ask("POST", f"runs/{waiting}/accept", status=409) == {"detail": "analysis_run_not_complete"}
 
 
-def test_a_change_of_what_is_adopted_or_excluded_counts_for_its_own_image_only(growing):
+def test_an_image_that_a_run_does_not_have_changes_nothing_for_it(growing):
     growing.add(2, 3, 4)
     run = growing.start(2, 3)
     growing.finish()
     growing.exclude(4)
-    growing.exclude(3)
-    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
-    # As it was again: the run found it so.
-    growing.exclude(3, reason=None)
     growing.ask("POST", f"runs/{run}/accept")
     assert growing.adopted() == {2, 3}
     # Conditions that changed since still refuse the candidates of every image.

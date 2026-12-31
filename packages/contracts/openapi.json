@@ -14706,6 +14706,17 @@
           "kept": {
             "type": "integer",
             "title": "Kept"
+          },
+          "unmeasured": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unmeasured"
           }
         },
         "additionalProperties": false,

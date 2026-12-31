@@ -287,6 +287,7 @@ class LeftOutUnit(RegionModel):
     condition: str | None = Field(default=None, exclude_if=_omit_none)
     images: int
     kept: int
+    unmeasured: int | None = Field(default=None, exclude_if=_omit_none)  # of the ``images``: left out because no region of them was measured
 
 
 class NucleusDetector(RegionModel):

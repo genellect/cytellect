@@ -51,7 +51,7 @@ import tifffile
 
 from .acquisition_record import channel_settings, light_on, scanned_by
 from .import_files import folder_of
-from .pixel_size import beside_the_size, plausible_size, tiff_pixel_size
+from .pixel_size import MAX_TEXT, beside_the_size, plausible_size, tiff_pixel_size
 
 Read = Callable[[dict[str, int]], np.ndarray]  # gives a plane by its place along the axes of the file
 METRES_TO_UM = 1e6
@@ -121,6 +121,7 @@ class Channel:
     scanned: bool | None = None
     # The exposure and the gain that were read here before 2026-12-25, where that is something else.
     before: tuple[float | None, float | None] | None = None
+    marker: bool = False  # the file says what the colour shows (``name``) apart from its dye
 
 
 @dataclass(frozen=True)
@@ -2299,9 +2300,13 @@ class _Tiff(ImageFile):
         from defusedxml import ElementTree
         colours = list[Channel]()
         for page in self._file.series[0].pages:
-            root = ElementTree.fromstring(str(page.description or "<none/>"))
-            shows, name, exposure = _text(root.findtext("Biomarker")), _text(root.findtext("Name")), _positive(root.findtext("ExposureTime"), 1e-3)
-            colours.append(Channel(name=shows or name, dye=name if shows and name != shows else None, exposure_ms=exposure, scanned=False if exposure else None))
+            colour = Channel()
+            with _tolerant():  # a damaged record costs the name of its own page
+                text = str(page.description or "")
+                root = ElementTree.fromstring(text if 0 < len(text) <= MAX_TEXT else "<none/>")
+                shows, name, exposure = _text(root.findtext("Biomarker")), _text(root.findtext("Name")), _positive(root.findtext("ExposureTime"), 1e-3)
+                colour = Channel(name=shows or name, dye=name if shows and name != shows else None, marker=bool(shows), exposure_ms=exposure, scanned=False if exposure else None)
+            colours.append(colour)
         return replace(picture, channels=tuple(colours) if any(one.name for one in colours) else ())
 
     def _lsm(self) -> Picture:

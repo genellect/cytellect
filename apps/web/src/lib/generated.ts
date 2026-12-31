@@ -5163,6 +5163,8 @@ export interface components {
             images: number;
             /** Kept */
             kept: number;
+            /** Unmeasured */
+            unmeasured?: number | null;
         };
         /** LegacyParameters */
         LegacyParameters: {

@@ -321,23 +321,28 @@ for the screen and for the axis of a figure; exports and the Methods say it in E
 
 ### Masks beside the images
 
-Programs that outline cells save their result beside the image, as an image of its own (`a1.tif`, `a1_cp_masks.tif`; a folder `masks`). Such
-a file is not a photograph: its brightness is the number of a region. It is set aside with a line that says so, becomes no field and no
-member of a group, and one press takes it as an image all the same. A single plane of whole numbers is looked at (`holds_regions` in
-`import_planes.py`), in which at least 90% of the neighbours are equal, and then:
+Programs that outline cells save their result beside the image, as an image of its own (`a1.tif`, `a1_cp_masks.tif`). Such a file is not
+a photograph: its brightness is the number of a region. It is set aside with a line that says so, becomes no field and no member of a group,
+and one press takes it as an image all the same. Planes of whole numbers are looked at (`holds_regions` in `import_planes.py`), in which at
+least 90% of the neighbours are equal, and then:
 
-- **By its pixels alone.** There are at least two numbers, and no more than one for 16 pixels; half of them have 9 pixels or more; 99% of the
-  pixels, and 99% of those of at least half the numbers, lie in the largest piece of their number; and where two areas touch, at least half
-  of the borders are between numbers that do not follow each other. In a picture with few steps the steps follow each other.
-- **By its name and its pixels.** A mask of one value (0 and 255) looks like the picture of a camera of one bit, or like one that was made
-  black and white. It is a mask only when the file or a folder of it is called so (mask, label, segmentation, outline, contour, foreground,
-  ground truth, annotation, ROI) and it has at most 16 values. A name alone sets nothing aside.
+- **By its pixels alone,** whatever its name. There are at least two numbers, and no more than one for 16 pixels; half of them have 9 pixels
+  or more; 99% of the pixels, and 99% of those of at least half the numbers, lie in the largest piece of their number; and where two areas
+  touch, at least half of the borders are between numbers that do not follow each other. In a picture with few steps the steps follow
+  each other.
+- **As the mask of an image.** A mask of one value looks like the picture of a camera of one bit, or like one that was made black and white.
+  It is a mask only when its name ends in mask or masks (`a1_mask`, `a1_cp_masks`, `a1Mask`), an image of the rest of that name and of the
+  same size lies in the same folder, and it holds at most two values or areas that are solid. No other word counts, and none of a folder: a
+  dim photograph in `ROI1` or `Cy3-labeled` has few values, too.
 
-What it does not find is read as an image, which can be left out of the analysis like any other: an outline of one value whose name does not
-say what it is, labels in colours or as fractions, and stacks of labels. Tried on 2026-12-30: by the pixels alone 101 of 102
-label files of four public sources were found (the one that is missed has three regions, two of them touching); with the names 560 of 564
-files of BBBC004 to BBBC039, all but four outlines with soft edges. Of 346 different public pictures none was taken for regions. Three of
-these would be if they were called masks: two drawn or nearly empty panels, and a test picture of blocks.
+Several masks that their names put together as the colours of one field are set aside when every one of them is a mask. In doubt a file is
+an image, which can be left out of the analysis like any other: that a photograph is set aside would be the worse error. So come in as images
+most masks of one value as public collections name them, a mask for several files of one colour each, outlines with soft edges, labels
+in colours or as fractions, and stacks of labels.
+
+Tried on 2026-12-31 with files of 13 public collections. By their pixels 87 of 87 files with numbered regions are found, and none of 484 with
+one value or a few; of these, 478 would be with such a name beside their image. Of 346 different public pictures, as they are, of few photons, dark, of one
+bit and black and white, none is taken for a mask under any name; two or three of the pictures as they are would be if they were named and placed as one.
 
 ### Names that can be read in two ways
 

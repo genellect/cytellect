@@ -47,15 +47,16 @@ from .colour_identity import DNA, Colour, KnownColours, stain_of, together
 from .import_files import digest_of
 from .import_images import Image, Images, Part, Shown
 from .import_planes import (
+    Planes,
     Position,
     Taken,
     View,
-    called_regions,
     colours_in,
     colours_of,
     form_of,
     heights_of,
     holds_regions,
+    mask_of,
     positions,
     said_of,
     shown_in,
@@ -986,13 +987,10 @@ class Reading:
                         colour.called = " ".join(filter(None, (words.colour, colour.said.name)))  # Colour.called
                     taken.append(replace(colour, number=len(taken)) if len(views) > 1 else colour)
                 exported, bright = kind or exported, bright or light
-            if len(taken) == 1 and image is None and len(seen.parts) == 1 and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"]:
-                planes = taken[0].read()
-                taken[0].read = lambda: planes
-                if planes.values is not None and holds_regions(planes.values, called_regions(seen.path)):
-                    report.record["regions"].append(seen.key)
-                    if seen.key not in self.images.use:
-                        return None
+            if image is None and view.sizes["Z"] == view.sizes["T"] == 1 and seen.key not in report.record["regions"] and self._all_regions(seen, taken):
+                report.record["regions"].append(seen.key)
+                if seen.key not in self.images.use:
+                    return None
             needed = bytes_of(view, source.pictures, len(taken), len(heights))
             if not self.room(needed):
                 return {**entry, "why": "disk_full", "bytes_needed": needed, "bytes_free": self.free()}
@@ -1009,6 +1007,38 @@ class Reading:
                 self.known.said, self.known.orders = before.said, before.orders
                 shutil.rmtree(folder, ignore_errors=True)
         return {"back": former and former["id"], "folder": folder.name, "image_info": info, "lacks": sum(len(lost["planes"]) for lost in written.lost), "passing": written.passing}
+
+    def _all_regions(self, seen: Seen, taken: Sequence[Taken]) -> bool:
+        """Whether every colour of a picture holds regions: one mask, or the masks of several colours that their names put together."""
+        called = all(self._is_mask_of_another(self.all[mark], seen.shape) for mark in seen.marks)
+        for colour in taken:
+            planes = colour.read()
+            colour.read = partial(_once, [planes], colour.read)  # it is not read twice, and not held longer than until it is written
+            if planes.values is None or not holds_regions(planes.values, called):
+                return False
+        return bool(taken)
+
+    def _is_mask_of_another(self, file: File, shape: tuple[int, int]) -> bool:
+        """Whether a file is named as the mask of an image of the same size that lies beside it."""
+        if (own := mask_of(stem(file.name))) is None:
+            return False
+        for other in self._beside_it.get((file.folder, own), ()):
+            try:
+                with self.open(other) as opened:
+                    if any((picture.sizes["Y"], picture.sizes["X"]) == tuple(shape) for picture in opened.pictures):
+                        return True
+            except MemoryError:
+                raise
+            except Exception:  # what cannot be opened is no image
+                continue
+        return False
+
+    @cached_property
+    def _beside_it(self) -> dict[tuple[str, str], list[File]]:
+        found = dict[tuple[str, str], list[File]]()
+        for file in self.all.values():
+            found.setdefault((file.folder, stem(file.name)), []).append(file)
+        return found
 
     def _listened(self, plane: Callable[[int, int, int], np.ndarray]) -> Callable[[int, int, int], np.ndarray]:
         def read(c: int, z: int, t: int) -> np.ndarray:
@@ -1357,6 +1387,10 @@ def plain_text(text: str | None) -> str:
     return " ".join("".join(letter if letter.isprintable() else " " for letter in text or "").split())
 
 
+def _once(held: list[Planes], read: Callable[[], Planes]) -> Planes:
+    return held.pop() if held else read()
+
+
 def named(own: str, position: str | None = None) -> str:
     """At most 120 letters. What tells the pictures of a long name apart stands at its end."""
     own, position = plain_text(own), plain_text(position)
@@ -1380,12 +1414,13 @@ def evidence_of(colour: Taken) -> tuple[Colour, str]:
 def specification(name: str, said: Colour, source: str, number: int) -> dict[str, Any]:
     """The colour as the rest of the product knows it. It is called only what is recorded for it: one without a name has its number
     in the field, whatever its id is. And only what names a stain is one: not "CH1", and not "Green"."""
-    text = said.dye or said.name
+    marker = said.name if said.marker and said.dye else None  # "CD8", with its dye behind it: two of them may have one dye
+    text = marker or said.dye or said.name
     stain = None if said.transmitted or said.stain is None or source == "filename" and not said.dye else text
     word = NUCLEAR.get(stain_of(stain) or "")
     if stain and word and not re.fullmatch(r"(?:dapi|hoechst|draq)\W*\d*", stain, re.I):
         stain = word  # "SD DAPI", "DAPI (dsDNA bound)": the label keeps the whole of it
-    label = text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
+    label = f"{marker} ({said.dye})" if marker else text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
     return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved"}
 
 

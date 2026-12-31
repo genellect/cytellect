@@ -41,6 +41,7 @@ describe("remaining work",()=>{
     expect(remainingWork({demo:false,unmeasured:5,candidates:3})?.label).toBe("画像：検出した輪郭 3 視野");
     expect(remainingWork({demo:false,unmeasured:2})).toEqual({kind:"unmeasured",label:"画像：未測定 2 視野"});
     expect(remainingWork({demo:false,unmeasured:0})).toBeNull();
+    expect(remainingWork({demo:false,unmeasured:2,unread:1})).toEqual({kind:"unread",label:"読み込めない測定値：1 視野"});
   });
   it("never asks the demo's visitor for anything (decision 2)",()=>{
     expect(remainingWork({demo:true,unmeasured:4,candidates:4})).toBeNull();
