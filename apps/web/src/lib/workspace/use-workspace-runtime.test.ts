@@ -68,6 +68,18 @@ describe("functional workspace runtime",()=>{
     write();await left;await detected;
     expect(startWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
   });
+  it.each([1,3])("leaves out %i images that a stopped detection had not begun, or was at",async count=>{
+    const ids=Array.from({length:count},(_,index)=>`f${index+1}`),{runtime,adapter,recipe,loadPreview}=fixture(false),read=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async()=>{const value=await read();return {...value,fields:ids.map(id=>({...value.fields[0],id}))};});
+    const run=(state:string)=>({id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,steps:ids.map((id,index)=>({field_id:id,target:"nuclei",state:index?"queued":"running",revision_id:null,job_id:null,recipe,error:null}))});
+    let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});adapter.excludeField.mockResolvedValue(undefined);
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run("running")),waitWorkspaceRun:vi.fn(async()=>{await ended;return run("cancelled");}),cancelWorkspaceRun:vi.fn(async()=>end()),currentRun:vi.fn(async()=>undefined),
+      selection:()=>({version:1,entries:ids.map(id=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null}))})});
+    await runtime.load("w");const detection=runtime.detectNuclei(ids).catch(()=>undefined);await vi.waitFor(()=>expect(runtime.getSnapshot().progress.f1).toBe("検出中"));
+    expect(ids.filter(id=>runtime.withoutMeasurement(id))).toEqual([]);
+    runtime.stop();await detection;expect(ids.filter(id=>runtime.withoutMeasurement(id))).toEqual(ids);
+    await runtime.leaveOutUnmeasured(ids);expect(adapter.excludeField.mock.calls).toEqual([["w",ids.map(id=>`e-${id}`),"測定がないため、利用者が除外"]]);
+  });
   it("leaves out only images of which no region was measured, by what is saved when it does so",async()=>{
     const {runtime,adapter}=fixture(),row=(id:string,more:Partial<SelectionEntry>={}):SelectionEntry=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null,...more});
     let entries=[row("a"),row("nuclei only",{target_revisions:{nuclei:"r1"}}),row("one",{revision_id:"r2"}),row("out",{exclusion_reason:"ピントが合わない"}),row("b")];
@@ -76,7 +88,8 @@ describe("functional workspace runtime",()=>{
     entries=[...entries.slice(0,4),row("b",{revision_id:"r3"})];  // measured on another screen meanwhile
     await runtime.leaveOutUnmeasured(["a","b","nuclei only"]);
     expect(adapter.excludeField.mock.calls).toEqual([["w",["e-a"],"測定がないため、利用者が除外"]]);
-    entries=[];await runtime.leaveOutUnmeasured(["a"]);expect(adapter.excludeField).toHaveBeenCalledTimes(1);
+    // A press of which nothing is left says so.
+    entries=[];await expect(runtime.leaveOutUnmeasured(["a"])).rejects.toThrow("除外できる視野がありません");expect(runtime.getSnapshot().error).toContain("除外できる視野がありません");expect(adapter.excludeField).toHaveBeenCalledTimes(1);
   });
   it("resends a failed proposal only after an explicit retry, with the same instruction",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
@@ -295,7 +308,7 @@ describe("functional workspace runtime",()=>{
       Object.assign(adapter,{selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:left}]})});
       adapter.excludeField.mockImplementation(async(_workspace:string,_ids:string|readonly string[],reason:string|null)=>{await new Promise<void>(resolve=>{answer=resolve;});left=reason;});
       expect(runtime.withoutMeasurement("f1")).toBe(false);begin();await vi.waitFor(()=>expect(runtime.getSnapshot().progress.f1).toBe("検出中"));
-      expect(runtime.withoutMeasurement("f1")).toBe(false);await runtime.leaveOutUnmeasured(["f1"]);expect(adapter.excludeField).not.toHaveBeenCalled();
+      expect(runtime.withoutMeasurement("f1")).toBe(false);await expect(runtime.leaveOutUnmeasured(["f1"])).rejects.toThrow("除外できる視野がありません");expect(adapter.excludeField).not.toHaveBeenCalled();
       const reads=loadPreview.mock.calls.length,press=runtime.excludeField("f1","blurred");await vi.waitFor(()=>expect(adapter.excludeField).toHaveBeenCalled());
       const taken=runtime.takeFields();await new Promise(resolve=>setTimeout(resolve,150));expect(loadPreview).toHaveBeenCalledTimes(reads);
       answer();await press;await taken;
