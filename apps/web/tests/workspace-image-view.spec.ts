@@ -279,6 +279,8 @@ for(const [width,height] of [[1440,900],[1100,700],[1920,1080],[1440,520]] as co
     await expect(last).toBeInViewport();expect((await chosen(page)).top).toBe(top);
     await last.click();await expect(image.getByRole("button",{name:/^領域 300( |$)/})).toHaveAttribute("aria-pressed","true");
     expect(await chosen(page)).toEqual({top,row:"300",seen:true});
+    // The fixed first cell has the colour of the chosen row.
+    expect(await page.locator("tr[aria-selected=true]").evaluate(row=>getComputedStyle(row.querySelector("td")!).backgroundColor===getComputedStyle(row).backgroundColor)).toBe(true);
     // Going up by the keyboard, no focused number stops under the header.
     await table.getByRole("button",{name:"200",exact:true}).focus();
     for(let step=0;step<30;step++){await page.keyboard.press("Shift+Tab");
