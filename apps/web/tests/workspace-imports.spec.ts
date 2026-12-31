@@ -943,8 +943,10 @@ test("新しいワークスペース is pressed during a save that does not answ
   await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
   const stains=await heldStains(page);await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>stains.asked).toBe(1);
   // (A double click is one press.)
-  await button.dblclick();await expect(said).toHaveText("終わりしだい新しいワークスペースを開きます");await expect(button).toHaveAccessibleDescription("新しいワークスペースを開くのをやめる");
+  await button.dblclick();await expect(said).toHaveText("終わりしだい新しいワークスペースを開きます");const words=await button.getAttribute("title");
   await page.waitForTimeout(600);await button.click();await expect(said).toHaveText("");await expect(page.getByTestId("file-input")).toBeEnabled();
+  // The button had said so.
+  expect(words).toBe("新しいワークスペースを開くのをやめる");
   stains.save();await expect(colourOf(page).locator("option:checked")).toHaveText("c2");await page.waitForTimeout(800);await expect(start).toHaveCount(0);await expect(cards(page)).toHaveCount(1);
   await button.click();await expect(start).toBeVisible();none();
 });
