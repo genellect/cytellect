@@ -219,7 +219,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 - `traffic` は `render` が書く。いま通信を受けている版の名前を `CLOUD_SERVING` で渡し、すべての通信をその版に残す。最初の 1 回だけ `none` を渡し、新しい版に向ける。空なら止める（渡し忘れて、試していない版に向けないため）。
 - 統計と図を東京へ移す時（K22）に、メモリ 2 GiB、同時の数 10、`/work` の一時ディスク、`cytellect-tick` の時間切れ 600 秒に替える。
 
-検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、テスト環境の研究室とメンバーは、`scripts/cloud_setup.py person` が SQL（`services/proposal-worker/scripts/join-lab.sql`、`leave-lab.sql`）で足し、外す（[手順書](runbooks.md#1-テスト環境を用意する)の 20 の後）。自動の利用の研究室は W23 の `create-web-session.mjs` で足す。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
+検証用の中継サービス `cytellect-proposal-staging`。中身は `services/proposal-worker/scripts/prepare-disabled.mjs` の設定と同じ（AI と GPU の上限はすべて 0）で、違うのは、名前、Cloudflare の D1 の DB `cytellect-proposal-staging`、`workers_dev: false`、W05-1 から W05-3 が足す設定（`WEB_ENVIRONMENT`、`WEB_APP_ORIGIN` など）と、`OWNER_EMAIL` と `MAIL_FROM`（GitHub のシークレット `RELAY_OWNER_EMAIL`、`RELAY_MAIL_FROM` から入れる。空だと、ログインが 503 になる）だけ。管理のページは使えないので、テスト環境の研究室とメンバーは、`scripts/cloud_setup.py person` が SQL（`services/proposal-worker/scripts/join-lab.sql`、`leave-lab.sql`）で足し、外す（[手順書](runbooks.md#1-テスト環境を用意する)の 20 の後）。確認用の研究室「確認用 A」は、同じ道具の `check-person` で足す（[W23](#w23-2-つの研究室での通しの試験)）。AI を試すのは、オーナーの許可を得て上限を入れた時だけにし、API から届く住所も、その時だけ付ける。
 
 入口の設定。リポジトリにあるのは、テスト環境の名前が入った `services/app-worker/wrangler.toml.example`（W03-1）だけ。`cloud_release.py front --environment <環境>` が、本番では 2 つの名前（入口と、つなぐ先の中継サービス）から `-staging` を外し、`wrangler.toml` に書く。名前が見つからない時と、本番の設定にほかの `staging` の名前が残る時は、`cloud_release_front_example_changed` で止める。画面の住所はどのファイルにも書かず、最初の 1 回だけ `--domain` で渡す。
 
@@ -513,7 +513,8 @@ DB-07 の試験。変更が移行のファイルを含む時だけ動く。1 つ
 
 **変えるもの**
 - `apps/web/cloud-tests/two-labs.spec.ts`、`session.ts`（新規）。設定 `playwright.cloud.config.ts` と `test:cloud` は W09-1 が作る。`CYTELLECT_WEB_URL` が手元の住所でない時は、`workers: 1`、`retries: 0` にし、記録の画像と動画を切る。`CHECK_SESSION_A` と `CHECK_SESSION_B` がない時、手元では飛ばし、仕事 `labs` では失敗にする。
-- `services/proposal-worker/scripts/create-web-session.mjs`（新規）：試験用のログイン状態を作る SQL を書き出す。
+- テスト環境の「確認用 A」のログイン状態は、`scripts/cloud_setup.py check-person` が作る（済み。[手順書](runbooks.md#1-テスト環境を用意する)の 21 の後）。
+- `services/proposal-worker/scripts/create-web-session.mjs`（新規）：残りの、「確認用 B」と本番の試験用のログイン状態を作る SQL を書き出す。
 - `cloud-staging.yml`：置いた後に、この試験を動かす仕事 `labs` を足す。
 - `scripts/cloud_check.py`：`cpu` を足す（呼ぶ順番は K20-3 の節）。ここからは、`CHECK_LEVEL` を `cpu` にする。
 - `scripts/cloud_routes.py`（新規）：W06 の窓口の表（TN-01）を、動いている環境に向けて流す。
@@ -523,12 +524,14 @@ DB-07 の試験。変更が移行のファイルを含む時だけ動く。1 つ
 Google を通らないログイン。製品のコードに抜け道を作らない。W05 のログイン状態の表 `web_sessions` に、行を 1 つ直接足す。
 
 ```sh
-node scripts/create-web-session.mjs --label check-a --sql /dev/shm/check-a.sql | gh secret set CHECK_SESSION_A --env cloud-staging
-pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/check-a.sql
+python3 scripts/cloud_setup.py check-person                      # テスト環境の「確認用 A」。値は、端末に 1 回だけ表示する
+node scripts/create-web-session.mjs --label check-b --sql /dev/shm/check-b.sql | gh secret set CHECK_SESSION_B --env cloud-staging
+pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/check-b.sql
 ```
 
-- スクリプトは 32 バイトの乱数を作り、標準出力へは値だけ、SQL へは SHA-256 だけを書く。利用者 `check-a@cytellect.invalid`、研究室「確認用 A」、代表の役割の行も、なければ足す。`.invalid` は、使われないことが決まっている名前なので、メールは誰にも届かない。
-- 期限は 90 日。使うたびに延びるので、試験が動いている間は切れない。止める時は、`revoked_at` を書く SQL を `--revoke` で作る。
+- どちらも 32 バイトの乱数を作り、SQL へは SHA-256 だけを書く。`create-web-session.mjs` は、標準出力へ値だけを出す。利用者（`check-a@cytellect.invalid`、`check-b@cytellect.invalid`）、研究室（「確認用 A」、「確認用 B」）、代表の役割の行も、なければ足す。`.invalid` は、使われないことが決まっている名前なので、メールは誰にも届かない。
+- 期限は 90 日。使うたびに延びるので、試験が動いている間は切れない。止める時は、`--revoke` で `revoked_at` を書く。
+- 「確認用 A」の生きている値は 1 つだけで、開発用の Claude も使う。仕事 `labs` を足す時は、`check-person` で作り直した値を、Claude の環境の Network secrets と、シークレット `CHECK_SESSION_A` の両方に入れる。
 - 試験では、`context.addCookies` に `__Host-cytellect-session` を渡す（`url` に環境の住所、`secure`、`httpOnly`、`sameSite: "Strict"`）。Playwright 1.63 と Chromium で、この名前の Cookie が送られることを手元で確かめた。
 
 試験の流れ（`two-labs.spec.ts`）。画像は 2 組。数を基準と比べる組は E1 の 18 視野。もう 1 組は、E2-1 の幅広い画像から、置くたびに違う 3 点を番号の順に選び、期待した答え（[試験 §1.1](tests.md#11-試す画像の決まり)）と比べる。
@@ -551,11 +554,11 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 
 **試験**
 - テスト環境：`CYTELLECT_WEB_URL=https://<検証の住所> pnpm --dir apps/web test:cloud`。TN-01、TN-03（一時的な住所を、期限の後と、別のファイル名で開いて断られる）、TN-04（同じ住所を A、B の順に続けて開き、B は 404）、EQ-05。
-- `services/proposal-worker/scripts/create-web-session.test.mjs`（新規）：値が SQL に出ない。2 回動かしても、利用者と研究室は 1 つ。
+- `services/proposal-worker/scripts/create-web-session.test.mjs`（新規）：値が SQL に出ない。2 回動かしても、利用者と研究室は 1 つ。`check-person` の試験は、`tests/test_cloud_setup.py` と `tests/test_route_access.py`、中継サービスと入口の側は `web-sessions.test.ts` と `index.test.ts`（済み）。
 
 **完了の条件** 画像から図まで通り、ほかの研究室の番号は 1 件も通らない。本番へ出す前に、毎回動く。
 
-**戻し方** 仕事 `labs` を外す。確認用の研究室は、`--revoke` の SQL と画面からの削除で消す。
+**戻し方** 仕事 `labs` を外す。確認用の研究室は、`--revoke` と画面からの削除で消す。
 
 **注意**
 - 確認用の研究室は、バックアップの対象から外す：2 つの番号を `CYTELLECT_BACKUP_SKIP_LABS`（K19-1）に入れる（[手順書](runbooks.md#2-本番環境を用意する)）。写した画像は 365 日分の保管料がかかるため。

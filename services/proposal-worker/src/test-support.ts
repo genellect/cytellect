@@ -1,4 +1,5 @@
 /** Test-only stand-ins: D1 as real SQLite (node:sqlite) with every committed migration, and the admin page's DOM. */
+import { sha256, token } from "./http";
 import type { D1Database } from "./store";
 
 // Untyped dynamic imports: the Worker's own type set excludes Node APIs.
@@ -11,6 +12,8 @@ export const MIGRATIONS = ["0001_init.sql", "0002_usage_integrity.sql", "0003_bu
 export interface TestDatabase extends D1Database {
   /** Applies further committed migrations to the rows already there. */
   migrate(names: string[]): void;
+  /** Imports files of scripts/ with their values, as scripts/cloud_setup.py does: all of it or nothing. */
+  importFiles(names: string[], values: Record<string, string | number>): void;
 }
 
 export async function sqliteDatabase(migrations = MIGRATIONS): Promise<TestDatabase> {
@@ -22,6 +25,17 @@ export async function sqliteDatabase(migrations = MIGRATIONS): Promise<TestDatab
     for (const name of names) db.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
   };
   migrate(migrations);
+  const importFiles = (names: string[], values: Record<string, string | number>) => {
+    const text = names.map((name) => readFileSync(new URL(`../scripts/${name}.sql`, import.meta.url), "utf8").replace(/^--.*$/gm, "")).join("\n");
+    db.exec("BEGIN");
+    try {
+      db.exec(text.replace(/:([a-z]+)\b/g, (_: string, name: string) => typeof values[name] === "number" ? String(values[name]) : `'${values[name]}'`));
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
   // meta.changes as D1 counts it: together with the rows that triggers changed.
   const changed = () => Number(db.prepare("SELECT total_changes() AS n").get().n);
   const execute = (query: string, values: unknown[]) => {
@@ -48,8 +62,22 @@ export async function sqliteDatabase(migrations = MIGRATIONS): Promise<TestDatab
       throw error;
     }
   };
-  return { prepare: (query: string) => statement(query), batch, migrate } as unknown as TestDatabase;
+  return { prepare: (query: string) => statement(query), batch, migrate, importFiles } as unknown as TestDatabase;
 }
+
+/**
+ * The test-only person of staging with the SQL of the setup (`check-person` of scripts/cloud_setup.py; tests/test_cloud_setup.py runs that
+ * command itself). `begin` returns the value of a new session, `revoke` ends all of them.
+ */
+export const CHECK_PERSON = { email: "check-a@cytellect.invalid", name: "確認用 A", lab: "99999999-9999-4999-8999-999999999999" };
+export const checkPerson = (db: TestDatabase) => ({
+  begin: async () => {
+    const value = token(), now = Date.now();
+    db.importFiles(["join-lab", "end-sessions", "add-session"], { ...CHECK_PERSON, hash: await sha256(value), now, expires: now + 90 * 24 * 3600 * 1000 });
+    return value;
+  },
+  revoke: () => db.importFiles(["end-sessions"], { email: CHECK_PERSON.email, now: Date.now() }),
+});
 
 /**
  * What the legacy invitation redemption needs besides the invitation itself: the rate
