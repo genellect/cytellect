@@ -8,6 +8,7 @@ import {listAnalyses, newTitle, readFirstCards, type Analysis, type Progress} fr
 import {errorMessage} from "@/lib/api";
 import {lookAt} from "@/lib/seen-figures";
 import {SignedIn} from "@/lib/web-account";
+import {readEarly} from "@/lib/workspace/early-reads";
 import type {FirstImages, Place} from "../review/ConnectedWorkspace";
 import type {Dropped} from "./dropped";
 import HomeScreen, {PLACE} from "./HomeScreen";
@@ -76,6 +77,8 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
   const [before, setBefore] = useState({shown, problem: ""});
   if (before.shown !== shown || before.problem && !dropped.problem) setBefore({shown, problem: before.shown === shown ? "" : dropped.problem});
   const problem = dropped.problem === before.problem ? "" : dropped.problem;
+  // What opens the analysis of the address does not wait for its script, nor for who is there: nobody else is given the answers.
+  useEffect(() => {readEarly(asked().id);}, [attempt]);
   const atList = shown === null;
   // An analysis that has just got its number belongs to the list.
   const numbers = opened.map(({id}) => id).join();

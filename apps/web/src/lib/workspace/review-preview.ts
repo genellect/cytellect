@@ -194,20 +194,23 @@ export async function readListImage(field: string, channel: string): Promise<{ur
  * again. */
 export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
   shown?: ReadonlySet<string>; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
-  await ensureSession();
+  // On the Web service it is known who is there before an analysis opens.
+  if (!CLOUD_MODE) await ensureSession();
   if (!workspaceId) {
     workspaceId = await newestWorkspaceId();
     if (!workspaceId) throw new Error("no_saved_workspace");
   }
   const reused = options.reuse?.workspaceId === workspaceId ? new Map(options.reuse.fields.map(field => [field.id, field])) : new Map<string, ReviewField>();
   const adapter = options.adapter ?? createApiAdapter(), read = options.read ?? adapter.readResult;
-  const saved = await adapter.restore(workspaceId);
+  // Asked for together: none of them needs another one's answer.
+  const [restored, roles, linked] = await Promise.allSettled([adapter.restore(workspaceId), adapter.getChannelAssignments(workspaceId), adapter.getFieldLinks(workspaceId)]);
+  if (restored.status === "rejected") throw restored.reason;
+  const saved = restored.value;
   const data: ReviewData = {workspaceId, title: saved.record.title, fields: [], channels: [], warnings: []};
-  let assignments: ChannelAssignments = {version: 0, assignments: []};
-  try {assignments = await adapter.getChannelAssignments(workspaceId); data.source = {saved, assignments};}
-  catch {data.rolesUnread = true;data.warnings!.push(ROLES_UNREAD);}
-  let links: FieldLinks = {version: 0, entries: []};
-  try {links = await adapter.getFieldLinks(workspaceId);} catch {data.warnings!.push("補助画像の対応を取得できません。");}
+  const assignments: ChannelAssignments = roles.status === "fulfilled" ? roles.value : {version: 0, assignments: []};
+  if (roles.status === "fulfilled") data.source = {saved, assignments}; else {data.rolesUnread = true;data.warnings!.push(ROLES_UNREAD);}
+  const links: FieldLinks = linked.status === "fulfilled" ? linked.value : {version: 0, entries: []};
+  if (linked.status === "rejected") data.warnings!.push("補助画像の対応を取得できません。");
   const linkOf = new Map(links.entries.map(value => [value.field_id, value])), entryOf = new Map(saved.selection.entries.map(value => [value.field_id, value]));
   const revisions = new Map(saved.revisions.map(value => [value.id, value]));
   const summaries = saved.results && new Map(saved.results.map(value => [`${value.revision_id}\u0000${value.field_id}`, value]));

@@ -1,6 +1,7 @@
 "use client";
 import {useEffect, useState, useSyncExternalStore} from "react";
 import {ApiError, errorCodeMessage, errorMessage, request} from "../api";
+import {read} from "./early-reads";
 import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
@@ -210,7 +211,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A screen that is closed follows its run no longer: the service goes on with it.
   const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
   let state:RuntimeSnapshot={data:null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
-  const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
+  const readSpecification=dependencies.readSpecification ?? ((id:string)=>read<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
   let specification:RuntimeSpecification={version:0,spec:null},specificationDirty=false;
@@ -369,6 +370,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function refresh(...options:Parameters<typeof reread>){refreshing++;try{await reread(...options);}finally{refreshing--;}}
   async function reread(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
     const ticket=++epoch;let next:ReviewData;
+    // The saved settings are asked for with the rest. What this page saved meanwhile is newer than that answer.
+    const from=id||state.data?.workspaceId||undefined,held=specification,settingsRead=from?readSpecification(from):undefined;settingsRead?.catch(()=>undefined);
     // Previews already shown are kept: a field's image does not change, only its results do. The fields on screen are
     // read with their regions, the others when they come there.
     const shown=state.data?.workspaceId&&(!id||id===state.data.workspaceId)?new Set([...displayed].filter(value=>!!fieldOf(value))):undefined;
@@ -380,7 +383,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(next.rolesUnread){const inputs=new Map(saved.fields.map(value=>[value.id,value]));
         for(const field of next.fields){const input=inputs.get(field.id);if(input)Object.assign(field,rolesRead(input,assignments));}
         next.rolesUnread=false;next.warnings=next.warnings?.filter(text=>text!==ROLES_UNREAD);}
-      const recordedSpecification=await readSpecification(next.workspaceId);
+      const place=next.workspaceId,recordedSpecification=await(settingsRead&&specification===held?settingsRead.catch(()=>readSpecification(place)):readSpecification(place));
       if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
       const revisions=new Map(saved.revisions.map(value=>[value.id,value])),summaries=new Map(saved.results?.map(value=>[`${value.revision_id}\u0000${value.field_id}`,value]));
       /** The stains a field's saved result was measured under. */
@@ -1174,7 +1177,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // The list, the names and the counts come first; the screen then asks for the images that it shows (showFields).
       // The recorded demo reads its fields whole. What is shown first loads first: a two-group design opens side by side on the first
       // run's field of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const opening=recorded()?openingPair(await openingDesign(id)):[];await refresh(id,true,recorded()&&opening.length<2?1:undefined,opening.length>1?opening:undefined);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      try{const opening=recorded()?openingPair(await openingDesign(id)):[];const told=id?readMessages(id):undefined;await refresh(id,true,recorded()&&opening.length<2?1:undefined,opening.length>1?opening:undefined);if(state.data?.workspaceId)publish({messages:await(told??readMessages(state.data.workspaceId))});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       if(left())return;
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();void followEdits();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},

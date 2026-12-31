@@ -1,6 +1,7 @@
 /** Real workspace transport. Pixels, masks, summaries and figures remain server-owned. */
 import type {AcquisitionOverview} from "./acquisition";
 import { API, API_CONFIGURED, ApiError, CLOUD_MODE, errorCodeMessage, fetchBlob, post, request } from "../api";
+import {read} from "./early-reads";
 import { showcaseActive } from "../showcase";
 import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-view";
 import type { components } from "../generated";
@@ -153,7 +154,7 @@ export interface Transport {
   /** Waits before the next poll: `ms` when given (a followed run), otherwise the usual 1.2 s. */
   request: typeof request; post: typeof post; blob: typeof fetchBlob; wait: (ms?: number) => Promise<void>;
 }
-const defaults: Transport = {request, post, blob: fetchBlob, wait: (ms = 1200) => new Promise(resolve => setTimeout(resolve, ms))};
+const defaults: Transport = {request: (path, options) => options ? request(path, options) : read(path), post, blob: fetchBlob, wait: (ms = 1200) => new Promise(resolve => setTimeout(resolve, ms))};
 /** How often a followed run is read (#317 A4): its finished steps are shown as they finish, so it is read more often
  * than a single job. The Web service, where every read crosses the internet to a shared API, reads it once a second. */
 export const RUN_POLL_MS = CLOUD_MODE ? 1000 : 500;
@@ -397,15 +398,15 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     /** What is saved of a workspace. `results`: the summary of every result its fields use; the recorded demo has the
      * `revisions` instead, whose results are read one by one. */
     async restore(workspace: string): Promise<SavedWorkspace> {
-      const [record, fields, revisions, results] = await Promise.all([
+      const [record, fields, adopted, revisions, results] = await Promise.all([
         client.request<Workspace>(`/v1/workspaces/${workspace}`),
         client.request<ImportedField[]>(`/v1/workspaces/${workspace}/region-fields`),
+        loadSelection(workspace),
         recorded() ? client.request<RevisionRecord[]>(`/v1/workspaces/${workspace}/revisions`) : [],
         recorded() ? undefined : client.request<FieldResult[]>(`/v1/workspaces/${workspace}/adopted-results`),
       ]);
       for (const revision of revisions) revisionRecipes.set(revision.id, revision.config.recipe);
       for (const result of results ?? []) revisionRecipes.set(result.revision_id, result.recipe);
-      const adopted = await loadSelection(workspace);
       return {record, fields, revisions, results, selection: adopted};
     },
     /** Reads the corrections that wait, are measured or were kept (`WaitingEdit`), again and again until `told` says no. The other

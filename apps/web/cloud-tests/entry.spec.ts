@@ -450,7 +450,7 @@ test("an image that did not come while the session was over is read after the si
 
 test("a folder that cannot be read is named as such while an analysis is still being opened", async ({ page }) => {
   await signIn(page, SUZUKI, "/account/");
-  const go = await hold(page, "**/v1/workspaces/*/region-fields");
+  const go = await hold(page, /\/v1\/workspaces\/1/);
   await page.goto("/workspace/?id=11111111-1111-4111-8111-111111111111");
   const broken = () => page.evaluate(() => {
     const event = new DragEvent("drop", { bubbles: true, cancelable: true });
