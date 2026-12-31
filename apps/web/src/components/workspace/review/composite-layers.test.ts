@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {compositeLayers, overlayChannels} from "./composite-layers";
+import {compositeLayers, overlayChannels, shownStains} from "./composite-layers";
 import type {ReviewChannel} from "@/lib/workspace/review-preview";
 
 const channel = (id: string, role: ReviewChannel["role"]): ReviewChannel => ({id, label: id, stain: id.toUpperCase(), role});
@@ -85,3 +85,12 @@ describe("the stains merged for a requested measure (#317 D5)", () => {
   });
 });
 
+
+describe("the stains that an image shows", () => {
+  const channels = [channel("c1", null), channel("c2", null), channel("c3", null)];
+  it("are those of its merge, else its one channel", () => {
+    expect(shownStains({channels}, "c2")).toEqual([{id: "c2", name: "C2"}]);
+    expect(shownStains({channels}, "c2", [{channel: "c1"}])).toEqual([{id: "c1", name: "C1"}]);
+    expect(shownStains({channels}, "c2", [{channel: "c3"}, {channel: "c1"}]).map(({id}) => id)).toEqual(["c1", "c3"]);
+  });
+});

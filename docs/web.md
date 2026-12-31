@@ -255,7 +255,7 @@ through authenticated API requests. Export ZIPs exclude originals unless opted i
 The panel offers only analyses the API accepts: an association needs two different region
 measurements (per-nucleus nucleolar summaries cannot be an axis). Regions whose brightness was cut off at the
 highest value that the image or the detector can hold do not hold a comparison back: their number and share are said by
-group beside the choice (「明るさが上限に達した核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
+group beside the choice (「飽和した画素を含む核：DMSO 3 個（1%）、ActD 0 個」), and 「不明」 where the file does not say
 where that value lies (with the number, where it is so for a part of the group: 「3 個（1%）と不明 150 個（50%）」). With a GFP nucleus filter the analysed nuclei are known only to the API, and the line is left out.
 The chosen stain belongs to the analysis and not to the open image: chosen on an image or in 統計, it stays when another image is opened, and an
 image without it shows another stain and changes no choice. The stain choice of 統計 and グラフ lists the colours of all images together, as the service tells them apart (`GET /v1/workspaces/{id}/colours`,
@@ -263,6 +263,27 @@ image without it shows another stain and changes no choice. The stain choice of 
 counted in one line (「1 枚は NPM1 なので、この図に入らない」, 「4 枚は、どの色がこの染色か分からないので、この図に入らない」).
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
+
+### Brightness at its limit
+
+Where regions of an image have saturated pixels, which reach the largest brightness that it can hold
+([saturation/1.0.0](methods.md#saturated-pixels-saturation100)), the image has a small mark at its corner with their share
+(「核の 63% が飽和」), and the whole is read out (「飽和（明るさが上限）した画素を含む核：22 個（63%）」). It speaks of the stain shown; in a
+colour merge it names the stain with the largest share (「w2：核の 13% が飽和」), and each is read out. It lies over the image, lets every
+press through, and goes with the outlines when they are hidden. On a narrow image, and on a card of the list, the sign stands alone.
+
+- **Below 1% of the regions there is no mark.** Images of 8 bits are often stretched until their brightest pixels reach 255: each of the six BBBC013
+  images has one such nucleus among 215 to 282 by that alone. A mark on every image would say nothing. The number is not lost: it stands above
+  the table of the nuclei and, for each group, at the comparison and in the legend.
+- **No share where nobody can know of some regions**, as in calculated images: 「飽和した核あり」; what is read out and the line above the table say
+  「3 個（30%）と不明 7 個（70%）」 and 「3（と不明 7）」.
+- **Results saved before the regions were counted** show the mark once their image is on the screen. Those saved before
+  `saturation/1.0.0` (2026-12-25) know only the end of their file: a 12-bit image in a file of 16 bits has no mark until it is measured again.
+
+The mark asks nothing and holds nothing back.
+The limit itself and where it was found stand below the image in the item of the acquisition, which takes no line more for it
+(「撮影設定：明るさの上限 4,095（画素の値から）」, 「上限 4,095」 where that would make the row higher, and in the title alone where this does, too). A file of 16 bits that neither records the bits of its detector nor has a region at its limit shows none: the
+end of the file, 65,535, need not be that of the detector. The counts for each group stand at the comparison and in the legend.
 
 ### What the screen reads
 

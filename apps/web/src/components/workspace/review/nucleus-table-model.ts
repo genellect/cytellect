@@ -193,8 +193,10 @@ function ledger(table:NucleusTableData,nucleoli:boolean,channels:Array<{id:strin
   }
   for(const {id,name} of channels){
     // Pixels at the detector's saturation value or, when that value is unknown, at the file's maximum.
-    const saturated=rows.filter(row=>{const item=row.channels.find(value=>value.channel_id===id);return (item?.acquisition_saturation_fraction??0)>0||(item?.storage_limit_fraction??0)>0;}).length;
-    if(saturated)parts.push(`${name}の飽和画素を含む核 ${saturated}`);
+    const items=rows.flatMap(row=>row.channels.filter(value=>value.channel_id===id));
+    const saturated=items.filter(item=>(item.acquisition_saturation_fraction??0)>0||(item.storage_limit_fraction??0)>0).length;
+    const unknown=items.filter(item=>item.acquisition_saturation_fraction==null&&item.storage_limit_fraction==null).length;
+    if(saturated)parts.push(`${name}の飽和した画素を含む核 ${saturated}${unknown?`（と不明 ${unknown}）`:""}`);
   }
   // Corrected values from an unconfirmed automatic background are named as such (the CSV keeps the source).
   const automatic=(table.backgrounds??[]).filter(value=>value.source==="automatic_candidate").map(value=>channels.find(item=>item.id===value.channel_id)?.name??value.channel_id);

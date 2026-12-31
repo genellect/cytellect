@@ -1,5 +1,5 @@
 import {nuclearStain} from "@/lib/workspace/automatic-setup";
-import {throughTheSample, type ReviewField} from "@/lib/workspace/review-preview";
+import {channelName, throughTheSample, type ReviewField} from "@/lib/workspace/review-preview";
 
 const NUCLEAR = "#3f86ff";
 /** One colour per other stain, in channel order. */
@@ -32,6 +32,10 @@ export function compositeLayers(field: Pick<ReviewField, "channels" | "previews"
   const chosen = only ? all.filter(layer => only.includes(layer.channel)) : all;
   return chosen.length ? chosen : all;
 }
+
+/** The stains that an image shows, with their names: those of its colour merge, else its one channel. */
+export const shownStains = (field: Pick<ReviewField, "channels">, channel: string, layers?: ReadonlyArray<{channel: string}>) =>
+  field.channels.filter(({id}) => layers?.length ? layers.some(layer => layer.channel === id) : id === channel).map(value => ({id: value.id, name: channelName(value)}));
 
 /**
  * The stains merged by default (#317 D5), display only: the nuclear stain and the stains the requested measure reads,

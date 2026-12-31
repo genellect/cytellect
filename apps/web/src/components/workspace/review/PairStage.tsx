@@ -9,9 +9,10 @@ import type {useWorkspaceRuntime} from "@/lib/workspace/use-workspace-runtime";
 import {fieldsIn,pairPanes,paneKey,stratumLabel,type ExperimentDesign,type FieldAssignment} from "@/lib/workspace/experiment-design";
 import {decodedPreview,percentileRange,planeRange,redrawnPreview,remapTable,sharedRange} from "@/lib/shared-display";
 import {regionCount} from "@/lib/workspace/result-regions";
+import {atLimitMark} from "@/lib/workspace/saturation";
 import {ReviewImageCanvas,type ReviewImageViewport} from "./ReviewImageCanvas";
 import {nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
-import {compositeLayers} from "./composite-layers";
+import {compositeLayers,shownStains} from "./composite-layers";
 import {RequestedStrip,stripDomain,type RequestedValues} from "./RequestedStrip";
 import {MeasurementTable,regionColumn} from "./MeasurementTable";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
@@ -199,7 +200,7 @@ export function PairStage({away=false,design,fields,runtime:r,target,channelOf,s
           layers={merged&&compositeLayers(field).length>1?layersOf(field,index):undefined}
           // The colour mode applies to both panes, so the two groups are read the same way (MV-01, MV-03).
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
-          selected={shown} label={`${pane.group.label} ${field.label}`}
+          selected={shown} label={`${pane.group.label} ${field.label}`} atLimit={atLimitMark(value,shownStains(field,channel,merged&&compositeLayers(field).length>1?layersOf(field,index):undefined),targets[target])}
           onSelect={select} editingKey={`${field.id}:${target}:${value?.revision||"none"}`}
           correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} {...corrections(r,field.id,target,!!editable)} away={away}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
