@@ -25,9 +25,9 @@ const ENTRY = "cytellectOpen";
 const entryKey = () => (window.history.state as Record<string, unknown> | null)?.[ENTRY];
 /** At `/` it is always the list. */
 const asked = () => {
-  if (typeof window === "undefined" || window.location.pathname === "/") return {id: undefined, any: false};
+  if (typeof window === "undefined" || window.location.pathname === "/") return {id: undefined, any: false, result: false};
   const given = new URLSearchParams(window.location.search);
-  return {id: given.get("id") ?? undefined, any: given.has("id") || given.has("step")};
+  return {id: given.get("id") ?? undefined, any: given.has("id") || given.has("step"), result: ["statistics", "figure"].includes(given.get("step") ?? "")};
 };
 
 /** The analysis screen is large: the entry screens show first, and it is fetched while they are looked at. When it does not come,
@@ -78,7 +78,7 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
   if (before.shown !== shown || before.problem && !dropped.problem) setBefore({shown, problem: before.shown === shown ? "" : dropped.problem});
   const problem = dropped.problem === before.problem ? "" : dropped.problem;
   // What opens the analysis of the address does not wait for its script, nor for who is there: nobody else is given the answers.
-  useEffect(() => {readEarly(asked().id);}, [attempt]);
+  useEffect(() => {readEarly(asked().id, asked().result);}, [attempt]);
   const atList = shown === null;
   // An analysis that has just got its number belongs to the list.
   const numbers = opened.map(({id}) => id).join();

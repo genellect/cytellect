@@ -9,12 +9,13 @@ import {request} from "../api";
 const KEPT_MS = 20_000;
 let early = new Map<string, {answer: Promise<unknown>; at: number}>();
 
-/** Asks for all that opens the analysis `id`. What was asked for before, for whoever was here then, is forgotten; so it is without `id`. */
-export function readEarly(id?: string) {
+/** Asks for all that opens the analysis `id`, and for its saved results where it opens on them (`result`). What was asked for before, for
+ * whoever was here then, is forgotten; so it is without `id`. */
+export function readEarly(id?: string, result = false) {
   early = new Map();
   if (!id) return;
   const analysis = `/v1/workspaces/${encodeURIComponent(id)}`;
-  for (const path of [analysis, ...["region-fields", "adopted-results", "selection", "channel-assignments", "field-links", "analysis-spec", "assistant-messages"].map(part => `${analysis}/${part}`)]) {
+  for (const path of [analysis, ...["region-fields", "adopted-results", "selection", "channel-assignments", "field-links", "analysis-spec", "assistant-messages", ...(result ? ["jobs"] : [])].map(part => `${analysis}/${part}`)]) {
     const answer = request(path);
     answer.catch(() => undefined); // Whoever takes it hears why it failed.
     early.set(path, {answer, at: Date.now()});

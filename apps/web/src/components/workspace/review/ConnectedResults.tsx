@@ -15,6 +15,7 @@ import {commonWarnings} from "@/lib/common-statistics";
 import {descriptiveWarning} from "@/lib/descriptive-view";
 import {createComparisonAdapter,descriptiveSupported,MISSING_POLICY,type CohortStratum,type CompartmentLedgerEntry,type Metadata,type ComparisonSource,type GfpSelectionChoice} from "@/lib/workspace/comparison-adapter";
 import type {ApiAdapter,SavedResult,WorkspaceSelection} from "@/lib/workspace/api-adapter";
+import {read} from "@/lib/workspace/early-reads";
 import {comparisonPollDelay,followJob,resultPath} from "@/lib/workspace/api-adapter";
 import {isPartial,measuredChannels} from "@/lib/workspace/result-regions";
 import type {ReviewTarget} from "@/lib/workspace/review-preview";
@@ -72,6 +73,8 @@ export interface ConnectedResultsProps {
   /** `chosen`: the researcher picked the measure here, so it is not replaced by a default one later. */
   onMetricChange?:(metric:string,channel:string|null,chosen?:boolean)=>void;
   onAnalysisTargetChange?:(target:ReviewTarget)=>void;
+  /** What was saved stands on the screen, or there is nothing that could: the images may be read now. */
+  onSettled?:()=>void;
   /** The view opened on the latest saved result: its metric and channel, for a view nobody has changed yet. */
   onOpening?:(metric:string,channel:string|null)=>void;
   /** False while the workspace shows the images: the results view is mounted but not on screen. */
@@ -190,7 +193,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onSettled,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -268,13 +271,13 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const [rawExport,setRawExport]=useState<{revision:string;included:boolean}|null>(null);
   const includeRaw=!!held&&rawExport?.revision===held.revision&&rawExport.included;
   const renderCache=useRef(new Map<string,{job:string;figure:ResultPayload["figure"]}>()),renderIds=useRef(new Map<string,string>());
-  useEffect(()=>{if(!workspace)return;let live=true;void request<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
+  useEffect(()=>{if(!workspace)return;let live=true;void read<Job[]>(`/v1/workspaces/${workspace}/jobs`).then(async jobs=>{
     noteFigures(workspace,jobs);
     // One entry per result: a result redrawn many times does not push the others out, and is read once.
     const completed=savedResultJobs(jobs).slice(0,200);
-    const read=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
+    const resultOf=async(job:Job):Promise<Saved|null>=>{const result=await request<ResultPayload>(resultPath(job.id));if(!result.source_kind||!result.figure)throw new Error("result_unreadable");if(result.source_kind!=="region-2d")return null;const entry:Saved={job:result.source_job_id||job.id,revision:result.revision_id,result,identity:"history",requestIdentity:"history",plot:{...checkedPlot(183,100,7,"","","",""),...result.spec?.plot} as RenderPlot,figureJob:job.id,figure:result.figure,operation:result.analysis_kind==="region-comparison"?"comparison":result.analysis_kind==="region-association"?"association":"distribution",sources:resultSources(result).map(field=>({field:field.field_id,label:field.field_id})),historical:true,target:savedRegion(result),created:job.created,calculated:job.calculated_at??null};return entry;};
     // A drawing that cannot be read does not hide its result: whether a declaration came first is judged by its time.
-    const load=async(shown:Job[]):Promise<Saved|null>=>{for(const job of shown)try{return await read(job);}catch{/* the drawing before it, or the statistics */}return null;};
+    const load=async(shown:Job[]):Promise<Saved|null>=>{for(const job of shown)try{return await resultOf(job);}catch{/* the drawing before it, or the statistics */}return null;};
     const records:Saved[]=[];
     for(let start=0;start<completed.length&&records.length<40&&live;start+=20){
       for(const entry of await Promise.all(completed.slice(start,start+20).map(load)))if(entry&&records.length<40&&!records.some(value=>value.job===entry.job))records.push(entry);
@@ -745,6 +748,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
+  // On グラフ it stands once its drawing is there (EditableFigure says so).
+  const settled=useEffectEvent(()=>onSettled?.()),nothingToWaitFor=historyLoaded&&(mode!=="figure"||!history.length);
+  useEffect(()=>{if(nothingToWaitFor)settled();},[nothingToWaitFor]);
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
   // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
@@ -944,7 +950,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
           {/* Several pages are shown one below another, often more than one at a time: each has its own copy button. */}
           {svgFiles.length>1&&<div className={styles.pageHead}><span>{index+1} / {svgFiles.length} ページ</span><button type="button" aria-label={`PNG をコピー：${index+1} ページ`} disabled={!!busy||(stale||!!beside.figure)&&!pagePng(saved.figure.source_files,file)} onClick={()=>void copyPng(file)}>PNG をコピー</button>
             {pageNote?.job===saved.figureJob&&pageNote.page===file&&<span role={pageNote.failed?"alert":"status"}>{pageNote.text}</span>}</div>}
-          <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
+          <EditableFigure path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`} onSelect={setPart} onSource={openPoint} onSettled={onSettled}/></div>:<VectorFigure key={`${saved.figureJob}:${file}`} widthMm={saved.figure.style?.width_mm} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(file)}`}/>)}
         {mode==="figure"&&saved.figure.source_files.includes("figure-legend.md")&&<FigureLegend key={saved.job} path={`/v1/jobs/${saved.figureJob}/files/figure-legend.md`} gaps={saved.figure.legend_gaps||[]} terms={initialSpec?.figure_presentation?.legend_terms??null}/>}
         {pointSource?.job===saved.figureJob&&(pointRows.length>0||!!saved.result.observations)&&<section aria-label="選択した点の試料・視野"><strong>この点の元データ</strong><button onClick={()=>setPointSource(null)} aria-label="点の元データを閉じる">×</button><Observations job={saved.job} source={pointSource.source} rows={pointRows} fraction={savedFraction} fieldLabels={fieldLabels} onSource={(field,region)=>openAt(field,region)}/></section>}
         {!svgFiles.length&&<p>この設定では図を表示できません。測定表と出力条件を確認してください。</p>}

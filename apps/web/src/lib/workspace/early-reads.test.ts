@@ -50,6 +50,11 @@ it("opens without what only adds to it, and reads the settings again before it g
   expect(runtime.getSnapshot().data).toMatchObject({fields: [{label: "A01"}], warnings: ["補助画像の対応を取得できません。"]});
 });
 
+it("asks for the saved results with the rest where the analysis opens on them", () => {
+  readEarly("w", true);
+  expect(asked()).toEqual([...FIRST, "/v1/workspaces/w/jobs"]);
+});
+
 it("forgets what was asked for before, for whoever was here then, and what nobody took in time", async () => {
   readEarly("w");readEarly();api.request.mockClear();
   await read(FIRST[0]);expect(asked()).toEqual([FIRST[0]]);
