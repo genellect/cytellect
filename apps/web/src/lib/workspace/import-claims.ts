@@ -39,14 +39,18 @@ export function browserClaims(locks: LockManager | null = typeof navigator === "
       const earlier = asked.get(id);
       if (earlier) return earlier;
       const answer = new Promise<boolean>(resolve => {
+        const unanswered = () => {/* nothing is held */};
+        // Of this question alone, and until its answer: another window may have the import, and is asked for again and again.
+        const timer = setTimeout(() => {if (taken.has(id) && !mine.has(id)) mine.set(id, unanswered);resolve(true);}, ANSWER_MS);
         // The lock is held for as long as the promise that its callback returns.
         locks.request(NAME + id, {ifAvailable: true}, lock => {
-          if (!lock) {resolve(false);return;}
+          clearTimeout(timer);
+          // Refused after all: another window has it, but where the lock was given to an earlier question of this one.
+          if (!lock) {if (mine.get(id) === unanswered) mine.delete(id);resolve(mine.has(id));return;}
           // Left before the browser answered.
           if (!taken.has(id)) {resolve(true);return;}
           return new Promise<void>(end => {mine.set(id, end);resolve(true);});
-        }).catch(() => resolve(true));
-        void late(true).then(() => {if (asked.has(id) && taken.has(id)) mine.set(id, () => {/* nothing is held */});resolve(true);});
+        }).catch(() => {clearTimeout(timer);resolve(true);});
       }).finally(() => asked.delete(id));
       asked.set(id, answer);
       return answer;

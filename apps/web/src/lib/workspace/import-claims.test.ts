@@ -43,6 +43,36 @@ describe("the windows of one browser", () => {
     // It is asked once: the next step does not wait again.
     expect(await silent.take("i1")).toBe(true);
   });
+  /** A browser that takes `delay` ms over every request. */
+  const slowly = (locks: LockManager, delay: () => number) => ({query: locks.query.bind(locks), request: async (...given: unknown[]) => {
+    await new Promise(done => setTimeout(done, delay()));return (locks.request as (...given: unknown[]) => Promise<unknown>)(...given);}}) as unknown as LockManager;
+  it.each([1, 3, 5, 20])("leave an import to the window that has it, however long that takes and however often they ask (answers after %i ms)", async delay => {
+    vi.useFakeTimers();
+    const locks = browser();expect(await browserClaims(locks).take("i1")).toBe(true);
+    // As imports.ts asks: again and again, 0.4 to 1 s after each answer, for ten minutes.
+    const windows = Array.from({length: 60}, (_, at) => ({claims: browserClaims(slowly(locks, () => delay)), wait: 400 + at * 10, taken: 0, asked: 0}));
+    let over = false;
+    for (const own of windows) void (async () => {while (!over) {own.asked++;if (await own.claims.take("i1")) own.taken++;await new Promise(done => setTimeout(done, own.wait));}})();
+    await vi.advanceTimersByTimeAsync(600_000);over = true;
+    expect(Math.min(...windows.map(({asked}) => asked))).toBeGreaterThan(500);expect(windows.filter(({taken}) => taken).map(({wait}) => wait)).toEqual([]);
+    for (const {claims} of windows.slice(0, 3)) {const others = claims.others();await vi.advanceTimersByTimeAsync(30);expect(await others).toEqual(new Set(["i1"]));}
+  });
+  it("find the window that has an import when the browser says so after all", async () => {
+    vi.useFakeTimers();
+    const locks = browser();await browserClaims(locks).take("i1");
+    const late = browserClaims(slowly(locks, () => 8000)), told: boolean[] = [];
+    void late.take("i1").then(value => told.push(value));await vi.advanceTimersByTimeAsync(5000);expect(told).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(3000);expect(await late.others()).toEqual(new Set(["i1"]));
+  });
+  it("keep a lock that the browser gives after all, whatever it says to a later question of the same window", async () => {
+    vi.useFakeTimers();
+    const locks = browser(), delays = [8000, 4000], one = browserClaims(slowly(locks, () => delays.shift() ?? 1));
+    void one.take("i1");await vi.advanceTimersByTimeAsync(5000);
+    // Left and taken again: the first question is answered with the lock, and the second one, which is refused, finds that.
+    one.leave("i1");const again = one.take("i1");await vi.advanceTimersByTimeAsync(4000);
+    expect(await again).toBe(true);expect(await one.others()).toEqual(new Set());expect(await browserClaims(locks).take("i1")).toBe(false);
+    one.leave("i1");await vi.advanceTimersByTimeAsync(1);expect(await browserClaims(locks).take("i1")).toBe(true);
+  });
   it("know after their page was loaded again what they had not brought to its end", async () => {
     let kept: string | null = null;const memory = {read: () => kept, write: (text: string) => {kept = text;}}, first = browserClaims(browser(), memory);
     await first.take("i1");await first.take("i2");first.leave("i2");expect(first.before("i1")).toBe(false);
