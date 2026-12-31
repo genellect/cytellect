@@ -57,7 +57,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
   it("says that an image has adopted results also when one could not be read, and that unread roles are not none",async () => {
     expect(await loadReviewPreview("latest")).not.toHaveProperty("rolesUnread");
     delete fixtures["/v1/revisions/n1/region-result?field_id=f1"];delete fixtures["/v1/workspaces/latest/channel-assignments"];
-    const data = await loadReviewPreview("latest");
+    const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f1"])});
     expect(data.rolesUnread).toBe(true);expect(data.source).toBeUndefined();expect(data.fields[0]).toMatchObject({adopted: true, restsOn: ["c4"]});expect(data.fields[0].results.nuclei).toBeUndefined();
     fixtures["/v1/workspaces/latest/selection"] = {version: 1, entries: []};
     expect((await loadReviewPreview("latest")).fields[0].adopted).toBeUndefined();
@@ -67,12 +67,11 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     const data = await loadReviewPreview("latest");
     expect(data.fields.map(field => field.label)).toEqual(["A01", "視野 2"]);
   });
-  it("reads the image of the requested field alone", async () => {
+  it("reads the image of the requested field alone, and a workspace no image: the runtime reads those on the screen", async () => {
     fixtures["/v1/workspaces/latest/region-fields"] = [registered, {...registered,id:"f2"}];
     const data = await loadReviewPreview("latest",["f2"]);
     expect(data.fields.map(field=>field.id)).toEqual(demo ? ["f2"] : ["f1", "f2"]);
-    expect(calls.preview).toHaveBeenCalledTimes(1);
-    expect(calls.preview.mock.calls[0][0]).toContain("/f2/preview");
+    expect(calls.preview.mock.calls.map(([path])=>path)).toEqual(demo ? ["/v1/region-fields/f2/preview?channel_id=c4&gain=1"] : []);
     expect(calls.request.mock.calls.some(([path])=>String(path).includes("/n1/region-"))).toBe(false);
   });
   it("asks for the small image of a list, which the recording does not have", async () => {
@@ -80,7 +79,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(calls.preview.mock.calls).toEqual([[`/v1/region-fields/f%201/preview?channel_id=c4&gain=1${demo ? "" : "&size=small"}`]]);
   });
   it("loads newest live workspace and only adopted biological masks without inferring a cell or c4 stain", async () => {
-    const data = await loadReviewPreview();
+    const data = await loadReviewPreview(undefined, undefined, {shown: new Set(["f1"])});
     expect(data.workspaceId).toBe("latest");
     expect(data.fields[0]).toMatchObject({width: 120, height: 80, channels: [{id: "c4", stain: null, role: null}]});
     expect(data.fields[0].results.nuclei?.masks.regions[0].id).toBe(17);
@@ -88,6 +87,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(Object.keys(data.fields[0].results)).toEqual(["nuclei"]);
     expect(calls.request.mock.calls.some(([path]) => String(path).includes("bright/region-") || String(path).includes("unadopted/region-"))).toBe(false);
     expect(calls.post).not.toHaveBeenCalled();
+    if (!demo) return;
     expect(data.fields[0].previewDisplay?.c4.status).toBe("missing");
     releaseReviewPreview(data);
     expect(calls.revoke).toHaveBeenCalledWith("blob:test-preview");
@@ -108,12 +108,12 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c4", stain: "GFP", role: "measure"}]};
     (fixtures["/v1/revisions/n1/region-result?field_id=f1"] as {masks: unknown}).masks = null;
     calls.preview.mockRejectedValue(new Error("private details must not propagate"));
-    const data = await loadReviewPreview("latest");
+    const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f1"])});
     expect(data.channels[0]).toMatchObject({id: "c4", stain: "GFP", role: "measure", stainSource: "assignment"});
     expect(data.fields[0].results).toEqual({});
     expect(data.fields[0].nuclearChannelId).toBeUndefined();
     expect(data.fields[0].error).toContain("採用した領域または測定値を読み込めません");
-    expect(data.fields[0].error).toContain("画像プレビューを読み込めません");
+    if (demo) expect(data.fields[0].error).toContain("画像プレビューを読み込めません");
     expect(data.fields[0].error).not.toContain("private");
     expect(calls.post).not.toHaveBeenCalled();
   });
@@ -159,11 +159,11 @@ describe("a workspace of many fields", () => {
       masks: {regions: [{id: 17, points: [[2, 2], [4, 2], [4, 4]]}], metadata: {mask_revision_id: "mask1"}}, config: {recipe: nuclear, measurement: null, backgrounds: {}, confirmed_channel_ids: []}};
   });
   const read = () => calls.request.mock.calls.map(([path]) => String(path)).filter(path => path.includes("/region-result"));
-  it("lists every field at once and reads the image and the regions of the one on screen", async () => {
+  it("lists every field at once and reads the regions of the one on screen, and no image", async () => {
     const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});
     expect(data.fields).toHaveLength(150);
     expect(read()).toEqual(["/v1/revisions/n-f7/region-result?field_id=f7"]);
-    expect(calls.preview.mock.calls.map(([path]) => path)).toEqual(["/v1/region-fields/f7/preview?channel_id=c4&gain=1"]);
+    expect(calls.preview).not.toHaveBeenCalled();
     const [shown, other] = ["f7", "f99"].map(id => data.fields.find(field => field.id === id)!);
     expect(shown.results.nuclei?.masks.regions).toHaveLength(1);expect(shown.results.nuclei?.summary).toBeUndefined();
     // Of the others the list knows how many regions they have, and their images are read when they come on the screen.
@@ -172,15 +172,15 @@ describe("a workspace of many fields", () => {
     // However many fields there are, the workspace is read with the same requests.
     expect(calls.request).toHaveBeenCalledTimes(8);
   });
-  it("opens on the field the list shows first, by its name", async () => {
+  it("reads no regions while nothing is on the screen", async () => {
     await loadReviewPreview("latest");
-    expect(read()).toEqual(["/v1/revisions/n-f150/region-result?field_id=f150"]);
+    expect(read()).toEqual([]);
   });
   it("keeps the images it has when it is read again", async () => {
-    const first = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});calls.preview.mockClear();
+    const first = await loadReviewPreview("latest"), field = first.fields.find(({id}) => id === "f7")!;
+    field.previews = {c4: "blob:held"};field.previewDisplay = {c4: {status: "missing"} as never};
     const again = await loadReviewPreview("latest", undefined, {shown: new Set(["f8"]), reuse: first});
-    expect(calls.preview.mock.calls.map(([path]) => path)).toEqual(["/v1/region-fields/f8/preview?channel_id=c4&gain=1"]);
-    expect(again.fields.find(field => field.id === "f7")!.previews).toEqual(first.fields.find(field => field.id === "f7")!.previews);
+    expect(again.fields.find(({id}) => id === "f7")!.previews).toEqual({c4: "blob:held"});
   });
   it("says so when a field's summary has no result to show", async () => {
     (fixtures["/v1/workspaces/latest/adopted-results"] as Array<{failure: string | null}>)[3].failure = "region_field_analysis_failed";

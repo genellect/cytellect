@@ -5,7 +5,6 @@ import {ApiError, CLOUD_MODE, fetchPrivateResponse, post, request} from "../api"
 import {PREVIEW_DISPLAY_HEADER, readPreviewDisplay, type DisplayReceipt} from "../preview-display";
 import type {Workspace} from "../types";
 import {createApiAdapter, recorded, type ChannelAssignments, type Decided, type FieldLinks, type ImportedField, type Recipe, type SavedResult, type SavedWorkspace, type StainSource} from "./api-adapter";
-import {orderedFields, type ExperimentDesign} from "./experiment-design";
 import {isPartial, summarised} from "./result-regions";
 
 export type ReviewTarget = "nuclei" | "nucleoli" | "nucleoplasm" | "cell";
@@ -186,15 +185,15 @@ export async function readListImage(field: string, channel: string): Promise<{ur
   return {url: URL.createObjectURL(await response.blob()), blank: shown?.percentile_low_value !== undefined && shown.percentile_low_value === shown.percentile_high_value};
 }
 
-/** Reads a saved workspace. Every field is listed at once with what is known of its results; the images and the regions
- * are read here only for the fields on screen (`shown`; else `fieldIds`, else the first field), and for the others when
- * they come there (the runtime's `showFields`). The recorded demo has no such summary: it reads each field whole, all of
+/** Reads a saved workspace. Every field is listed at once with what is known of its results, and no image is waited for: the
+ * runtime reads those of the fields that come on the screen (`showFields`), with their regions. The regions of the fields that are there
+ * already (`shown`) are read here, so that they stay. The recorded demo has no such summary: it reads each field whole, all of
  * them, or `fieldIds`, or the first `limit`.
  * `reuse`: data already shown for this workspace; the images found there are kept (a field's image never changes).
  * `read`: how a result is read with its regions (the workspace keeps those it has read, #317 A4); by default it is read
  * again. */
 export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
-  shown?: ReadonlySet<string>; design?: ExperimentDesign | null; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
+  shown?: ReadonlySet<string>; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
   await ensureSession();
   if (!workspaceId) {
     workspaceId = await newestWorkspaceId();
@@ -216,8 +215,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   // name, orderedFields).
   const inputs = [...saved.fields.entries()].filter(([, input]) => !!summaries || !fieldIds || fieldIds.includes(input.id)).slice(0, summaries ? undefined : options.limit);
   const listed = inputs.map(([position, input]) => reviewField(input, position, assignments, linkOf.get(input.id)));
-  const first = summaries && !options.shown?.size && !fieldIds ? orderedFields(listed, options.design)[0]?.id : undefined;
-  const onScreen = (id: string) => !summaries || (options.shown?.size ? options.shown.has(id) : fieldIds ? fieldIds.includes(id) : id === first);
+  const onScreen = (id: string) => !summaries || !!options.shown?.has(id);
   async function loadField(field: ReviewField) {
       const errors: string[] = [];
       const entry = entryOf.get(field.id), previous = reused.get(field.id);
@@ -246,7 +244,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       for (const {id} of previous ? field.channels : []) if (hasPreview(previous!, id)) {field.previews[id] = previous!.previews[id]; field.previewDisplay![id] = previous!.previewDisplay![id];}
       if (previous?.listImages) field.listImages = previous.listImages;
       if (previous?.blank) field.blank = previous.blank;
-      const previews = onScreen(field.id) ? readPreviews(field) : Promise.resolve(true);
+      const previews = !summaries ? readPreviews(field) : Promise.resolve(true);
       data.fields.push(field);
       await Promise.all(results);
       if (!await previews) errors.push(PREVIEW_FAILED);

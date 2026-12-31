@@ -1,5 +1,9 @@
 import {emptyDesign} from "./experiment-design";
-import {describe, expect, it, vi} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
+/** The recorded demo reads its fields whole, one after the other. */
+const recording=vi.hoisted(()=>({on:false}));
+vi.mock("./api-adapter",async original=>({...await original<typeof import("./api-adapter")>(),recorded:()=>recording.on}));
+afterEach(()=>{recording.on=false;});
 import {ApiError} from "../api";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe, sameRuntimeRecipe} from "./use-workspace-runtime";
 import type {AssistantMessage, createApiAdapter, ImportedField, Recipe, SavedResult, SelectionEntry, ValidatedProposal} from "./api-adapter";
@@ -46,7 +50,12 @@ describe("functional workspace runtime",()=>{
     expect(adapter.draft).toHaveBeenCalledTimes(2);
     expect(adapter.draft).toHaveBeenLastCalledWith("w","same instruction",true,expect.anything(),undefined);
   });
-  it("shows the first field before loading the others, and loads a single field once",async()=>{
+  it("lists the fields of a workspace with one reading",async()=>{
+    const {runtime,loadPreview}=fixture();await runtime.load("w");
+    expect(loadPreview.mock.calls).toEqual([["w",undefined,expect.not.objectContaining({limit:expect.anything()})]]);
+  });
+  it("shows the first field of the recording before loading the others, and loads a single field once",async()=>{
+    recording.on=true;
     const calls=(mock:ReturnType<typeof fixture>["loadPreview"])=>mock.mock.calls as unknown as Array<[string|undefined,string[]|undefined,{limit?:number;reuse?:ReviewData|null}|undefined]>;
     const stages=(mock:ReturnType<typeof fixture>["loadPreview"])=>calls(mock).map(([id,fields,options])=>[id,fields,options?.limit]);
     const single=fixture();await single.runtime.load("w");
@@ -58,7 +67,8 @@ describe("functional workspace runtime",()=>{
     // The remaining fields reuse the previews already shown instead of fetching them again.
     expect(calls(several.loadPreview)[1][2]).toMatchObject({reuse:{workspaceId:"w"}});
   });
-  it("opens a two-group design on both fields of its first run, loaded together before the others",async()=>{
+  it("opens a two-group design of the recording on both fields of its first run, loaded together before the others",async()=>{
+    recording.on=true;
     const design={version:"1.0.0",layout:"pair",control_group_id:"c",independence_confirmed:false,groups:[{id:"t",label:"KO"},{id:"c",label:"NT"}],
       runs:[{id:"r1",label:"Run1"}],fields:{f1:{group_id:"t",run_id:"r1"},f2:{group_id:"c",run_id:"r1"},f3:{group_id:"c",run_id:"r1"}}};
     const pair=fixture(true,{version:1,spec:{channel_assignment_version:1,target:"nuclei",settings:defaultRuntimeSettings(),processing:null,measurement:null,experiment:design as never}});

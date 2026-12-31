@@ -367,12 +367,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** How many of these run: only the last one is shown, so another one is never started beside it for new images alone. */
   let refreshing=0;
   async function refresh(...options:Parameters<typeof reread>){refreshing++;try{await reread(...options);}finally{refreshing--;}}
-  async function reread(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[],design?:ExperimentDesign|null){
+  async function reread(id?:string,restoreSettings=false,limit?:number,fieldIds?:readonly string[]){
     const ticket=++epoch;let next:ReviewData;
     // Previews already shown are kept: a field's image does not change, only its results do. The fields on screen are
-    // read with their images and regions, the others when they come there.
+    // read with their regions, the others when they come there.
     const shown=state.data?.workspaceId&&(!id||id===state.data.workspaceId)?new Set([...displayed].filter(value=>!!fieldOf(value))):undefined;
-    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data,read:resultOf,adapter,shown,design});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
+    try{next=await loadPreview(id || state.data?.workspaceId || undefined,fieldIds,{...(limit===undefined?{}:{limit}),reuse:state.data,read:resultOf,adapter,shown});}catch(error){if(error instanceof Error && error.message==="no_saved_workspace"){replaceData(emptyData());return;}throw error;}
     if(closed || ticket!==epoch){releasePreview(next,state.data);return;}
     try{
       const {saved,assignments}=next.source??{saved:await adapter.restore(next.workspaceId),assignments:await adapter.getChannelAssignments(next.workspaceId)};
@@ -1150,7 +1150,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     };
     try{return fields.every(id=>[...regions].every(target=>again(id,target)));}catch{return false;}
   }
-  /** The saved design, read before any image: it says which field comes first, and which two a two-group design opens on. */
+  /** The saved design, read before any image: it says which two fields a two-group design opens on. */
   async function openingDesign(id?:string):Promise<ExperimentDesign|null>{
     try{const workspaceId=id??await newestWorkspaceId();return workspaceId?(await readSpecification(workspaceId)).spec?.experiment??null:null;}
     catch{return null;}
@@ -1171,9 +1171,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;}
       publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
-      // What is shown first loads first: a two-group design opens side by side on the first run's field
-      // of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      // The list, the names and the counts come first; the screen then asks for the images that it shows (showFields).
+      // The recorded demo reads its fields whole. What is shown first loads first: a two-group design opens side by side on the first
+      // run's field of each group (V-01), both together; any other design on its first field. The others follow.
+      try{const opening=recorded()?openingPair(await openingDesign(id)):[];await refresh(id,true,recorded()&&opening.length<2?1:undefined,opening.length>1?opening:undefined);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       if(left())return;
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();void followEdits();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},

@@ -64,7 +64,8 @@ beforeEach(() => {
   vi.stubGlobal("URL", Object.assign(URL, {createObjectURL: () => `blob:${made++}`, revokeObjectURL: revoked}));
   api.preview.mockImplementation(async () => new Response(new Blob(["png"]), {status: 200}));
 });
-const open = async () => {const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}})});await runtime.load("w");return runtime;};
+/** Opens it, and shows its first field as the screen does. */
+const open = async () => {const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: async () => {}})});await runtime.load("w");runtime.showFields(["f000"]);return runtime;};
 /** Lets what was started in the background finish. */
 const settled = () => vi.waitFor(async () => {const count = api.request.mock.calls.length + api.preview.mock.calls.length;await new Promise(resolve => setTimeout(resolve, 5));expect(api.request.mock.calls.length + api.preview.mock.calls.length).toBe(count);});
 
@@ -78,8 +79,19 @@ describe("a workspace of 300 fields (I07)", () => {
     // The requests of an opening do not grow with the fields, and no list of all jobs or analyses is read.
     expect(asked("/v1/").length).toBeLessThan(20);expect(asked("/jobs")).toEqual([]);expect(asked("/revisions").filter(path => !path.includes("region-result"))).toEqual([]);
   });
+  it("has the names and the counts before any image or region is there, and waits for none", async () => {
+    server({adopted: true});let go = () => {};const answer = api.request.getMockImplementation()!, slow = new Promise<void>(done => {go = done;});
+    api.request.mockImplementation(async (path: string, options?: RequestInit) => {if (path.includes("/region-result")) await slow;return answer(path, options);});
+    api.preview.mockImplementation(async () => {await slow;return new Response(new Blob(["png"]), {status: 200});});
+    const runtime = await open(), field = () => runtime.getSnapshot().data!.fields[0];
+    expect(runtime.getSnapshot()).toMatchObject({busy: false, loading: false});expect(field().label).toBe("f000.tif");
+    expect(field().previews).toEqual({});expect(runtime.currentResult("f000", "nuclei")).toMatchObject({rows: [], masks: {regions: []}, summary: {regions: 1}});
+    // The image and its outlines come together: neither stands without the other.
+    go();await vi.waitFor(() => expect(field().previews.c1).toMatch(/^blob:/));
+    expect(runtime.currentResult("f000", "nuclei")!.masks.regions).toHaveLength(1);
+  });
   it("reads a field when it comes on the screen, once", async () => {
-    server({adopted: true});const runtime = await open();
+    server({adopted: true});const runtime = await open();await settled();
     runtime.showFields(["f200"]);await settled();
     expect(images()).toEqual(["f000", "f200"]);
     await vi.waitFor(() => expect(runtime.currentResult("f200", "nuclei")).toMatchObject({rows: [{region_id: 1}], masks: {regions: [{id: 1}]}}));
