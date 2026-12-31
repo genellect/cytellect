@@ -1,6 +1,6 @@
 import {mkdirSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
-import {expect,test,type Page} from "@playwright/test";
+import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {appAlerts} from "./app-alerts";
 import {chosenFile,importWorkspace,type Found} from "./import-service";
 import type {ExperimentDesign} from "../src/lib/workspace/experiment-design";
@@ -735,4 +735,320 @@ test("what an earlier version could not read is named, and its record is taken a
   await expect(start.getByText("前の版で読めなかった画像 2 枚",{exact:true})).toBeVisible();await expect(said).toContainText("もう一度選ぶと、いまの版で読めることがある。");await expect(said).toContainText("stack.nd2");
   await said.getByRole("button",{name:"記録を消す",exact:true}).click();
   await expect(said).toHaveCount(0);expect(state.rows).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+/** Another analysis can be behind the one that is seen, until its work is done. */
+const shownIntake=(page:Page)=>page.locator("main:visible").getByTestId("file-input");
+/** Files that are chosen are for the analysis that is seen. `w` has images; `next` is the one that is made when a new one gets its first. */
+async function beside(page:Page,context:BrowserContext,find:()=>Found=()=>stained){
+  const state=await importWorkspace(page,context,{existing:true,find}),next=await importWorkspace(page,context,{id:"next",find});
+  const asked:string[]=[];page.on("request",request=>{const id=/\/v1\/workspaces\/([^/]+)\/imports$/.exec(new URL(request.url()).pathname)?.[1];if(id&&request.method()==="POST")asked.push(id);});
+  return {state,next,asked,button:page.getByRole("button",{name:"新しいワークスペース",exact:true}),start:page.getByRole("region",{name:"画像を追加",exact:true}),
+    choose:(...names:string[])=>shownIntake(page).setInputFiles(names.map(name=>chosenFile(name))),
+    none:()=>{for(const one of [state,next]){expect(one.unexpected).toEqual([]);expect(one.pageErrors).toEqual([]);}}};
+}
+const NEW='button[aria-label="新しいワークスペース"]';
+
+test("新しいワークスペース is pressed as soon as it can be, before the saved analysis is read: that one does not come back, and the files are for the new one",async({page,context})=>{
+  const {next,asked,start,choose,state,none}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");
+  // The page presses it itself: the button can be there for a moment only.
+  await page.addInitScript(button=>{const look=new MutationObserver(()=>{const found=document.querySelector<HTMLButtonElement>(button);if(found&&!found.disabled){look.disconnect();found.click();(window as Window&{pressed?:boolean}).pressed=true;}});
+    look.observe(document,{subtree:true,childList:true,attributes:true});},NEW);
+  await page.goto("/workspace?id=w");await page.waitForFunction(()=>(window as Window&{pressed?:boolean}).pressed);
+  await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);
+  await page.waitForTimeout(800);await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  expect(asked).toEqual(["w","next"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(state.service.sent()).toEqual(["A.czi","B.czi"]);
+  await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);none();
+});
+
+for(const resumed of [false,true])test(`新しいワークスペース is pressed while the nuclei of the saved analysis are detected${resumed?", which goes on since an earlier page":""}: the files are for the new one, and nothing of the detection comes there`,async({page,context})=>{
+  const {state,next,asked,button,start,choose,none}=await beside(page,context);
+  // The service has the run, which is under way until the test lets it end.
+  let running=true,id="";
+  await page.route("**/v1/workspaces/w/runs**",async route=>{
+    const last=decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    if(last.startsWith("run-"))id=last;
+    if(!running||!id||route.request().method()!=="GET")return route.fallback();
+    const run={id,workspace_id:"w",spec_version:state.specification.version,spec_current:true,target:"nuclei",state:"running",created:1,updated:1,steps:state.detected[0].map(field_id=>({field_id,target:"nuclei",state:"running",revision_id:null,job_id:`job-${field_id}`,recipe:null,error:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(last==="runs"?[run]:run)});});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);
+  const status=page.locator("header").getByRole("status").first();await expect(status).toContainText("核を検出中");await expect.poll(()=>id).not.toBe("");
+  if(resumed){await page.reload();await expect(status).toContainText("保存した処理を再開中");}
+  // The press counts, however short the button was there before; the keyboard stays at it.
+  await expect(button).toBeEnabled();await button.click();await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await expect(status).toHaveText("");await expect(button).toBeFocused();
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");await expect(cards(page).first()).toContainText("（候補）");
+  running=false;await page.waitForTimeout(1500);
+  await expect(cards(page)).toHaveCount(1);await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(0);
+  expect(asked).toEqual(["w","next"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(next.detected).toEqual([["field-101"]]);expect(state.detected).toHaveLength(1);
+  // What was found meanwhile is there when the one before is opened again, and nothing is looked for twice.
+  await page.goto("/workspace?id=w");await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");expect(state.detected).toHaveLength(1);none();
+});
+
+test("新しいワークスペース is pressed while the workspace of the first images is still being made: they stay with it, and the next ones are for the new one",async({page,context})=>{
+  const {state,next,asked,button,start,choose,none}=await beside(page,context);let made=0;
+  // (The first analysis is ``w``, which the service takes its time to make.)
+  await page.route("**/v1/workspaces",async route=>{const method=route.request().method(),headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"};
+    if(method==="GET")return route.fulfill({status:200,headers,contentType:"application/json",body:"[]"});
+    if(method!=="POST"||made++)return route.fallback();
+    await new Promise(done=>setTimeout(done,600));
+    return route.fulfill({status:201,headers,contentType:"application/json",body:JSON.stringify({id:"w",title:route.request().postDataJSON().title,active_revision:null,created:1,expires:9999999999,deleted:false})});});
+  await open(page,"/workspace");await expect(start).toBeVisible();await choose("old.czi");await expect.poll(()=>made).toBe(1);
+  await button.click();await expect(start).toBeVisible();await expect(page.locator("header").getByRole("status").first()).toHaveText("");await expect(shownIntake(page)).toBeEnabled();
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  await expect.poll(()=>[...asked].sort()).toEqual(["next","w"]);await expect.poll(()=>state.service.sent()).toEqual(["old.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);
+  await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect.poll(()=>state.service.fields.length).toBe(1);await expect(cards(page)).toHaveCount(1);none();
+});
+
+/** What is asked of this address waits until `go`. */
+async function heldAnswers(page:Page,address:string,method="GET"){
+  let go!:()=>void;const free=new Promise<void>(done=>{go=done;}),told={go:()=>go(),asked:0};
+  await page.route(address,async route=>{if(route.request().method()===method){told.asked++;await free;}await route.fallback();});
+  return told;
+}
+for(const waits of [false,true])test(`新しいワークスペース is pressed ${waits?"while 測定 waits for its turn":"during 測定"}: at once, what is chosen next is for the new one, and the measurement is used behind it`,async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));
+  const stains=waits?await heldStains(page):null;
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);if(stains)await expect.poll(()=>stains.asked).toBe(1);else await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  const run=await heldAnswers(page,"**/v1/workspaces/w/runs/run-*");await measureAll(page);if(!waits)await expect.poll(()=>run.asked).toBe(1);
+  await expect(button).toBeEnabled();await button.click();await expect(start).toBeVisible({timeout:2000});await choose("new.czi","new 2.czi");await expect(cards(page)).toHaveCount(2);
+  expect(inUse(state,"field-1")).toBeUndefined();stains?.save();run.go();await expect.poll(()=>["field-1","field-2"].map(id=>inUse(state,id))).toEqual(["c1","c1"]);
+  expect(state.service.sent()).toEqual(["A.czi","B.czi"]);expect(next.service.sent()).toEqual(["new.czi","new 2.czi"]);expect(inUse(next,"field-101")).toBeUndefined();
+  await page.goBack();await expect(cards(page).filter({hasText:/未測定|（候補）/})).toHaveCount(0);await expect(cards(page).first()).toHaveAttribute("title","A");none();
+});
+
+test("新しいワークスペース is pressed while the assistant answers: at once, and its answer waits there to be applied",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));await answers(page,"c2");
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const answer=await heldAnswers(page,"**/v1/workspaces/w/proposal-drafts","POST"),roles=state.roles.version,apply=page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"設定を適用",exact:true});
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の大きさを測って");await page.getByRole("button",{name:"AIへ送信"}).click();await page.getByRole("button",{name:"確認して送信"}).click();await expect.poll(()=>answer.asked).toBe(1);
+  await button.click();await expect(start).toBeVisible({timeout:2000});await expect(page.getByRole("textbox",{name:"AIへの指示"})).toHaveValue("");
+  answer.go();await page.waitForTimeout(1200);await expect(start).toBeVisible();
+  // Nothing is applied or started without the person.
+  expect(state.runs).toHaveLength(1);expect(state.roles.version).toBe(roles);
+  await page.goBack();await expect(apply).toBeVisible();expect(state.runs).toHaveLength(1);expect(state.roles.version).toBe(roles);none();
+});
+
+test("新しいワークスペース is pressed while something is saved: at once, also when that never answers; its error stays there",async({page,context})=>{
+  const {button,start,choose,none,state}=await beside(page,context),alert=appAlerts(page).filter({hasText:/\S/});
+  let answer!:()=>void,asked=0;const free=new Promise<void>(done=>{answer=done;});
+  await page.route("**/v1/workspaces/w/runs/*/accept",async route=>{if(route.request().method()!=="POST")return route.fallback();asked++;await free;
+    await route.fulfill({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify({detail:"internal_error"})});});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(()=>asked).toBe(1);
+  await button.click();await expect(start).toBeVisible({timeout:2000});await expect(shownIntake(page)).toBeEnabled();await choose("new.czi");await expect(cards(page)).toHaveCount(1);
+  answer();await page.waitForTimeout(600);await expect(alert).toHaveCount(0);
+  await page.goBack();await expect(alert).toHaveCount(1);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);expect(state.service.sent()).toEqual(["A.czi","B.czi"]);none();
+});
+
+/** The run that was started last: its images, and the colour in which their nuclei are looked for. */
+const lastRun=(state:Imported)=>{const run=state.runs.at(-1);return run&&[run.purpose,...run.steps.map(({field_id,recipe})=>`${field_id} ${recipe.defining_channel_id}`)];};
+/** The next saving of stains waits until `save`. */
+async function heldStains(page:Page){
+  let save!:()=>void;const free=new Promise<void>(done=>{save=done;}),told={save:()=>save(),asked:0};
+  await page.route("**/v1/workspaces/w/channel-assignments",async route=>{if(route.request().method()==="PUT"){told.asked++;await free;}await route.fallback();});
+  return told;
+}
+test("新しいワークスペース is pressed while another 核の色 is saved: at once, and the images whose nuclei were in use are looked at again, once",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1")),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");await expect(candidates()).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  const stains=await heldStains(page),runs=state.runs.length;await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>stains.asked).toBe(1);
+  await button.click();await expect(start).toBeVisible({timeout:2000});stains.save();await expect.poll(()=>lastRun(state)).toEqual(["preview","field-1 c2","field-2 c2"]);
+  await choose("new.czi");await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");expect(next.service.sent()).toEqual(["new.czi"]);
+  await page.goBack();await expect(candidates()).toHaveCount(2);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");
+  await page.waitForTimeout(800);expect(state.runs).toHaveLength(runs+1);expect(inUse(state,"field-1")).toBe("c1");none();
+});
+
+test("新しいワークスペース is pressed after another 核の色, while more images are being sent: at once, and the images with that colour are looked at again behind the new one",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await measureAll(page);await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  // Another region is worked on: an analysis that is opened again looks for no nuclei by itself then.
+  state.specification={version:state.specification.version+1,spec:{...state.specification.spec,target:"nucleoli"} as NonNullable<typeof state.specification.spec>};await page.reload();await expect(cards(page)).toHaveCount(2);await expect(colourOf(page).locator("option:checked")).toHaveText("c1（推測）");
+  let send!:()=>void;const free=new Promise<void>(done=>{send=done;});let asked=0;await page.route("**/v1/workspaces/w/imports/*/files/**",async route=>{asked++;await free;await route.fallback();});
+  await choose("c.czi");await expect.poll(()=>asked).toBeGreaterThan(0);const runs=state.runs.length,roles=state.roles.version;
+  await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>state.roles.version).toBe(roles+1);await expect(colourOf(page).locator("option:checked")).toHaveText("c2");await page.waitForTimeout(300);expect(state.runs).toHaveLength(runs);
+  await button.click();await expect(start).toBeVisible({timeout:2000});
+  send();await expect.poll(()=>state.service.fields.length).toBe(3);await expect.poll(()=>lastRun(state)).toEqual(["preview","field-1 c2","field-2 c2"]);none();
+});
+
+test("新しいワークスペース is pressed while the colour is saved that 測定 waits for: that measurement is done behind the new one",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamed);
+  await open(page,"/workspace?id=w");await choose("a.czi","b.czi");const picker=page.getByRole("region",{name:"核の色",exact:true});await expect(picker).toBeVisible();await expect(cards(page)).toHaveCount(2);await measureAll(page);
+  const stains=await heldStains(page);await picker.getByRole("button",{name:"c1",exact:true}).click();await expect.poll(()=>stains.asked).toBe(1);
+  await button.click();await expect(start).toBeVisible({timeout:2000});stains.save();
+  await expect.poll(()=>inUse(state,"field-2")).toBe("c1");expect(lastRun(state)).toEqual(["measurement","field-1 c1","field-2 c1"]);await expect(start).toBeVisible();
+  await page.goBack();await expect(cards(page)).toHaveCount(2);await expect(cards(page).filter({hasText:/未測定|（候補）/})).toHaveCount(0);none();
+});
+
+test("新しいワークスペース is pressed while a 核の色 waits for a detection that goes on since an earlier page: at once, and the colour is saved behind it",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));await open(page,"/workspace?id=w");
+  await choose("a.czi","b.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  let running=true;await page.route("**/v1/workspaces/w/runs**",async route=>{if(!running||route.request().method()!=="GET")return route.fallback();
+    const run={...state.runs[0],spec_current:true,state:"running",steps:state.runs[0].steps.map(step=>({...step,state:"running",revision_id:null,recipe:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(new URL(route.request().url()).pathname.endsWith("/runs")?[run]:run)});});
+  await page.reload();await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
+  const nuclear=()=>(state.roles.groups.find(group=>group.field_ids.includes("field-1"))?.assignments as Array<{channel_id:string;role:string}>).find(({role})=>role==="nuclear")?.channel_id;
+  await colourOf(page).selectOption({label:"c2"});await page.waitForTimeout(300);expect(nuclear()).toBe("c1");
+  await button.click();await expect(start).toBeVisible({timeout:2000});await expect(shownIntake(page)).toBeEnabled();
+  running=false;await expect.poll(nuclear).toBe("c2");await expect.poll(()=>lastRun(state)).toEqual(["preview","field-1 c2","field-2 c2"]);none();
+});
+
+for(const wait of [0,100,250,600])test(`「戻る」 right after an analysis is left whose detection is starting (${wait} ms after its images came): one detection, and no message`,async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context);
+  // Every saving takes a quarter of a second.
+  await page.route("**/v1/workspaces/w/**",async route=>{if(!["GET","OPTIONS"].includes(route.request().method())&&!/\/imports/.test(route.request().url()))await new Promise(done=>setTimeout(done,250));await route.fallback();});
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page)).toHaveCount(2);await page.waitForTimeout(wait);
+  await button.click();await expect(start).toBeVisible();await page.goBack();
+  await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);await page.waitForTimeout(1200);
+  expect(state.runs).toHaveLength(1);await expect(appAlerts(page).filter({hasText:/\S/})).toHaveCount(0);none();
+});
+
+test("「戻る」 leaves an analysis that measures, or whose 測定 waits for the detection: it is measured all the same, and 「進む」 shows it",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  for(const waits of [false,true]){
+    if(!waits){await button.click();await expect(start).toBeVisible();}
+    let end!:()=>void;const ended=new Promise<void>(done=>{end=done;}),hold=()=>page.route("**/v1/workspaces/next/runs/run-*",async route=>{await ended;await route.fallback();});
+    if(waits)await hold();
+    await choose(waits?"later.czi":"new.czi");await expect(cards(page)).toHaveCount(waits?2:1);
+    if(waits)await expect(page.locator("header").getByRole("status").first()).toContainText("核を検出中");else{await expect(cards(page).first()).toContainText("（候補）");await hold();}
+    await measureAll(page);const id=waits?"field-102":"field-101";
+    await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","A");expect(inUse(next,id)).toBeUndefined();
+    end();await expect.poll(()=>inUse(next,id)).toBe("c1");await expect(cards(page)).toHaveCount(1);
+    await page.goForward();await expect(cards(page)).toHaveCount(waits?2:1);await expect(cards(page).filter({hasText:/未測定|（候補）/})).toHaveCount(0);
+  }
+  expect(inUse(state,"field-1")).toBeUndefined();none();
+});
+
+test("「戻る」 leaves an analysis whose 測定 fails then: 「進む」 shows it with its error",async({page,context})=>{
+  const {next,button,start,choose,none}=await beside(page,context),alert=appAlerts(page).filter({hasText:/\S/});
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");
+  let answer!:()=>void,asked=0;const free=new Promise<void>(done=>{answer=done;});
+  await page.route("**/v1/workspaces/next/runs/*/accept",async route=>{if(route.request().method()!=="POST")return route.fallback();asked++;await free;
+    await route.fulfill({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify({detail:"internal_error"})});});
+  await page.getByRole("button",{name:"測定",exact:true}).click();await expect.poll(()=>asked).toBe(1);await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","A");
+  answer();await page.waitForTimeout(600);await expect(alert).toHaveCount(0);expect(inUse(next,"field-101")).toBeUndefined();
+  await page.goForward();await expect(alert).toHaveCount(1);none();
+});
+
+test("「戻る」 leaves an outline that is being drawn: 「進む」 shows it again, with its points",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");await measureAll(page);await expect(cards(page).filter({hasText:/未測定|（候補）/})).toHaveCount(0);
+  const view=page.locator("main:visible").getByLabel(/の画像操作$/).first(),cancel=page.getByRole("button",{name:"描画の取り消し",exact:true}),drawn=()=>page.locator("main:visible polygon[class*=draft]").getAttribute("points");
+  await page.getByRole("button",{name:"領域を描画",exact:true}).first().click();await expect(cancel).toBeVisible();const box=(await view.boundingBox())!;
+  for(const [x,y] of [[.3,.3],[.6,.3],[.6,.6]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);await expect.poll(async()=>(await drawn())?.split(" ").length).toBe(3);const points=await drawn();
+  await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","A");await expect(cancel).toHaveCount(0);
+  // What is pressed here is not for the outline behind it.
+  await page.keyboard.press("Escape");await page.keyboard.press("Backspace");
+  await page.goForward();await expect(cancel).toBeVisible();expect(await drawn()).toBe(points);await cancel.click();await expect(cancel).toHaveCount(0);
+  await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","A");expect(state.runs).toHaveLength(1);none();
+});
+
+/** Files for this workspace wait on their way until `send`. */
+async function heldFiles(page:Page,id:string){
+  let send!:()=>void;const free=new Promise<void>(done=>{send=done;}),told={send:()=>send(),asked:0};
+  await page.route(`**/v1/workspaces/${id}/imports/*/files/**`,async route=>{if(route.request().method()==="PUT"){told.asked++;await free;}await route.fallback();});
+  return told;
+}
+test("「戻る」 while files are still being sent: the analysis is shown again, and all files of both arrive",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context),first=await heldFiles(page,"w"),second=await heldFiles(page,"next");let pages=0;
+  await open(page,"/workspace?id=w");page.on("load",()=>pages++);await choose("A.czi","B.czi");await expect.poll(()=>first.asked).toBeGreaterThan(0);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect.poll(()=>second.asked).toBeGreaterThan(0);await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(page.getByText("ファイルを取り込み中").first()).toBeVisible();await expect(page.getByText("途中で止まっている")).toHaveCount(0);
+  first.send();await expect(cards(page)).toHaveCount(2);await expect(cards(page).first()).toContainText("（候補）");
+  // The other one goes on behind it, and nothing of it is shown here.
+  second.send();await expect.poll(()=>next.service.fields.length).toBe(1);await page.waitForTimeout(500);await expect(cards(page)).toHaveCount(2);await choose("C.czi");await expect(cards(page)).toHaveCount(3);
+  await page.goForward();await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  expect(state.service.sent()).toEqual(["A.czi","B.czi","C.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);expect(pages).toBe(0);
+  // The page holds the one on the screen, the one before it, and those that work.
+  for(let times=0;times<3;times++){await button.click();await expect(start).toBeVisible();await expect(page.locator("main")).toHaveCount(2);await page.goBack();await expect(cards(page)).toHaveCount(1);}none();
+});
+
+test("「戻る」 brings back the newest analysis, which was still being opened; 「進む」 leads to the empty one",async({page,context})=>{
+  const {button,start,choose,none}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  // It is still being opened.
+  let end!:()=>void;const ended=new Promise<void>(done=>{end=done;});await page.route("**/v1/workspaces/w/runs",async route=>{await ended;await route.fallback();});
+  await page.goto("about:blank");await page.goto("/workspace");await expect(cards(page)).toHaveCount(1);
+  await button.click();await expect(start).toBeVisible();
+  await page.goBack();await expect(cards(page)).toHaveCount(1);
+  await page.goForward();await expect(page).not.toHaveURL(/[?&]id=/);await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await page.waitForTimeout(500);await expect(cards(page)).toHaveCount(0);
+  await page.goBack();end();await expect(cards(page).first()).toContainText("（候補）");await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);
+  // So it is after the page was read anew.
+  await page.reload();await expect(cards(page)).toHaveCount(1);await page.goForward();await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);await page.reload();await expect(start).toBeVisible();await expect(cards(page)).toHaveCount(0);await choose("new.czi");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);none();
+});
+
+test("「戻る」 shows the analysis that was left last as it was: its image, its zoom and its settings; the keyboard goes to the heading of the images",async({page,context})=>{
+  const {button,start,choose,none}=await beside(page,context);await open(page,"/workspace?id=w");await choose("A.czi","B.czi","C.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(3);
+  await cards(page).filter({hasText:"B"}).click();await page.getByRole("button",{name:"設定パネル"}).click();const zoom=()=>page.locator("main:visible [role=toolbar][aria-label$='の表示操作'] span").first().innerText();
+  for(let times=0;times<3;times++)await page.getByRole("button",{name:"拡大",exact:true}).first().click();
+  const state=async()=>[await zoom(),await cards(page).evaluateAll(all=>all.map(card=>card.getAttribute("aria-pressed"))),await page.locator("main:visible").getAttribute("data-panel")],before=await state();expect(before[1]).toEqual(["false","true","false"]);
+  await button.click();await expect(start).toBeVisible();await expect(button).toBeFocused();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");
+  let read=0;page.on("request",request=>{if(request.url().endsWith("/v1/workspaces/w/region-fields"))read++;});
+  await page.goBack();await expect(cards(page)).toHaveCount(3);expect(await state()).toEqual(before);await expect(page.locator(":focus")).toHaveText("視野 3");expect(read).toBe(0);
+  await page.goForward();await expect(cards(page)).toHaveCount(1);await expect(page.locator(":focus")).toHaveText("視野 1");
+  // On a phone, which has no such heading, it goes to the chosen tab.
+  await page.setViewportSize({width:390,height:844});await page.goBack();await expect(cards(page)).toHaveCount(3);await expect(page.locator(":focus")).toHaveText(/^(視野 3|画像)$/);await expect(page.locator(":focus")).toBeVisible();none();
+});
+
+test("an analysis that is read while its nuclei are detected says no number and no 未測定 before it knows",async({page,context})=>{
+  const {state,choose,none}=await beside(page,context);await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);
+  let running=true;await page.route("**/v1/workspaces/w/runs**",async route=>{if(!running||route.request().method()!=="GET")return route.fallback();await new Promise(done=>setTimeout(done,400));
+    const run={...state.runs[0],spec_current:true,state:"running",steps:state.runs[0].steps.map(step=>({...step,state:"running",revision_id:null,recipe:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(new URL(route.request().url()).pathname.endsWith("/runs")?[run]:run)});});
+  await page.addInitScript(()=>{const said=new Set<string>();(window as Window&{said?:Set<string>}).said=said;new MutationObserver(()=>{const list=document.querySelector("aside");for(const one of list?.innerText.split("\n")??[])said.add(one.trim());}).observe(document,{subtree:true,childList:true,characterData:true});});
+  await page.reload();await expect(cards(page).first()).toContainText("核を検出中");const said=await page.evaluate(()=>[...(window as Window&{said?:Set<string>}).said!]);
+  expect(said).toContain("視野");expect(said).toContain("視野 2");expect(said.filter(one=>/^視野 [01]$|未測定/.test(one))).toEqual([]);running=false;await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(2);none();
+});
+
+test("「戻る」 to the newest analysis, whose detection goes on since an earlier page: its address is known, and the new one does not take its place",async({page,context})=>{
+  const {state,next,button,start,choose,none}=await beside(page,context);await open(page,"/workspace?id=w");
+  await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await page.route("**/v1/workspaces/w/runs**",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    const run={...state.runs[0],spec_current:true,state:"running",steps:state.runs[0].steps.map(step=>({...step,state:"running",revision_id:null,recipe:null}))};
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(new URL(route.request().url()).pathname.endsWith("/runs")?[run]:run)});});
+  // The list of the service has the new one too, once it is made.
+  await page.route("**/v1/workspaces",async route=>{if(route.request().method()!=="GET")return route.fallback();
+    await route.fulfill({status:200,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify(["w",...next.titles.length?["next"]:[]].map((id,at)=>({id,title:id,active_revision:null,created:at+1,expires:9999999999,deleted:false})))});});
+  await page.goto("about:blank");await page.goto("/workspace");await expect(page.locator("header").getByRole("status").first()).toContainText("保存した処理を再開中");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect(cards(page).first()).toContainText("（候補）");
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");none();
+});
+
+test("an open menu stays open when an analysis behind it gets its first image, and closes by a press beside it",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context),files=await heldFiles(page,"w");
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect.poll(()=>files.asked).toBeGreaterThan(0);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const menu=page.locator("main:visible details[data-dismissible]").filter({has:page.locator("summary[aria-label='画像の設定']")});await menu.locator("summary").first().click();await expect(menu).toHaveAttribute("open","");
+  files.send();await expect.poll(()=>state.runs.length).toBe(1);await page.waitForTimeout(500);await expect(menu).toHaveAttribute("open","");
+  await page.locator("main:visible > header").click({position:{x:700,y:5}});await expect(menu).not.toHaveAttribute("open","");none();
+});
+
+test("the name of the product leads to the newest analysis; while something works it does not start the page anew, and that goes on",async({page,context})=>{
+  const {next,button,start,choose,none}=await beside(page,context),files=await heldFiles(page,"next");let pages=0;
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect.poll(()=>files.asked).toBeGreaterThan(0);await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  page.on("load",()=>pages++);const brand=page.locator("header").getByRole("link",{name:"cytellect"});
+  await brand.click();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");
+  files.send();await expect.poll(()=>next.runs.length).toBe(1);expect(pages).toBe(0);
+  await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","new");await expect(cards(page).first()).toContainText("（候補）");
+  // Nothing works any more: it is a link like any other.
+  await brand.click();await expect.poll(()=>pages).toBe(1);await expect(cards(page).first()).toHaveAttribute("title","A");none();
+});
+
+test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{
+  const {next,button,start,choose,none,state}=await beside(page,context);
+  await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");
+  await button.click();await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);
+  // At once, while it is empty; then after it has images.
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page)).toHaveCount(2);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toHaveAttribute("title","new");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
+  await page.goBack();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page)).toHaveCount(2);
+  await page.goForward();await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);await expect(cards(page)).toHaveCount(1);await expect(cards(page).first()).toHaveAttribute("title","new");
+  // What is chosen now is for the one that is seen.
+  await page.goBack();await expect(cards(page)).toHaveCount(2);await choose("C.czi");await expect(cards(page)).toHaveCount(3);
+  expect(state.service.sent()).toEqual(["A.czi","B.czi","C.czi"]);expect(next.service.sent()).toEqual(["new.czi"]);none();
 });

@@ -88,7 +88,8 @@ export async function deleted(ids, ask) {
   return stayed;
 }
 
-export async function openScreen(page, {origin, invitation, act, until = Infinity}) {
+/** `account`: whom the tool asked for at the Web service, person and laboratory. The entry refuses what names another one than is signed in now. */
+export async function openScreen(page, {origin, invitation, account = null, act, until = Infinity}) {
   const button = (name, exact = true) => page.getByRole("button", {name, exact}), region = name => page.getByRole("region", {name});
   const main = page.getByRole("main"), seen = async locator => await locator.count() > 0 && await locator.first().isVisible();
   // The API's own origin, as the page uses it, and the requests the page still waits for.
@@ -96,7 +97,8 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const waiting = new Set(), over = request => waiting.delete(request);
   page.on("request", request => {const url = new URL(request.url());if (url.pathname.startsWith("/v1/")) {api = url.origin;waiting.add(request);}});
   page.on("requestfinished", over);page.on("requestfailed", over);
-  const read = async path => {const answer = await page.request.get(`${api}${path}`);return answer.ok() ? answer.json() : null;};
+  const meant = account ? {"x-cytellect-account": account} : {};
+  const read = async path => {const answer = await page.request.get(`${api}${path}`, {headers: meant});return answer.ok() ? answer.json() : null;};
   const empty = page.getByRole("button", {name: HOME}).first();  // The Web service opens here, without the list of images and its button.
   let begun = false;  // images were chosen
   const made = new Set(), workspace = () => {const id = new URL(page.url()).searchParams.get("id");if (id) made.add(id);return id;};
@@ -120,6 +122,10 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   await code.or(start).or(fresh).or(empty).first().waitFor({timeout: 60_000});
   if (await seen(code)) {await code.fill(invitation ?? "");await page.keyboard.press("Enter");} else if (await seen(start)) await start.click();
   await fresh.or(empty).first().waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
+  if (account) {  // The page has asked for itself who is signed in, and keeps to that one.
+    const me = await page.request.get(`${origin}/v1/auth/web/me`).then(answer => answer.ok() ? answer.json() : null);
+    if (`${me?.user}.${me?.lab?.id}` !== account) throw new Error("The session is that of somebody else now");
+  }
   const theirs = new Set((await read("/v1/workspaces")).map(item => item.id));  // Never deleted by leave().
   if (workspace()) {await fresh.click();await page.waitForURL(url => !url.searchParams.get("id"));}  // It opens the last one again.
 
@@ -137,7 +143,9 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
       begun = true;
-      await act("choose", folder ? "フォルダー" : "画像", () => page.locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
+      // The page can hold the analysis that was left before this one, out of sight: the files are for the one that is seen.
+      const seen = page.locator("main:visible");
+      await act("choose", folder ? "フォルダー" : "画像", async () => (await seen.count() ? seen : page).locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
       await arrived();
     },
 
@@ -268,7 +276,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
 
   let placed = [];
   /** Deletes the workspaces of this experiment: a measurement leaves nothing in the product. Those that stayed all the same. */
-  screen.leave = () => deleted([...made].filter(id => !theirs.has(id)), id => page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1"}}));
+  screen.leave = () => deleted([...made].filter(id => !theirs.has(id)), id => page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1", ...meant}}));
   /** 「群間比較」 with its table open. The screen refuses to compare a stain with saturated pixels; then the measure it proposes. */
   async function comparing() {
     if (await seen(main.getByText(/飽和した画素.*群間比較はできません/))) {await act("select", "指標 面積", () => page.getByRole("combobox", {name: "指標"}).selectOption({label: "面積"}));await settle();}

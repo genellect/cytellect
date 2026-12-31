@@ -315,6 +315,37 @@ test("「戻る」 after a drop shows the list while the images go on, and nothi
   await expect(added(page)).toHaveCount(1);
 });
 
+test("the + of an analysis leads to a new one also while its nuclei wait to be detected, and that goes on", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  await dropFolder(page);
+  await expect(page.locator("header").getByRole("status").first()).toContainText("核の検出を開始中", { timeout: 60_000 });
+  const { pathname, search } = new URL(page.url());
+  await page.getByRole("button", { name: "新しいワークスペース" }).click();
+  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(`a[href="${pathname}${search}"]`)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
+});
+
+test("the + that is pressed during a save leads to the list at once; the save and the detection go on, and what is dropped then is for a new analysis", async ({ page, context }) => {
+  await signIn(page, SUZUKI);
+  let save!: () => void;
+  const free = new Promise<void>(done => { save = done; }), sent: string[] = [];
+  let held = 0;
+  await context.route(/\/channel-assignments$/, async route => { if (route.request().method() === "PUT" && !held++) await free; await route.continue(); });
+  await dropFolder(page);
+  const { pathname, search } = new URL(page.url()), id = new URLSearchParams(search).get("id")!;
+  page.on("request", request => { if (request.method() === "POST" && /\/imports$/.test(request.url())) sent.push(request.url()); });
+  await expect.poll(() => held, { timeout: 60_000 }).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "新しいワークスペース" }).click();
+  await expect(page.getByRole("menuitem", { name: "フォルダーを選ぶ" })).toBeFocused({ timeout: 2000 });
+  await page.keyboard.press("Escape");
+  save();
+  await expect(page.locator(`a[href="${pathname}${search}"]`)).toHaveAccessibleDescription(/^核の検出を開始中 ?0 \/ 1 /, { timeout: 60_000 });
+  expect(await drop(page)).toBe(true);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).not.toContain(id);
+});
+
 test("the list follows the images that this page sends, and a new analysis inside another one ends no sending", async ({ page, context }) => {
   await signIn(page, SUZUKI);
   await expect(start(page)).toBeVisible();

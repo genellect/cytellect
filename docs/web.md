@@ -212,7 +212,17 @@ Images that come later get their stains in the same way, and nothing of the imag
 replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
 the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
-and applying stay available and start once it ends (measuring then adopts what it found). Saving another nuclear stain or stain
+and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for
+nothing: it shows a new, empty analysis at once, whatever is under way (in the Web service it leads to the list), and what is chosen next is
+for that one. Each open analysis has a screen of its own (`LocalWorkspaces.tsx`, `CloudWorkspace.tsx`), so nothing of one can come into
+another. The one that was left goes on behind until its work is done: files are sent, saves are made, a measurement is used as if the
+researcher had stayed, an action that waits for the detection begins after it. An answer of the assistant waits there to be applied;
+nothing is applied or started without the researcher. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
+other. The page holds the analysis on the screen, the one that was left last, with its image, its zoom and its open settings, and every one
+that still works, has an outline that is being drawn or an error that nobody has read; the others are closed and read anew. The keyboard goes
+to the heading of the images then. While an analysis is read, neither a number of images nor 未測定 is said before they are known. An empty
+new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product, and
+while something works it does so without another start of the page. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 
@@ -940,6 +950,6 @@ pnpm --filter @cytellect/web test:cloud   # apps/web/cloud-tests; starts the sta
 
 `cloud_stack.py` joins the screens, the entry, the relay, the API, an object store and what reads the chosen images, with two invented
 laboratories. The analyses wait in it, unless `--analyses <number of containers>` runs them on this computer; `--session-file <outside the
-checkout>` keeps the session of the first person there, for [the tools that take images through the service](varied-images.md#画像を取る動かすくじで選ぶ). It needs no account and no
+checkout>` keeps the session of the first of these made-up people there, for [the tools that take images through the service](varied-images.md#画像を取る動かすくじで選ぶ). It needs no account and no
 network, and begins with empty data each time. Open it in Chromium at `localhost`, where the browser takes the session's `Secure`
 cookie without HTTPS.

@@ -157,6 +157,7 @@ Web アプリのテスト環境（[実装計画](docs/drafts/cloud-migration/pla
 | 画像の保管先（R2） | 同じ API トークン（ひな型で作れば、R2 の権限が入っている。なければ **Workers R2 Storage** の読み取りを足す） | アカウントのすべての保管先に及ぶ。保管先 1 つに絞れる鍵は、S3 の署名に値が要り、この形では使えない。本番の保管先を作る前に外す |
 | DB（Supabase） | Supabase のコネクタ | 接続の URL に `project_ref=<テスト環境の番号>` と `read_only=true` を付け、テスト環境だけの読み取りにする（[説明](https://supabase.com/docs/guides/ai-tools/mcp)） |
 | API（Google Cloud）、解析の台（Modal） | GitHub の `cloud-staging` 環境（`main` 限定）。AI は Actions を起動し、結果を読む | 記録は公開されるので、[残してよいもの](docs/drafts/cloud-migration/contracts.md#9-記録w22)だけを出す。調べるための workflow は、要る時に作る |
+| ログインした後の画面 | 確認用の利用者のセッション（[手順書](docs/drafts/cloud-migration/runbooks.md#1-テスト環境を用意する)の 21 の後の `check-person`）。画面の住所宛てのネットワークシークレット。ご本人のセッションは使わない | 研究室「確認用 A」だけ。読むだけではなく、操作もできる。画像の取り込みと解析は、見積もりを示して、その都度オーナーの許可を得てから |
 
 ネットワークシークレットの値はコンテナに入らず、環境のプロキシが通信に付ける。wrangler のように、鍵の値がないと動かない CLI のために、環境変数 `CLOUDFLARE_API_TOKEN` には仮の値 `placeholder-replaced-by-network-secret` を置く。プロキシがこれを本物に置き換える。AWS は現在使っていない。
 
