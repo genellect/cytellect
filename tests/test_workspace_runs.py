@@ -539,6 +539,47 @@ def test_a_field_that_was_corrected_since_keeps_its_outlines_and_the_others_are_
     assert growing.ask("POST", f"runs/{run}/accept")["kept"] == [kept] == growing.ask("GET", f"runs/{run}")["kept"]
 
 
+def test_one_image_of_a_run_is_taken_into_use_and_the_others_keep_their_candidates(growing):
+    """Nothing is detected or measured again for it, and the others can be used later, also after the analysis was opened again."""
+    growing.add(2, 3, 4)
+    run = growing.start(2, 3, 4)
+    growing.finish()
+    found, made = {step["field_id"]: step["revision_id"] for step in growing.ask("GET", f"runs/{run}")["steps"]}, len(growing.app.state.store.rows(jobs))
+    [one, two, three] = (growing.fields[width] for width in (2, 3, 4))
+    accepted = growing.ask("POST", f"runs/{run}/accept", {"field_ids": [two]})
+    assert (accepted["state"], [step["field_id"] for step in accepted["steps"]], accepted.get("kept")) == ("adopted", [two], None)
+    assert growing.adopted() == {3} and {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]}[two] == found[two]
+    # An answer that was lost is asked for again.
+    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [two]}) == accepted
+    # The others wait as before.
+    waiting = growing.ask("GET", "runs/current")
+    assert (waiting["id"], waiting["state"], {step["field_id"] for step in waiting["steps"]}) == (run, "succeeded", {one, three})
+    growing.ask("POST", f"runs/{run}/accept", {"field_ids": [one]})
+    assert growing.adopted() == {2, 3} and growing.current()[1] == run
+    assert growing.ask("POST", f"runs/{run}/accept")["state"] == "adopted" and growing.adopted() == {2, 3, 4}
+    assert {row["field_id"]: row["revision_id"] for row in growing.ask("GET", "selection")["entries"]} == found
+    assert growing.detected == [2, 3, 4] and len(growing.app.state.store.rows(jobs)) == made and growing.current()[1] == run
+
+
+def test_an_image_is_taken_from_a_run_whatever_became_of_the_others(growing):
+    growing.add(2, 3, 4)
+    run = growing.start(2, 3, 4)
+    growing.finish()
+    growing.exclude(4)
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
+    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]}, status=409) == {"detail": "workspace_selection_changed"}
+    growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[2]]})
+    assert growing.adopted() == {2}
+    # Run once more for those that are left, the image is not detected again.
+    made = len(growing.app.state.store.rows(jobs))
+    again = growing.start(3)
+    growing.finish()
+    assert growing.steps(again) == {3: "reused"} and len(growing.app.state.store.rows(jobs)) == made
+    growing.ask("POST", f"runs/{again}/accept")
+    assert growing.adopted() == {2, 3}
+    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": ["other"]}, status=422) == {"detail": "analysis_run_unknown_field"}
+
+
 @pytest.mark.parametrize(("ran", "changed", "earlier", "keeps"), [
     ("nuclei", "cell", True, False), ("nuclei", "cell", False, False), ("nuclei", "nucleoli", True, True), ("nuclei", "nucleoli", False, True),
     ("cell", "nuclei", True, False), ("cell", "nuclei", False, False), ("cell", "cell", False, True)])

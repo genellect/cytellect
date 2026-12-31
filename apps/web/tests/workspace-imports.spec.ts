@@ -294,6 +294,17 @@ for(const way of ["confirmed among several","taken back"] as const)test(`a colou
   expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("測定 of the image that is chosen uses that one: the others of the same detection stay candidates, also when the page is opened again",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),ids=["field-1","field-2","field-3"],used=()=>ids.filter(id=>inUse(state,id)),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(3);expect(state.runs.map(run=>run.steps.length)).toEqual([3]);
+  await cards(page).nth(1).click();await expect(page.getByRole("combobox",{name:"測定する視野",exact:true}).locator("option:checked")).toHaveText("選択視野");await page.getByRole("button",{name:"測定",exact:true}).click();
+  await expect.poll(used).toEqual(["field-2"]);await expect(candidates()).toHaveCount(2);await expect(cards(page).nth(1)).toHaveText(/核 0$/);
+  await page.reload();await expect(candidates()).toHaveCount(2);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);
+  // Nothing was looked for again, and one press uses the others.
+  await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(used).toEqual(ids);await expect(candidates()).toHaveCount(0);
+  expect(state.runs).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("using the outlines leaves the colours that are shown",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);

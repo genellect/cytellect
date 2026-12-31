@@ -88,6 +88,11 @@ class WorkspaceRunRequest(RegionModel):
         return self
 
 
+class RunAcceptance(RegionModel):
+    """`field_ids`: the images whose results are used; without them, all of the run."""
+    field_ids: list[Id] | None = Field(default=None, min_length=1)
+
+
 def run_view(row, conn=None, since=None):
     """The run as the API returns it. With a connection, a queued step whose job a worker has claimed reads
     `running`, with the time its attempt started (#317 A3): the stored steps change only when the worker
@@ -753,9 +758,17 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             return run_view(row)
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/accept")
-    def accept_run(wid: str, run_id: str, who: Owner):
+    def accept_run(wid: str, run_id: str, who: Owner, body: Checked[RunAcceptance | None] = None):
+        """Uses what the run found. Of some of its images alone, those leave it as an adopted run of their own, and the others wait
+        as before: nothing is computed for it."""
         owned_run(wid, run_id, who)
+        asked = set(body.field_ids) if body and body.field_ids else None
+        part = f"{run_id}/{hashlib.sha256(json.dumps(sorted(asked)).encode()).hexdigest()}" if asked else ""
         with store.transaction() as conn:
+            taken = conn.execute(select(workspace_analysis_runs).where(
+                workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.request_id == part)).mappings().first() if part else None
+            if taken:  # An answer that was lost is asked for again.
+                return run_view(taken)
             run = (
                 conn.execute(select(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run_id))
                 .mappings()
@@ -763,6 +776,12 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             )
             if run["state"] == "adopted":
                 return run_view(run)
+            left: list[dict[str, Any]] = []
+            if asked:
+                if asked - {step["field_id"] for step in run["steps"]}:
+                    raise HTTPException(422, "analysis_run_unknown_field")
+                left = [step for step in run["steps"] if step["field_id"] not in asked]
+                run = {**run, "steps": [step for step in run["steps"] if step["field_id"] in asked]}
             if any(step.get("background_pending") for step in run["steps"]):
                 raise HTTPException(409, "analysis_run_background_required")
             if run["state"] != "succeeded":
@@ -799,13 +818,17 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 .where(workspace_selections.c.workspace_id == wid)
                 .values(**values)
             )
-            conn.execute(
-                update(workspace_analysis_runs)
-                .where(workspace_analysis_runs.c.id == run_id)
-                .values(state="adopted", steps=said, updated=time.time())
-            )
+            done = {**run, "state": "adopted", "steps": said, "updated": time.time()}
+            if left:
+                # Older than the run by as little as there is: the others are what the screen opens with.
+                done |= {"id": uid(), "request_id": part, "created": math.nextafter(run["created"], 0)}
+                conn.execute(workspace_analysis_runs.insert().values(**done))
+                change = {"steps": left}
+            else:
+                change = {key: done[key] for key in ("state", "steps", "updated")}
+            conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run_id).values(**change))
             touch(conn, wid)
-            return run_view({**dict(run), "state": "adopted", "steps": said})
+            return run_view(done)
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/cancel")
     def cancel_run(wid: str, run_id: str, who: Owner):

@@ -136,7 +136,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("POST", "/v1/workspaces/{wid}/runs"): Case({"request_id": "another", "spec_version": 1, "target": "nuclei", "field_ids": ["{field}"]}),
     ("GET", "/v1/workspaces/{wid}/runs/current"): Case(),
     ("GET", "/v1/workspaces/{wid}/runs/{run_id}"): Case(),
-    ("POST", "/v1/workspaces/{wid}/runs/{run_id}/accept"): Case(),
+    ("POST", "/v1/workspaces/{wid}/runs/{run_id}/accept"): Case({"field_ids": ["{field}"]}),
     ("POST", "/v1/workspaces/{wid}/runs/{run_id}/cancel"): Case(),
     # A result
     ("GET", "/v1/revisions/{rid}"): Case(),
@@ -277,6 +277,7 @@ FOREIGN: dict[tuple[str, str], dict[str, At]] = {
         "field_id": At({"field_id": HERE}), "stopped": At({"stopped": [HERE]}, "job", unread=_NOT_THAT_READING)},
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): {
         "change": At({"change": [HERE]}, "fourth", of={"iid": "import_read"}), "stopped": At({"stopped": [HERE]}, "job", unread=_NOT_THAT_READING)},
+    ("POST", "/v1/workspaces/{wid}/runs/{run_id}/accept"): {"field_ids": At({"field_ids": [HERE]})},
     ("POST", "/v1/workspaces/{wid}/analyses"): {
         "field_ids": At({"field_ids": [HERE]}, "early_field"),
         "exclusions.field_id": At(_exclusion(), "early_field"),

@@ -1333,6 +1333,16 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     return {...base,startWorkspaceRun,acceptWorkspaceRun};
   }
   const step=(recipe:Recipe,field_id:string,state:Step["state"]="succeeded",extra:Partial<Step>={}):Step=>({field_id,target:"nuclei",state,revision_id:state==="failed"?null:`rev-${field_id}`,job_id:null,recipe:state==="failed"?null:recipe,error:state==="failed"?"field_image_unreadable":null,...extra});
+  it.each([["測定",(runtime:ReturnType<typeof fixture>["runtime"])=>runtime.run("nuclei","f2")],["「この輪郭を使う」 of one image",(runtime:ReturnType<typeof fixture>["runtime"])=>runtime.acceptCandidates("f2","nuclei")]] as const)(
+    "%s uses the outlines of the image that was chosen alone: the others of its run stay candidates",async(_,press)=>{
+    const {runtime,startWorkspaceRun,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
+    await runtime.load("w");await runtime.preview("f1","nuclei");expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
+    acceptWorkspaceRun.mockImplementationOnce(async(_w:string,id:string)=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state:"adopted" as const,created:1,updated:2,steps:[]}));
+    await press(runtime);
+    expect(acceptWorkspaceRun.mock.calls).toEqual([["w","preview",["f2"]]]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
+    expect(["f1","f2","f3"].map(id=>!!runtime.candidateResult(id,"nuclei"))).toEqual([true,false,true]);
+    expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
+  });
   it("offers the whole run once it is done and adopts it only from the researcher's action, leaving no candidate behind",async()=>{
     const {runtime,adapter,acceptWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));
     await runtime.load("w");

@@ -701,19 +701,20 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return {fields:ids,state:"ready",blocking:[]};
   }
   /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
-  async function acceptOthers(id:string):Promise<ReadonlySet<string>>{
-    const {kept=[],steps=[]}=await adapter.acceptWorkspaceRun(workspace(),id)??{},others=new Set(steps.map(step=>step.field_id)).size-kept.length;
+  async function acceptOthers(id:string,only?:string):Promise<ReadonlySet<string>>{
+    const {kept=[],steps=[]}=await (only?adapter.acceptWorkspaceRun(workspace(),id,[only]):adapter.acceptWorkspaceRun(workspace(),id))??{},others=new Set(steps.map(step=>step.field_id)).size-kept.length;
     if(kept.length)await refresh(workspace());
     // Made from the nuclei of before, these were not adopted either: what such a field has none of now is to be measured.
     const gone=[...new Set(steps.filter(step=>step.target!=="nuclei"&&kept.includes(step.field_id)&&!currentTargets.get(step.field_id)?.[step.target]).map(step=>targetName(step.target)))];
     if(kept.length)publish({error:[state.error,`${kept.map(shortName).join("、")}：この解析の間に輪郭が新しくなったため、新しい方を残しました。${others>0?`ほかの ${others} 視野には、解析の結果を採用しました。`:""}${gone.length?`${gone.join("と")}は、もう一度「測定」してください。`:""}`].filter(Boolean).join("\n")});
     return new Set(kept);
   }
-  async function acceptPrepared(field:string,target:ReviewTarget){
+  /** Uses the outlines that were found of an image. `alone`: of no other one of its run, whose candidates stay; else those of the whole run. */
+  async function acceptPrepared(field:string,target:ReviewTarget,alone=false){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const kept=await acceptOthers(serverRun);rememberRunAdoption(run,id=>!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
-      // The run adopts all its fields: none of them keeps its candidates on screen (#326 D4).
-      for(const [id,values] of [...candidateStore])if(id===field||Object.values(values).some(value=>value?.runId===serverRun))dropCandidates(id,target);
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const part=alone&&run.steps.some(step=>step.field_id!==field);const kept=await acceptOthers(serverRun,part?field:undefined);rememberRunAdoption(run,id=>(!part||id===field)&&!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
+      // None of the fields that are used keeps its candidates on screen (#326 D4).
+      for(const [id,values] of [...candidateStore])if(id===field||!part&&Object.values(values).some(value=>value?.runId===serverRun))dropCandidates(id,target);
       await refresh(workspace());return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
@@ -991,7 +992,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const chosen=orderedFields(state.data!.fields,specification.spec?.experiment??null).filter(field=>!field.exclusionReason&&picked(field.id,fieldId))
       .sort((a,b)=>Number(displayed.has(b.id))-Number(displayed.has(a.id)));
     if(!chosen.length)throw new Error("解析する画像を選択してください。");
-    if(!preview&&chosen.length===1&&candidate(chosen[0].id,target)?.runId&&candidate(chosen[0].id,target)?.runState==="succeeded"&&!candidate(chosen[0].id,target)?.backgroundPending){await acceptPrepared(chosen[0].id,target);return;}
+    if(!preview&&chosen.length===1&&candidate(chosen[0].id,target)?.runId&&candidate(chosen[0].id,target)?.runState==="succeeded"&&!candidate(chosen[0].id,target)?.backgroundPending){await acceptPrepared(chosen[0].id,target,true);return;}
     // Without a nuclear stain on any chosen field the detection cannot start: said here, by its cause.
     if(target==="nuclei"&&chosen.every(field=>!confirmedNuclear(field.id)))throw new Error(NUCLEAR_STAIN_REQUIRED);
     publish({progress:progressOf(chosen.map(field=>field.id),"準備中")});
@@ -1393,7 +1394,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       background=run;publish({});void run.catch(()=>undefined).finally(()=>{if(background===run)background=null;if(state.startingDetection)publish({startingDetection:false});});
       return run;
     },
-    acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
+    acceptCandidates(field:string,target:ReviewTarget){return exclusive("候補を採用中",()=>upToDate(target,async()=>{await checkCurrent();if(!await acceptPrepared(field,target,true))throw new Error("現在の条件に一致する候補がありません。");await refresh(workspace());}));},
     /** Measures and adopts the fields (one, a list, or every included field), as 「測定」 and 「必要な測定値を計算」 do. */
     run(target:ReviewTarget,fieldId?:FieldChoice){return exclusive(`${labels[target]}を解析中`,()=>runInternal(target,fieldId));},
     /** The candidates of `target` that one action adopts together, or null when there are none (#326 D4). */

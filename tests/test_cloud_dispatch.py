@@ -730,6 +730,10 @@ def test_every_route_that_queues_a_job_says_so_with_202():
                     queueing.add(name)
                 if any(word.arg == "status_code" and ast.unparse(word.value) == "202" for word in made.keywords):
                     accepted.add(name)
+    # The images that are taken from a run alone become a run that is adopted already: nothing is left to do in it.
+    settled = {("post", "/v1/workspaces/{wid}/runs/{run_id}/accept")}
+    assert settled <= queueing
+    queueing -= settled
     announced = {("post", "/v1/workspaces/{wid}/imports"), ("post", "/v1/workspaces/{wid}/imports/{iid}/files")}  # their files follow, and then the start
     assert accepted - queueing == {("post", "/v1/app/update"), *announced} and queueing <= accepted and len(queueing) == 24
 

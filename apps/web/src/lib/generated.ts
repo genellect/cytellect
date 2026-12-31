@@ -1418,7 +1418,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept Run */
+        /**
+         * Accept Run
+         * @description Uses what the run found. Of some of its images alone, those leave it as an adopted run of their own, and the others wait
+         *     as before: nothing is computed for it.
+         */
         post: operations["accept_run_v1_workspaces__wid__runs__run_id__accept_post"];
         delete?: never;
         options?: never;
@@ -8890,6 +8894,14 @@ export interface components {
             created: number;
         };
         /**
+         * RunAcceptance
+         * @description `field_ids`: the images whose results are used; without them, all of the run.
+         */
+        RunAcceptance: {
+            /** Field Ids */
+            field_ids?: string[] | null;
+        };
+        /**
          * RunEstimate
          * @description One independent run of a paired comparison, from the saved pair ledger.
          */
@@ -13183,7 +13195,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunAcceptance"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

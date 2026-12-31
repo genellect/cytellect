@@ -391,7 +391,8 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         onState?.(run);if(run.state!=="queued"&&run.state!=="running")return run;await client.wait(RUN_POLL_MS);
       }
     },
-    async acceptWorkspaceRun(workspace:string,id:string){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,{});await loadSelection(workspace);return run;},
+    /** `fields`: the images of the run whose results are used; without them, all. The others wait in the run. */
+    async acceptWorkspaceRun(workspace:string,id:string,fields?:readonly string[]){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,fields?{field_ids:fields}:{});await loadSelection(workspace);return run;},
     cancelWorkspaceRun(workspace:string,id:string){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/cancel`,{});},
     readResult,
     /** What is saved of a workspace. `results`: the summary of every result its fields use; the recorded demo has the
