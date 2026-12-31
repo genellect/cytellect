@@ -1,7 +1,7 @@
 "use client";
 import {isCellposeDetector} from "@/lib/workspace/cellpose-settings";
 import {defaultNucleolarMarker,nclObjectDetector,nextNucleolarBasis,nucleolarBasis} from "@/lib/workspace/nucleolar-definition";
-import {Fragment,Suspense,memo,useCallback,useContext,useEffect,useEffectEvent,useLayoutEffect,useMemo,useReducer,useRef,useState,useSyncExternalStore,type CSSProperties,type DragEvent,type ReactNode,type Dispatch,type SetStateAction} from "react";
+import {Fragment,Suspense,memo,useCallback,useContext,useEffect,useEffectEvent,useLayoutEffect,useMemo,useReducer,useRef,useState,useSyncExternalStore,type CSSProperties,type DragEvent,type ReactNode} from "react";
 import {useSearchParams} from "next/navigation";
 import {NUCLEAR_STAIN_MISSING,NUCLEAR_STAIN_REQUIRED,useWorkspaceRuntime,type RuntimeSettings} from "@/lib/workspace/use-workspace-runtime";
 import {askedColour,channelIn,colourIn,colourOf,useColours,type ChosenStain} from "@/lib/workspace/use-colours";
@@ -96,14 +96,15 @@ type Channel=Parameters<typeof channelName>[0];
 function channelLabel(ch:Channel,all:readonly Channel[]){
   const name=channelName(ch);return all.filter(other=>channelName(other)===name).length>1?`${name} · ${ch.id}`:name;
 }
-type Runtime=ReturnType<typeof useWorkspaceRuntime>;type Imports=ReturnType<typeof useImports>;
+type Runtime=ReturnType<typeof useWorkspaceRuntime>;
 const paths={stop:"M6 6h12v12H6z",plus:"M12 4v16M4 12h16",compare:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",pair:"M3 5h8v14H3zM13 5h8v14h-8z",link:"M10 14l4-4M8.5 11.5 6 14a3 3 0 0 0 4 4l2.5-2.5M15.5 12.5 18 10a3 3 0 0 0-4-4l-2.5 2.5",table:"M4 5h16v14H4zM4 10h16M10 10v9",settings:"M4 7h16M4 17h16M8 4v6M16 14v6",close:"m6 6 12 12M6 18 18 6",back:"m10 5-7 7 7 7M3 12h18",ai:"M4 4h16v12H9l-5 4V4M8 8h8M8 12h5",send:"M12 20V4m-7 7 7-7 7 7"};
 function Icon({name}:{name:keyof typeof paths}){return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d={paths[name]}/></svg>;}
 /** What a new analysis begins with when its images were chosen before the workspace opened (the start of the Web service). */
 export interface FirstImages {/** Grows while more are dropped before the workspace takes them. */ files:File[];/** What the browser could not open of them. */ unopened?:string[];title?:string;/** Why the last drop gave none. */ problem?:string}
 /** `showcase`: the public demo (/demo) — the same workspace on the serverless transport (docs/showcase.md). */
-/** Where the Web service may hold several analyses in one page: which one this is, and whether it is the one that is shown. */
-export interface Place {id?:string;shown:boolean;/** Its number is known. */onId:(id:string)=>void;
+/** Where one page may hold several analyses (the Web service: CloudWorkspace, the PC edition: LocalWorkspaces): which one this is, and whether
+ * it is the one that is shown. `begun`: it began in this page, empty; `pressed`: by the button, just now. */
+export interface Place {id?:string;shown:boolean;begun?:boolean;pressed?:boolean;/** Its number is known. */onId:(id:string)=>void;
   /** `works`: it has something to do that nothing else does. `images`: how far they are. The list says it while this is hidden. */
   onWork:(works:boolean,images:ReturnType<typeof imagesUnderWay>)=>void;/** To the list, and there to a new analysis. */onNew:()=>void}
 export default function ConnectedWorkspace({showcase=false,first,place}:{showcase?:boolean;first?:FirstImages;place?:Place}={}){
@@ -136,52 +137,24 @@ function WorkspaceRoute({first,place}:{first?:FirstImages;place?:Place}){
   const params=useSearchParams();
   const id=place?place.id:params.get("id")||undefined;
   // `?step=image|statistics|figure` opens that tab (the demo and production alike).
-  const step=steps.has(params.get("step")||"")?params.get("step") as DemoStep:undefined;
-  const runtime=useWorkspaceRuntime(id,first?.title);
+  const step=!place?.begun&&steps.has(params.get("step")||"")?params.get("step") as DemoStep:undefined;
+  const runtime=useWorkspaceRuntime(id,first?.title,place?.begun);
   const cloud=useCloudAccount(),showcase=useShowcaseUi(),onId=place?.onId;
-  // The images on their way outlive an analysis that is left: what was chosen for it goes on into it.
-  const imports=useImports(runtime,{enabled:!showcase.enabled,plan:planOf});
-  // So does the cell of the experiment that images were added to: they go there, before what their names say.
-  const [places,setPlaces]=useState<Places>(savedPlaces);
-  useEffect(()=>savePlaces(places),[places]);
-  // The ID in the address as this screen knows it. After a step of 「戻る」 the page can be drawn before the screen has heard
-  // of it: the analysis that is still shown does not write its ID into the address of the other one.
-  const known=useRef<string|undefined>(undefined),addressed=()=>new URLSearchParams(window.location.search).get("id")||undefined;
-  useEffect(()=>{known.current=addressed();},[]);
-  const record=useEffectEvent((workspaceId:string)=>{
-    // (An analysis that was left a moment ago does not write its ID over the new one.)
-    if(!runtime.isShown())return;
-    if(onId){onId(workspaceId);return;}
-    if(known.current!==addressed())return;
-    known.current=workspaceId;
+  useEffect(()=>{
+    if(id||!runtime.workspaceId||runtime.busy)return;
+    if(onId){onId(runtime.workspaceId);return;}
     const url=new URL(window.location.href);
-    url.searchParams.set("id",workspaceId);
+    url.searchParams.set("id",runtime.workspaceId);
     window.history.replaceState(window.history.state,"",url);
-  });
-  // (The address can still be read as that of the analysis that was left.)
-  const unwritten=runtime.count?id!==runtime.workspaceId:!id;
-  useEffect(()=>{if(unwritten&&runtime.workspaceId&&!runtime.busy)record(runtime.workspaceId);},[unwritten,runtime.workspaceId,runtime.busy,onId]);
-  /** A new analysis from this moment: what is chosen next is for it. Nothing of the one before is left on the screen or can reach it. */
-  function beginNew(){
-    known.current=undefined;imports.beginNew(runtime.beginNew().workspaceForImages);
-    // 「戻る」 brings back the one before, also when its ID was not written yet. (One that has none has nothing to come back to.)
-    const url=new URL(window.location.href);if(runtime.workspaceId){url.searchParams.set("id",runtime.workspaceId);window.history.replaceState(window.history.state,"",url);}
-    if(!url.searchParams.has("id"))return;
-    url.searchParams.delete("id");window.history.pushState(window.history.state,"",url);
-  }
-  // 「戻る」 and 「進む」 between analyses: the other one is read anew, and what this page still sends for any of them goes on. (The Web service
-  // has its own way, and the demo no analyses.)
-  const travel=useEffectEvent(()=>{const wanted=known.current=addressed();
-    if(!place&&!showcase.enabled&&!(runtime.data&&wanted===runtime.workspaceId))imports.beginNew(runtime.goTo(wanted).workspaceForImages);});
-  useEffect(()=>{const moved=()=>travel();window.addEventListener("popstate",moved);return()=>window.removeEventListener("popstate",moved);},[]);
+  },[id,runtime.workspaceId,runtime.busy,onId]);
   // The tab has the name of its analysis.
   const name=!showcase.enabled&&runtime.data?.workspaceId&&place?.shown!==false?runtime.data.title:"";
   useEffect(()=>{if(!name)return;const before=document.title;document.title=`${name} | Cytellect`;return()=>{document.title=before;};},[name]);
   return <AiProvider demo={showcase.enabled} accountState={cloud?.checking?"checking":cloud?.account?.state}
-    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace key={runtime.count} runtime={runtime} imports={imports} places={places} setPlaces={setPlaces} onNew={place?place.onNew:beginNew} initialMode={runtime.count?undefined:step} first={first} place={place}/></AiProvider>;
+    onLogin={cloud?.openLogin} onRefresh={cloud?.refresh}><Workspace runtime={runtime} initialMode={step} first={first} place={place}/></AiProvider>;
 }
 
-function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,place}:{runtime:Runtime;imports:Imports;places:Places;setPlaces:Dispatch<SetStateAction<Places>>;onNew:()=>void;initialMode?:DemoStep;first?:FirstImages;place?:Place}){
+function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialMode?:DemoStep;first?:FirstImages;place?:Place}){
   const aiAccess=useAi(),cloud=useCloudAccount(),signedIn=useContext(SignedIn);
   // Experiment design (requirements E-01–E-08): saving never runs or changes analyses.
   const experiment=r.experiment();
@@ -216,9 +189,12 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // Every chosen file that may hold a picture is sent as it is, and the images inside appear one by one
   // (docs/drafts/open-any-image/plan.md). Files of one colour each are one image where their names say so. What gave no image
   // is listed with its reason, and holds nothing up.
-  const coming=imports.under!==null||r.arriving,adding=coming&&!heldImport(imports.under);
+  const imports=useImports(r,{enabled:!demo,plan:planOf}),coming=imports.under!==null||r.arriving,adding=coming&&!heldImport(imports.under);
   /** The import of the files chosen last, until it is over; empty before it has a name. */
   const chosenLast=useRef<string|null>(null);
+  // The cell of the experiment that images were added to: they go there, before what their names say.
+  const [places,setPlaces]=useState<Places>(savedPlaces);
+  useEffect(()=>savePlaces(places),[places]);
   // What of the 取込 list was put away.
   const [told,setTold]=useState<Told>(savedTold);
   // A closed file dialog changes nothing; it is said so, not left silent (#284 input 6).
@@ -499,22 +475,16 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // 「新しいワークスペース」 is pressed: at once, also while an analysis is opened or its nuclei are detected, for the service goes on with that. What
   // is being saved comes to its end first: the press is kept and said, and an error is shown instead. While something runs that can take
   // minutes and needs this page the button is off and says why. Should that begin after a press, it is done, and the press is taken back in words.
-  // (A colour that waits for its turn is saved after what it waits for: that is counted itself. After it the images are put into the queue.)
-  const unfinished=()=>held?.wait?"long":r.unfinished()??(colour||savingStains?"short":null);
-  /** Images whose 核の色 was changed and whose detection has not begun, for others are still being sent, are looked at now: of an analysis that
-   * is opened again only new images are, where another region is worked on. */
-  function begin(){const left=detectable.filter(id=>recolouredIds.current.has(id));if(left.length)detect(left);onNew();}
-  // Pressed once more, it is taken back: what is saved may never answer. (A double click is one press.)
-  function newWorkspace(clicks:number){if(long)return;if(leaving&&leaving!=="back"){if(clicks<2)setLeaving(null);return;}r.dismissError();setLocalError("");if(unfinished())setLeaving("kept");else begin();}
-  const leave=useEffectEvent(()=>{const rest=unfinished();
+  function newWorkspace(clicks:number){if(long)return;if(leaving&&leaving!=="back"){if(clicks<2)setLeaving(null);return;}r.dismissError();setLocalError("");if(r.unfinished())setLeaving("kept");else place?.onNew();}
+  const leave=useEffectEvent(()=>{const rest=held?.wait?"long":r.unfinished();
     if(leaving==="back"){if(rest!=="long")setLeaving(null);}
     else if(r.error||localError||place?.shown===false)setLeaving(null);
     else if(rest==="long")setLeaving("back");
-    else if(!rest){setLeaving(null);begin();}});
+    else if(!rest){setLeaving(null);place?.onNew();}});
   useEffect(()=>{if(leaving)leave();});
   // The keyboard stays at the button that began this analysis.
-  const newButton=useRef<HTMLButtonElement>(null),begun=r.begun;
-  useEffect(()=>{if(begun&&document.activeElement===document.body)newButton.current?.focus();},[begun]);
+  const newButton=useRef<HTMLButtonElement>(null),pressed=!!place?.pressed;
+  useEffect(()=>{if(pressed)newButton.current?.focus();},[pressed]);
   function changeMode(value:Mode){if(editing)return;dispatchPanel("work");if(returnMode===value){returnToResult();return;}++sourceRequest.current;sourceReturn.current=null;setPreviewRequest(null);if(value==="statistics"||value==="figure")setLastResultMode(value);setMode(value);setReturnMode(null);setAssignments(false);setPicker(false);if(value!=="image"&&!data?.workspaceId&&!r.busy)void act(()=>r.ensureWorkspace());}
   // From a settings change the field shows 準備中 until its preview starts (#284 W8: the 650 ms wait is not silent).
   function queuePreview(nextTarget:ReviewTarget=target){if(field){setPreviewRequest({field:field.id,target:nextTarget,sequence:Date.now()});r.markPreparing([field.id]);}}
@@ -596,14 +566,13 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     return()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};},[]);
   /** 測定 that waits for the colour that shows the nuclei: it goes on with the answer. */
   const [measureNext,setMeasureNext]=useState<{wanted:string[];target:ReviewTarget}|null>(null),pickerArea=useRef<HTMLElement>(null),pickerAsked=useRef(false);
-  /** The measurement that waited for the colour is one step with it. */
-  const chooseNuclei=(item:NuclearItem,channel:string)=>r.together(async()=>{
+  async function chooseNuclei(item:NuclearItem,channel:string){
     await saveStains(rolesOf(item,channel),item.fieldIds);
     if(!measureNext)return;
     // Images of another kind wait for an answer of their own.
     const now=measureNext.wanted.filter(id=>item.fieldIds.includes(id)),rest=measureNext.wanted.filter(id=>!now.includes(id));setMeasureNext(rest.length?{...measureNext,wanted:rest}:null);
     if(channel&&now.length)await runMeasure(measureNext.target,now);
-  });
+  }
   /** The measurement finds the nuclei itself: left in the queue, they would be detected once more, and their images be candidates again. */
   async function runMeasure(of:ReviewTarget,ids:string[],all=false){
     setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
@@ -626,8 +595,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   const [held,setHeld]=useState<{text:string;wait:boolean;note:string;images?:boolean}|null>(null);
   // (A request that waits to be sent is one of those that take minutes.)
   const long=!!held?.wait||r.unfinished()==="long",newTitle=long?`新しいワークスペース：${held?.wait?"AI への依頼":`「${r.waiting||r.operation||"いまの処理"}」`}が終わると開けます`:leaving&&leaving!=="back"?`${NEW_ONE}を開くのをやめる`:"新しいワークスペース";
-  // (Off until the first reading has begun: it would bring the saved analysis back.)
-  const newOff=editing||!transportAvailable||!data&&!r.loading&&!r.error;
+  const newOff=editing||!transportAvailable;
   function submit(){if(canSend&&!adding){void send();return;}
     if(instruction.trim()&&aiAccess.available&&!(held?.wait&&held.text===instruction))setHeld({text:instruction,images:adding,...blockedSend({adding,opening:isOpening(),editing,answering:!!sending})});}
   // Read from the runtime itself: an effect of the same moment may have started the next step.
@@ -721,8 +689,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // ``target``: the cell of the experiment that they are added to.
   /** Choices whose files are not with the imports yet. */
   const [taking,setTaking]=useState(0);
-  // ``into``: the analysis that they were chosen on. It can be left before a dropped folder is read.
-  function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null,into=imports.place()){
+  function add(list:FileList|Promise<Dropped>|null,target:IntakeTarget|null=null){
     setCancelled(false);setLocalError(previous=>DROP_PROBLEMS.includes(previous)?"":previous);
     if(demo){if(list)showcase.requestUpload("image");return;}
     setTaking(count=>count+1);
@@ -734,7 +701,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
       chosenLast.current="";
       const added=imports.add(chosen,key=>{chosenLast.current=key;if(!target)return;
         const there=imports.getSnapshot().items.find(value=>value.key===key)?.view?.fields.map(value=>value.field_id)??[];
-        setPlaces(previous=>addedTo(previous,key,target,there));},unopened,into);
+        setPlaces(previous=>addedTo(previous,key,target,there));},unopened);
       setTaking(count=>count-1);await added;
     });
   }
@@ -935,8 +902,8 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   // Images that stood already can come elsewhere when more are added: that is said, and nothing is asked.
   const [remade,setRemade]=useState(false);
   const saveExperiment=(design:ExperimentDesign)=>explained(()=>r.together(async()=>{setRemade(false);if(!r.workspaceId)await r.ensureWorkspace();await saveArranged(design);if(mode==="image"&&!fields.length)setMode("experiment");}));
-  const addToExperiment=(target:AddTarget,files:File[],design:ExperimentDesign)=>{const into=imports.place();return explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await saveArranged(design);
-    add(Promise.resolve({files,unopened:[]}),{group_id:target.groupId,run_id:target.runId,sample:target.sample},into);});};
+  const addToExperiment=(target:AddTarget,files:File[],design:ExperimentDesign)=>explained(async()=>{if(JSON.stringify(design)!==JSON.stringify(arranged))await saveArranged(design);
+    add(Promise.resolve({files,unopened:[]}),{group_id:target.groupId,run_id:target.runId,sample:target.sample});});
   // Each field's adopted nuclei (null: not measured) and whether it is measured, for n and the summary figure.
   // The names each field was added with (folder-relative from a folder or a drop), for the W6 suggestions.
   const addedNames=new Map<string,string[]>([...(r.adapter.selection()?.entries??[]).flatMap((entry):Array<[string,string[]]>=>entry.field_id&&entry.intake?[[entry.field_id,[...entry.intake.names]]]:[]),
@@ -1026,8 +993,9 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
       {open&&<option value="?" disabled>選ぶ</option>}{guess&&<option value="guess" disabled>{channelLabel(value.channels.find(({id})=>id===nuclearIn(value))!,value.channels)}（推測）</option>}
       {value.channels.filter(({id})=>!throughTheSample(value).has(id)).map(ch=><option key={ch.id} value={ch.id}>{channelLabel(ch,value.channels)}</option>)}<option value="">なし</option></select>{reach&&<small>{reach}</small>}</label>;
   }
-  /** Leads the keyboard to it: beside the image, else in the settings. */
-  function showColour(){r.dismissError();setLocalError("");setMode("image");const own=document.querySelector<HTMLElement>("[data-colour]");if(own)own.focus();else showSettings();}
+  /** Leads the keyboard to it: beside the image, else in the settings. (Another analysis can be behind this one.) */
+  const root=useRef<HTMLElement>(null);
+  function showColour(){r.dismissError();setLocalError("");setMode("image");const own=root.current?.querySelector<HTMLElement>("[data-colour]");if(own)own.focus();else showSettings();}
   const [detectQueue,setDetectQueue]=useState<string[]>([]);
   const asking=undecided&&!!field&&detectQueue.includes(field.id)?undecided:undefined;
   function queueDetection(ids:string[]){if(!demo)setDetectQueue(previous=>[...new Set([...previous,...ids])]);}
@@ -1094,23 +1062,23 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
     if(next==="keep")return;
     setHeld(next==="explain"?{text:held.text,...blockedSend({opening:false,editing,answering:!!sending})}:null);if(next==="send")void send();});
   useEffect(()=>{settleHeld();},[held,instruction,canSend,adding,setupWaits,researcherBusy,r.operation,r.busy,r.error,localError,imports.error,aiAccess.available]);
-  function detect(ids:string[]){setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
+  useEffect(()=>{
+    if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
+    const ids=detectable;setDetectQueue(previous=>previous.filter(id=>!ids.includes(id)));
     const asked=new Set(ids.filter(id=>recolouredIds.current.delete(id)));
     r.detectNuclei(ids,asked).catch(error=>{
       // Another action took the runtime first: the fields go back to the queue and start once it is free.
       if(error instanceof Error&&error.message==="現在の処理が終わるまでお待ちください。"){for(const id of asked)recolouredIds.current.add(id);setDetectQueue(previous=>[...new Set([...previous,...ids])]);return;}
       // Any other failure is reported by the runtime's error line; each field is tried once.
-    });}
-  useEffect(()=>{
-    if(demo||!detectable.length||r.busy||r.loading||savingStains||setupWaits||researcherBusy||!data?.workspaceId)return;
-    detect(detectable);
+    });
   },[demo,detectableKey,r.busy,r.loading,savingStains,setupWaits,researcherBusy,data?.workspaceId]);// eslint-disable-line react-hooks/exhaustive-deps -- started by the queue and the runtime's state
-  // In the Web service this can stand behind the list, and is closed there once it has nothing more to do by itself: its images are sent and
-  // read, and the detection that follows is in the queue of the service, or does not start without the researcher (no nuclear stain, an error).
-  // What waits in the queue is decided once the stains that are being saved are there.
+  // This can stand behind another analysis, or the list of the Web service, and is closed there once it has nothing more to do by itself: its
+  // images are sent and read, what was asked for is done, and the detection that follows is in the queue of the service, or does not start
+  // without the researcher (no nuclear stain, an error). What waits in the queue is decided once the stains that are being saved are there.
+  // What only the researcher can end stays: an outline that is drawn, and in the PC edition, where no list tells of it, an error.
   const reads=taking>0||untaken>0||coming||imports.items.some(item=>item.stage==="sending"||item.holds&&(item.stage!=="stopped"||!!item.error)),
     halted=[r.error,localError].some(text=>!!text&&text!==SESSION_ENDED),
-    works=reads||!halted&&(r.loading||arrived!==settled||setupWaits||savingStains||detectable.length>0||detectQueue.length>0&&r.busy||r.startingDetection);
+    works=reads||editing||colour!==null||!!held?.wait||r.unfinished()!==null||(halted?!CLOUD_MODE:r.loading||arrived!==settled||setupWaits||savingStains||detectable.length>0||detectQueue.length>0&&r.busy||r.startingDetection);
   const {step:imagesStep,done:imagesDone,of:imagesOf}=imagesUnderWay(imports)??{step:"",done:0,of:0},onWork=place?.onWork;
   useEffect(()=>{onWork?.(works,imagesStep?{step:imagesStep,done:imagesDone,of:imagesOf}:null);},[onWork,works,imagesStep,imagesDone,imagesOf]);
   // The nucleus table step shows one field's nuclei (the table lists one field's nuclei) with its table open.
@@ -1162,7 +1130,7 @@ function Workspace({runtime:r,imports,places,setPlaces,onNew,initialMode,first,p
   useEffect(()=>{if(asking)return;
     if(!asked.current)return;if(document.activeElement===document.body)imageBar.current?.querySelector<HTMLElement>("select:enabled,button:enabled")?.focus();
     asked.current=document.activeElement===document.body;});
-  return <CardsInView onChange={r.showCards}><main className={styles.workspace} data-web={CLOUD_MODE||undefined} data-mode={mode} data-panel={beside||(mode==="image"&&!!field&&panel)} data-ai={beside} {...dropFiles}>
+  return <CardsInView onChange={r.showCards}><main ref={root} className={styles.workspace} data-web={CLOUD_MODE||undefined} data-mode={mode} data-panel={beside||(mode==="image"&&!!field&&panel)} data-ai={beside} {...dropFiles}>
     <header className={styles.header}>{CLOUD_MODE?<Brand/>:<a className={styles.brand} href={demo?"/":"/workspace"}>cytellect</a>}{demo&&<DemoBadge dataset={showcase.dataset} onGuide={()=>setGuide(true)}/>}{demo&&<SceneSwitcher scenes={showcase.scenes} scene={showcase.scene}/>}{demo&&showcase.scene&&<SceneIntroButton intro={intro} dataset={showcase.dataset}/>}<nav aria-label="作業の切替">{([["experiment","実験"],["image","画像"],["statistics","統計"],["figure","グラフ"]] as const).filter(([value])=>value!=="experiment"||!demo||!!experiment).map(([value,label])=><button key={value} disabled={editing} aria-current={mode===value?"page":undefined} data-lp-event={demo?`demo_${value}`:undefined} onClick={()=>changeMode(value)}>{label}</button>)}</nav><span className={styles.status} role="status" data-held={heldLine?"":undefined} title={operationText||undefined}>{operationText}</span>{/* The line can stand still for seconds on dense or large fields (#317): the seconds since it last changed. A step that says its own seconds, and the AI panel's wait, are not counted twice. */}{!demo&&r.busy&&!!operationText&&!heldLine&&!/\d ?秒/.test(operationText)&&r.operation!=="AIに送信中"&&<small className={styles.elapsed}><Elapsed key={operationText} after={3}/></small>}<CloudPhase running={r.busy&&!r.loading&&cellposeChosen}/>{demo&&<LiveStatus/>}{r.busy&&!r.loading&&<button className={styles.icon} aria-label="実行を中止" onClick={()=>r.stop()}><Icon name="stop"/></button>}{mode==="image"&&!!field&&<><select className={styles.range} aria-label="測定する視野" value={range} onChange={e=>setRange(e.target.value)}><option value="selected">選択視野</option><option value="all">全視野</option></select><button className={styles.primary} disabled={actionBusy||!field||field.kind==="reference"} onClick={()=>void measure()}>測定</button></>}<AccountIndicator/><button className={styles.settingsButton} aria-label="設定パネル" title="検出と測定の設定" aria-pressed={panel} onClick={showSettings}><Icon name="settings"/><span>設定</span></button>{CLOUD_MODE&&signedIn&&<AccountLink from={r.workspaceId?`/workspace/?id=${r.workspaceId}`:"/"}/>}{demo&&<><button className={showcaseStyles.guideButton} aria-pressed={guide} data-lp-event="demo_guide" onClick={()=>guide?closeGuide():setGuide(true)}>使い方</button><a className={showcaseStyles.download} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロード</a></>}</header>
     <aside className={styles.sidebar} aria-label={mode==="image"||mode==="experiment"?"視野一覧":"解析対象"}><div className={styles.sideHeading}>{/* The demo keeps its registered example; a new workspace could not be filled without uploads. */}{!demo&&<button ref={newButton} className={styles.icon} disabled={newOff} aria-disabled={long||undefined} title={newTitle} aria-label="新しいワークスペース" onClick={event=>newWorkspace(event.detail)}><Icon name="plus"/></button>}{mode==="image"||mode==="experiment"?CLOUD_MODE&&!data?"視野":`視野 ${fields.length}`:targets[checkedTarget]}</div>{mode==="image"||mode==="experiment"?<><input className={styles.search} aria-label="視野を検索" placeholder="検索" value={search} onChange={e=>setSearch(e.target.value)}/><div className={styles.fieldList}>{fields.filter(value=>value.label.toLowerCase().includes(search.toLowerCase())).map(value=>{const ch=listChannel(value);const current=r.currentResult(value.id,target),proposed=current?undefined:r.candidateResult(value.id,target);
       return <FieldCard key={value.id} id={value.id} label={value.label} name={shortName(value)} image={listImage(value,ch)} disabled={editing} selected={value.id===field?.id} shown={pairActive&&!!pairDisplay?.fields?.includes(value.id)} onOpen={openCard} candidate={!!proposed}

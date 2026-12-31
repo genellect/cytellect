@@ -5,7 +5,6 @@ import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe, sameRunti
 import type {AssistantMessage, createApiAdapter, ImportedField, Recipe, SavedResult, SelectionEntry, ValidatedProposal} from "./api-adapter";
 import {ROLES_UNREAD, rolesRead, type ReviewData, type ReviewTarget} from "./review-preview";
 import type {ChannelDefinition} from "./grouping";
-import {createWorkspaceScreen} from "./workspace-screen";
 const nuclear:ChannelDefinition={token:"c4",stain:"DAPI",role:"nuclear",evidence:"user"};
 function result(id:string,field="f1"):SavedResult{return {revision:id,field,rows:[],masks:{regions:[{id:17,points:[[1,1],[3,1],[3,3]]}],metadata:{mask_revision_id:id}},exclusions:[]};}
 function fixture(withResult=true,initialSpecification:import("./use-workspace-runtime").RuntimeSpecification={version:0,spec:null},begun=false){
@@ -1419,49 +1418,28 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     await expect(changed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
   });
 });
-describe("the analysis that the screen shows",()=>{
-  /** A screen with an analysis whose nuclei are detected: `finish` ends that. `next`: what a new analysis is made with. */
+describe("an analysis that is left for a new one",()=>{
+  /** One whose nuclei are detected: `finish` ends that. */
   async function detecting({resumed=false}={}){
-    const old=fixture(false),{adapter,recipe,runtime}=old,next=fixture(false,undefined,true);
+    const old=fixture(false),{adapter,recipe,runtime}=old;
     const steps=[{field_id:"f1",target:"nuclei" as const,state:"succeeded" as const,revision_id:"candidate",job_id:"job1",recipe,error:null}];
     const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps};
     let finish:()=>void=()=>undefined,report:(run:import("./api-adapter").WorkspaceRun)=>void=()=>undefined;const finished=new Promise<void>(resolve=>{finish=resolve;});
     const waitWorkspaceRun=vi.fn(async(_w:string,_id:string,told:typeof report)=>{report=told;await finished;return run;}),cancelWorkspaceRun=vi.fn();
     Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run),waitWorkspaceRun,acceptWorkspaceRun:vi.fn(),cancelWorkspaceRun,
       currentRun:vi.fn(async()=>resumed?{...run,state:"running" as const,steps:[{...steps[0],state:"running" as const}]}:undefined),readResult:vi.fn(async()=>result("candidate"))});
-    const screen=createWorkspaceScreen(begun=>begun?next.runtime:runtime);
-    screen.visit("w");await vi.waitFor(()=>expect(resumed?runtime.getSnapshot().operation:runtime.getSnapshot().loading?"":"保存").toMatch(/保存/));
+    void runtime.load("w");await vi.waitFor(()=>expect(resumed?runtime.getSnapshot().operation:runtime.getSnapshot().loading?"":"保存").toMatch(/保存/));
     const detection=resumed?Promise.resolve([]):runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(waitWorkspaceRun).toHaveBeenCalledTimes(1));
-    return {old,next,cancelWorkspaceRun,screen,detection,finish,report:()=>report({...run,state:"running",steps:[{...steps[0],state:"running"}]})};
+    return {old,detection,finish,report:()=>report({...run,state:"running",steps:[{...steps[0],state:"running"}]})};
   }
-  it.each([["behind the work",false],["that is followed since the opening",true]])("is a new one at once while nuclei are detected %s; the detection goes on, and nothing of it comes to the new one",async(_,resumed)=>{
-    const {old,next,screen,detection,finish,report,cancelWorkspaceRun}=await detecting({resumed});
-    expect(old.runtime.getSnapshot().busy).toBe(true);expect(old.runtime.unfinished()).toBeNull();
-    screen.beginNew();const shown=screen.getSnapshot();
-    expect(shown.runtime).toBe(next.runtime);expect(shown.count).toBe(1);const empty=next.runtime.getSnapshot();
-    expect(empty).toMatchObject({busy:false,loading:false,operation:"",error:"",messages:[],progress:{},data:{workspaceId:"",fields:[]}});
-    report();finish();await detection;await new Promise(resolve=>setTimeout(resolve,20));
-    expect(next.runtime.getSnapshot()).toBe(empty);expect(cancelWorkspaceRun).not.toHaveBeenCalled();
-    // Images that waited for a detection of the one before are none of this one.
-    expect(await next.runtime.detectNuclei(["f1"])).toEqual([]);
-    // What is chosen now is for a workspace of its own.
-    await screen.getSnapshot().runtime.workspaceForImages();expect(next.adapter.create).toHaveBeenCalledTimes(1);expect(old.adapter.create).not.toHaveBeenCalled();
+  it.each([["behind the work",false],["that is followed since the opening",true]])("has nothing that needs this page while nuclei are detected %s",async(_,resumed)=>{
+    const {old,detection,finish,report}=await detecting({resumed});
+    expect(old.runtime.getSnapshot().busy).toBe(true);expect(old.runtime.unfinished()).toBeNull();report();finish();await detection;
   });
-  it("is what the address names until one is begun or gone back to here; from then on a late address opens nothing",async()=>{
-    // Pressed before the first reading began, or after it: the address follows the new analysis only later.
-    for(const read of [false,true]){
-      const old=fixture(),next=fixture(false,undefined,true),again=fixture(),opened=[old.runtime,again.runtime],load=vi.spyOn(next.runtime,"load"),screen=createWorkspaceScreen(begun=>begun?next.runtime:opened.shift()!);
-      if(read){screen.visit("w");await vi.waitFor(()=>expect(old.runtime.getSnapshot()).toMatchObject({busy:false,data:{workspaceId:"w"}}));}
-      screen.beginNew();expect(screen.getSnapshot()).toMatchObject({count:1,begun:true});screen.visit("w");screen.visit(undefined);
-      expect(next.runtime.getSnapshot().data?.workspaceId).toBe("");
-      next.adapter.create.mockResolvedValue({id:"new",title:""});await screen.getSnapshot().runtime.workspaceForImages();screen.visit("new");screen.visit("w");expect(load).not.toHaveBeenCalled();
-      // 「戻る」: the one before is read anew in a runtime of its own. The new one keeps what it has.
-      const told=vi.fn();screen.subscribe(told);expect(screen.goTo("w")).toBe(again.runtime);expect(told).toHaveBeenCalledTimes(1);expect(screen.getSnapshot()).toMatchObject({count:2,begun:false});
-      expect(again.runtime.getSnapshot().loading).toBe(true);screen.visit("new");await vi.waitFor(()=>expect(again.runtime.getSnapshot()).toMatchObject({busy:false,data:{workspaceId:"w"}}));
-      expect(next.runtime.getSnapshot().data?.workspaceId).toBe("new");
-      // 「進む」 to one that was left empty: nothing is opened in its place.
-      screen.goTo(undefined);expect(screen.getSnapshot()).toMatchObject({count:3,begun:true});expect(load).not.toHaveBeenCalled();
-    }
+  it("the new one begins empty, and opens nothing",async()=>{
+    const {runtime,adapter}=fixture(false,undefined,true);
+    expect(runtime.getSnapshot()).toMatchObject({busy:false,loading:false,operation:"",error:"",messages:[],progress:{},data:{workspaceId:"",fields:[]}});
+    await runtime.workspaceForImages();expect(adapter.create).toHaveBeenCalledTimes(1);expect(adapter.restore).not.toHaveBeenCalled();
   });
   it("is not left before what needs this page has ended",async()=>{
     const {runtime,adapter,writeSpecification}=fixture(),gate=()=>{let open:()=>void=()=>undefined;const wait=new Promise<void>(resolve=>{open=resolve;});return {wait,open};};
@@ -1496,13 +1474,12 @@ describe("the analysis that the screen shows",()=>{
     await runtime.together(async()=>{await runtime.saveSettings("nuclei");await runtime.saveSettings("nuclei");});over();
     expect(seen.pop()).toBeNull();expect(new Set(seen)).toEqual(new Set(["short"]));
   });
-  it("leaves the one before with the measure that was chosen during its detection, and with the one that is being saved",async()=>{
-    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},{old,next,screen,detection,finish}=await detecting();
+  it("is closed with the measure that was chosen during its detection, and with the one that is being saved",async()=>{
+    const area={version:"1.0.0" as const,metric:"area_px",region_set_id:"nuclei" as const,channel_id:null},{old,detection,finish}=await detecting(),close=(runtime:typeof old.runtime)=>{runtime.leave();runtime.dispose();};
     await old.runtime.requestMetric(area);const before=old.writeSpecification.mock.calls.length;
-    screen.beginNew();await vi.waitFor(()=>expect(old.writeSpecification.mock.calls.length).toBe(before+1));
+    close(old.runtime);await vi.waitFor(()=>expect(old.writeSpecification.mock.calls.length).toBe(before+1));
     expect(old.writeSpecification.mock.calls.at(-1)![1].spec).toMatchObject({requested_metric:area});finish();await detection;
-    expect(next.runtime.specification()).toEqual({version:0,spec:null});expect(next.runtime.requestedMetric()).toBeNull();expect(next.writeSpecification).not.toHaveBeenCalled();
-    const own=fixture(),other=fixture(false,undefined,true),both=createWorkspaceScreen(begun=>begun?other.runtime:own.runtime);await own.runtime.load("w");
-    const saved=own.runtime.requestMetric(area);both.beginNew();await saved;expect(own.runtime.specification().spec).toMatchObject({requested_metric:area});expect(other.runtime.requestedMetric()).toBeNull();
+    const own=fixture();await own.runtime.load("w");
+    const saved=own.runtime.requestMetric(area);close(own.runtime);await saved;expect(own.writeSpecification.mock.calls.at(-1)![1].spec).toMatchObject({requested_metric:area});
   });
 });

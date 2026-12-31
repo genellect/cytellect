@@ -24,7 +24,6 @@ const BACKGROUND_DETECTION="核を検出中",ASKING="AIに送信中",SAVING_MEAS
 /** How long an action waits for the measure on screen to be saved. */
 const MEASURE_WAIT_MS=10_000;
 import type {AutomaticSetup} from "./automatic-setup";
-import {createWorkspaceScreen} from "./workspace-screen";
 
 export interface RuntimeSettings {
   nuclearMaxSide: number | null; nuclearProbability: number; nuclearNms: number;
@@ -1217,7 +1216,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     unfinished():"short"|"long"|null{return going.long>0||!!state.waiting&&!interrupted?"long":going.short>0?"short":null;},
     /** Several actions that are one for the researcher: nothing leaves this analysis between them. */
     together<T>(task:()=>Promise<T>){return counted("short",task);},
-    /** Another analysis takes the screen. A measure that waits for the end of a detection is saved now. */
+    /** The screen is closed. A measure that waits for the end of a detection is saved now. */
     leave(){if(!requestDeferred||state.loading)return;requestDeferred=false;void (detectionStart??Promise.resolve()).then(saveMeasure);},
     resume(){closed=false;},
     dispose(){closed=true;++epoch;if(state.data)releasePreview(state.data);},
@@ -1594,15 +1593,17 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   return runtime;
 }
 
-/** The analysis that the screen shows: the one that the address names, or one that was begun or gone back to here. `title`: the name of the
- * analysis, if this workspace is a new one that already has a name. `count`: how many times it changed here; `begun`: it began here, empty. */
-export function useWorkspaceRuntime(address?:string,title?:string){
-  const [screen]=useState(()=>createWorkspaceScreen(begun=>createWorkspaceRuntime(begun?{begun}:{title})));
-  const {runtime,count,begun}=useSyncExternalStore(screen.subscribe,screen.getSnapshot,screen.getSnapshot);
+/** `title`: the name of the analysis, if this workspace is a new one that already has a name. `begun`: it begins here, empty. */
+export function useWorkspaceRuntime(initialWorkspaceId?:string,title?:string,begun=false){
+  const [runtime]=useState(()=>createWorkspaceRuntime({title,begun}));
   const state=useSyncExternalStore(runtime.subscribe,runtime.getSnapshot,runtime.getSnapshot);
-  useEffect(()=>{runtime.resume();return()=>runtime.dispose();},[runtime]);
-  useEffect(()=>{screen.visit(address);},[screen,address]);
-  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined,count,begun,beginNew:screen.beginNew,goTo:screen.goTo,takeFields:screen.takeFields,
-    /** False for what an analysis that was left still had to do. */
-    isShown:()=>screen.getSnapshot().runtime===runtime};
+  useEffect(()=>{runtime.resume();return()=>{runtime.leave();runtime.dispose();};},[runtime]);
+  useEffect(()=>{
+    // Recording a newly created ID in the URL must not reload its live inputs,
+    // settings or candidate masks. Actual route changes still restore saved data.
+    const current=runtime.getSnapshot().data;
+    if(current&&(current.workspaceId||undefined)===initialWorkspaceId)return;
+    void runtime.load(initialWorkspaceId).catch(()=>{});
+  },[runtime,initialWorkspaceId]);
+  return {...state,...runtime,workspaceId:state.data?.workspaceId||undefined};
 }

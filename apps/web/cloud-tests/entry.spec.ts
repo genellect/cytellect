@@ -336,7 +336,7 @@ test("the + that is pressed during a save says that a new analysis follows, and 
   page.on("request", request => { if (request.method() === "POST" && /\/imports$/.test(request.url())) sent.push(request.url()); });
   await expect.poll(() => held, { timeout: 60_000 }).toBeGreaterThan(0);
   await page.getByRole("button", { name: "新しいワークスペース" }).click();
-  const said = page.locator("main p[role=status]").filter({ hasText: "新しい" });
+  const said = page.locator("main:visible p[role=status]").filter({ hasText: "新しい" });
   await expect(said).toHaveText("終わりしだい新しい解析を開きます");
   expect(await drop(page)).toBe(true);
   await expect(said).toHaveText("終わりしだい新しい解析を開きます。画像は、開いたあとで入れてください");
