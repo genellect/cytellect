@@ -211,12 +211,13 @@ nothing: it shows a new, empty analysis at once, whatever is under way (in the W
 for that one. Each open analysis has a screen of its own (`LocalWorkspaces.tsx`, `CloudWorkspace.tsx`), so nothing of one can come into
 another. The one that was left goes on behind until its work is done: files are sent, saves are made, a measurement is used as if the
 researcher had stayed, an action that waits for the detection begins after it. An answer of the assistant waits there to be applied;
-nothing is applied or started without the researcher. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
+nothing is applied or started without the researcher. The page holds an answer that can be applied until somebody has seen it, and
+calculates no statistics for an analysis that is not on the screen. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
 other. The page holds the analysis on the screen, the one that was left last, with its image, its zoom and its open settings, and every one
 that still works, has an outline that is being drawn or an error that nobody has read; the others are closed and read anew. The keyboard goes
 to the heading of the images then. While an analysis is read, neither a number of images nor 未測定 is said before they are known. An empty
-new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product, and
-while something works it does so without another start of the page. Saving another nuclear stain or stain
+new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product,
+without another start of the page. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 

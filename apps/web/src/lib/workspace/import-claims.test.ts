@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
 import {browserClaims} from "./import-claims";
 
 /** The locks of a browser, as far as they are used: one holder for each name, until the promise of its callback ends. */
@@ -15,6 +15,7 @@ function browser() {
 }
 const settled = () => new Promise(resolve => setTimeout(resolve));
 
+afterEach(() => {vi.useRealTimers();});
 describe("the windows of one browser", () => {
   it("tell each other which import they take care of", async () => {
     const locks = browser(), one = browserClaims(locks), other = browserClaims(locks);
@@ -33,6 +34,14 @@ describe("the windows of one browser", () => {
     one.leave("i1");const left = one.take("i2");one.leave("i2");const again = one.take("i3");one.leave("i3");const kept = one.take("i3");
     await settled();await answer();await Promise.all([left, again, kept]);await settled();
     expect(((await locks.query()).held ?? []).map(({name}) => name)).toEqual(["cytellect.import.i3", "another program"]);
+  });
+  it("wait some seconds for a browser that never answers, and go on as where it has no locks", async () => {
+    vi.useFakeTimers();
+    const silent = browserClaims({request: () => new Promise(() => {/* never */}), query: () => new Promise(() => {/* never */})} as unknown as LockManager), told: unknown[] = [];
+    void silent.take("i1").then(value => told.push(value));void silent.others().then(value => told.push(value));
+    await vi.advanceTimersByTimeAsync(4000);expect(told).toEqual([]);await vi.advanceTimersByTimeAsync(7000);expect(told).toEqual([true, new Set()]);
+    // It is asked once: the next step does not wait again.
+    expect(await silent.take("i1")).toBe(true);
   });
   it("know after their page was loaded again what they had not brought to its end", async () => {
     let kept: string | null = null;const memory = {read: () => kept, write: (text: string) => {kept = text;}}, first = browserClaims(browser(), memory);

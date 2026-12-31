@@ -52,12 +52,13 @@ function useListPlace(stands: boolean) {
 const NO_WORK: ReadonlyMap<string, Progress | null> = new Map();
 interface Props {
   /** null: not known yet. The frame stands, and can be used. */ analyses: Analysis[] | null; error?: string; failures?: string; onRetry?: () => void;
+  /** Another number each time that 「戻る」 or 「進む」 leads here. */ steps?: number;
   /** The analyses that this page still works on, with their images on the way. */ working?: ReadonlyMap<string, Progress | null>;
   dropped: Dropped; onFiles: (files: File[]) => void;
 }
 /** What waits says nothing on the screen, until the service has not answered for some seconds: it may have to start. */
 const SILENT_MS = 5000;
-export default function HomeScreen({analyses, error, failures, onRetry, working = NO_WORK, dropped: {over, problem}, onFiles}: Props) {
+export default function HomeScreen({steps = 0, analyses, error, failures, onRetry, working = NO_WORK, dropped: {over, problem}, onFiles}: Props) {
   const [search, setSearch] = useListPlace(!!analyses), [asksNew] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("new"));
   // Whoever asks for a new analysis inside another one finds the menu open.
   const [open, setOpen] = useState(asksNew), [choose, inputs] = useFiles(onFiles);
@@ -86,6 +87,8 @@ export default function HomeScreen({analyses, error, failures, onRetry, working 
     if (!waits && again.current && document.activeElement === document.body) main.current?.focus({preventScroll: true});
     again.current = false;
   }, [waits]);
+  // After 「戻る」 the keyboard goes on in the list, whose name is read out. (The place in it stays.)
+  useEffect(() => {if (steps && !asksNew) main.current?.focus({preventScroll: true});}, [steps, asksNew]);
   // Without an analysis the bar has nothing to look for and no menu, unless that is open: it goes when it is closed. Who was there goes on in the page.
   const found = searched(analyses ?? [], search), none = analyses?.length === 0, tools = !none || open, [inBar, setInBar] = useState(false);
   const status = waits ? long ? "サービスに接続中…" : "読み込み中…" : search.trim() || long ? found.length || !search.trim() ? `${found.length} 件` : "一致する解析：なし" : "";
@@ -95,7 +98,7 @@ export default function HomeScreen({analyses, error, failures, onRetry, working 
       <input ref={field} type="search" aria-label="解析を検索" placeholder="解析を検索" value={search} onChange={event => setSearch(event.target.value)}/></label> : <span className={styles.find}/>}>
       {tools && <span className={styles.open} onFocus={() => setInBar(true)} onBlur={() => setInBar(false)}><NewAnalysisMenu choose={choose} open={open} setOpen={setOpen}/></span>}<AccountLink from="/"/></Bar>
     {inputs}
-    <main ref={main} tabIndex={-1} className={styles.home}>
+    <main ref={main} tabIndex={-1} aria-label="解析の一覧" className={styles.home}>
       <Problem text={problem}/>
       {none ? <FirstAnalysis choose={choose} focused={inBar && !tools}/> : <>
         <h1 className={styles.unseen}>解析</h1>

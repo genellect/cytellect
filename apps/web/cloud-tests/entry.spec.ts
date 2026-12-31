@@ -315,6 +315,19 @@ test("「戻る」 after a drop shows the list while the images go on, and nothi
   await expect(added(page)).toHaveCount(1);
 });
 
+test("after 「戻る」 and 「進む」 the keyboard goes on in the list, and at the heading of the images, whether something works or not", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  await dropFolder(page);
+  const list = page.getByRole("main", { name: "解析の一覧", exact: true }), images = page.getByRole("complementary", { name: "視野一覧" }).getByText(/^視野( \d+)?$/);
+  for (const works of [true, false]) {
+    if (!works) { await expect(added(page)).toBeVisible(); await expect(page.locator("header").getByRole("status").first()).toContainText("核の検出を開始中", { timeout: 60_000 }); await page.waitForTimeout(1000); }
+    await page.goBack();
+    await expect(list).toBeFocused();
+    await page.goForward();
+    await expect(images).toBeFocused();
+  }
+});
+
 test("the + of an analysis leads to a new one also while its nuclei wait to be detected, and that goes on", async ({ page }) => {
   await signIn(page, SUZUKI);
   await dropFolder(page);

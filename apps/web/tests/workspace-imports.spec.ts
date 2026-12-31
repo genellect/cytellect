@@ -830,6 +830,19 @@ test("新しいワークスペース is pressed while the assistant answers: at 
   await page.goBack();await expect(apply).toBeVisible();expect(state.runs).toHaveLength(1);expect(state.roles.version).toBe(roles);none();
 });
 
+test("an answer that comes while two others are looked at is still there to be applied, and is not asked for again",async({page,context})=>{
+  const {state,button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1"));await answers(page,"c2");let sent=0;page.on("request",request=>{if(request.method()==="POST"&&request.url().endsWith("/proposal-drafts"))sent++;});
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const answer=await heldAnswers(page,"**/v1/workspaces/w/proposal-drafts","POST"),apply=page.getByRole("list",{name:"AI との会話"}).getByRole("button",{name:"設定を適用",exact:true});
+  await page.getByRole("textbox",{name:"AIへの指示"}).fill("核小体の大きさを測って");await page.getByRole("button",{name:"AIへ送信"}).click();await page.getByRole("button",{name:"確認して送信"}).click();await expect.poll(()=>answer.asked).toBe(1);
+  await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect(cards(page).first()).toContainText("（候補）");await button.click();await expect(start).toBeVisible();
+  answer.go();await page.waitForTimeout(1500);const roles=state.roles.version;
+  await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","new");await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","A");
+  await apply.click();await expect.poll(()=>state.roles.version).toBeGreaterThan(roles);expect(sent).toBe(1);none();
+  // Once it was seen, nothing holds the page any more.
+  await page.goForward();await expect(cards(page).first()).toHaveAttribute("title","new");await page.goForward();await expect(start).toBeVisible();await expect(page.locator("main")).toHaveCount(2);
+});
+
 test("新しいワークスペース is pressed while something is saved: at once, also when that never answers; its error stays there",async({page,context})=>{
   const {button,start,choose,none,state}=await beside(page,context),alert=appAlerts(page).filter({hasText:/\S/});
   let answer!:()=>void,asked=0;const free=new Promise<void>(done=>{answer=done;});
@@ -1027,7 +1040,7 @@ test("an open menu stays open when an analysis behind it gets its first image, a
   await page.locator("main:visible > header").click({position:{x:700,y:5}});await expect(menu).not.toHaveAttribute("open","");none();
 });
 
-test("the name of the product leads to the newest analysis; while something works it does not start the page anew, and that goes on",async({page,context})=>{
+test("the name of the product leads to the newest analysis; it does not start the page anew, and what is under way goes on",async({page,context})=>{
   const {next,button,start,choose,none}=await beside(page,context),files=await heldFiles(page,"next");let pages=0;
   await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
   await button.click();await expect(start).toBeVisible();await choose("new.czi");await expect.poll(()=>files.asked).toBeGreaterThan(0);await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);
@@ -1035,8 +1048,12 @@ test("the name of the product leads to the newest analysis; while something work
   await brand.click();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");
   files.send();await expect.poll(()=>next.runs.length).toBe(1);expect(pages).toBe(0);
   await page.goBack();await expect(cards(page).first()).toHaveAttribute("title","new");await expect(cards(page).first()).toContainText("（候補）");
-  // Nothing works any more: it is a link like any other.
-  await brand.click();await expect.poll(()=>pages).toBe(1);await expect(cards(page).first()).toHaveAttribute("title","A");none();
+  // So it is where nothing works any more: the analysis is as it was left.
+  await brand.click();await expect(cards(page).first()).toHaveAttribute("title","A");const zoom=()=>page.locator("main:visible [role=toolbar][aria-label$='の表示操作'] span").first().innerText();
+  for(let times=0;times<3;times++)await page.getByRole("button",{name:"拡大",exact:true}).first().click();const near=await zoom();
+  await button.click();await expect(start).toBeVisible();await brand.click();await expect(page).toHaveURL(/[?&]id=w(?:&|$)/);await expect(cards(page).first()).toHaveAttribute("title","A");expect(await zoom()).toBe(near);
+  // Pressed there, it stays.
+  await brand.click();await expect(page.locator(":focus")).toHaveText("視野 1");expect(await zoom()).toBe(near);expect(pages).toBe(0);none();
 });
 
 test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{

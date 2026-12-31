@@ -13,6 +13,8 @@ export interface Claims {
   before(id: string): boolean;
 }
 
+/** How long the browser may take to say who holds a lock. It answers at once; one that never does holds nothing up. */
+const ANSWER_MS = 5000;
 const NAME = "cytellect.import.", KEPT = "cytellect.imports-taken";
 
 /** What a tab remembers when its page is loaded again: the numbers of imports, and nothing of what they are. */
@@ -28,6 +30,7 @@ export function browserClaims(locks: LockManager | null = typeof navigator === "
    * own lock, and take the import for that of another one. */
   const mine = new Map<string, () => void>(), asked = new Map<string, Promise<boolean>>(), told = memory.read(), before = new Set(told ? told.split(" ") : []), taken = new Set(before);
   const keep = () => memory.write([...taken].join(" "));
+  const late = <T,>(answer: T) => new Promise<T>(resolve => {setTimeout(() => resolve(answer), ANSWER_MS);});
   const end = (id: string) => {mine.get(id)?.();mine.delete(id);};
   return {
     async take(id) {
@@ -39,13 +42,12 @@ export function browserClaims(locks: LockManager | null = typeof navigator === "
         // The lock is held for as long as the promise that its callback returns.
         locks.request(NAME + id, {ifAvailable: true}, lock => {
           if (!lock) {resolve(false);return;}
+          // Left before the browser answered.
+          if (!taken.has(id)) {resolve(true);return;}
           return new Promise<void>(end => {mine.set(id, end);resolve(true);});
         }).catch(() => resolve(true));
-      }).finally(() => {
-        asked.delete(id);
-        // Left before the browser answered.
-        if (!taken.has(id)) end(id);
-      });
+        void late(true).then(() => {if (asked.has(id) && taken.has(id)) mine.set(id, () => {/* nothing is held */});resolve(true);});
+      }).finally(() => asked.delete(id));
       asked.set(id, answer);
       return answer;
     },
@@ -53,7 +55,7 @@ export function browserClaims(locks: LockManager | null = typeof navigator === "
     before: id => before.has(id),
     async others() {
       await Promise.all(asked.values());
-      const held = await locks?.query().catch(() => null);
+      const held = locks && await Promise.race([locks.query().catch(() => null), late(null)]);
       return new Set((held?.held ?? []).flatMap(({name}) => name?.startsWith(NAME) && !mine.has(name.slice(NAME.length)) ? [name.slice(NAME.length)] : []));
     },
   };

@@ -18,6 +18,8 @@ type ScreenProps = {first?: FirstImages; place: Place};
 /** An analysis that is open in this page, with the images that were dropped or chosen here for it. `title`: it began with them. `works`: it has
  * something to do that nothing else does, such as sending them and asking for the detection: until then it stays open behind the list. */
 interface Open {key: string; id?: string; title?: string; files: File[]; unopened: string[]; works: boolean; images: Progress | null}
+/** Whether the page was loaded by 「戻る」 or 「進む」, as it is where nothing works. */
+const cameBack = () => typeof window !== "undefined" && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "back_forward";
 const opening = (key: string, id?: string): Open => ({key, id, files: [], unopened: [], works: false, images: null});
 /** The entry of the browser's history that belongs to an analysis without a number yet. */
 const ENTRY = "cytellectOpen";
@@ -43,10 +45,10 @@ function useAnalysisScreen(wanted: string) {
 }
 
 type Says = {onId: (key: string, id: string) => void; onWork: (key: string, works: boolean, images: Progress | null) => void; onNew: () => void};
-function OpenAnalysis({Screen, item: {key, id}, shown, first, onId, onWork, onNew}: Says & {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; first?: FirstImages}) {
+function OpenAnalysis({Screen, item: {key, id}, shown, steps, first, onId, onWork, onNew}: Says & {Screen: ComponentType<ScreenProps>; item: Open; shown: boolean; steps: number; first?: FirstImages}) {
   const named = useCallback((id: string) => onId(key, id), [onId, key]);
   const working = useCallback<Place["onWork"]>((works, images) => onWork(key, works, images), [onWork, key]);
-  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, onId: named, onWork: working, onNew}}/></div>;
+  return <div className={styles.open} hidden={!shown}><Screen first={first} place={{id, shown, steps, onId: named, onWork: working, onNew}}/></div>;
 }
 
 /** Asks for the list and for the script of the analysis screen while it is still asked who is signed in, and shows nothing of a
@@ -56,6 +58,8 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
   const [opened, setOpened] = useState<Open[]>(() => asked().any ? [opening("address", asked().id)] : []);
   // The one that is shown; null: the list.
   const [shown, setShown] = useState<string | null>(() => asked().any ? "address" : null);
+  /** Another number for each step from one to another, which the keyboard goes with. */
+  const [steps, setSteps] = useState(() => cameBack() ? 1 : 0);
   const [analyses, setAnalyses] = useState<Analysis[] | null>(null), [unread, setUnread] = useState({why: "", times: 0}), [attempt, setAttempt] = useState(0);
   const error = unknown || (known ? unread.why : "");
   const retry = () => {if (unknown) onRetry(); setAttempt(value => value + 1);};
@@ -109,6 +113,7 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
     const key = entryKey(), id = asked().id ?? numbered.current.get(key), any = asked().any || !!id;
     // Its number came while another was shown.
     if (id && !asked().id) window.history.replaceState(window.history.state, "", `/workspace/?id=${id}`);
+    setSteps(Date.now());
     const item = opened.find(value => value.key === key) ?? opened.find(value => any && value.id === id);
     if (item || !any) return setShown(item?.key ?? null);
     const added = crypto.randomUUID();
@@ -146,8 +151,8 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
     return files.length || own ? {files, unopened, title, problem: own} : undefined;
   };
   return <div className={styles.open} onClick={stay}>
-    {Screen && known && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} first={firstOf(item)} onId={onId} onWork={onWork} onNew={onNew}/>)}
-    {atList ? <HomeScreen analyses={known ? analyses : null} error={error} failures={`${failures} ${unread.times}`} onRetry={retry} working={new Map(opened.flatMap(({id, images}) => id ? [[id, images]] : []))} dropped={{...dropped, problem}} onFiles={onFiles}/>
+    {Screen && known && opened.map(item => <OpenAnalysis key={item.key} Screen={Screen} item={item} shown={item.key === shown} steps={item.key === shown ? steps : 0} first={firstOf(item)} onId={onId} onWork={onWork} onNew={onNew}/>)}
+    {atList ? <HomeScreen steps={steps} analyses={known ? analyses : null} error={error} failures={`${failures} ${unread.times}`} onRetry={retry} working={new Map(opened.flatMap(({id, images}) => id ? [[id, images]] : []))} dropped={{...dropped, problem}} onFiles={onFiles}/>
       : !(Screen && known) && <Waiting error={unknown || (failed ? errorMessage(null) : "")} failures={`${failures} ${failed}`} held={opened.find(item => item.key === shown)?.files.length} problem={problem} onRetry={retry}/>}
   </div>;
 }
