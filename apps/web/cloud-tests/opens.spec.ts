@@ -34,13 +34,14 @@ const settings = {nuclearMaxSide:null,nuclearProbability:.5,nuclearNms:.3,nucleo
 const pair = { version: 1, spec: { schema_version: "1.0.0", channel_assignment_version: 1, target: "nuclei", settings, processing: null, measurement, experiment: { version: "1.0.0", layout: "pair", control_group_id: "c", independence_confirmed: false,
   groups: [{ id: "c", label: "Control" }, { id: "t", label: "Treated" }], runs: [{ id: "r1", label: "Run1", performed_on: null, acquired_on: null }],
   fields: { a: { group_id: "c", run_id: "r1", sample: null, acquired_on: null }, b: { group_id: "t", run_id: "r1", sample: null, acquired_on: null } } } } };
-/** The analysis of these records. `asked`: what was asked for, in this order. `hold(part)`: that waits until the function that it returns is called. */
+/** The analysis of these records. `asked`: what was asked for, in this order. `hold(part)`: that waits until the function that it returns is called.
+ * `lost`: the images that cannot be read. */
 async function analysis(page: Page, more: Record<string, unknown> = {}) {
   const answers = { ...records, ...more };
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   const { user, lab } = await (await page.request.get("/v1/auth/web/me")).json(), headers = { "X-Cytellect-Account": `${user}.${lab.id}` };
-  const asked: string[] = [], held = new Map<string, Promise<void>>();
+  const asked: string[] = [], held = new Map<string, Promise<void>>(), lost = new Set<string>();
   const hold = (part: string) => { let go!: () => void; held.set(part, new Promise<void>(done => { go = done; })); return () => { held.delete(part); go(); }; };
   const note = async (name: string) => { asked.push(name); for (const [part, free] of held) if (name.includes(part)) await free; };
   await page.route("**/v1/auth/web/me", async route => { await note("me"); await route.continue(); });
@@ -52,7 +53,9 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
   await page.route("**/v1/region-fields/*/preview?*", async route => {
     const url = new URL(route.request().url());
     const field = url.pathname.split("/")[3], channel = url.searchParams.get("channel_id")!;
-    await note(`${url.searchParams.get("size") ?? "image"} ${field} ${channel}`);
+    const name = `${url.searchParams.get("size") ?? "image"} ${field} ${channel}`;
+    await note(name);
+    if (lost.has(name)) { await route.fulfill({ status: 404, headers, json: { detail: "artifact_unavailable" } }); return; }
     await route.fulfill({ headers: { ...headers, "X-Cytellect-Preview-Display": JSON.stringify(range(field, channel)) }, contentType: "image/png", body: PNG });
   });
   await page.route("**/v1/revisions/**", async route => {
@@ -70,7 +73,7 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
       figure: { source_files: ["figure.svg"], forms: [], compositions: ["quantification"], style: { width_mm: 89 } } } }
       : { headers, contentType: "image/svg+xml", body: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"200\"><text x=\"9\" y=\"90\">Saved figure</text></svg>" });
   });
-  return { asked, hold };
+  return { asked, hold, lost };
 }
 
 test("all that opens an analysis is asked for at once, and its names and its first picture do not wait for the rest", async ({ page }) => {
@@ -82,7 +85,10 @@ test("all that opens an analysis is asked for at once, and its names and its fir
   me();
   const list = page.getByRole("complementary", { name: "視野一覧" });
   await expect(list.getByRole("button", { name: /^field a .*核 3$/ })).toBeVisible();
-  await expect(page.getByText("画像を読み込み中…")).toBeVisible();
+  // Whoever hears the screen is told that it goes on.
+  await expect(page.getByRole("status").filter({ hasText: "画像を読み込み中…" })).toBeVisible();
+  // The places of the small images do not look like fields without a signal.
+  expect(await list.locator("img").first().evaluate(image => getComputedStyle(image).backgroundColor)).toBe("rgb(238, 240, 243)");
   // The outlines are there: they wait for the image. So do the pictures of the list, and the stains that are not shown.
   expect(asked.filter(name => /^(small|image a npm1|nucleus-table)/.test(name))).toEqual([]);
   picture();
@@ -104,15 +110,26 @@ test("all that opens an analysis is asked for at once, and its names and its fir
 });
 
 test("a link to the saved figure shows it before any image is asked for", async ({ page }) => {
-  const { asked, hold } = await analysis(page), me = hold("me"), figure = hold("figure.svg");
+  const { asked, hold } = await analysis(page), me = hold("me"), saved = hold("/jobs"), figure = hold("figure.svg");
   await page.goto(`/workspace/?id=${ID}&step=figure`, { waitUntil: "commit" });
   await expect.poll(() => asked).toContain("/jobs");
   me();
+  // Until it is known what is saved, nothing is said of it, and nothing can be pressed that would make it again.
+  const results = page.getByRole("region", { name: "図の作成・保存" });
+  await expect(results.getByRole("status").filter({ hasText: "読み込み中…" })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(results.getByRole("button", { name: /計算/ })).toHaveCount(0);
+  await expect(results.getByText(/\d 視野/)).toHaveCount(0);
+  await expect(results.getByRole("region", { name: "選択中の条件" })).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "指標", exact: true })).toHaveCount(0);
+  await expect(results.getByText(/輝度|面積/)).toHaveCount(0);
+  saved();
   await expect.poll(() => asked).toContain("figure.svg");
   await page.waitForTimeout(500);
   expect(asked.filter(name => /^(image|region-result)/.test(name))).toEqual([]);
   figure();
   await expect(page.getByText("Saved figure")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "指標", exact: true })).toBeVisible();
   await expect.poll(() => asked.some(name => name.startsWith("image a"))).toBe(true);
 });
 
@@ -120,8 +137,8 @@ test("two groups open side by side in one step, on the range that they share", a
   const { asked, hold } = await analysis(page, { "/analysis-spec": pair }), second = hold("image b dapi");
   // Every picture that a pane has shown.
   await page.addInitScript(() => {
-    const seen = (window as unknown as { seen: Set<string> }).seen = new Set<string>();
-    const look = () => { for (const image of document.querySelectorAll("section[aria-label^=Control] svg image")) seen.add(image.getAttribute("href") ?? ""); requestAnimationFrame(look); };
+    const seen = (window as unknown as { seen: Set<string> }).seen = new Set<string>(), tops = (window as unknown as { tops: Set<number> }).tops = new Set<number>();
+    const look = () => { const table = document.querySelector("section[aria-label^=Control] [role=region]"); if (table) tops.add(Math.round(table.getBoundingClientRect().top)); for (const image of document.querySelectorAll("section[aria-label^=Control] svg image")) seen.add(image.getAttribute("href") ?? ""); requestAnimationFrame(look); };
     look();
   });
   await page.goto(`/workspace/?id=${ID}`);
@@ -129,12 +146,48 @@ test("two groups open side by side in one step, on the range that they share", a
   await expect.poll(() => asked).toEqual(expect.arrayContaining(["image a dapi", "image b dapi", "region-result a"]));
   await page.waitForTimeout(500);
   await expect(panes.getByText("画像を読み込み中…")).toHaveCount(2);
+  // The tables stand where they stay.
+  const tables = () => page.getByRole("region", { name: /の測定値$/ }).evaluateAll(all => all.map(one => Math.round(one.getBoundingClientRect().top))), before = await tables();
   await expect(pictures).toHaveCount(0);
   await expect(page.getByText("表示範囲：画像ごと")).toHaveCount(0);
   second();
   await expect(pictures).toHaveCount(2);
   await expect(page.locator("summary", { hasText: "共通の表示範囲" })).toBeVisible();
   // Never first on a range of its own.
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(1500);
   expect(await page.evaluate(() => (window as unknown as { seen: Set<string> }).seen.size)).toBe(1);
+  expect(await tables()).toEqual(before);
+  // Never without the room of the images; only the line of the AI comes in under them.
+  const tops = await page.evaluate(() => [...(window as unknown as { tops: Set<number> }).tops]);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(60);
+});
+
+test("a stain that cannot be read leaves the other one on the screen, says so where it is asked for, and is read again", async ({ page }) => {
+  const { lost } = await analysis(page, { "/region-fields": (records["/region-fields"] as { image_info: { channels: unknown[] } }[]).map(field => ({ ...field, image_info: { ...field.image_info, channels: channels.slice(0, 2) } })),
+    "/channel-assignments": { ...(records["/channel-assignments"] as object), assignments: (records["/channel-assignments"] as { assignments: unknown[] }).assignments.slice(0, 2) } });
+  lost.add("image a gfp");
+  await page.goto(`/workspace/?id=${ID}`);
+  const picture = (stain: string) => page.locator(`main svg[aria-label='field a ${stain}']`), stains = page.getByRole("group", { name: "染色" });
+  await expect(picture("DAPI")).toBeVisible();
+  await expect(stains.getByRole("button", { name: "DAPI" })).toHaveAttribute("aria-pressed", "true");
+  await stains.getByRole("button", { name: "GFP" }).click();
+  const said = page.getByRole("status").filter({ hasText: "画像プレビューを読み込めません。" });
+  await expect(said).toBeVisible();
+  await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
+  lost.clear();
+  await said.getByRole("button", { name: "再読み込み" }).click();
+  await expect(picture("GFP")).toBeVisible();
+  await expect(said).toHaveCount(0);
+});
+
+test("on a phone nothing below the list moves when the names come", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { hold } = await analysis(page), fields = hold("/region-fields");
+  await page.goto(`/workspace/?id=${ID}`);
+  const list = page.getByRole("complementary", { name: "視野一覧" }), height = () => list.evaluate(element => element.getBoundingClientRect().height);
+  await expect(list).toBeVisible();
+  const before = await height();
+  fields();
+  await expect(list.getByRole("button", { name: /^field a / })).toBeVisible();
+  expect(await height()).toBe(before);
 });

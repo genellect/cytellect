@@ -855,9 +855,9 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   let cardsRead=0;
   /** The fields that wait for what the screen shows of them. The cards and the tables come behind that, while the field is on the screen and
    * for a few seconds at most: a picture that never arrives holds up nothing else. */
-  const pictures:string[]=[],behindPicture:Array<()=>void>=[];
+  const pictures:string[]=[],waitingForPicture:Array<()=>void>=[];
   const pictureWaits=()=>pictures.some(id=>displayed.has(id));
-  function goOn(){if(pictureWaits())return;readCards();for(const go of behindPicture.splice(0))go();}
+  function goOn(){if(pictureWaits())return;readCards();for(const go of waitingForPicture.splice(0))go();}
   /** Until what it returns is called. */
   function waitsFor(id:string){
     pictures.push(id);let timer:ReturnType<typeof setTimeout>|undefined;
@@ -1519,14 +1519,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     showFields(ids:readonly string[],stains:Readonly<Record<string,readonly string[]>>={}){
       const back=ids.filter(id=>!displayed.has(id));for(const key of [...unread])if(back.some(id=>key.startsWith(`${id}\u0000`)&&!key.endsWith("\u0000card")))unread.delete(key);
       displayed=new Set(ids);stainsShown=stains;keepSeen(ids);readShown();goOn();},
-    /** The table of a field's nuclei, read behind the picture. */
-    async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){
+    /** Once the screen has its picture, or need not wait for it any longer: for what only adds to it. */
+    async behindPicture(){
       await Promise.resolve(); // The screen says in the same step which fields it shows.
-      if(pictureWaits())await new Promise<void>(go=>{behindPicture.push(go);});
-      return adapter.nucleusTable(...given);
+      if(pictureWaits())await new Promise<void>(go=>{waitingForPicture.push(go);});
     },
+    async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){await runtime.behindPicture();return adapter.nucleusTable(...given);},
+    async acquisition(workspace:string){await runtime.behindPicture();return adapter.acquisition(workspace);},
     /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
-    readMissed(){unread.clear();readShown();readCards();},
+    readMissed(){
+      unread.clear();const again=new Set([...displayed].filter(id=>fieldOf(id)?.missing));
+      if(again.size)changeFields(again,field=>({...field,missing:undefined})); // On its way again.
+      readShown();goOn();},
     /** The cards in view in a list of fields: their images are read now. */
     showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000card`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},
     /** Shows 準備中 on fields whose preview or measurement is about to be requested (#284 W8). */
