@@ -58,12 +58,13 @@ const ITEM="撮影設定：";
  * stands in the title and is read out. It takes the place of 「記録なし」. */
 function LimitItem({settings,line,limit}:{settings:AcquisitionOverview["settings"];line:string;limit:LimitText}){
   const item=useRef<HTMLSpanElement>(null),blank=settings.state==="absent"||settings.state==="partial"&&!settings.recorded_field_ids.length;
+  const words=`明るさの上限 ${limit.limit}${limit.from?`（${limit.from}）`:""}`;
+  // Measured when its own words change, and when what stands beside it or the width of the row does.
   useLayoutEffect(()=>{
     const own=item.current,row=own?.parentElement?.parentElement;if(!own||!row)return;
     const fit=()=>{const height=(room:string)=>{own.dataset.room=room;return row.offsetHeight;},least=height("0");if(height("2")>least&&height("1")>least)height("0");};
-    fit();const observer=new ResizeObserver(fit);observer.observe(row);return()=>observer.disconnect();
-  });
-  const words=`明るさの上限 ${limit.limit}${limit.from?`（${limit.from}）`:""}`;
+    fit();const observer=new ResizeObserver(fit);observer.observe(row);observer.observe(own.parentElement!);return()=>observer.disconnect();
+  },[line,words]);
   return <span ref={item} className={styles.limitItem} title={blank?words:`${line}、${words}`}>{ITEM}<span data-blank={blank||undefined}>{line.slice(ITEM.length)}<span data-part="1">、</span></span>
     <span data-part="2">明るさの</span><span data-part="1">上限 {limit.limit}</span>{limit.from&&<span data-part="2">（{limit.from}）</span>}</span>;
 }

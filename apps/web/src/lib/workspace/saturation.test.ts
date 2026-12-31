@@ -10,14 +10,27 @@ const whole = {rows, exclusions: [{region_id: 1}], masks: {regions: [...Array(24
 describe("the regions of an image that reach the largest brightness it can hold", () => {
   it("counts them among those that are not excluded, also when the regions are not read", () => {
     for (const result of [whole, withoutRegions(whole)]) {
-      expect(atLimitIn(result, "gfp")).toEqual({count: 1, of: 23});
+      expect(atLimitIn(result, "gfp")).toEqual({count: 1, unknown: 0, of: 23});
       expect(atLimitIn(result, "dapi")).toBeNull();expect(atLimitIn(result, "sum")).toBeNull();
     }
     expect(atLimitIn(undefined, "gfp")).toBeNull();
   });
   it("marks an image of a summary without counts, and gives it no number", () => {
     const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["dapi", "gfp"], saturated: ["gfp"]}} as SavedResult;
-    expect(atLimitIn(earlier, "gfp")).toEqual({count: null, of: 23});expect(atLimitIn(earlier, "dapi")).toBeNull();
+    expect(atLimitIn(earlier, "gfp")).toEqual({count: null, unknown: 0, of: 23});expect(atLimitIn(earlier, "dapi")).toBeNull();
+  });
+  // An image that was calculated: where its limit shows, the regions without such a pixel are unknown, not free of it.
+  const calculated = {...whole, exclusions: [], rows: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id => row(id, "gfp", id < 4 ? 0.1 : null)), masks: {regions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(id => ({id, points: []}))}} as unknown as SavedResult;
+  it("tells regions of which nobody can know it from those that do not reach the limit, and gives no share then", () => {
+    for (const result of [calculated, withoutRegions(calculated)]) {
+      expect(atLimitIn(result, "gfp")).toEqual({count: 3, unknown: 7, of: 10});
+      expect(atLimitMark(result, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "飽和した核あり", title: "明るさが上限に達した画素を含む核：3 個（30%）と不明 7 個（70%）"});
+    }
+  });
+  it("counts the rows of a result once, however often the list is drawn", () => {
+    let read = 0;const rows = calculated.rows, own = {...calculated, rows: {[Symbol.iterator]: () => {read++;return rows[Symbol.iterator]();}}} as unknown as SavedResult;
+    for (let drawing = 0; drawing < 5; drawing++) for (const id of ["gfp", "dapi"]) atLimitMark(own, [{id, name: id}], "核");
+    expect(read).toBe(1);
   });
   it("never rounds some regions to none", () => {
     expect([atLimitShare(1, 200), atLimitShare(2, 200), atLimitShare(200, 200), atLimitShare(199, 200)]).toEqual(["1% 未満", "1%", "100%", "99%"]);

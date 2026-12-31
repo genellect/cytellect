@@ -263,8 +263,10 @@ Numeric CSV import handles already measured assays; no instrument-specific proce
 Where regions of an image reach the largest brightness that it can hold ([saturation/1.0.0](methods.md#saturated-pixels-saturation100)),
 the image has a small mark at its corner, with their share on it (「核の 63% が飽和」) and the whole in its title and for screen readers
 (「明るさが上限に達した画素を含む核：22 個（63%）」). It speaks of the stain shown; in a colour merge each stain is named and the largest share
-stands on it. A card of the list has the mark without the share. A result saved by an earlier version gives the mark
-without a number until its image is on the screen. The mark asks nothing and holds nothing back.
+stands on it. A card of the list has the mark without the share. There is no share where nobody can know of some regions, as
+in calculated images: 「飽和した核あり」, and in the title 「3 個（30%）と不明 7 個（70%）」. A result saved between `saturation/1.0.0` (2026-12-25)
+and the counting of these regions gives the mark without a number until its image is on the screen. One saved before that knows only
+the end of its file: a 12-bit image in a file of 16 bits has no mark until it is measured again. The mark asks nothing and holds nothing back.
 The limit itself and where it was found stand below the image in the item of the acquisition, which takes no line more for it
 (「撮影設定：明るさの上限 4,095（画素の値から）」, 「上限 4,095」 where that would make the row higher, and in the title alone where this does, too). A file of 16 bits that neither records the bits of its detector nor has a region at its limit shows none: the
 end of the file, 65,535, need not be that of the detector. The counts for each group stand at the comparison and in the legend.

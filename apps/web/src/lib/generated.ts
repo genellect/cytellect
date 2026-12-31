@@ -4541,6 +4541,13 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Saturation Unknown Regions
+             * @description Of how many others nobody can know whether they have such a pixel, by channel
+             */
+            saturation_unknown_regions?: {
+                [key: string]: number;
+            };
+            /**
              * Channel Provenance
              * @description What each channel, named by its ID, was measured from
              */
