@@ -1,6 +1,7 @@
 """One request corrects an outline, measures it and adopts it, or leaves nothing (cytellect_api/region_corrections.py).
 
 The image is a registered public one (BBBC013) with the outlines that were saved for it. What a detector would find is given."""
+import gc
 import json
 import threading
 import time
@@ -613,6 +614,21 @@ def test_the_web_service_gives_the_result_of_a_pc(web):
     assert there.store.one(attempts, id=first["lease"])["outputs"].keys() == {"measurements.json", "provenance.json", f"{there.fid}/labels.npy"}
     stranger = there.space.entered(lab="b0000000-0000-4000-8000-00000000000b")
     assert there.send("nuclei", there.request("nuclei", *replacing(there)), stranger).status_code == 404
+
+
+@pytest.mark.parametrize("switch", SWITCHES)
+def test_a_correction_keeps_no_file_of_the_web_service_after_it(switch, web, monkeypatch):
+    """The files that a request has read make room for those of others. One that stays in use for ever takes its room for ever: after some
+    corrections nothing could be read any more (services/api/src/cytellect_api/cloud/cache.py)."""
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", switch)
+    _, there = web
+    for target in ("nucleoli", "nuclei"):
+        there.correct(target, *replacing(there, target))
+    gc.collect()
+    cache = there.store.files._cache
+    with cache._changed:
+        cache._settle()
+        assert {path.name for hand in cache._hands.values() for path in hand} == set()
 
 
 def test_a_storage_that_does_not_answer_costs_nothing_but_time(web, monkeypatch):
