@@ -8,6 +8,7 @@ from cytellect_analysis.descriptive_contracts import parse_descriptive_request
 from cytellect_analysis.descriptive_output import render_descriptive_output
 from cytellect_analysis.gfp_selection import gate_of
 from cytellect_analysis.images import sha256
+from cytellect_analysis.list_order import described_as_listed
 from cytellect_analysis.review import unresolved_nucleolar_failures
 from cytellect_analysis.saved_report import read_report
 from cytellect_analysis.statistical_methods import CURRENT_METHODS_TEMPLATE
@@ -110,6 +111,7 @@ def run_descriptive(store, job, output):
         result["source_review"] = "automatic_unreviewed"
     else:
         with_compartment_missing(result, config)
+    described_as_listed(result, config)
     result["figure"] = render_descriptive_output(result, output, methods_template=CURRENT_METHODS_TEMPLATE)
     write_result(output, result)
     if result["figure"].get("status", "ready") == "ready":

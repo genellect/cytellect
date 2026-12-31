@@ -22,6 +22,18 @@ describe("the windows of one browser", () => {
     expect(await one.others()).toEqual(new Set(["i2"]));expect(await other.others()).toEqual(new Set(["i1"]));
     one.leave("i1");await settled();expect(await other.others()).toEqual(new Set());expect(await other.take("i1")).toBe(true);
   });
+  it("ask the browser once, however late it answers: no window takes its own import for that of another one", async () => {
+    const locks = browser(), open: Array<() => void> = [];
+    // The browser takes its time over every request, and answers a second one with the lock that the first one holds.
+    const slow = {query: locks.query.bind(locks), request: async (...given: Parameters<LockManager["request"]>) => {await new Promise<void>(done => {open.push(done);});return (locks.request as (...given: unknown[]) => Promise<unknown>)(...given);}} as unknown as LockManager;
+    const one = browserClaims(slow), answer = async () => {for (const go of open.splice(0)) go();await settled();};
+    const twice = [one.take("i1"), one.take("i1")], others = one.others();await settled();await answer();
+    expect(await Promise.all(twice)).toEqual([true, true]);expect(await others).toEqual(new Set());
+    // Left before the answer, it is not held: another window can take it. Taken again before it, it is.
+    one.leave("i1");const left = one.take("i2");one.leave("i2");const again = one.take("i3");one.leave("i3");const kept = one.take("i3");
+    await settled();await answer();await Promise.all([left, again, kept]);await settled();
+    expect(((await locks.query()).held ?? []).map(({name}) => name)).toEqual(["cytellect.import.i3", "another program"]);
+  });
   it("know after their page was loaded again what they had not brought to its end", async () => {
     let kept: string | null = null;const memory = {read: () => kept, write: (text: string) => {kept = text;}}, first = browserClaims(browser(), memory);
     await first.take("i1");await first.take("i2");first.leave("i2");expect(first.before("i1")).toBe(false);

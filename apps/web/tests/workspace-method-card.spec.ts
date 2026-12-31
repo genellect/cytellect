@@ -23,6 +23,8 @@ test("nuclear and nucleolar candidates retain source identity and explicit adopt
   await page.goto("/workspace");await loaded;
   await expect(page.getByRole("button",{name:"新しいワークスペース",exact:true})).toBeEnabled();
   await page.getByRole("button",{name:"新しいワークスペース",exact:true}).click();
+  // Read anew, the page holds the new analysis alone, and not the one before it.
+  await page.reload();
   const selectionWrites:string[]=[],runRequests:Array<{target:string;purpose:string}>=[];
   let paidCalls=0;
   page.on("request",request=>{const p=new URL(request.url()).pathname;if(request.method()!=="POST")return;if(p.endsWith("/selection")||p.endsWith("/accept"))selectionWrites.push(p);if(p.endsWith("/runs"))runRequests.push(request.postDataJSON());if(p.endsWith("/proposal-drafts"))paidCalls++;});

@@ -171,7 +171,13 @@ test("without a design, the typed groups and runs are compared at once, and one 
     await panel.evaluate(root=>root.scrollTo(0,0));await page.getByRole("button",{name:"設定パネル",exact:true}).click();
     await expect(panel.getByRole("group",{name:"統計の設定",exact:true})).toBeFocused();
     expect(await panel.evaluate(root=>{const own=root.querySelector("[data-result-settings]")!;return Math.round(own.getBoundingClientRect().top-root.getBoundingClientRect().top);})).toBeLessThan(40);
-    await panel.evaluate(root=>root.scrollTo(0,0));
+    // They reach the top also where they are shorter than the window, and stay there while a result that arrives grows above them.
+    await page.setViewportSize({...size,height:1000});await panel.evaluate(root=>root.scrollTo(0,0));await page.getByRole("button",{name:"設定パネル",exact:true}).click();
+    const top=()=>panel.evaluate(root=>Math.round(root.querySelector("[data-result-settings]")!.getBoundingClientRect().top-root.getBoundingClientRect().top));
+    await expect.poll(top).toBe(0);
+    await panel.evaluate(root=>{root.querySelector<HTMLElement>("[class*=output]")!.style.minHeight="640px";return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));});
+    expect(await top()).toBe(0);
+    await panel.evaluate(root=>{root.querySelector<HTMLElement>("[class*=output]")!.style.minHeight="";root.scrollTo(0,0);});await page.setViewportSize(size);
   }
   await page.setViewportSize({width:1440,height:1000});await expect(panel.locator("[class*=settings]").getByText("除外 2",{exact:true})).toBeVisible();await opens.click();
   await expect(away.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
@@ -292,6 +298,12 @@ test("on a small screen the bar of the image has the colour mode beside the regi
   expect((await order()).slice(0,2)).toEqual(["領域","色分け"]);
   await expect.poll(()=>page.locator("[class*=measureToggle]").evaluate(line=>{const middle=(text:string)=>{const box=[...line.querySelectorAll("button")].find(own=>own.textContent!.startsWith(text))!.getBoundingClientRect();return box.y+box.height/2;};
     return Math.abs(middle("測定値")-middle("この視野を除外"))<6;})).toBe(true);
+  // 「実行を中止」 comes and goes beside the other buttons of the header: they stay where they are, so that a press meets what it was meant for.
+  const places=()=>page.locator("header").first().evaluate(own=>["測定","設定"].map(text=>Math.round([...own.querySelectorAll("button")].find(value=>value.textContent===text)!.getBoundingClientRect().x)));
+  const free=await places();let release:()=>void=()=>undefined;const held=new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/v1/workspaces/w/selection",async route=>{if(route.request().method()==="POST")await held;await route.fallback();});
+  await page.getByRole("button",{name:"この視野を除外",exact:true}).click();await expect(page.getByRole("button",{name:"実行を中止",exact:true})).toBeVisible();
+  expect(await places()).toEqual(free);release();await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeVisible();
   await page.setViewportSize({width:1440,height:1000});
   // Where there is room it stands after the stains.
   await expect.poll(()=>bar.evaluate(own=>!!(own.querySelector("[aria-label=染色]")!.compareDocumentPosition(own.querySelector("[data-paint]")!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);

@@ -18,7 +18,9 @@ MEANS_OF_ONE_SCALE = 3
 BRIGHTNESS = 4
 # The type of the planes behind a sum along Z is the recorded one, and not the first that has sums of this type.
 PLANES = 5
-TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS, PLANES)
+# The description of a set of images lists them as the screen does, and not by their numbers (list_order.py).
+LISTED = 6
+TIMES = (0, SAID, TYPES_OF_IMAGES, MEANS_OF_ONE_SCALE, BRIGHTNESS, PLANES, LISTED)
 _TIME: ContextVar[int] = ContextVar("time_of_the_result", default=TIMES[-1])
 
 
@@ -40,6 +42,10 @@ def brightness_decided() -> bool:
 
 def planes_recorded() -> bool:
     return _TIME.get() >= PLANES
+
+
+def images_listed() -> bool:
+    return _TIME.get() >= LISTED
 
 
 @contextmanager

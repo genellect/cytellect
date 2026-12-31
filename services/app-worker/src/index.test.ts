@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import example from "../../../fixtures/identity-statement.json";
 import type { Env as RelayEnv } from "../../proposal-worker/src/index";
 import { sha256 } from "../../proposal-worker/src/http";
-import { fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
+import { CHECK_PERSON, checkPerson, fakeGoogle, sqliteDatabase, type GoogleAccount } from "../../proposal-worker/src/test-support";
 import { WebSessions } from "../../proposal-worker/src/web-entrypoint";
 import { BODY_LIMIT, route, type SignIn } from "./route";
 
@@ -837,6 +837,35 @@ describe("route", () => {
 });
 
 describe("with the relay's own entrypoint", () => {
+  it.each(["--revoke", "a second check-person"])("the test-only person of staging reaches the API for less than four minutes after %s", async (how) => {
+    const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const { kty, crv, x, d } = await crypto.subtle.exportKey("jwk", keys.privateKey);
+    const db = await sqliteDatabase(), check = checkPerson(db), relay = new WebSessions({ waitUntil() {} }, {
+      DB: db, OWNER_EMAIL: "owner@example.org", ADMIN_SIGNING_KEY: "s".repeat(48), WEB_ENVIRONMENT: "staging", IDENTITY_SIGNING_KEY: JSON.stringify({ kty, crv, kid: "test-1", x, d }),
+    });
+    const world = { relay: { me: relay.me.bind(relay), identity: relay.identity.bind(relay) } };
+    const t = await entry(world), value = await check.begin();
+    const open = async (session = value) => (await t.as(session, "/v1/workspaces")).status;
+    expect(await open()).toBe(200);
+    const said = claims(t.sent.at(-1)!.headers.get("x-cytellect-identity")!.split(".")[1]);
+    expect(said).toMatchObject({ lab: CHECK_PERSON.lab, role: "owner", exp: START / SECOND + 300 });
+    // At once: no statement can be younger when the command comes.
+    const next = how === "--revoke" ? check.revoke() : await check.begin();
+    await pass(4 * MINUTE - 1);
+    expect(await open()).toBe(200);
+    expect(claims(t.sent.at(-1)!.headers.get("x-cytellect-identity")!.split(".")[1])).toEqual(said);
+    const asked = t.sent.length;
+    await pass(1);
+    for (const wait of [0, MINUTE, 60 * MINUTE]) {
+      await pass(wait);
+      expect([await open(), (await t.as(value, "/v1/auth/web/me")).status, t.sent.length]).toEqual([401, 401, asked]);
+    }
+    if (next) expect(await open(next)).toBe(200);
+    // Where the entry remembers nothing of it, it is refused from the first request on.
+    const elsewhere = await entry(world);
+    expect([(await elsewhere.as(value, "/v1/workspaces")).status, elsewhere.sent]).toEqual([401, []]);
+  });
+
   it("a Google account opens the API with a statement signed by the relay, until the logout", async () => {
     vi.useRealTimers();
     const LAB = "11111111-1111-4111-8111-111111111111", USER = "researcher@gmail.com", STRANGER = "new.person@gmail.com";
