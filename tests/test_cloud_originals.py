@@ -8,7 +8,7 @@ import pytest
 from cytellect_api.cloud import originals as named
 from cytellect_api.cloud.arrivals import CloudArrivals
 from cytellect_api.cloud.compression import restore
-from cytellect_api.cloud.objects import workspace_prefix
+from cytellect_api.cloud.objects import Objects, workspace_prefix
 from cytellect_api.db import (
     attempts,
     fields,
@@ -240,6 +240,38 @@ def test_a_window_that_notes_a_file_late_leaves_the_packed_one(lab, monkeypatch)
     assert tell([0, 1, 2]) == [len(content) for _, content in files[:3]]  # They count as noted.
     assert {packed[number]["codec"] for number in PACKED} == {"cyz"} and saved(lab, view["id"]) == packed
     assert all(packed[number]["key"] in lab.storage.objects for number in PACKED)
+
+
+@pytest.mark.parametrize("packed", [True, False])
+def test_the_next_copy_of_a_file_takes_the_place_of_the_noted_one(lab, monkeypatch, packed):
+    """The database names the new one first. Then the old one is deleted, packed or not."""
+    if not packed:
+        with lab.store.transaction() as conn:
+            conn.execute(service_flags.insert().values(key="originals_compress", value=False, reason="-", updated=1.0, updated_by="-"))
+    view = lab.choose(chosen())
+    lab.read(view["id"])
+    before = saved(lab, view["id"])
+    old = before["2"]["key"]
+    assert (before["2"]["codec"], old in packed_objects(lab)) == (("cyz", True) if packed else ("none", False))
+    for kept in lab.storage.objects.values():
+        kept.written -= 15 * 86400  # Later than the bucket keeps them from being deleted.
+    with lab.store.transaction() as conn:  # as add_import_files() notes it
+        files = conn.execute(select(imports.c.files)).scalar_one()
+        conn.execute(update(imports).values(files=[*files[:2], {**files[2], "bytes": 5, "copy": 1}, *files[3:]]))
+    delete, seen = Objects.delete_quietly, []
+
+    def looked(self, keys):
+        keys = [*keys]
+        seen.append((keys, saved(lab, view["id"])["2"]["key"], old in lab.storage.objects))
+        delete(self, keys)
+
+    monkeypatch.setattr(Objects, "delete_quietly", looked)
+    lab.send(view["id"], {2: b"other"})
+    now = saved(lab, view["id"])
+    new = now["2"]["key"]
+    assert (now["2"]["copy"], now["2"]["codec"], now["2"]["bytes"], now["2"]["sha256"]) == (1, "none", 5, None) and new != old
+    assert seen == [([old], new, True)] and old not in lab.storage.objects and lab.storage.objects[new].data == b"other"
+    assert {number: entry for number, entry in now.items() if number != "2"} == {number: entry for number, entry in before.items() if number != "2"}
 
 
 def test_an_analysis_that_is_deleted_for_good_while_its_files_are_packed(lab, monkeypatch):
