@@ -8,10 +8,13 @@
  * where every image is known by the hash of its file. */
 
 import {cpSync} from "node:fs";
-import {NeverAtRest} from "./flow-shape.mjs";
+import {HeldBack, NeverAtRest} from "./flow-shape.mjs";
 
 /** The words the screen shows while something is still going on. */
 const BUSY = /(検出|測定|登録|保存|読み込み|計算|解析|採用|確認|分類|更新|準備|作成|受付|実行|処理|取得|再開|追加|削除|差し替え|待機|適用|開始|取り込み|読み取り)中(?=…|\s|$)|(開始|検出)待ち|図を描いています/;
+const WAITS = /^画像：.* \d+ 視野/;  // The line that names the earlier work a figure waits for (statistics-readiness.ts).
+/** The first screen of the Web service: the button in the bar beside the analyses, or the first of the two while there is none. */
+export const HOME = /^(新しい解析|フォルダーを選ぶ)$/;
 const FIGURE = "保存された解析結果のグラフ";
 /** The measures a researcher asks for, as this screen offers them. A measure that is not here is not offered.
  * `metric`: the entry of 指標. `stain`: the stain is chosen beside it. `classify`: nuclei are first divided by a limit. */
@@ -31,7 +34,7 @@ const LINES = [
   ["exposure", /撮影設定が違うため|差が、撮影の設定によるかもしれない|^撮影設定：.*違う|(?:露光|ゲイン|デジタルゲイン|ビニング|検出器|光の強さ|ピンホール|顕微鏡の種類|対物レンズの NA|対物レンズの倍率)が(?: .*（ほかは|違う：)/],
   ["dates", /撮影日が(?:重ならない|違(?:う|い)| 1 日も重なりません)/],
   ["pixels", /画素の大きさが違う/],
-  ["saturation", /飽和/],
+  ["saturation", /飽和|上限に達した/],
   ["exported", /書き出した画像/],
   ["n", /^実験回が (\d+) 回のため、p 値なし/],
   // Neither what was left out is in the figure, nor outlines that wait to be used, nor what is not measured yet. No image is two of these.
@@ -77,6 +80,13 @@ export function figureOf(result, tables, {all, out}, lines) {
     beside: linesOf(lines, {out, open: all.filter(id => !tables[id] && !out.includes(id))})};
 }
 
+/** Asks for each to be deleted, and gives those of which nobody says that they are gone. */
+export async function deleted(ids, ask) {
+  const stayed = [];
+  for (const id of ids) {const status = await ask(id).then(answer => answer.status(), () => null);if (![200, 204, 404].includes(status)) stayed.push(id);}
+  return stayed;
+}
+
 export async function openScreen(page, {origin, invitation, act, until = Infinity}) {
   const button = (name, exact = true) => page.getByRole("button", {name, exact}), region = name => page.getByRole("region", {name});
   const main = page.getByRole("main"), seen = async locator => await locator.count() > 0 && await locator.first().isVisible();
@@ -86,23 +96,29 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   page.on("request", request => {const url = new URL(request.url());if (url.pathname.startsWith("/v1/")) {api = url.origin;waiting.add(request);}});
   page.on("requestfinished", over);page.on("requestfailed", over);
   const read = async path => {const answer = await page.request.get(`${api}${path}`);return answer.ok() ? answer.json() : null;};
+  const empty = page.getByRole("button", {name: HOME}).first();  // The Web service opens here, without the list of images and its button.
+  let begun = false;  // images were chosen
   const made = new Set(), workspace = () => {const id = new URL(page.url()).searchParams.get("id");if (id) made.add(id);return id;};
 
   /** Waits until the page is at rest, however slow the machine is: no request open, no job left, no word of progress. */
-  const working = async () => waiting.size > 0 || BUSY.test(await main.count() ? await main.innerText() : "読み込み中")
+  // The first screen of the Web service lists the analyses of the whole laboratory. What goes on in those is no business of this one.
+  const working = async () => waiting.size > 0 || !(!begun && await seen(empty)) && BUSY.test(await main.count() ? await main.innerText() : "読み込み中")
     || !!workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).some(job => ["queued", "running"].includes(job.state));
   const settle = async () => {
     for (let calm = 0; calm < 3; calm = await working() ? 0 : calm + 1) {
-      if (Date.now() > until) throw new NeverAtRest();
+      if (Date.now() > until) {
+        const waits = workspace() && (await read(`/v1/workspaces/${workspace()}/jobs`) ?? []).find(job => job.state === "queued" && job.waiting);
+        throw waits ? new HeldBack(`サービスが仕事を待たせている（${waits.waiting}）`) : new NeverAtRest();
+      }
       await page.waitForTimeout(300);
     }
   };
 
   await page.goto(`${origin}/workspace`);
   const code = page.getByLabel(/招待コード/).first(), start = button(/解析を開始/, false), fresh = button("新しいワークスペース");
-  await code.or(start).or(fresh).first().waitFor({timeout: 60_000});
+  await code.or(start).or(fresh).or(empty).first().waitFor({timeout: 60_000});
   if (await seen(code)) {await code.fill(invitation ?? "");await page.keyboard.press("Enter");} else if (await seen(start)) await start.click();
-  await fresh.waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
+  await fresh.or(empty).first().waitFor({timeout: 60_000}).catch(async () => {throw new Error(await seen(code) ? "The invitation was not accepted: give a new one with --invitation" : "The workspace did not open");});await settle();
   const theirs = new Set((await read("/v1/workspaces")).map(item => item.id));  // Never deleted by leave().
   if (workspace()) {await fresh.click();await page.waitForURL(url => !url.searchParams.get("id"));}  // It opens the last one again.
 
@@ -119,7 +135,8 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   const screen = {
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
-      await act("choose", folder ? "フォルダー" : "画像", () => page.getByTestId(folder ? "folder-input" : "file-input").setInputFiles(folder ?? paths));
+      begun = true;
+      await act("choose", folder ? "フォルダー" : "画像", () => page.locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
       await arrived();
     },
 
@@ -146,11 +163,12 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
     /** The images as the product divides them. */
     async fields() {
       const all = await read(`/v1/workspaces/${workspace()}/region-fields`) ?? [], experiment = await design();
-      return all.map(({id, display_name, image_info: {inputs, channels, channel_arrays: kept, input_mode}}) => {
-        const put = experiment?.fields?.[id], typedIn = placed.find(item => item.id === id), files = Object.values(inputs).map(input => input.sha256);
-        // An exported picture is read as one brightness, whatever colours it holds; several files hold one colour each.
-        return {id, name: display_name ?? "", files, position: null, colours: channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: files.length > 1 ? files[index] : files[0],
-          at: input_mode === "display-rgb" ? null : files.length > 1 ? 0 : index, values: kept?.[channel.channel_id]?.sha256 ?? null})),
+      return all.map(({id, display_name, image_info: {inputs, channels, channel_arrays: kept, input_mode, reading: came}}) => {
+        const put = experiment?.fields?.[id], typedIn = placed.find(item => item.id === id), files = (came?.sources ?? Object.values(inputs)).map(input => input.sha256);  // Those that were chosen, not what the import made of them.
+        const position = came && came.of > 1 ? {name: came.position, number: came.number, of: came.of} : null, each = files.length > 1 && files.length === channels.length;
+        // An exported picture is read as one brightness, whatever colours it holds; as many files as colours hold one each.
+        return {id, name: display_name ?? "", files, position, colours: channels.map((channel, index) => ({id: channel.channel_id, label: channel.stain || channel.label, file: each ? files[index] : files[0],
+          at: input_mode === "display-rgb" ? null : each ? 0 : came?.colours?.find(colour => colour.channel_id === channel.channel_id)?.number ?? index, values: kept?.[channel.channel_id]?.sha256 ?? null})),
           group: experiment?.groups.find(item => item.id === put?.group_id)?.label ?? typedIn?.group ?? null, run: experiment?.runs?.find(item => item.id === put?.run_id)?.label ?? typedIn?.unit ?? null};
       });
     },
@@ -221,7 +239,7 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
       for (let turn = 0; turn < 4; turn++) {
         await settle();if (await current()) return null;
         const again = button("現在の実験情報で再分類");if (await seen(again) && await seen(main.getByText("分類記録の確認が必要です", {exact: false}))) {await act("press", "再分類", () => again.click());await settle();}
-        const go = main.getByRole("button", {name: "計算", exact: true}).last();if (!await seen(go) || await go.isDisabled()) return (await main.getByRole("status").allInnerTexts()).filter(Boolean).slice(-2).join(" ") || "計算を押せない";
+        const go = main.getByRole("button", {name: "計算", exact: true}).last();if (!await seen(go) || await go.isDisabled()) return (await main.getByRole("button", {name: WAITS}).allInnerTexts()).join(" ") || (await main.getByRole("status").allInnerTexts()).filter(Boolean).slice(-2).join(" ") || "計算を押せない";
         await act("press", "計算", () => go.click());await page.waitForTimeout(1500);await settle();
         const says = (await main.innerText());
         if (/比較する群の組を指定してください/.test(says)) for (const pair of await main.locator("fieldset").filter({hasText: "比較する群"}).locator("label").all()) {if ((await pair.innerText()).split(" / ").includes(control)) await act("press", "比べる組", () => pair.getByRole("checkbox").check());}
@@ -248,8 +266,8 @@ export async function openScreen(page, {origin, invitation, act, until = Infinit
   };
 
   let placed = [];
-  /** Deletes the workspaces of this experiment: a measurement leaves nothing in the product. */
-  screen.leave = async () => {for (const id of made) if (!theirs.has(id)) await page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1"}});};
+  /** Deletes the workspaces of this experiment: a measurement leaves nothing in the product. Those that stayed all the same. */
+  screen.leave = () => deleted([...made].filter(id => !theirs.has(id)), id => page.request.delete(`${api}/v1/workspaces/${id}`, {headers: {origin, "x-cytellect-request": "1"}}));
   /** 「群間比較」 with its table open. The screen refuses to compare a stain with saturated pixels; then the measure it proposes. */
   async function comparing() {
     if (await seen(main.getByText(/飽和した画素.*群間比較はできません/))) {await act("select", "指標 面積", () => page.getByRole("combobox", {name: "指標"}).selectOption({label: "面積"}));await settle();}

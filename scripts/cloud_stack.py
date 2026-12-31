@@ -1,7 +1,7 @@
 """The Web service on this computer, for work on its screens and for their browser tests (apps/web/cloud-tests).
 
     pnpm --filter @cytellect/web build:cloud
-    uv run --extra cloud python scripts/cloud_stack.py [--port 8970]
+    uv run --extra cloud python scripts/cloud_stack.py [--port 8970] [--analyses 2] [--session-file <outside the checkout>]
 
 Opens http://localhost:8970: the screens and the entry (services/app-worker), the relay (services/proposal-worker) on a local
 D1, and the API with the runtime `cloud` on SQLite. It needs no account and nothing beyond this computer. Every start begins
@@ -11,7 +11,9 @@ http://127.0.0.1:8972 stands in for Google, on another site as the real one is: 
 rest of the sign-in is the real thing. The API is on 8971. With another --port, the two follow it.
 
 The chosen images go from the browser to an object store of this computer (tests/fake_s3.py), on a port of its own, and are read as by a
-container of the Web service (cytellect_worker/cloud), which comes in through the entry. Nothing here runs the analyses: they wait.
+container of the Web service (cytellect_worker/cloud), which comes in through the entry. The analyses wait, unless --analyses says how
+many containers of this computer do them; the detection of nuclei needs CYTELLECT_FIJI_EXECUTABLE. --session-file signs in the first person
+of the first laboratory and keeps that session there, for the tools that take varied images through the service (scripts/variety.py).
 """
 from __future__ import annotations
 
@@ -30,8 +32,10 @@ import tempfile
 import threading
 import time
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
+from email.message import Message
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -64,16 +68,57 @@ UNKNOWN = "tanaka@example.ac.jp"  # Has a Google account, and no place in a labo
 CLIENT = {"client_id": "local.apps.googleusercontent.com", "client_secret": secrets.token_hex(16)}
 
 
-class ReadsImages(LocalSpawner):
-    """Starts what reads images, and nothing else."""
+class Container:
+    """A container that does analyses: a process of its own, as Modal starts it (infra/modal_analysis.py). Two in one process would share
+    what belongs to one: what prepares the database of a container (Alembic) keeps its state for the whole process."""
 
-    def __init__(self, store: Store, key: str, address: str, folder: Path):
-        super().__init__(address, lambda own: Runner(own, warm=False), folder, containers=1, idle=60.0)
-        self.store, self.key = store, key
+    def __init__(self, folder: Path):
+        self.process = subprocess.Popen([sys.executable, "-m", "cytellect_worker.cloud.runner"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        env={**os.environ, "CYTELLECT_DATA_DIR": str(folder)})
+
+    def do(self, ticket: str, base: str) -> str:
+        assert self.process.stdin is not None and self.process.stdout is not None
+        self.process.stdin.write(json.dumps({"ticket": ticket, "base": base}) + "\n")
+        self.process.stdin.flush()
+        return self.process.stdout.readline().strip()
+
+    def close(self) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.close()  # It ends by itself.
+        self.process.wait()
+
+
+class ReadsImages(LocalSpawner):
+    """Starts what reads images, and nothing else unless `analyses` containers are asked for."""
+
+    def __init__(self, store: Store, key: str, address: str, folder: Path, analyses: int = 0):
+        super().__init__(address, Container if analyses else lambda own: Runner(own, warm=False), folder, containers=max(1, analyses), idle=60.0)
+        self.store, self.key, self.analyses = store, key, analyses
 
     def spawn(self, pool: str, ticket: str) -> str:
         job = self.store.one(jobs, id=tickets.read(self.key, ticket, use="start", environment="staging", now=0)["job"])
-        return super().spawn(pool, ticket) if job is not None and job["kind"] == "import" else uid()
+        return super().spawn(pool, ticket) if self.analyses or job is not None and job["kind"] == "import" else uid()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_arguments):
+        return None
+
+
+def signed_in(address: str, google: str, email: str) -> str:
+    """The session of a person, by the way that a browser goes: to the page that stands in for Google, and back."""
+    opener = urllib.request.build_opener(NoRedirect)
+
+    def asked(url: str, cookies: str = "") -> Message:
+        try:
+            return opener.open(urllib.request.Request(url, headers={"cookie": cookies}), timeout=30).headers
+        except urllib.error.HTTPError as answer:
+            return answer.headers
+
+    begun = asked(f"{address}/v1/auth/web/google/start")
+    chosen = asked(f"{google}/authorize?{urllib.parse.urlsplit(begun['location']).query}&{urllib.parse.urlencode({'as': email})}")
+    done = asked(chosen["location"], "; ".join(one.split(";")[0] for one in begun.get_all("set-cookie", [])))
+    return next(one.split(";")[0].partition("=")[2] for one in done.get_all("set-cookie", []) if one.startswith("__Host-cytellect-session="))
 
 
 def google(address: str) -> type[BaseHTTPRequestHandler]:
@@ -171,7 +216,12 @@ def seed() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8970)
-    port = parser.parse_args().port
+    parser.add_argument("--analyses", type=int, default=0, help="containers of this computer that do the analyses, too")
+    parser.add_argument("--session-file", type=Path, help="where the session of the first person is kept, outside the checkout")
+    given = parser.parse_args()
+    port, kept = given.port, given.session_file and given.session_file.expanduser().resolve()
+    if kept and kept.is_relative_to(ROOT):
+        parser.error("--session-file must be outside the checkout")
     if not (SCREENS / "login/index.html").is_file():
         sys.exit("The screens are not built: run `pnpm --filter @cytellect/web build:cloud` first")
     if shutil.which("node") is None:
@@ -194,8 +244,8 @@ def main() -> None:
         api = create_app(Settings(
             folder / "data", app_origin=address, retention_seconds=30 * 86400, runtime="cloud", environment="staging",
             code_revision=json.loads((SCREENS / "version.json").read_text())["commit"], identity_keys=(folder / "keys/identity-public.json").read_text(),
-            ticket_key=key, cpu_containers=100, **storage.settings))  # The analyses hold a place each, and never leave it.
-        api.state.spawner = ReadsImages(api.state.store, key, address, folder / "containers")
+            ticket_key=key, cpu_containers=given.analyses or 100, **storage.settings))  # Those that wait hold a place each, and never leave it.
+        api.state.spawner = ReadsImages(api.state.store, key, address, folder / "containers", given.analyses)
         with api.state.store.engine.begin() as conn:
             prepare_database(conn, "ttl")  # As a release does with `cytellect cloud migrate`; /v1/ready asks for it.
         server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port + 1, log_level="warning"))
@@ -213,6 +263,9 @@ def main() -> None:
                     try:
                         with urllib.request.urlopen(f"{address}/v1/ready", timeout=5):
                             ready = True
+                            if kept:
+                                kept.touch(mode=0o600)
+                                kept.write_text(signed_in(address, f"http://127.0.0.1:{port + 2}", PEOPLE[0]), encoding="utf-8")
                             print(f"Ready: {address}", flush=True)
                     except OSError:
                         pass

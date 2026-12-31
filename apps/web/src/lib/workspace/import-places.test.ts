@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {beforeEach, describe, expect, it} from "vitest";
 import {addRun, assignFields, emptyDesign, unassignField} from "./experiment-design";
-import {addedTo, byNames, savedPlaces, savePlaces, toPlace, unattended, withPlaced, type Places} from "./import-places";
+import {addedTo, byNames, noted, savedPlaces, savePlaces, toPlace, unattended, withPlaced, type Places} from "./import-places";
 import type {ImportView} from "./imports";
 
 const view = (id: string, fields: Array<[string, string[]?]>) => ({id: `at the service ${id}`, client_import_id: id, fields: fields.map(([field_id, replaces = []]) => ({field_id, name: field_id, path: `${field_id}.czi`, form: "f", replaces}))}) as unknown as ImportView;
@@ -14,6 +14,15 @@ describe("images that were added to a cell of the experiment", () => {
     expect(toPlace(places, [view("i1", [["a"], ["b"], ["not-shown-yet"]]), view("i2", [["c"]])], design, all)).toEqual([{id: "i1", target, fields: ["a", "b"]}]);
     const placed = assignFields(design, ["a", "b"], target);
     expect(toPlace(places, [view("i1", [["a"], ["b"], ["c"]])], placed, all)).toEqual([{id: "i1", target, fields: ["c"]}]);
+  });
+  it("stay out when they have stood in the experiment, though nobody noted that they were put there", () => {
+    const taken = unassignField(assignFields(design, ["a"], target), "a"), stood = new Set(["a"]), views = [view("i1", [["a"], ["b"]]), view("i2", [["c"]])];
+    expect(toPlace(places, views, taken, all, stood)).toEqual([{id: "i1", target, fields: ["b"]}]);
+    expect(toPlace(places, [view("i1", [["c", ["a"]]])], taken, all, stood)).toEqual([]);
+    // Noted for the time after the page was read again; where there is nothing new, nothing changes.
+    const kept = noted(places, views, stood);
+    expect(kept).toEqual({i1: {target, placed: ["a"]}});expect(noted(kept, views, stood)).toBe(kept);expect(noted({}, views, stood)).toEqual({});
+    expect(toPlace(kept, views, taken, all)).toEqual([{id: "i1", target, fields: ["b"]}]);
   });
   it("stay out when the researcher took them out, also once they are read in another way", () => {
     const done = withPlaced(places, [{id: "i1", target, fields: ["a"]}]), taken = unassignField(assignFields(design, ["a"], target), "a");

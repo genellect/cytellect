@@ -58,6 +58,18 @@ Three errors speak of the place of the files and not of what a request asks for 
 
 A saved file is only read; a change is a new result elsewhere. What a result takes over unchanged (the outlines of a comparison, the values of a figure drawn again) is the same file under a second name, or a copy where the disk has no second names ([`kept_files.py`](../services/worker/src/cytellect_worker/kept_files.py)); deleting one result leaves the other whole. A link or a Windows junction on the way to a file is not followed: the product makes none. The files stay where they were, below the data folder, under the same names (`tests/test_local_layout.py`). The files that a researcher chose for an import lie in `workspaces/<id>/imports/<first 8 of the import's ID>/files/`.
 
+## Records of a later version
+
+After a return to the version before, and while the analysis computers are replaced one by one, a version reads what a later one wrote.
+A new fact about an image therefore goes into `reading` (`FieldReading`, how the image was read), at any depth. It is read without the
+facts that a version does not know (`Kept` in `reading_contracts.py`), whoever saves the record again leaves them in the database, and
+whether two records are of the same image does not depend on it (`IMAGE_ANNOTATIONS`).
+
+The rest of `image_info`, such as channels, pixel sizes and the records of files, gets no new facts: results are compared by it, in many
+places and in both forms, the saved one and the one that was read. An unknown field there is refused, as in all that comes from outside (requests, answers of the AI,
+uploaded files) and in every other record. A new value of a field that is there is a new fact, and gets a field of its own; only the way in
+which a colour was recognised (`matched`) is read as `new` where it is not known. Versions before this rule (until 69cc7782e) refuse all.
+
 ## SQLite and PostgreSQL
 
 The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg, and boto3 for the [object storage](#the-api-of-the-web-service).
