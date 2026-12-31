@@ -94,11 +94,22 @@ describe("a correction that is being saved", () => {
     expect(tool("描画を保存").disabled).toBe(true);await press("描画の取り消し");await press("選択領域を削除");expect(onSave).toHaveBeenCalledTimes(1);
     draw({...own, drawings: []});expect(alert()).toBeUndefined();expect(tool("輪郭を再描画").getAttribute("aria-disabled")).toBeNull();
   });
+  it("is not bound to the picture under it: that of another image can still stand there, and another one comes", () => {
+    const own = {onEdit: vi.fn(), onSave: vi.fn(), drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]};
+    draw({...own, src: "blob:before"});draw({...own, src: "blob:own"});expect(polygon()).toBe(TRIANGLE);expect(alert()).toBe("保存できませんでした。ほかの領域と重なっています。");
+  });
+  it("says that a region is being saved only as long as it is the one that is chosen", async () => {
+    const own = {onEdit: vi.fn(), onSave: vi.fn(), drawings: [waitingFor({operation: "replace", ids: [1], polygon: triangle})]};draw(own);await press("輪郭を再描画");expect(alert()).toBe("この領域は保存中です。");
+    draw({...own, selected: 2});expect(alert()).toBeUndefined();draw(own);expect(alert()).toBeUndefined();
+  });
   it("takes no point in the moment in which it comes back: that press was meant for something else", async () => {
     vi.useFakeTimers({toFake: ["performance"]});
     try {
       const own = {onEdit: vi.fn(), onSave: vi.fn()};draw({...own, drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]});
       point(5, 50);expect(polygon()).toBe(TRIANGLE);vi.advanceTimersByTime(600);point(5, 50);expect(polygon()).toBe(`${TRIANGLE} 5,50`);
+      // Another drawing begins at once, also in that moment.
+      draw({...own, drawings: []});await press("描画の取り消し");draw({...own, drawings: [waitingFor({id: 2, polygon: triangle, state: "refused"})]});draw({...own, drawings: []});await press("描画の取り消し");
+      await press("領域を描画");point(5, 50);expect(polygon()).toBe("5,50");
     } finally {vi.useRealTimers();}
   });
   it("leaves the drawing that goes on alone when the one before is refused, says so, and brings that one after it", async () => {

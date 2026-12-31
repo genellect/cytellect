@@ -273,6 +273,12 @@ describe("a correction as one request (K13-3)", () => {
     expect(await Promise.all(steps)).toEqual(["refused", "refused"]);expect(runtime.getSnapshot()).toMatchObject({busy: false, drawings: [], error: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。"});
     expect(shown(runtime)).toEqual(before);expect(runtime.stepsLeft("f1", "nuclei")).toEqual({undo: 2, redo: 0});
   });
+  it("keeps nothing of a drawing whose image is not in the analysis any more", async () => {
+    const saved = service(true), runtime = await open(), answered = api.request.getMockImplementation()!;saved.elsewhere();
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));await vi.waitFor(() => expect(list(runtime)[0]?.[1]).toBe("refused"));
+    api.request.mockImplementation(async (path: string) => {const value = await answered(path);return path.endsWith("/region-fields") ? value.filter(({id}: {id: string}) => id !== "f1") : value;});
+    await runtime.reload();expect(runtime.getSnapshot().data!.fields.map(({id}) => id)).toEqual(["f2"]);expect(list(runtime)).toEqual([]);expect(runtime.unfinished()).toBe(false);
+  });
   it("drops a refused deletion when the analysis is read again: there is nothing of it to be kept", async () => {
     const saved = service(true), runtime = await open();saved.elsewhere();
     runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 2, ids: [2], polygon: []}));runtime.saveDrawing("f1", "nuclei", drawing(runtime));

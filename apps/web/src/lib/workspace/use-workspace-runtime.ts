@@ -436,6 +436,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
         if(source&&targets.get(edit.field_id)?.[target]?.result.revision===edit.revision_id){history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];value.source=undefined;}}
       delete next.source;
       publish({assignments,settings,processing,activeTarget:recordedSpecification.spec?.target??state.activeTarget,unread:unreadImages(saved.selection?.entries??[])});replaceData(next);
+      // An image that is not there any more has nothing to be corrected.
+      if(state.drawings.some(one=>!registered.has(one.field)&&!isStep(one.operation)))publish({drawings:state.drawings.filter(one=>registered.has(one.field)||isStep(one.operation))});
     }catch(error){releasePreview(next,state.data);throw error;}
     // What came on the screen while this was read, or was read beside it, is not in it.
     unread.clear();lost=new Set(next.fields.filter(field=>field.error?.includes(RESULTS_FAILED)).map(field=>field.id));readShown();readCards();

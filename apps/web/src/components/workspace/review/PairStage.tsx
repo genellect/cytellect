@@ -114,6 +114,8 @@ export function PairStage({away=false,design,fields,runtime:r,target,channelOf,s
       stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels.filter(item=>named.of(pane.field!.id,item.id)===value.channel)??[])[0]??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
   const displayValue=JSON.stringify(display);
+  // The panes on which something is being drawn: the page waits until none is.
+  const drawing=useRef(new Set<number>());
   // Both panes have the same size; the first one's body is measured for the shared layout.
   const body=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:0,height:0}),stacked=useNarrow();
   useEffect(()=>{const node=body.current;if(!node)return;const observer=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;setSize({width,height});});observer.observe(node);return()=>observer.disconnect();},[run?.id]);
@@ -203,7 +205,7 @@ export function PairStage({away=false,design,fields,runtime:r,target,channelOf,s
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(field.id,target):undefined} onRedo={editable?()=>r.redo(field.id,target):undefined}
-          onEditingChange={onEditing}
+          onEditingChange={open=>{if(open)drawing.current.add(index);else drawing.current.delete(index);onEditing(drawing.current.size>0);}}
           viewport={view??null} onViewportChange={next=>setViewport(previous=>linked?{...previous,shared:next}:{...previous,[field.id]:next})}
           outlineTone={target==="nuclei"||target==="cell"?"nuclear":"marker"}
           // The whole field at the scale both panes share (V-01), so neither view is chosen by its content.

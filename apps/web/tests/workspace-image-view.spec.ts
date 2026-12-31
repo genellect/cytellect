@@ -9,10 +9,10 @@ import {expect,test,type BrowserContext,type Locator,type Page} from "@playwrigh
  * NPM1, with adopted nuclei and nucleoli; optionally a two-group design (`pair`), two saved comparisons
  * (`saved`), and images that are added, named f3, f4 …; `read`: what of the reading of the images changes their brightness.
  * Transport and display only; the fixed records and display pixels are not microscopy acceptance. */
-async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string}={}){
+async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;/** A second run of the two groups, and corrections as one request each. */again?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string}={}){
   const unexpected:string[]=[],discussions:Record<string,unknown>[]=[];
   const checks:Record<string,unknown>[]=[];
-  const fieldIds=["f1","f2"];
+  const fieldIds=options.again?["f1","f2","f3","f4"]:["f1","f2"];
   const channels=[{channel_id:"c1",label:"DAPI",stain:"DAPI"},{channel_id:"c2",label:"NPM1",stain:"NPM1"}];
   const reading={version:"field-reading/1.0.0",import_id:"earlier",sources:[{path:"stack.czi",sha256:"0".repeat(64),bytes:1}],format:"CZI",reader:"czifile",number:0,of:1,form:"14 planes",colours:[],axis:"recorded",heights:{count:14,mode:"projection",first:0,last:13}};
   const fields=fieldIds.map((id,index)=>({id,workspace_id:"w",metadata:{display_name:`視野 ${index+1}`},image_info:{shape:[32,32],channels,...(options.read?{reading}:{})},...(options.read?{reading_lines:[`${options.read}：明るさは合計、輪郭は最大値`],axis_note:options.read}:{})}));
@@ -23,8 +23,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
   const nucleolar={id:"region-2d",version:"1.4.0",source:"fiji_nuclear_compartment",region_set_id:"nucleoli",label:"核小体",compartment:"nucleoli",defining_channel_id:"c2",
     detector:{engine:"fiji-nucleolar-compartments",protocol_version:"1.1.0",threshold_method:"otsu",threshold:null,smoothing_sigma_px:0,minimum_area_px:1,maximum_area_px:null,split_touching:false}};
   const revision=(id:string,fid:string,recipe:Record<string,unknown>)=>({id,state:"succeeded",created:1,config:{recipe,field_ids:[fid],measurement:{version:"1.1.0",mode:"raw_intensity"},backgrounds:{}}});
-  const revisions=[revision("r1","f1",nuclear),revision("r2","f2",nuclear),
-    revision("n1","f1",{...nucleolar,nuclear_revision_id:"r1",nuclear_channel_id:"c1"}),revision("n2","f2",{...nucleolar,nuclear_revision_id:"r2",nuclear_channel_id:"c1"})];
+  const revisions=[...fieldIds.map((fid,index)=>revision(`r${index+1}`,fid,nuclear)),...fieldIds.map((fid,index)=>revision(`n${index+1}`,fid,{...nucleolar,nuclear_revision_id:`r${index+1}`,nuclear_channel_id:"c1"}))];
   // The field a fixed revision measures: r1 and n1 are of f1.
   const owner=(rid:string)=>/^[rn]\d$/.test(rid)?`f${rid.at(-1)}`:"f1";
   // The detection of added images (U03), answered as the API does: a run whose steps have finished.
@@ -35,7 +34,7 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
   const outlines:Record<string,number[][][]>={nuclei:[[[2,2],[14,2],[14,14],[2,14]],[[17,17],[30,17],[30,30],[17,30]]],nucleoli:[[[6,6],[10,6],[10,10],[6,10]],[[21,21],[26,21],[26,26],[21,26]]]};
   // Two groups of one run, one field each: the view opens side by side.
   const experiment={version:"1.0.0",layout:"pair",groups:[{id:"control",label:"対照"},{id:"treatment",label:"処理"}],control_group_id:"control",
-    runs:[{id:"run1",label:"Run1",performed_on:null,acquired_on:"2026-01-01"}],independence_confirmed:true,fields:{f1:{group_id:"control",run_id:"run1",sample:null,acquired_on:null},f2:{group_id:"treatment",run_id:"run1",sample:null,acquired_on:null}}};
+    runs:[1,2].slice(0,options.again?2:1).map(run=>({id:`run${run}`,label:`Run${run}`,performed_on:null,acquired_on:"2026-01-01"})),independence_confirmed:true,fields:Object.fromEntries(fieldIds.map((id,index)=>[id,{group_id:index%2?"treatment":"control",run_id:`run${index<2?1:2}`,sample:null,acquired_on:null}]))};
   const spec=options.pair?{channel_assignment_version:1,target:"nuclei",settings:{nucleolarDefinition:{source:"ncl",marker:"c2",algorithm:"legacy"}},processing:null,measurement:null,experiment}:null;
   // Two saved comparisons of the nuclei, the newer of the mean NPM1 intensity; the numbers only feed the text.
   const interval=(estimate:number)=>({estimate,ci_low:estimate-5,ci_high:estimate+5,confidence_level:.95,basis:"basis",unavailable_reason:null});
@@ -98,6 +97,9 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     // The nucleus table (the default table of the nuclei): one row per nucleus, every stain, no nucleoli.
     if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:[1,2],mean:channel=>mean(fid,channel)}));}
     if(path.endsWith("/region-masks"))return json(outlined(path));
+    // With what it was drawn from, the two groups are drawn again on one shared range.
+    const plane=(fid:string)=>({channel_id:url.searchParams.get("channel_id"),dtype:"uint8",value_basis:"native-grayscale",constant_plane:false,source_min:0,source_max:200,percentile_low_value:0,percentile_high_value:Number(fid.slice(1))*40,normalization_span:Number(fid.slice(1))*40,display_black_value:0,display_white_value:Number(fid.slice(1))*40});
+    if(path.endsWith("/preview")&&options.again){const fid=path.split("/")[3];Object.assign(headers,{"Access-Control-Expose-Headers":"X-Cytellect-Preview-Display","X-Cytellect-Preview-Display":JSON.stringify({version:"1.0.0",field_id:fid,requested_channel:url.searchParams.get("channel_id"),composite:false,gain:1,scope:"whole-plane",mode:"per-plane-percentile",low_percentile:1,high_percentile:99,planes:[plane(fid)]})});}
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${url.searchParams.get("channel_id")==="c1"?"#555":"#999"}"/></svg>`});
     const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
     // A comparison saved without a workspace selection (#284 W1: the n breakdown reads it when present).
@@ -298,6 +300,22 @@ test("on a low window no control lies over the table, and a phone's strip keeps 
 });
 
 // The button pressed disappears with the start of a drawing, and the focus with it: the keys did nothing until the image was clicked (#347).
+test("side by side, a refused drawing comes back on its own image, also when another run was looked at meanwhile",async({page,context})=>{
+  await imageWorkspace(context,page,{pair:true,again:true});let free=()=>{};const held=new Promise<void>(done=>{free=done;});
+  await page.route("**/v1/session",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:JSON.stringify({authenticated:true,retention_hours:24,corrections:true})}));
+  await page.route("**/region-corrections",async route=>{await held;await route.fulfill({status:422,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:'{"detail":"overlap_requires_explicit_merge"}'});});
+  await page.goto("/workspace?id=w");const pane=page.getByRole("region",{name:"処理",exact:true}),view=pane.getByLabel(/の画像操作$/),drawn=pane.locator("svg polygon:not([data-context])"),why=page.getByRole("alert").filter({hasText:/./}),run=page.getByRole("combobox",{name:"実験回",exact:true});
+  await pane.getByRole("button",{name:"領域を描画",exact:true}).click();const box=(await view.boundingBox())!;for(const [x,y] of [[.3,.3],[.6,.3],[.6,.6]])await page.mouse.click(box.x+box.width*x,box.y+box.height*y);
+  const points=await drawn.last().getAttribute("points");await pane.getByRole("button",{name:"描画を保存",exact:true}).click();await run.selectOption({label:"Run2"});free();
+  await expect(why).toContainText("視野 2：輪郭を保存できませんでした。");await why.getByRole("button",{name:"開く"}).click();
+  await expect(run.locator("option:checked")).toHaveText("Run1");await expect(why).toHaveText("保存できませんでした。ほかの領域と重なっています。");await expect(drawn.last()).toHaveAttribute("points",points!);
+  await expect(pane.getByRole("button",{name:"描画を保存",exact:true})).toBeEnabled();
+  // A drawing on each side: the rest of the page waits until both are done.
+  const other=page.getByRole("region",{name:/^対照/}),measure=page.getByRole("button",{name:"測定",exact:true});await other.getByRole("button",{name:"領域を描画",exact:true}).click();
+  await pane.getByRole("button",{name:"描画の取り消し",exact:true}).click();await expect(pane.getByRole("button",{name:"領域を描画",exact:true})).toBeEnabled();await expect(run).toBeDisabled();await expect(measure).toBeDisabled();
+  await other.getByRole("button",{name:"描画の取り消し",exact:true}).click();await expect(run).toBeEnabled();await expect(measure).toBeEnabled();
+});
+
 test("a drawing takes its keys from the start and gives the focus back at its end",async({page,context})=>{
   await imageWorkspace(context,page,{pair:true});
   const edits:Record<string,unknown>[]=[],headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,OPTIONS"});

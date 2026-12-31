@@ -117,6 +117,9 @@ test("a drawing over another region comes back with the reason, the keys work, a
   const go = await hold(page, "**/region-corrections"); await draw(page, 60, 60); await save(page); await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "統計", exact: true }).click(); go();
   await expect(why).toContainText("輪郭を保存できませんでした。描画は保持しています。"); await why.getByRole("button", { name: "開く" }).click();
   await expect(why).toContainText("ほかの領域と重なっています。"); await expect(button(page, "描画を保存")).toBeEnabled();
+  // It can be given up from there as well.
+  await button(page, "描画の取り消し").click(); await draw(page, 60, 60); const once = await hold(page, "**/region-corrections"); await save(page); await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "統計", exact: true }).click(); once();
+  await why.getByRole("button", { name: "描画を破棄" }).click(); await expect(why).toHaveCount(0); await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "画像", exact: true }).click(); await expect(button(page, "領域を描画")).toBeEnabled(); await expect(outlines(page)).toHaveCount(1);
 });
 
 test("a correction goes on while another analysis is opened, and is there on the way back", async ({ page }) => {

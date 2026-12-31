@@ -208,7 +208,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const drag = useRef<{pointer: number; x: number; y: number; camera: Camera; moved: boolean} | null>(null);
   const suppressClick = useRef(false);
   const source = `${src}:${width}:${height}`;
-  const identity = `${editingKey ?? ""}:${source}`, drawnOn = (operation: EditDraft["operation"]) => place && operation !== "background" ? `${place}:${source}` : identity;
+  const identity = `${editingKey ?? ""}:${source}`, drawnOn = (operation: EditDraft["operation"]) => place && operation !== "background" ? place : identity;
   const imageSize = {width, height};
   const whole = reviewImageFit(imageSize, available);
   // 画像全体を表示 switches to the whole-image fit, which keeps following viewport size changes.
@@ -235,6 +235,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const held = new Set([...underWay.flatMap(one => one.ids), ...leaving]), locked = selected !== undefined && held.has(selected), quiet = underWay.length > 0 || !!changing;
   const selectedExists = selected !== undefined && contours.some(contour => contour.id === selected);
   const canSave = !!draft && !stale && !blocked && (draft.operation === "merge" ? draft.merged.length >= 2 : new Set(draft.polygon.map(point => point.join(","))).size >= 3);
+  useEffect(() => {setError(current => current === HELD ? "" : current);}, [selected]);
   const error = said === HELD && !held.size ? "" : said;
   const whyNot = [undeleted, refused].flatMap(one => one?.reason ? [[one === undeleted ? "削除できませんでした。" : draft && draft.sent !== one.id ? "前の描画を保存できませんでした。" : "保存できませんでした。", one.reason]] : []);
   const outlines = useMemo(() => contours.map(contour => ({outline: {id: String(contour.id), points: contour.points}, state: "included" as const})), [contours]);
@@ -477,7 +478,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       onPointerDown={event => {
         if (event.button !== 0) return;
         if (draft) {
-          if (performance.now() < opens.current) return;
+          if (draft.sent && performance.now() < opens.current) return;
           if (!blocked && !stale && draft.operation !== "merge") {const point = sourcePoint(event); if (point) {event.preventDefault(); event.currentTarget.focus(); drawingPointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); setDraft({...draft, polygon: [...draft.polygon, point]});}}
           return;
         }
