@@ -258,6 +258,17 @@ counted in one line (「1 枚は NPM1 なので、この図に入らない」, �
 The public demo shows the distribution of a stain whose comparison it has not recorded.
 Numeric CSV import handles already measured assays; no instrument-specific processing.
 
+### Brightness at its limit
+
+Where regions of an image reach the largest brightness that it can hold ([saturation/1.0.0](methods.md#saturated-pixels-saturation100)),
+the image has a small mark at its corner, with their share on it (「上限 63%」) and the whole in its title and for screen readers
+(「明るさが上限に達した核：22 個（63%）」). It speaks of the stain shown; in a colour merge each stain is named and the largest share
+stands on it. A card of the list has the mark without the share. A result saved by an earlier version gives the mark
+without a number until its image is on the screen. The mark asks nothing and holds nothing back.
+The limit itself and where it was found stand below the image beside the pixel size (「上限：4,095（画素の値から）」; on a narrow screen
+the number alone). A file of 16 bits that neither records the bits of its detector nor has a region at its limit shows none: the
+end of the file, 65,535, need not be that of the detector. The counts for each group stand at the comparison and in the legend.
+
 ### What the screen reads
 
 An experiment can hold a thousand images (requirement I07), so the screen reads the images, outlines and values that are

@@ -4534,6 +4534,13 @@ export interface components {
              */
             saturated: string[];
             /**
+             * Saturated Regions
+             * @description How many regions those are, by channel; empty where an earlier version saved the result
+             */
+            saturated_regions?: {
+                [key: string]: number;
+            };
+            /**
              * Channel Provenance
              * @description What each channel, named by its ID, was measured from
              */

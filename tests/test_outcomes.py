@@ -82,8 +82,8 @@ def test_an_outcome_repeats_what_was_measured_the_outlines_and_the_first_reasons
     assert analysis_outcome(report) == {
         "version": 2, "measured": ["b", "a"], "masks": report["field_masks"], "failures": {"failed": "first"},
         # Without its rows: the counts the screen shows (tests/test_many_fields.py has the saturated and the excluded).
-        "fields": {"b": {"regions": 1, "channels": ["actin"], "saturated": [], "provenance": []},
-                   "a": {"regions": 0, "channels": [], "saturated": [], "provenance": []}}}
+        "fields": {"b": {"regions": 1, "channels": ["actin"], "saturated": [], "saturated_regions": {}, "provenance": []},
+                   "a": {"regions": 0, "channels": [], "saturated": [], "saturated_regions": {}, "provenance": []}}}
     assert analysis_outcome({}) == {"version": 2, "measured": [], "masks": {}, "failures": {}, "fields": {}}
 
 

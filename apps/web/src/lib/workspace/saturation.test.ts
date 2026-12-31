@@ -1,0 +1,63 @@
+import {describe, expect, it} from "vitest";
+import type {MeasuredChannelProvenance, SavedResult} from "./api-adapter";
+import {atLimitIn, atLimitMark, atLimitShare, limitText} from "./saturation";
+import {withoutRegions} from "./result-regions";
+
+const row = (region_id: number, channel_id: string, storage_limit_fraction: number | null = 0) => ({region_id, channel_id, storage_limit_fraction, acquisition_saturation_fraction: null});
+const rows = [...Array(24)].flatMap((_, index) => [row(index + 1, "dapi"), row(index + 1, "gfp", index < 2 ? 0.01 : 0), row(index + 1, "sum", null)]);
+const whole = {rows, exclusions: [{region_id: 1}], masks: {regions: [...Array(24)].map((_, index) => ({id: index + 1, points: []}))}} as unknown as SavedResult;
+
+describe("the regions of an image that reach the largest brightness it can hold", () => {
+  it("counts them among those that are not excluded, also when the regions are not read", () => {
+    for (const result of [whole, withoutRegions(whole)]) {
+      expect(atLimitIn(result, "gfp")).toEqual({count: 1, of: 23});
+      expect(atLimitIn(result, "dapi")).toBeNull();expect(atLimitIn(result, "sum")).toBeNull();
+    }
+    expect(atLimitIn(undefined, "gfp")).toBeNull();
+  });
+  it("marks an image of a summary without counts, and gives it no number", () => {
+    const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["dapi", "gfp"], saturated: ["gfp"]}} as SavedResult;
+    expect(atLimitIn(earlier, "gfp")).toEqual({count: null, of: 23});expect(atLimitIn(earlier, "dapi")).toBeNull();
+  });
+  it("never rounds some regions to none", () => {
+    expect([atLimitShare(1, 200), atLimitShare(2, 200), atLimitShare(200, 200), atLimitShare(199, 200)]).toEqual(["1% 未満", "1%", "100%", "99%"]);
+  });
+});
+
+describe("the limit in words", () => {
+  it("does not give the end of a file of 16 bits as that of the detector where no value reaches it: 12 bits may lie in it", () => {
+    expect(limitText({...whole, channelProvenance: [{channel: {channel_id: "dapi"}, storage_maximum: 65535}]}, "dapi")).toBeNull();
+    expect(limitText({...whole, channelProvenance: [{channel: {channel_id: "dapi"}, storage_maximum: 65535, saturation: {limit: 65535, found_by: "type", of_added_planes: true}}]}, "dapi")).toBeNull();
+    expect(limitText({...whole, channelProvenance: [{channel: {channel_id: "dapi"}, storage_maximum: 255}]}, "dapi")).toEqual({limit: "255", from: "ファイルの形式"});
+  });
+  const said = (one: object, channel: object = {}) => limitText({...whole, channelProvenance: [{channel: {channel_id: "gfp", ...channel}, dtype: "uint16", storage_maximum: 65535, ...one} as MeasuredChannelProvenance]}, "gfp");
+  it("says where it was found", () => {
+    expect(said({saturation: {limit: 4095, found_by: "values"}})).toEqual({limit: "4,095", from: "画素の値から"});
+    expect(said({saturation: {limit: 4095, found_by: "recorded_bits"}})).toEqual({limit: "4,095", from: "ファイルの記録"});
+    expect(said({})).toEqual({limit: "65,535", from: "ファイルの形式"});
+    expect(said({storage_maximum: 255})).toEqual({limit: "255", from: "ファイルの形式"});
+    expect(said({}, {acquisition_saturation_value: 4000})).toEqual({limit: "4,000", from: "入力"});
+    expect(said({saturation: {limit: null, found_by: null}})).toEqual({limit: "不明", from: null});
+    expect(said({saturation: {limit: 4095, found_by: "values", of_added_planes: true}})).toEqual({limit: "4,095", from: "Z の各面、画素の値から"});
+  });
+  it("says nothing where no brightness was measured, nothing is known of the stain, or the regions are not read", () => {
+    expect(limitText({...whole, protocol: "2.0.0", channelProvenance: [{channel: {channel_id: "gfp"}, storage_maximum: 255}]}, "gfp")).toBeNull();
+    expect(limitText(whole, "gfp")).toBeNull();expect(limitText(undefined, "gfp")).toBeNull();
+    expect(limitText({...withoutRegions(whole), channelProvenance: [{channel: {channel_id: "gfp"}, storage_maximum: 255}]}, "gfp")).toBeNull();
+  });
+});
+
+describe("the mark at the corner of an image", () => {
+  it("says the share on it and the whole in its title, and is absent where no region reaches the limit", () => {
+    expect(atLimitMark(whole, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "上限 4%", title: "明るさが上限に達した核：1 個（4%）"});
+    expect(atLimitMark(whole, [{id: "dapi", name: "DAPI"}], "核")).toBeNull();expect(atLimitMark(undefined, [{id: "gfp", name: "GFP"}], "核")).toBeNull();
+  });
+  it("names the stains of a colour merge, and shows the largest share", () => {
+    const two = {...whole, rows: [...rows, ...[1, 2, 3, 4].map(id => row(id, "npm1", 0.5))]} as unknown as SavedResult;
+    expect(atLimitMark(two, ["dapi", "gfp", "npm1"].map(id => ({id, name: id.toUpperCase()})), "核")).toEqual({text: "上限 100%", title: "GFP：明るさが上限に達した核：1 個（4%）\nNPM1：明るさが上限に達した核：3 個（100%）"});
+  });
+  it("has no number for a result saved by an earlier version", () => {
+    const earlier = {...withoutRegions(whole), summary: {regions: 24, channels: ["gfp"], saturated: ["gfp"]}} as SavedResult;
+    expect(atLimitMark(earlier, [{id: "gfp", name: "GFP"}], "核")).toEqual({text: "上限", title: "明るさが上限に達した核があります"});
+  });
+});

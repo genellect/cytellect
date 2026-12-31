@@ -114,7 +114,7 @@ def test_the_results_of_all_fields_are_listed_without_their_regions(many):
     revision = app.state.store.one(revisions, id=sources[ids[3]])
     summary = next(result for result in results if result["field_id"] == ids[3])
     report = read_json(app.state.store.safe_path(revision["result_dir"], "measurements.json"))
-    assert summary["regions"] == 1 and summary["channels"] == ["actin"] and summary["saturated"] == []
+    assert summary["regions"] == 1 and summary["channels"] == ["actin"] and summary["saturated"] == [] and summary["saturated_regions"] == {}
     assert summary["mask_revision_id"] == report["field_masks"][ids[3]]["mask_revision_id"]
     assert summary["protocol_version"] == report["protocol_version"] == "3.0.0" and summary["measurement"] == RAW
     assert summary["channel_provenance"] == [{**source, "channel": {"channel_id": source["channel"]["channel_id"]}}
@@ -126,6 +126,15 @@ def test_the_results_of_all_fields_are_listed_without_their_regions(many):
         with app.state.store.transaction() as conn:
             conn.execute(update(revisions).where(revisions.c.id == revision["id"]).values(outcome=outcome))
         assert next(result for result in client.get(f"/v1/workspaces/{wid}/adopted-results").json() if result["field_id"] == ids[3]) == summary
+    # One that was saved before the saturated regions were counted names their channels alone, and its report is not read for it.
+    earlier = {**whole, "fields": {fid: {**{key: value for key, value in counted.items() if key != "saturated_regions"}, "saturated": ["actin"]}
+                                   for fid, counted in whole["fields"].items()}}
+    with app.state.store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == revision["id"]).values(outcome=earlier))
+    known = next(result for result in client.get(f"/v1/workspaces/{wid}/adopted-results").json() if result["field_id"] == ids[3])
+    assert (known["saturated"], known["saturated_regions"]) == (["actin"], {})
+    with app.state.store.transaction() as conn:
+        conn.execute(update(revisions).where(revisions.c.id == revision["id"]).values(outcome=whole))
 
 
 def test_a_summary_counts_regions_and_names_channels_with_saturated_pixels():
@@ -134,11 +143,12 @@ def test_a_summary_counts_regions_and_names_channels_with_saturated_pixels():
 
     table = {"rows": [row(1, "a"), row(1, "b", .2), row(2, "a", 0, .1), row(2, "b"), row(3, "a", None), row(3, "b")], "channel_provenance": [{"channel": {"channel_id": "a", "label": "Actin"}, "dtype": "uint8"}]}
     assert analysis_outcome({"field_tables": {"f": table}})["fields"]["f"] == {
-        "regions": 3, "channels": ["a", "b"], "saturated": ["a", "b"], "provenance": [{"channel": {"channel_id": "a"}, "dtype": "uint8"}]}
+        "regions": 3, "channels": ["a", "b"], "saturated": ["a", "b"], "saturated_regions": {"a": 1, "b": 1}, "provenance": [{"channel": {"channel_id": "a"}, "dtype": "uint8"}]}
     # An excluded region is still counted as outlined, and its saturated pixels stop nothing.
     excluded = {"field_tables": {"f": table}, "exclusions": [{"field_id": "f", "region_id": 2}, {"field_id": "other", "region_id": 1}]}
     assert analysis_outcome(excluded)["fields"]["f"]["regions"] == 3
     assert analysis_outcome(excluded)["fields"]["f"]["saturated"] == ["b"]
+    assert analysis_outcome(excluded)["fields"]["f"]["saturated_regions"] == {"b": 1}
 
 
 def test_an_analysis_keeps_its_own_fields_assignments_only(tmp_path):

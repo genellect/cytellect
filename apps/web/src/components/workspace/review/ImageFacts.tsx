@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {fieldsText,pixelSizeText,settingsLine,type AcquisitionOverview} from "@/lib/workspace/acquisition";
+import type {LimitText} from "@/lib/workspace/saturation";
 import {unusedText,type UnusedMarks} from "@/lib/workspace/assignment-suggestions";
 import type {ReviewField} from "@/lib/workspace/review-preview";
 import type {ReadingChoice} from "@/lib/flow/image-reading";
@@ -23,7 +24,8 @@ export function pixelSizeSummary(fields:readonly ReviewField[]):{text:string;kno
 /** What the images' files say, below the images (genellect/cytellect#337): how the selected one was read, the pixel size the
  * areas are read with, which can be changed at any time, and whether the acquisition settings are the same in the records.
  * Nothing is confirmed. */
-export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSize,onRead,placed,unused=[],onPlaced}:{fields:readonly ReviewField[];selected?:string;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
+export function ImageFacts({fields,selected,limit=null,overview,groupOf,disabled,onPixelSize,onRead,placed,unused=[],onPlaced}:{fields:readonly ReviewField[];selected?:string;
+  /** The largest brightness that the image can hold in the stain shown, with where it was found (lib/workspace/saturation.ts). */limit?:LimitText|null;overview:AcquisitionOverview|null;groupOf:(fieldId:string)=>string|null|undefined;disabled:boolean;onPixelSize:(fieldIds:string[],x:number,y:number)=>Promise<unknown>;onRead:(fieldId:string,choice:ReadingChoice)=>void;
   /** Where the runs and groups were read; absent once they are the researcher's own. `onPlaced` opens 実験, where they are changed. */placed?:"folder"|"name"|null;
   /** Marks in the names that tell images of one group apart and were not used. */unused?:readonly UnusedMarks[];onPlaced?:()=>void}){
   const {text,known}=pixelSizeSummary(fields);
@@ -37,6 +39,7 @@ export function ImageFacts({fields,selected,overview,groupOf,disabled,onPixelSiz
   return <div className={styles.imageFacts}>
     {own?.read&&<ImageReading key={own.id} read={own.read} disabled={disabled} onRead={choice=>onRead(own.id,choice)}/>}
     <span>画素：{text} <button ref={opener} type="button" disabled={disabled} aria-expanded={open} onClick={()=>{setValue(known?String(Number(known.x.toPrecision(4))):"");setValueY(known&&known.x!==known.y?String(Number(known.y.toPrecision(4))):null);setScope("all");setOpen(!open);}}>{text==="記録なし"?"入力":"変える"}</button></span>
+    {limit&&<span title="これ以上の明るさは記録されません">上限：{limit.limit}{limit.from&&<span className={styles.limitFrom}>（{limit.from}）</span>}</span>}
     {overview&&<span>{settingsLine(overview.settings,ids=>fieldsText(ids,groupOf))}</span>}
     {(placed||unused.length>0)&&<span>{placed?<>群と実験回：{placed==="folder"?"フォルダー名":"ファイル名"}{unused.length>0&&`（${unusedText(unused)}）`}</>:unusedText(unused)} <button type="button" disabled={disabled} aria-label="群と実験回を変える" onClick={onPlaced}>{placed?"変える":"群と実験回を変える"}</button></span>}
     {open&&<form className={styles.pixelSize} role="dialog" aria-label="画素の大きさ" onSubmit={event=>{event.preventDefault();change();}} onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();close();}}}>

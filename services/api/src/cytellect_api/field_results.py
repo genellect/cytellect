@@ -32,6 +32,7 @@ class FieldResult(BaseModel):
     regions: int = Field(description="The outlined regions, excluded ones included")
     channels: list[str] = Field(description="The channels measured")
     saturated: list[str] = Field(description="The channels with a saturated pixel in a region that is not excluded")
+    saturated_regions: dict[str, int] = Field(default_factory=dict, description="How many regions those are, by channel; empty where an earlier version saved the result")
     channel_provenance: list[dict[str, Any]] = Field(description="What each channel, named by its ID, was measured from")
     stains: dict[str, str | None] = Field(description="Each channel's stain as the analysis recorded it")
     failure: str | None
@@ -48,6 +49,7 @@ def field_result(store, revision, fid) -> FieldResult:
         confirmed_channel_ids=config.get("confirmed_channel_ids", []),
         mask_revision_id=(outcome["masks"].get(fid) or {}).get("mask_revision_id"),
         regions=summary.get("regions", 0), channels=summary.get("channels", []), saturated=summary.get("saturated", []),
+        saturated_regions=summary.get("saturated_regions", {}),
         channel_provenance=summary.get("provenance", []),
         stains={channel["channel_id"]: channel.get("stain")
                 for channel in config["field_snapshot"][fid]["image_info"]["channels"]},

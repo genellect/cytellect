@@ -1,5 +1,6 @@
 import type {MeasurementRow} from "../../../lib/workspace/api-adapter";
 import {comparisonRequest, comparisonSelection, FIELD_SUMMARY_METRICS, type ComparisonChoices, type ComparisonMetric, type Metadata, type GfpSelectionChoice} from "../../../lib/workspace/comparison-adapter";
+import {atLimitShare} from "../../../lib/workspace/saturation";
 import {metricUsesChannel} from "../../../lib/workspace/metric-catalog";
 import {defaultFigureEdits} from "../../../lib/figure-controls";
 import type {AssociationRequest} from "../../../lib/common-statistics";
@@ -115,8 +116,7 @@ export const resultAtLimit = (saturation: readonly Saturation[] | null | undefin
  * regions alone, both are said, as in the figure's Methods: 「DMSO 3 個（1%）と不明 150 個（50%）」. */
 export function atLimitLine(groups: readonly AtLimit[], region: string): string {
   if (!groups.some(({count, unknown}) => count > 0 || unknown > 0)) return "";
-  const share = (count: number, of: number) => count * 100 < of ? "1% 未満" : `${Math.round(count * 100 / of)}%`;
-  const number = (count: number, of: number) => count ? `${count} 個（${share(count, of)}）` : "0 個";
+  const number = (count: number, of: number) => count ? `${count} 個（${atLimitShare(count, of)}）` : "0 個";
   return `明るさが上限に達した${region}：${groups.map(({group, count, of, unknown}) => `${group && `${group} `}${unknown && unknown === of ? "不明" : `${number(count, of)}${unknown ? `と不明 ${number(unknown, of)}` : ""}`}`).join("、")}`;
 }
 /** Figure series are exactly the analysed groups: fields for a distribution, the
