@@ -9,7 +9,7 @@ import {expect,test,type BrowserContext,type Locator,type Page} from "@playwrigh
  * NPM1, with adopted nuclei and nucleoli; optionally a two-group design (`pair`), two saved comparisons
  * (`saved`), and images that are added, named f3, f4 …; `read`: what of the reading of the images changes their brightness.
  * Transport and display only; the fixed records and display pixels are not microscopy acceptance. */
-async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string}={}){
+async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:boolean;saved?:boolean;aiState?:"unconfigured";previous?:boolean;serviceCheck?:"compatible"|"incompatible";read?:string;/** So many nuclei and nucleoli in each image, in rows of twenty. */many?:number}={}){
   const unexpected:string[]=[],discussions:Record<string,unknown>[]=[];
   const checks:Record<string,unknown>[]=[];
   const fieldIds=["f1","f2"];
@@ -33,6 +33,8 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
   // Each field and channel has its own mean, so a table shows which stain and field its rows measure.
   const mean=(fid:string,channel:string)=>(fid==="f1"?100:200)+(channel==="c1"?11:22);
   const outlines:Record<string,number[][][]>={nuclei:[[[2,2],[14,2],[14,14],[2,14]],[[17,17],[30,17],[30,30],[17,30]]],nucleoli:[[[6,6],[10,6],[10,10],[6,10]],[[21,21],[26,21],[26,26],[21,26]]]};
+  if(options.many)outlines.nuclei=outlines.nucleoli=Array.from({length:options.many},(_,index)=>{const x=1+index%20*1.5,y=1+Math.floor(index/20)*1.5;return [[x,y],[x+1,y],[x+1,y+1],[x,y+1]];});
+  const numbers=outlines.nuclei.map((_,index)=>index+1);
   // Two groups of one run, one field each: the view opens side by side.
   const experiment={version:"1.0.0",layout:"pair",groups:[{id:"control",label:"対照"},{id:"treatment",label:"処理"}],control_group_id:"control",
     runs:[{id:"run1",label:"Run1",performed_on:null,acquired_on:"2026-01-01"}],independence_confirmed:true,fields:{f1:{group_id:"control",run_id:"run1",sample:null,acquired_on:null},f2:{group_id:"treatment",run_id:"run1",sample:null,acquired_on:null}}};
@@ -90,13 +92,13 @@ async function imageWorkspace(context:BrowserContext,page:Page,options:{pair?:bo
     const figure=saved.find(value=>path===`/v1/jobs/${value.job}/files/figure.svg`);
     if(figure)return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><text x="20" y="40">Saved figure ${figure.job}</text></svg>`});
     // One field of a revision in one request (#317 A4): what the three reads it replaces answer.
-    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:[1,2].flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
+    const measured=(path:string)=>{const rid=path.split("/")[3],fid=owner(rid);return {revision_id:rid,protocol_version:"3.0.0",measurement:{version:"1.1.0",mode:"raw_intensity"},field_failures:[],exclusions:[],field_tables:{[fid]:{rows:numbers.flatMap(region_id=>["c1","c2"].map(channel_id=>({region_id,channel_id,area_px:region_id*10,area_um2:null,mean:mean(fid,channel_id),median:mean(fid,channel_id),integrated:mean(fid,channel_id)*10})))}}};},outlined=(path:string)=>{const rid=path.split("/")[3];return {regions:outlines[rid.startsWith("n")?"nucleoli":"nuclei"].map((points,index)=>({id:index+1,points})),metadata:{mask_revision_id:`mask-${rid}`}};};
     if(path.endsWith("/region-result")){const base=path.replace(/\/region-result$/,""),rid=base.split("/")[3],config:{recipe?:unknown;measurement?:unknown;backgrounds?:unknown;confirmed_channel_ids?:unknown}|undefined=revisions.find(value=>value.id===rid)?.config;
       return json({report:measured(`${base}/region-measurements`),masks:outlined(`${base}/region-masks`),config:{recipe:config?.recipe??null,measurement:config?.measurement??null,backgrounds:config?.backgrounds??{},confirmed_channel_ids:config?.confirmed_channel_ids??[]}});}
     if(path.endsWith("/region-measurements"))return json(measured(path));
     if(path.endsWith("/compartment-ledger")){const rid=path.split("/")[3];return json({policy:"unresolved-as-missing/1.0.0",fields:{[owner(rid)]:{nuclei:2,resolved:2,missing:{},excluded:0}}});}
     // The nucleus table (the default table of the nuclei): one row per nucleus, every stain, no nucleoli.
-    if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:[1,2],mean:channel=>mean(fid,channel)}));}
+    if(path.endsWith("/nucleus-table")){const fid=url.searchParams.get("field_id")??"f1";return json(nucleusTableFixture({fieldId:fid,revision:path.split("/")[3],channels,nuclei:numbers,mean:channel=>mean(fid,channel)}));}
     if(path.endsWith("/region-masks"))return json(outlined(path));
     if(path.endsWith("/preview"))return route.fulfill({headers,contentType:"image/svg+xml",body:`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${url.searchParams.get("channel_id")==="c1"?"#555":"#999"}"/></svg>`});
     const record=revisions.find(value=>path.endsWith(`/revisions/${value.id}`));if(record)return json(record);
@@ -250,6 +252,44 @@ test("nucleoli open on the marker with the nuclei outlined faintly, in one field
   await expect(page.locator("svg path[data-region]")).toHaveCount(2);
   await expect(page.locator("svg polygon[class*=context]")).toHaveCount(2);
   expect(fixture.unexpected).toEqual([]);
+});
+
+/** Where the image stands, and whether the chosen row is seen in its table. */
+async function chosen(page:Page){
+  return page.evaluate(()=>{const row=document.querySelector("tr[aria-selected=true]"),image=document.querySelector("svg[aria-roledescription='画像']")!.getBoundingClientRect();
+    if(!row)return {top:image.top,row:null,seen:false};
+    let box=row.parentElement!;while(!/auto|scroll/.test(getComputedStyle(box).overflowY))box=box.parentElement!;
+    const place=row.getBoundingClientRect(),room=box.getBoundingClientRect(),head=row.closest("table")!.tHead!.querySelector("th")!.getBoundingClientRect();
+    return {top:image.top,row:row.querySelector("button")!.textContent,seen:place.top>=Math.max(room.top,head.bottom)-1&&place.bottom<=Math.min(room.bottom,innerHeight)+1};});
+}
+for(const [width,height] of [[1440,900],[1100,700],[1920,1080],[1440,520]] as const)
+  test(`a nucleus far down in the list is chosen and seen in the table without moving the image (${width} × ${height})`,async({page,context})=>{
+    await page.setViewportSize({width,height});
+    await imageWorkspace(context,page,{many:300});await page.goto("/workspace?id=w");
+    const image=page.getByRole("group",{name:"視野 1 DAPI",exact:true}),table=page.getByRole("table");
+    await expect(table.getByRole("button",{name:"300",exact:true})).toBeAttached();
+    const {top}=await chosen(page);
+    await image.getByRole("button",{name:/^領域 274( |$)/}).click();
+    await expect.poll(()=>chosen(page)).toEqual({top,row:"274",seen:true});
+    // By the keyboard, and back to the first.
+    for(const number of ["260","3"]){await image.getByRole("button",{name:new RegExp(`^領域 ${number}( |$)`)}).focus();await page.keyboard.press("Enter");
+      await expect.poll(()=>chosen(page)).toEqual({top,row:number,seen:true});}
+    // The table is scrolled by hand beside the image, and a row chooses its nucleus there.
+    const last=table.getByRole("button",{name:"300",exact:true});await table.hover();await page.mouse.wheel(0,20000);
+    await expect(last).toBeInViewport();expect((await chosen(page)).top).toBe(top);
+    await last.click();await expect(image.getByRole("button",{name:/^領域 300( |$)/})).toHaveAttribute("aria-pressed","true");
+    expect(await chosen(page)).toEqual({top,row:"300",seen:true});
+    // So it is with the table of the channel, and of the nucleoli.
+    await page.getByRole("button",{name:"このチャンネル"}).click();await image.getByRole("button",{name:/^領域 150( |$)/}).click();
+    await expect.poll(()=>chosen(page)).toEqual({top,row:"150",seen:true});
+  });
+
+test("on a phone in two views a chosen nucleus is brought into its table without taking the image away",async({page,context})=>{
+  await page.setViewportSize({width:390,height:844});
+  await imageWorkspace(context,page,{many:300,pair:true});await page.goto("/workspace?id=w");
+  const nucleus=page.getByRole("button",{name:/^領域 274( |$)/}).first();await nucleus.waitFor();
+  const {top}=await chosen(page);await nucleus.click();
+  await expect.poll(async()=>(await chosen(page)).row).toBe("274");expect((await chosen(page)).top).toBe(top);
 });
 
 test("side by side, each pane offers the outline tools of one field",async({page,context})=>{

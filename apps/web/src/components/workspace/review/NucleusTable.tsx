@@ -1,5 +1,6 @@
 "use client";
 import {Fragment,useEffect,useRef,useState,type ReactNode} from "react";
+import {useChosenRowInView} from "./chosen-row";
 import type {NucleusTableData} from "@/lib/workspace/api-adapter";
 import type {RequestedMetric} from "@/lib/workspace/requested-metric";
 import {headerParts,nucleusTableKey,nucleusTableView,type NucleusTableChannel,type NucleusTableGate} from "./nucleus-table-model";
@@ -15,7 +16,7 @@ export function NucleusTable({table,channels,gate,request,candidates,selected,on
   const body=useRef<HTMLTableSectionElement>(null);
   const [saving,setSaving]=useState(""),[saveError,setSaveError]=useState("");
   async function save(){if(!onSave||saving)return;setSaving("保存中…");setSaveError("");try{await onSave();}catch(error){setSaveError(error instanceof Error?error.message:String(error));}finally{setSaving("");}}
-  useEffect(()=>{if(selected!==undefined)body.current?.querySelector("tr[aria-selected=true]")?.scrollIntoView({block:"nearest"});},[selected]);
+  useChosenRowInView(body,selected);
   const view=nucleusTableView(table,channels,gate,request,candidates);
   return <>
     {/* The ledger accounts for every nucleus; it is one line that opens to its full text, beside the ZIP of the saved
