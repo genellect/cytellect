@@ -221,7 +221,7 @@ def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
         return version
 
     monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=said))
-    monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
+    monkeypatch.setattr(yard.urllib.request, "build_opener", None)  # A service is first asked who the tool is there, and nothing before that.
 
     def play(listed, experiment, args, cache, session):
         played.append(args.version)

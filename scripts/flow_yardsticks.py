@@ -291,8 +291,8 @@ def main(arguments: list[str] | None = None) -> int:
         if name == "run":
             command.add_argument("--origin", default="http://localhost:3000")
             command.add_argument("--invitation", default="", help="the code `dev.py serve` prints; needed once")
-            command.add_argument("--session-added", action="store_true", help="the proxy of the development environment adds the session to every request for the host of --origin (docs/varied-images.md)")
-            command.add_argument("--session-file", type=Path, help="holds the session of somebody who is signed in to the Web service at --origin; or the variable CYTELLECT_WEB_SESSION does")
+            command.add_argument("--session-added", action="store_true", help="the test environment, as the check person alone: the proxy of the development environment adds its session to every request for the host of --origin (docs/varied-images.md)")
+            command.add_argument("--session-file", type=Path, help="the stack of this computer (scripts/cloud_stack.py --session-file): the file with the session of its made-up person; or the variable CYTELLECT_WEB_SESSION holds it")
             command.add_argument("--minutes", type=float, default=15, help="the longest one experiment may take; after that the product has failed")
             command.add_argument("--keep", action="store_true", help="leave the built files in the cache and the workspaces in the product")
     commands.add_parser("table").add_argument("results", type=Path)
@@ -325,13 +325,8 @@ def main(arguments: list[str] | None = None) -> int:
         import web_access
 
         session = web_access.given(args.origin, args.session_file, args.session_added)
-    local = urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
-    try:  # A local address is never asked through a proxy.
-        urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else [])).open(args.origin, timeout=60).close()
-    except OSError as error:
-        raise SystemExit(f"No Cytellect answers at the address of --origin ({type(error).__name__}); start one first, see CONTRIBUTING.md") from None
     args.version, service = version(), None
-    if session:
+    if session:  # It asks as the tool does, and first of all who it is there: some services refuse a program that says no more than its language.
         service = web_access.web_api(session)
 
         def now() -> str | None:
@@ -346,6 +341,12 @@ def main(arguments: list[str] | None = None) -> int:
             raise SystemExit("The service does not answer")
         if not web_access.known(says):  # Nobody can tell which state that is: its records are not put together with those of another run.
             args.version = f"{says} ({datetime.datetime.now().isoformat(timespec='seconds')})"
+    else:
+        local = urllib.parse.urlsplit(args.origin).hostname in ("localhost", "127.0.0.1")
+        try:  # A local address is never asked through a proxy.
+            urllib.request.build_opener(*([urllib.request.ProxyHandler({})] if local else [])).open(args.origin, timeout=60).close()
+        except OSError as error:
+            raise SystemExit(f"No Cytellect answers at the address of --origin ({type(error).__name__}); start one first, see CONTRIBUTING.md") from None
     for experiment in chosen:
         record = play(listed, experiment, args, cache, session)
         if service is not None and (then := now()) != says:

@@ -1,12 +1,13 @@
-"""The Web service as the tools speak to it (scripts/variety_run.py, scripts/flow_yardsticks.py): as somebody who is signed in, whose
-files go straight to the storage, as those of the screens do (apps/web/src/lib/workspace/file-ways.ts).
+"""The Web service as the tools speak to it (scripts/variety_run.py, scripts/flow_yardsticks.py): with a session, and with files that go
+straight to the storage, as those of the screens do (apps/web/src/lib/workspace/file-ways.ts). Nobody's own session is ever asked for.
 
-The session is whatever the browser of a signed-in person holds. It comes from the variable CYTELLECT_WEB_SESSION or from a file outside
-the checkout, never from the command line, which other programs see. It is sent to the one address that was given and to no other, over
-https or to this computer, and is neither printed nor written down.
+The test environment is entered with --session-added, as the check person alone (`check-person` of scripts/cloud_setup.py). No program
+here has that session: the proxy of the development environment adds it to every request for that one host (a network secret, the header
+Cookie), after the request has left this computer. Whose it is, is asked before anything else, and with any other the tool stops.
 
-Or no program here has it at all: with --session-added the proxy of the development environment adds it to every request for that one
-host (a network secret, the header Cookie), after the request has left this computer.
+The stack of this computer (scripts/cloud_stack.py) writes a session of its made-up people into a file outside the checkout. It comes from
+there or from the variable CYTELLECT_WEB_SESSION, never from the command line, which other programs see. It is sent to this computer alone,
+and is neither printed nor written down.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ VARIABLE, COOKIE = "CYTELLECT_WEB_SESSION", "__Host-cytellect-session"
 ADDED = "CYTELLECT_WEB_SESSION_ADDED"  # tells the browser of flow-researcher.mjs that the session comes on the way
 HERE = ("localhost", "127.0.0.1")
 TRIES, WAITS = 5, (1, 2, 4, 8)  # seconds
+CHECK_PERSON = ("check-a@cytellect.invalid", "確認用 A")  # the address and the laboratory: those of scripts/cloud_setup.py, which has to stand alone
 GOOD_SECONDS = 14 * 60  # for which an address of the storage is used; the storage takes it for 15 minutes
 PIECE = 1024 * 1024  # bytes of a file that are read at once
 AGAIN = (429, 502, 503, 504)  # who answers so cannot answer now, and has done nothing
@@ -106,7 +108,12 @@ def given(origin: str, file: Path | None, added: bool = False) -> Session | None
         if file.is_relative_to(ROOT):
             raise SystemExit("The file of the session must be outside the checkout")
         value = file.read_text(encoding="utf-8")
-    return None if value is None else Session(origin, value.strip())  # an empty one is a mistake, and is refused
+    if value is None:
+        return None
+    if urlsplit(origin).hostname not in HERE:
+        raise SystemExit("The value of a session goes to the stack of this computer alone (scripts/cloud_stack.py). The test environment is entered "
+                         "with --session-added, as the check person")
+    return Session(origin, value.strip())  # an empty one is a mistake, and is refused
 
 
 # --- what a run asks of the service --------------------------------------------------------------------------------------
@@ -287,12 +294,17 @@ class WebApi(build.Api):
 
 
 def web_api(session: Session) -> WebApi:
+    """The service, once it has taken the session: where that is added on the way, only as the check person. Until then nothing is sent there
+    but this one question."""
     api = WebApi(session)
     try:
-        api.get("/v1/auth/web/me")
+        me = api.get("/v1/auth/web/me")
     except (Away, build.ApiError) as problem:
         raise SystemExit(f"The service does not take this session: {without_addresses(str(problem))}" + (
             ". Is it saved as a network secret of this environment, for this host?" if session.added else "")) from None
+    if session.added and (me.get("email"), (me.get("lab") or {}).get("name")) != CHECK_PERSON:  # and who it is is not said
+        raise SystemExit("The session that is added is not that of the check person in its own laboratory. Nothing was changed. Make one with "
+                         "`cloud_setup.py check-person` (docs/varied-images.md)")
     return api
 
 

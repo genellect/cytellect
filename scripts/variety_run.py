@@ -455,7 +455,7 @@ class Way:
     """One image on its way through the product."""
 
     def __init__(self, api, image: dict, files: list[tuple[str, Path]], output: Path):
-        self.api, self.image, self.files, self.output = api, image, files, output
+        self.api, self.image, self.files, self.output, self.keep = api, image, files, output, False
         self.failures: list[dict[str, str]] = []
         self.unchecked: list[str] = []
         self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
@@ -466,21 +466,24 @@ class Way:
             self.failures.append({"kind": kind, "said": said})
 
     def go(self) -> dict:
-        started, wid, meter = time.monotonic(), None, web_access.new_meter()
+        started, wid, meter, stays = time.monotonic(), None, web_access.new_meter(), self.keep
         opened = self.output / "open"
         try:
             wid = self.api.post("/v1/workspaces", {"title": self.image["id"]})["id"]
             opened.mkdir(exist_ok=True)
             (opened / wid).touch()
             self.through(wid)
-        except web_access.Away:
+        except (web_access.Away, KeyboardInterrupt):
+            stays = False  # there is no record that names it
             raise
         except Broken as end:
             self.fails(end.kind, str(end))
         except Exception as error:  # noqa: BLE001 (the other images follow)
             self.fails("stopped", f"{type(error).__name__}: {str(error)[:300]}")
         finally:
-            if wid is not None:
+            if wid is not None and stays:
+                self.record["analysis"] = wid
+            elif wid is not None:
                 left_behind(self.api, opened, wid)
         return {**self.said(started), "asked_of_service": meter.said()}
 
@@ -903,6 +906,7 @@ def run(args, images: list[dict]) -> int:
             for old in (args.output / "outlines").glob(f"{image['id']}-*.jpg"):
                 old.unlink()
             way, started = Way(api, image, files, args.output), time.monotonic()
+            way.keep = args.keep
             with turn:
                 under_way.add(image["id"])
             try:
@@ -926,6 +930,8 @@ def run(args, images: list[dict]) -> int:
             raise
         with turn:
             note(results, record)
+            if kept := record.get("analysis"):
+                (args.output / "open" / kept).unlink(missing_ok=True)  # else the next run would delete it
             under_way.discard(image["id"])
             if image["id"] in before:
                 before.remove(image["id"])
@@ -1047,4 +1053,4 @@ def estimate(catalog: dict, output: Path) -> str:
 
 def arguments(**given) -> SimpleNamespace:
     """What `run` needs of the command line, for the tests."""
-    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "session_added": False, "at_once": 1, "again": False, **given})
+    return SimpleNamespace(**{"here": True, "api": None, "origin": None, "invite": None, "local": False, "session_file": None, "session_added": False, "at_once": 1, "again": False, "keep": False, **given})

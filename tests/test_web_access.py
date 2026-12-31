@@ -19,7 +19,7 @@ import variety_run  # noqa: E402
 import web_access  # noqa: E402
 
 VALUE = "s" * 43  # of no service
-ORIGIN = "https://app.example"
+ORIGIN, LOCAL = "https://app.example", "http://localhost:8970"
 
 
 @pytest.fixture(autouse=True)
@@ -43,23 +43,74 @@ def test_a_session_goes_to_no_address_that_others_can_read(origin):
 
 
 def test_a_session_comes_from_outside_and_is_said_nowhere(monkeypatch, tmp_path):
-    assert web_access.given(ORIGIN, None) is None
+    assert web_access.given(LOCAL, None) is None
     monkeypatch.setenv(web_access.VARIABLE, VALUE)
-    session = web_access.given(ORIGIN, None)
+    session = web_access.given(LOCAL, None)
     assert session.environment() == {web_access.VARIABLE: VALUE} and VALUE not in repr(session)
     assert web_access.VARIABLE not in os.environ  # programs that are started later do not get it
     (tmp_path / "session").write_text(VALUE + "\n")
-    assert web_access.given("http://localhost:8970", tmp_path / "session").origin == "http://localhost:8970"
+    assert web_access.given(LOCAL, tmp_path / "session").origin == LOCAL
     with pytest.raises(SystemExit, match="outside the checkout"):
-        web_access.given(ORIGIN, ROOT / "README.md")
+        web_access.given(LOCAL, ROOT / "README.md")
     for nothing in ("", " \n"):  # what a shell or a workflow gives for a value that is not there
         monkeypatch.setenv(web_access.VARIABLE, nothing)
         with pytest.raises(SystemExit, match="not a session"):
-            web_access.given(ORIGIN, None)
+            web_access.given(LOCAL, None)
     (tmp_path / "session").write_text("something else")
     with pytest.raises(SystemExit) as refused:
-        web_access.given(ORIGIN, tmp_path / "session")
+        web_access.given(LOCAL, tmp_path / "session")
     assert "something else" not in str(refused.value)
+
+
+@pytest.mark.parametrize("origin", [ORIGIN, "https://localhost.example"])
+def test_the_value_of_a_session_goes_to_this_computer_alone(monkeypatch, tmp_path, origin):
+    """Nobody's own session is ever asked for: a service elsewhere is entered as the check person."""
+    (tmp_path / "session").write_text(VALUE)
+    with pytest.raises(SystemExit, match="this computer alone.*--session-added") as refused:
+        web_access.given(origin, tmp_path / "session")
+    assert VALUE not in str(refused.value)
+    monkeypatch.setenv(web_access.VARIABLE, VALUE)
+    with pytest.raises(SystemExit, match="this computer alone"):
+        web_access.given(origin, None)
+
+
+EMAIL, LAB = web_access.CHECK_PERSON
+OTHERS = [{"email": "somebody@example.org", "lab": {"name": LAB}}, {"email": EMAIL, "lab": {"name": "検証"}}, {"email": EMAIL, "lab": None}, {}]
+
+
+def entered(monkeypatch, me, session) -> list[str]:
+    """What the tool asks of a service that answers so to the question who it is there."""
+    asked, real = [], web_access.WebApi
+
+    def answer(request):
+        asked.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json=me)
+
+    def api(session):
+        made = real(session)
+        made.client._transport, made.client._mounts = httpx.MockTransport(answer), {}
+        return made
+
+    monkeypatch.setattr(web_access, "WebApi", api)
+    try:
+        web_access.web_api(session)
+    except SystemExit as problem:
+        asked.append(str(problem))
+    return asked
+
+
+def test_a_session_that_is_added_is_that_of_the_check_person_alone(monkeypatch):
+    added = web_access.given(ORIGIN, None, added=True)
+    assert entered(monkeypatch, {"email": EMAIL, "lab": {"name": LAB}}, added) == ["GET /v1/auth/web/me"]
+    for me in OTHERS:
+        asked, refusal = entered(monkeypatch, me, added)
+        assert asked == "GET /v1/auth/web/me" and "Nothing was changed" in refusal and "somebody" not in refusal
+    assert entered(monkeypatch, OTHERS[0], web_access.Session(LOCAL, VALUE)) == ["GET /v1/auth/web/me"]  # the made-up people of the local stack
+
+
+def test_the_check_person_is_that_of_the_setup():
+    setup = (ROOT / "scripts/cloud_setup.py").read_text(encoding="utf-8")
+    assert f'CHECK_EMAIL, CHECK_LAB = "{EMAIL}", "{LAB}"\n' in setup
 
 
 def test_the_session_goes_to_its_own_address_alone():
@@ -258,7 +309,7 @@ def many(tmp_path, monkeypatch):
 
         class Way:
             def __init__(self, api, image, files, output):
-                self.id = image["id"]
+                self.id, self.keep = image["id"], False
 
             def fails(self, kind, said):
                 self.failures = [{"kind": kind, "said": said}]
@@ -480,3 +531,41 @@ def test_an_estimate_from_the_results_of_the_earlier_tool_says_that_they_are_too
 
 def test_an_estimate_from_nothing_says_so(tmp_path):
     assert "動かした画像がない" in variety_run.estimate(variety.load("catalog.json"), tmp_path)
+
+
+def way_of(tmp_path, through, keep=True):
+    """One image on its way, with what the service was asked to delete."""
+    deleted = []
+    api = SimpleNamespace(origin=ORIGIN, post=lambda path, body: {"id": "w1"}, client=SimpleNamespace(delete=lambda path, headers: deleted.append(path) or httpx.Response(204)))
+    way = variety_run.Way(api, {"id": "T1"}, [], tmp_path)
+    way.keep, way.through = keep, through
+    return way, deleted
+
+
+def test_an_analysis_that_is_to_stay_is_named_in_its_record_and_goes_where_there_is_none(tmp_path):
+    def stopped(wid):
+        raise web_access.Away("the run was stopped")
+
+    way, deleted = way_of(tmp_path, lambda wid: None)
+    assert way.go()["analysis"] == "w1" and not deleted and [path.name for path in (tmp_path / "open").iterdir()] == ["w1"]  # until the record is written
+    way, deleted = way_of(tmp_path, stopped)
+    with pytest.raises(web_access.Away):
+        way.go()
+    assert deleted == ["/v1/workspaces/w1"] and not [*(tmp_path / "open").iterdir()]
+    way, deleted = way_of(tmp_path, lambda wid: None, keep=False)
+    assert "analysis" not in way.go() and deleted == ["/v1/workspaces/w1"]
+
+
+def test_the_next_run_leaves_the_kept_analyses_alone(many, monkeypatch, tmp_path):
+    many(lambda name: None, keep=True)
+    go = variety_run.Way.go
+    opened = tmp_path / "out/open"
+
+    def keeping(way):
+        opened.mkdir(exist_ok=True)
+        (opened / f"w-{way.id}").touch()
+        return {**go(way), "analysis": f"w-{way.id}"}
+
+    monkeypatch.setattr(variety_run.Way, "go", keeping)
+    variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out", keep=True, again=True), [{"id": "T1", "files": [{"name": "a"}]}])
+    assert not [*opened.iterdir()] and many.state.deleted == [] and variety_run.newest(many.results)["T1"]["analysis"] == "w-T1"
