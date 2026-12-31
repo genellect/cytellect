@@ -6,6 +6,7 @@ import time
 import numpy as np
 import pytest
 from cytellect_api.cloud import originals as named
+from cytellect_api.cloud.arrivals import CloudArrivals
 from cytellect_api.cloud.compression import restore
 from cytellect_api.cloud.objects import workspace_prefix
 from cytellect_api.db import (
@@ -19,10 +20,11 @@ from cytellect_api.db import (
     workspaces,
 )
 from cytellect_api.files import StorageError
+from cytellect_api.purge import purge_workspace
 from cytellect_worker.cloud import originals, runner
 from cytellect_worker.cloud.originals import Original
 from sqlalchemy import select, update
-from test_cloud_reading import added, web  # noqa: F401
+from test_cloud_reading import added, put, web  # noqa: F401
 from test_import_worker import FORMATS, stack, tiff
 
 
@@ -209,6 +211,55 @@ def test_what_changes_meanwhile_counts(lab, monkeypatch, what):
         assert "2" not in entries and not sent(lab)
     else:
         assert (entries["2"]["codec"], entries["2"]["copy"], entries["2"]["bytes"]) == ("none", 1, 5) and sent(lab) == [entries["2"]["key"]]
+
+
+def test_a_window_that_notes_a_file_late_leaves_the_packed_one(lab, monkeypatch):
+    """It has seen the file where the browser sent it. While it waits for the storage, another window notes the file, and a container reads
+    and packs it."""
+    real, files = CloudArrivals._note, chosen()
+    view = lab.client.post(f"/v1/workspaces/{lab.wid}/imports", json={
+        "client_import_id": uid(), "files": [{"path": path, "bytes": len(content)} for path, content in files]}).json()
+
+    def tell(numbers):
+        return [one["received"] for one in lab.client.post(f"/v1/workspaces/{lab.wid}/imports/{view['id']}/arrived", json={"numbers": numbers}).json()]
+
+    def late(self, *given):
+        monkeypatch.setattr(CloudArrivals, "_note", real)
+        assert tell([0, 1, 2, 3]) == [len(content) for _, content in files]
+        lab.start(view["id"])
+        lab.read(view["id"])
+        for kept in lab.storage.objects.values():
+            kept.written -= 15 * 86400  # Later than the bucket keeps them from being deleted.
+        packed.update(saved(lab, view["id"]))
+        return real(self, *given)
+
+    packed = {}
+    monkeypatch.setattr(CloudArrivals, "_note", late)
+    for one in lab.client.post(f"/v1/workspaces/{lab.wid}/imports/{view['id']}/addresses", json={"numbers": [0, 1, 2, 3]}).json():
+        assert [put(part, files[one["number"]][1]) for part in one["parts"]] == [200]
+    assert tell([0, 1, 2]) == [len(content) for _, content in files[:3]]  # They count as noted.
+    assert {packed[number]["codec"] for number in PACKED} == {"cyz"} and saved(lab, view["id"]) == packed
+    assert all(packed[number]["key"] in lab.storage.objects for number in PACKED)
+
+
+def test_an_analysis_that_is_deleted_for_good_while_its_files_are_packed(lab, monkeypatch):
+    """What the container sends afterwards belongs to nobody. The bucket keeps it for 14 days, from the service as well: only the sweep of
+    unused files can delete it (units-database.md, K16-2)."""
+    def gone(about, body):
+        if about == "pack":
+            for kept in lab.storage.objects.values():
+                kept.written -= 15 * 86400
+            with lab.store.transaction() as conn:
+                conn.execute(update(workspaces).values(deleted=True))
+            assert purge_workspace(lab.store, lab.wid) and not lab.storage.objects and not lab.store.rows(jobs)
+
+    told(monkeypatch, after=gone)
+    lab.choose(chosen())
+    assert lab.container() == "ok"
+    left = [*lab.storage.objects]
+    assert len(left) == 3 and left == packed_objects(lab) and named.stored_bytes(lab.store) == 0
+    lab.store.files._objects.delete_quietly(left)
+    assert [*lab.storage.objects] == left and all(lab.storage.locked(key) for key in left)
 
 
 def test_nothing_is_begun_while_it_is_switched_off(lab, monkeypatch):
