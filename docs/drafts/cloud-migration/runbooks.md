@@ -75,6 +75,7 @@ cloud() {   # 例：cloud flag accept_analysis false --reason=cost
 | `… place-entry` | 20 | 中継サービスと入口を置き、それぞれの鍵を渡す |
 | `… release`、`… release --stop` | 18、21 | 自動の反映を動かして 1 回始める、止める |
 | `… person` | 20 の後 | ログインできる人を、研究室に登録する |
+| `… check-person`、`… check-person --revoke` | 21 の後 | 開発用の Claude がテスト環境に入るための、確認用の利用者のセッションを作る、終わらせる |
 | `… tick` | 22 | 10 分ごとの定期処理 |
 | `… relay <services/proposal-worker>` | — | 署名の鍵だけを中継サービスへ渡す（`place-entry` が中で行う）。送り先がテスト環境の中継サービスと、その保管先のアカウントでなければ、何も送らない |
 | `… forget --sign-in-works` | 20 の後 | ログインを確かめた後に、中継サービスへ渡した署名の鍵の版だけを、Secret Manager から消す。渡した記録がなければ消さない。ほかの鍵の版は残し、番号を表示する |
@@ -298,6 +299,19 @@ Cloud Run の上限（手順 2）は、使った量の集計が遅れる分だ�
 
     Web アプリにログインできることを確かめたら、`cd ~/cytellect && python3 scripts/cloud_setup.py forget --sign-in-works` で、Secret Manager に残した署名の鍵を消す。
 
+    **開発用の Claude を入れる時**（要る時だけ。最初の用意では行わない） ログインした後の画面を Claude に確かめさせる時は、ご本人のセッションを渡さず、確認用の利用者（`check-a@cytellect.invalid`、研究室「確認用 A」の代表）のセッションを作る。
+
+    ```sh
+    cd ~/cytellect && python3 scripts/cloud_setup.py check-person
+    ```
+
+    - 値は、最後に 1 回だけ表示する。Claude の環境の設定 → Network secrets に、表示のとおり登録する：接続先は画面の住所のホスト、ヘッダーは `Cookie`、接頭辞はなし、値は `__Host-cytellect-session=<値>`。チャット、ファイル、GitHub には書かない。D1 に残るのはハッシュ値だけ。登録したら `clear` で画面から消す。
+    - 登録している間、その Claude の環境のすべてのセッションが、テスト環境ではこの利用者として動く。見るだけではなく、解析を作ることも、消すこともできる。届くのは「確認用 A」だけなので、この研究室に、ほかの人は登録しない。ほかの人が入っていれば、`check-person` は何も変えずに止まる。
+    - **費用** 利用者の登録は、D1 の数行の読み書きだけで、それだけの料金は出ない。この利用者で画像を取り込み、解析すると、Modal の計算の時間に応じた料金がかかる。取り込みと解析は、見積もりを示して、その都度オーナーの許可を得てから行う。
+    - 期限は、最後に使ってから 90 日。使うたびに延びるので、使い終わったら `check-person --revoke` で終わらせ、Network secrets の登録も消す。中継サービスは、その時から断る。開いていた画面は、入口が覚えている身元の書類で、4 分までは動くことがある（道具は、余裕を見て 5 分と表示する）。それまでに渡した画像の住所は、渡してから 15 分で切れる。始めた解析は、終わりまで動く。利用者、研究室、その解析は残る。
+    - 値をなくした時、画面でログアウトした時（そのセッションが終わる）は、`check-person` をもう一度動かす。生きている値はいつも 1 つで、前の値は使えなくなる。
+    - `person --remove` の一覧には、`c***@cytellect.invalid` と出る。
+
 22. 定期処理を作る。`cytellect-nightly` のほうは、K16-2 が入ってから作る（[説明](https://docs.cloud.google.com/run/docs/triggering/using-scheduler)）。
 
     ```sh
@@ -514,7 +528,7 @@ C. Cloudflare、Modal、秘密の値、GitHub。
 | `CLOUDFLARE_API_TOKEN` | GitHub の `cloud-staging`、`cloud-production` | Workers と D1 の編集 | F |
 | `CYTELLECT_PROPOSAL_TOKEN` と `HOSTED_API_TOKEN_SHA256` | `cytellect-api` と、中継サービスの変数 | API から中継サービスを呼ぶこと | B と同じ順（新しいハッシュ値を足す、API の値を替える、古いハッシュ値を消す） |
 | `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`RESEND_API_KEY`、`MODAL_PROXY_TOKEN`、`ADMIN_TOKEN`、`ADMIN_SIGNING_KEY` | 中継サービスのシークレット | AI、メール、PC 版の GPU、管理の画面 | G |
-| `CHECK_SESSION`、`CHECK_SESSION_A`、`CHECK_SESSION_B` | GitHub の `cloud-staging`、`cloud-production`、`cloud-synthetic` | 確認用の研究室だけ | H |
+| `CHECK_SESSION`、`CHECK_SESSION_A`、`CHECK_SESSION_B` | GitHub の `cloud-staging`、`cloud-production`、`cloud-synthetic`。テスト環境の「確認用 A」の値は、Claude の環境の Network secrets にも | 確認用の研究室だけ | H |
 | `CYTELLECT_ERROR_DSN` | `cytellect-api` | エラーの連絡を送ること | E |
 
 鍵ではないが、同じ入れ物に置く値：`cytellect-api` に `CYTELLECT_OBJECT_ENDPOINT`、`CYTELLECT_OBJECT_BUCKET`、`CYTELLECT_MAINTENANCE_CALLERS`（`cytellect-tick` のサービスアカウント）、`CYTELLECT_BUDGET_USD`、`CYTELLECT_DAILY_PLAN_USD`（K20-2 から）、`CYTELLECT_LAB_LIMITS`（W07-1 から）、`CYTELLECT_PROPOSAL_URL`（AI を使う時だけ）。`cytellect-jobs` に `CYTELLECT_BACKUP_BUCKET` と `CYTELLECT_BACKUP_SKIP_LABS`（K19-1 から）。`MODAL_ENVIRONMENT` は、環境の名前から、設定のファイルに入れる。
@@ -546,7 +560,7 @@ restart() {  # 新しい版を作り、動いたことを確かめてから、�
 - E. 画面か CLI で新しい鍵を作り、`change`（組の鍵は 2 回続けて）、最後に `restart` を 1 回。確かめてから、古い鍵を消す。Modal は `modal workspace service-users create` で新しいサービスユーザーを作り、替えた後に古いほうを `delete`。
 - F. 新しい鍵を作り、`gh secret set <名前> --env cloud-<環境>`。テスト環境は `gh workflow run cloud-staging.yml` で確かめる。古い鍵を消す。
 - G. 提供元で新しい鍵を作り、`pnpm cf secret put <名前> --config wrangler.enabled.json`（`docs/proposal-deployment.md`）。古い鍵を消す。
-- H. W23 の `create-web-session.mjs` で、先に `--revoke` で古い値を止め、次に新しい値を作る。
+- H. テスト環境の「確認用 A」は、`python3 scripts/cloud_setup.py check-person` をもう一度動かす。新しい値ができ、古い値は止まる。止めるだけなら `--revoke`。ほかは、W23 の `create-web-session.mjs` で、先に `--revoke` で古い値を止め、次に新しい値を作る。
 
 替えた後の片付け：7 日たって問題がなければ、古い版を `gcloud secrets versions destroy <番号> --secret=<入れ物>` で消す。無効にしただけの版は、数に入る（無料は、請求先ごとに 6 版まで）。
 
