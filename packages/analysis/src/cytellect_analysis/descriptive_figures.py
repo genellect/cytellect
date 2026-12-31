@@ -25,6 +25,7 @@ from .figures import (
     series_color,
 )
 from .gfp_selection import recorded_gate_lines
+from .list_order import rows_listed
 from .mask_corrections import mask_correction_caption_lines
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .saturation import methods_lines as saturation_lines
@@ -136,7 +137,7 @@ def _caption(result, labels, methods_template=None, *, paged=False):
     lines.extend(recorded_gate_lines(result["selection"]))
     lines.extend(saturation_lines(result["selection"]))
     lines += ["", "Field / source mapping:"]
-    for field in result["source_fields"]:
+    for field in rows_listed(result["source_fields"], [*labels]):
         fid = field["field_id"]
         summary = next(row for row in result["field_summary"] if row["field_id"] == fid)
         identity = "; ".join(f"{p['channel']['label']} (stain={p['channel'].get('stain') or 'unknown'})"
