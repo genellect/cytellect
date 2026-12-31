@@ -101,3 +101,4 @@
 .heldLine{display:none;margin:0;padding:6px 14px;border-bottom:1px solid var(--line);background:#fff;font-size:13px;line-height:1.5}.heldLine[data-run]{display:block}
 /* The header keeps saying it to screen readers there. */
 @media(max-width:1050px){.status[data-held]{flex:none;width:1px;opacity:0;pointer-events:none}.heldLine{display:block}}@media(max-width:620px){.header .status{display:block;position:absolute;width:1px;height:1px;clip-path:inset(50%)}}
+.lostStains{padding:6px 12px;font-size:13px;color:#3b4656;background:#fff;border-top:1px solid #e3e7ee}.workspace button[aria-disabled=true]{opacity:.6;cursor:default}

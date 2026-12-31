@@ -3,10 +3,11 @@ import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState,type ReactNode}
 import {ApiError,download,errorCodeMessage,errorMessage,post,request} from "@/lib/api";
 import {noteFigures} from "@/lib/seen-figures";
 import {followJob} from "@/lib/workspace/api-adapter";
-import {usePrivateImage} from "@/lib/usePrivateImage";
+import {usePrivateFile} from "@/lib/usePrivateImage";
 import {formatValue} from "@/lib/types";
 import {checkedPlot,numericFigureFiles} from "./connected-results-model";
-import {EditableFigure,type FigurePart} from "./EditableFigure";
+import {OnItsWay} from "./OnItsWay";
+import {EditableFigure,FIGURE_FAILED,type FigurePart} from "./EditableFigure";
 import styles from "./connected-results.module.css";
 import {useSteps,type Step} from "./held-steps";
 import {ErrorText,useShowcaseUi} from "./showcase-ui";
@@ -95,4 +96,4 @@ export function ConnectedCsvResults({workspace,mode,onImages,aiOpen=false,sideSw
       {shown.runs.length>0&&<table><thead><tr><th>実験回</th><th>{shown.group_b}</th><th>{shown.group_a}</th><th>差</th></tr></thead><tbody>{shown.runs.map(run=><tr key={run.pair}><th>{run.pair}</th><td>{formatNumber(run.value_b)}</td><td>{formatNumber(run.value_a)}</td><td>{signed(run.difference)}</td></tr>)}</tbody></table>}
     </section>}{mode==="statistics"&&operation==="distribution"&&saved?.result.field_summary&&<div className={styles.tableScroll}><table><thead><tr><th>視野</th><th>観測数</th><th>中央値</th><th>第1四分位</th><th>第3四分位</th></tr></thead><tbody>{saved.result.field_summary.map(row=><tr key={row.field_id}><th>{row.field_id}</th><td>{row.selected_rows}</td><td>{formatValue(row.median)}</td><td>{formatValue(row.q1)}</td><td>{formatValue(row.q3)}</td></tr>)}</tbody></table></div>}{mode==="statistics"&&!!saved?.result.differences&&saved.result.differences.length>1&&<div className={styles.tableScroll}><table><thead><tr><th>群</th><th>平均の差</th></tr></thead><tbody>{saved.result.differences.map(row=><tr key={`${row.group_a}:${row.group_b}`}><th>{row.group_a} − {row.group_b}</th><td>{signed(row.difference)}{unit}</td></tr>)}</tbody></table></div>}{mode==="statistics"&&(saved?.result.comparisons?.length??0)>1&&<div className={styles.tableScroll}><table><thead><tr><th>比較</th><th>推定値</th><th>p 値</th><th>補正 p 値</th></tr></thead><tbody>{saved!.result.comparisons!.map((row,index)=><tr key={index}><th>{String(row.group_a)} / {String(row.group_b)}</th><td>{formatValue(row.estimate??row.effect)}</td><td>{formatValue(row.p_value)}</td><td>{formatValue(row.p_holm??row.p_adjusted)}</td></tr>)}</tbody></table></div>}{saved?numericFigureFiles(saved.result.figure).filter(name=>name.endsWith(".svg")).map(name=>mode==="figure"?<EditableFigure key={`${saved.figureJob}:${name}`} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(name)}`} onSelect={setPart}/>:<CsvFigure key={`${saved.figureJob}:${name}`} path={`/v1/jobs/${saved.figureJob}/files/${encodeURIComponent(name)}`}/>):table?<p className={styles.current} role="status">{busy||waitingHere||(mode==="figure"&&!error?"図の編集には、統計での計算結果が必要です。":"")}</p>:<div className={styles.empty}><h3>数値表の読み込み</h3><p>UTF-8 の CSV：field_id、value</p><p>群間比較：condition、experimental_unit、sample も。対応のある比較には pair。</p></div>}{beside.figure&&<p className={styles.current} role="status">{beside.figure}</p>}</div></section>;
 }
-function CsvFigure({path}:{path:string}){const url=usePrivateImage(path);return url?<img className={styles.figure} src={url} alt="数値表から作成したグラフ"/>:<p role="status">図を読み込み中…</p>;}
+function CsvFigure({path}:{path:string}){const {url,lost,asking,again}=usePrivateFile(path);return url?<img className={styles.figure} src={url} alt="数値表から作成したグラフ"/>:<OnItsWay text="図を読み込み中…" lost={lost?FIGURE_FAILED:""} asking={asking} onAgain={again}/>;}

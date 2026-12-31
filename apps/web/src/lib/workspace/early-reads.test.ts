@@ -92,3 +92,11 @@ it.each(["/region-fields", "/adopted-results", "/analysis-spec"])("goes on compa
   down = false;await runtime.reload();
   expect(runtime.adapter.selection()).toEqual(selected("r2", 2));
 });
+
+it("does not ask again for what fails while the screen waits for it", async () => {
+  let fail = (_: unknown) => {};
+  api.request.mockImplementation(() => new Promise((_, no) => {fail = no;}));readEarly("w");
+  const taken = read(`${FIRST[0]}/assistant-messages`);api.request.mockClear();
+  fail(refused(503));
+  await expect(taken).rejects.toMatchObject({status: 503});expect(asked()).toEqual([]);
+});

@@ -114,3 +114,34 @@ it("asks for the run and the corrections behind the picture, and is busy until t
   await give("a regions");await opening;
   expect(later()).toHaveLength(1);expect(runtime.getSnapshot()).toMatchObject({busy: false, loading: false});
 });
+
+it("keeps the message of what is asked for again until the answer", async () => {
+  const {runtime, now, images} = await open();
+  runtime.showFields(["a"], {a: ["dapi"]});await give("a dapi", true);await give("a regions");
+  runtime.readMissed();expect([now().missing, now().again]).toEqual([["dapi"], ["dapi"]]);
+  await give("a dapi");expect([images(), now().missing, now().again]).toEqual([["dapi"], undefined, []]);
+});
+
+it("asks again for an image and outlines that hang", async () => {
+  const {runtime, images, outlines} = await open();
+  runtime.showFields(["a"], {a: ["dapi"]});await vi.waitFor(() => expect(asked).toEqual(["a dapi", "a regions"]));
+  runtime.readMissed();expect(asked).toHaveLength(2);
+  runtime.readMissed(true);await vi.waitFor(() => expect(asked).toEqual(["a dapi", "a regions", "a dapi", "a regions"]));
+  await give("a dapi");await give("a regions");
+  expect([images(), outlines()]).toEqual([["dapi"], 1]);
+});
+
+it("does not take a result that does not come now for none when the analysis is read again", async () => {
+  const {runtime, now} = await open(), answer = api.request.getMockImplementation()!;
+  runtime.showFields(["a"], {a: ["dapi"]});await give("a dapi");await give("a regions");
+  let changed = false;
+  const other = JSON.parse(JSON.stringify({selection: answers["/selection"], results: answers["/adopted-results"]}).replaceAll("r-a", "r-c"));
+  api.request.mockImplementation(async (path: string) => {
+    if (path.includes("/region-result") && changed) throw Object.assign(new Error("busy_try_again"), {status: 503});
+    if (changed && path.endsWith("/selection")) return other.selection;
+    if (changed && path.endsWith("/adopted-results")) return other.results;
+    return answer(path);
+  });
+  changed = true;await runtime.reload();
+  expect([runtime.hasAnalysis("a"), now().results.nuclei?.revision]).toEqual([true, "r-c"]);
+});

@@ -1,3 +1,4 @@
+import {unanswered} from "../unanswered";
 import {workspaceNotExpired} from "../retention";
 /** Stage-one review: read saved inputs/adoptions only; never run or adopt an analysis. */
 import {decidedBy, effectiveChannelAssignments} from "./channel-assignments";
@@ -51,6 +52,8 @@ export interface ReviewField {
   previews: Record<string, string>;
   /** The channels whose image could not be read. One that is in neither is still to come. */
   missing?: string[];
+  /** Those of them that are asked for again. */
+  again?: string[];
   previewDisplay?: Record<string, DisplayReceipt>;
   /** Small images of its channels, for the lists of fields (`listImage`). */
   listImages?: Record<string, string>;
@@ -240,7 +243,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
         if (revision && revision.state !== "succeeded") {errors.push("採用した解析版が未完了です。"); return;}
         try {
           if (summary?.failure) throw new Error(summary.failure);
-          field.results[target] = summary && !onScreen(field.id) ? summarised(summary) : await read(id, field.id, recipe);
+          // Of a result that does not come now it stays known that there is one: the runtime reads its regions again.
+          field.results[target] = summary && !onScreen(field.id) ? summarised(summary) : await read(id, field.id, recipe).catch(error => {if (!summary || !unanswered(error)) throw error; return summarised(summary);});
           recipes[target] = recipe;
         } catch {errors.push(RESULTS_FAILED);}
       });

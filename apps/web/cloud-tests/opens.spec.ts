@@ -35,19 +35,22 @@ const pair = { version: 1, spec: { schema_version: "1.0.0", channel_assignment_v
   groups: [{ id: "c", label: "Control" }, { id: "t", label: "Treated" }], runs: [{ id: "r1", label: "Run1", performed_on: null, acquired_on: null }],
   fields: { a: { group_id: "c", run_id: "r1", sample: null, acquired_on: null }, b: { group_id: "t", run_id: "r1", sample: null, acquired_on: null } } } } };
 /** The analysis of these records. `asked`: what was asked for, in this order. `hold(part)`: that waits until the function that it returns is called.
- * `lost`: the images that cannot be read. */
+ * `lost`: what cannot be read, `once`: only the first time. `written`: what the page has written or started. */
 async function analysis(page: Page, more: Record<string, unknown> = {}) {
   const answers = { ...records, ...more };
   await signIn(page, YAMADA, "/account/");
   await expect(page.getByText("山田研究室")).toBeVisible();
   const { user, lab } = await (await page.request.get("/v1/auth/web/me")).json(), headers = { "X-Cytellect-Account": `${user}.${lab.id}` };
-  const asked: string[] = [], held = new Map<string, Promise<void>>(), lost = new Set<string>();
+  const asked: string[] = [], held = new Map<string, Promise<void>>(), lost = new Set<string>(), once = new Set<string>(), written: string[] = [];
+  const failed = (name: string) => once.delete(name) || lost.has(name), busy = { status: 503, headers, json: { detail: "busy_try_again" } };
+  page.on("request", request => { const part = new URL(request.url()).pathname; if (request.method() !== "GET" && /^\/v1\/(workspaces|revisions|jobs|region)/.test(part)) written.push(`${request.method()} ${part}`); });
   const hold = (part: string) => { let go!: () => void; held.set(part, new Promise<void>(done => { go = done; })); return () => { held.delete(part); go(); }; };
   const note = async (name: string) => { asked.push(name); for (const [part, free] of held) if (name.includes(part)) await free; };
   await page.route("**/v1/auth/web/me", async route => { await note("me"); await route.continue(); });
   await page.route(url => url.pathname.startsWith(`/v1/workspaces/${ID}`), async route => {
     const part = new URL(route.request().url()).pathname.replace(`/v1/workspaces/${ID}`, "");
     await note(part || "analysis");
+    if (failed(part)) { await route.fulfill(busy); return; }
     await (route.request().method() !== "GET" ? route.fulfill({ status: 204, headers }) : part in answers ? route.fulfill({ headers, json: answers[part] }) : route.fulfill({ status: 404, headers, json: { detail: "not_found" } }));
   });
   await page.route("**/v1/region-fields/*/preview?*", async route => {
@@ -55,6 +58,7 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
     const field = url.pathname.split("/")[3], channel = url.searchParams.get("channel_id")!;
     const name = `${url.searchParams.get("size") ?? "image"} ${field} ${channel}`;
     await note(name);
+    if (once.has(name)) { once.delete(name); await route.fulfill(busy); return; }
     if (lost.has(name)) { await route.fulfill({ status: 404, headers, json: { detail: "artifact_unavailable" } }); return; }
     await route.fulfill({ headers: { ...headers, "X-Cytellect-Preview-Display": JSON.stringify(range(field, channel)) }, contentType: "image/png", body: PNG });
   });
@@ -69,11 +73,12 @@ async function analysis(page: Page, more: Record<string, unknown> = {}) {
   await page.route("**/v1/jobs/drawn/**", async route => {
     const file = new URL(route.request().url()).pathname.split("/").pop()!;
     await note(file);
+    if (failed(file)) { await route.fulfill(busy); return; }
     await route.fulfill(file === "result" ? { headers, json: { revision_id: "cohort", source_kind: "region-2d", analysis_kind: "region-comparison", region_comparison_version: "2.0.0", spec: {}, estimates, comparisons: [], counts: [], warnings: [], source_fields: [],
       figure: { source_files: ["figure.svg"], forms: [], compositions: ["quantification"], style: { width_mm: 89 } } } }
       : { headers, contentType: "image/svg+xml", body: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"200\"><text x=\"9\" y=\"90\">Saved figure</text></svg>" });
   });
-  return { asked, hold, lost };
+  return { asked, hold, lost, once, written };
 }
 
 test("all that opens an analysis is asked for at once, and its names and its first picture do not wait for the rest", async ({ page }) => {
@@ -169,7 +174,8 @@ test("a stain that cannot be read leaves the other one on the screen, says so wh
   await page.goto(`/workspace/?id=${ID}`);
   const picture = (stain: string) => page.locator(`main svg[aria-label='field a ${stain}']`), stains = page.getByRole("group", { name: "染色" });
   await expect(picture("DAPI")).toBeVisible();
-  await expect(stains.getByRole("button", { name: "DAPI" })).toHaveAttribute("aria-pressed", "true");
+  await expect(stains.getByRole("button", { name: "重ねて表示" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("status").filter({ hasText: "GFP：画像プレビューを読み込めません。" })).toBeVisible();
   await stains.getByRole("button", { name: "GFP" }).click();
   const said = page.getByRole("status").filter({ hasText: "画像プレビューを読み込めません。" });
   await expect(said).toBeVisible();
@@ -190,4 +196,117 @@ test("on a phone nothing below the list moves when the names come", async ({ pag
   fields();
   await expect(list.getByRole("button", { name: /^field a / })).toBeVisible();
   expect(await height()).toBe(before);
+});
+
+const statistics = { name: "測定結果の統計解析" }, figure = { name: "図の作成・保存" };
+for (const [part, step] of [["/jobs", "statistics"], ["/jobs", "figure"], ["result", "statistics"], ["result", "figure"]])
+  test(`saved results that cannot be read are not taken for none: nothing is written or calculated (${part}, ${step})`, async ({ page }) => {
+    const { lost, written } = await analysis(page, { "/analysis-spec": pair });
+    lost.add(part);
+    await page.goto(`/workspace/?id=${ID}&step=${step}`);
+    const results = page.getByRole("region", step === "figure" ? figure : statistics), again = results.getByRole("button", { name: "再読み込み" });
+    await expect(results.getByRole("status").filter({ hasText: "保存した結果を読み込めません。" })).toBeVisible();
+    // Longer than the screen takes to calculate a choice that has no result.
+    await page.waitForTimeout(3000);
+    expect(written).toEqual([]);
+    // The button stays under the keyboard while it is asked again.
+    await again.focus();
+    await page.keyboard.press("Enter");
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await expect(again).toBeFocused();
+    await expect(again).not.toHaveAttribute("aria-disabled");
+    lost.clear();
+    await again.click();
+    await expect(again).toHaveCount(0);
+    await expect(step === "figure" ? results.getByText("Saved figure") : results.getByRole("region", { name: "結果のまとめ" })).toBeVisible();
+  });
+
+test("what fails once is asked for once more by itself", async ({ page }) => {
+  const { asked, once, written } = await analysis(page, { "/analysis-spec": pair });
+  for (const name of ["/jobs", "result", "figure.svg", "image a dapi"]) once.add(name);
+  await page.goto(`/workspace/?id=${ID}&step=figure`);
+  await expect(page.getByText("Saved figure")).toBeVisible();
+  const times = (name: string) => asked.filter(one => one === name).length;
+  expect(["/jobs", "result", "figure.svg"].map(times)).toEqual([2, 2, 2]);
+  await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "画像" }).click();
+  await expect(page.locator("section[aria-label^=Control] svg image")).toBeVisible();
+  expect(times("image a dapi")).toBe(2);
+  expect(written).toEqual([]);
+});
+
+test("a figure that cannot be read says so and is read again", async ({ page }) => {
+  const { lost } = await analysis(page);
+  lost.add("figure.svg");
+  await page.goto(`/workspace/?id=${ID}&step=figure`);
+  const said = page.getByRole("status").filter({ hasText: "図を読み込めません。" });
+  await expect(said).toBeVisible();
+  await expect(page.getByText("図を読み込み中…")).toHaveCount(0);
+  lost.clear();
+  await said.getByRole("button", { name: "再読み込み" }).click();
+  await expect(page.getByText("Saved figure")).toBeVisible();
+});
+
+test("the results that somebody opens are asked for at once, though the picture hangs", async ({ page }) => {
+  const { asked, hold } = await analysis(page);
+  hold("image a");
+  await page.goto(`/workspace/?id=${ID}`);
+  await expect.poll(() => asked).toContain("image a dapi");
+  expect(asked).not.toContain("/jobs");
+  await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "グラフ" }).click();
+  await expect.poll(() => asked, { timeout: 1000 }).toContain("/jobs");
+});
+
+test("beside an image that hangs the other one is shown after a moment, also while the screen is drawn again and again", async ({ page }) => {
+  const { hold } = await analysis(page, { "/analysis-spec": pair });
+  hold("image b dapi");
+  await page.goto(`/workspace/?id=${ID}`);
+  const picture = page.locator("section[aria-label^=Control] svg image");
+  await expect(page.getByText("画像を読み込み中…")).toHaveCount(2);
+  for (let turn = 0; turn < 9; turn++) { await page.setViewportSize({ width: 1440, height: 900 - turn % 2 * 20 }); await page.waitForTimeout(400); }
+  await expect(picture).toHaveCount(1, { timeout: 500 });
+  await expect(page.locator("summary", { hasText: "表示範囲：画像ごと" })).toBeVisible();
+});
+
+test("an image that hangs is asked for again after a while", async ({ page }) => {
+  const { asked, hold } = await analysis(page), free = hold("image a dapi");
+  await page.goto(`/workspace/?id=${ID}`);
+  const said = page.getByRole("status").filter({ hasText: "画像を読み込み中…" }), again = said.getByRole("button", { name: "再読み込み" });
+  await expect(said).toBeVisible();
+  await page.waitForTimeout(5000);
+  await expect(again).toHaveCount(0);
+  await expect(again).toBeVisible({ timeout: 12_000 });
+  // The first asking hangs on.
+  hold("nothing");
+  const before = asked.length;
+  await again.click();
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect.poll(() => asked.slice(before)).toContain("image a dapi");
+  free();
+  await expect(page.locator("main svg[aria-label='field a DAPI']")).toBeVisible();
+});
+
+test("a merge without a stain that cannot be read names it, and stays the choice", async ({ page }) => {
+  const { lost } = await analysis(page);
+  lost.add("image a npm1");
+  await page.goto(`/workspace/?id=${ID}`);
+  const merge = page.getByRole("button", { name: "重ねて表示" }), said = page.getByRole("status").filter({ hasText: "NPM1：画像プレビューを読み込めません。" });
+  await merge.click();
+  await page.locator("summary[aria-label=重ねる染色]").click();
+  await page.getByRole("group", { name: "重ねる染色" }).getByRole("checkbox", { name: "GFP" }).check();
+  await expect(said).toBeVisible();
+  await expect(page.locator("main svg[aria-label='field a DAPI'] image")).toHaveCount(2);
+  lost.add("image a gfp");
+  await page.reload();
+  await merge.click();
+  await expect(merge).toHaveAttribute("aria-pressed", "true");
+  const both = page.getByRole("status").filter({ hasText: "GFP、NPM1：画像プレビューを読み込めません。" }), again = both.getByRole("button", { name: "再読み込み" });
+  await expect(page.locator("main svg[aria-label='field a DAPI']")).toBeVisible();
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await expect(again).toBeFocused();
+  lost.clear();
+  await expect(again).not.toHaveAttribute("aria-disabled");
+  await again.click();
+  await expect(both).toHaveCount(0);
+  await expect(merge).toHaveAttribute("aria-pressed", "true");
 });

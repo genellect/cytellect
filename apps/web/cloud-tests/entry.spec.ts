@@ -440,11 +440,12 @@ test("an image that did not come while the session was over is read after the si
   await context.clearCookies();
   await page.getByRole("complementary", { name: "視野一覧" }).getByRole("button", { name: new RegExp(other) }).click();
   await expect(line).toBeVisible();
-  await expect(page.getByText("画像を読み込み中…").first()).toBeVisible();
+  await expect(page.getByText("画像プレビューを読み込めません。")).toBeVisible();
   const [tab] = await Promise.all([context.waitForEvent("page"), line.click()]);
   await Promise.all([closes(tab), enter(tab, SUZUKI)]);
   await page.bringToFront();
   await expect(shown(other).first()).toBeVisible();
+  await expect(page.getByText("画像プレビューを読み込めません。")).toHaveCount(0);
   await expect(page.getByText("画像を読み込み中…")).toHaveCount(0);
 });
 

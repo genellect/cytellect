@@ -15,6 +15,7 @@ import {defaultNucleolarMarker,nclObjectDetector,nucleolarDetectorV2, type Nucle
 import {cellposeDetector,nclCellposeDetector,isCellposeDetector,selectNclModel,type AnyCellposeProcessingDetector,type NclParentCellposeProcessingDetector} from "./cellpose-settings";
 import {applicableProcessing, preserveNclModelSelection, savedProcessing, withProcessingSettings, type ProposalProcessing} from "./proposal-processing";
 import {patternOf} from "./automatic-setup";
+import {askedTwice} from "../unanswered";
 import {PREVIEW_FAILED, RESULTS_FAILED, ROLES_UNREAD, hasPreview, heldImages, listChannel, listImage, loadReviewPreview, newestWorkspaceId, readListImage, readPreview, releaseReviewPreview, rolesRead, withReason, type ReviewData, type ReviewField, type ReviewTarget} from "./review-preview";
 import {isPartial, regionCount, summarised, withoutRegions} from "./result-regions";
 import {validTargetResults, type TargetResult} from "./target-results";
@@ -795,7 +796,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Reads the image of a stain, once at a time. */
   async function readStain(id:string,channel:string):Promise<Stain>{
     const key=`${id}\u0000stain\u0000${channel}`;reading.add(key);
-    try{return {channel,...await readPreview(id,channel)};}catch{unread.add(key);return {channel,url:null};}finally{reading.delete(key);}
+    try{return {channel,...await askedTwice(()=>readPreview(id,channel))};}catch{unread.add(key);return {channel,url:null};}finally{reading.delete(key);}
   }
   /** The stains of a field without an image, which nobody reads and which can be read. */
   const lacking=(field:ReviewField)=>field.channels.map(({id})=>id).filter(channel=>{const key=`${field.id}\u0000stain\u0000${channel}`;return !hasPreview(field,channel)&&!reading.has(key)&&!unread.has(key);});
@@ -807,7 +808,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     changeFields(new Set([id]),value=>{
       const lost=new Set([...value.missing??[],...came.filter(stain=>stain.url===null).map(stain=>stain.channel)]);for(const stain of given)lost.delete(stain.channel);
       return {...value,previews:{...value.previews,...Object.fromEntries(used.map(stain=>[stain.channel,stain.url]))},previewDisplay:{...value.previewDisplay,...Object.fromEntries(used.map(stain=>[stain.channel,stain.display]))},
-        missing:lost.size?[...lost]:undefined,error:withReason(value.error,PREVIEW_FAILED,lost.size>0)};
+        missing:lost.size?[...lost]:undefined,again:value.again?.filter(channel=>!came.some(stain=>stain.channel===channel)),error:withReason(value.error,PREVIEW_FAILED,lost.size>0)};
     });
   }
   /** The regions of a field that are being read; what each gives puts them in their place, once. */
@@ -818,7 +819,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(regions.has(id)||!revisions.length||unread.has(key))return regions.get(id);
     const own=(async()=>{
       const results=new Map<string,SavedResult>(),size=sizes;let failed=false;
-      await Promise.all(revisions.map(async value=>{try{results.set(value.result.revision,await resultOf(value.result.revision,id,value.recipe));}catch{failed=true;}}));
+      await Promise.all(revisions.map(async value=>{try{results.set(value.result.revision,await askedTwice(()=>resultOf(value.result.revision,id,value.recipe)));}catch{failed=true;}}));
       return ()=>{
         if(regions.get(id)!==own)return;
         regions.delete(id);
@@ -869,7 +870,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** Reads the small image of a card. */
   async function readCard(id:string,channel:string){
     const key=`${id}\u0000card`;reading.add(key);let url="",blank=false;
-    try{({url,blank}=await readListImage(id,channel));}catch{unread.add(key);}
+    try{({url,blank}=await askedTwice(()=>readListImage(id,channel)));}catch{unread.add(key);}
     reading.delete(key);const now=fieldOf(id);
     if(url&&(closed||!now||now.listImages?.[channel])){URL.revokeObjectURL(url);return;}
     if(!closed&&now)changeFields(new Set([id]),value=>({...value,...(url?{listImages:{...value.listImages,[channel]:url}}:{}),...(blank?{blank:[...value.blank??[],channel]}:{}),
@@ -1532,10 +1533,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){await runtime.behindPicture();return adapter.nucleusTable(...given);},
     async getColours(workspace:string){await runtime.behindPicture();return adapter.getColours(workspace);},
     async acquisition(workspace:string){await runtime.behindPicture();return adapter.acquisition(workspace);},
-    /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
-    readMissed(){
-      unread.clear();const again=new Set([...displayed].filter(id=>fieldOf(id)?.missing));
-      if(again.size)changeFields(again,field=>({...field,missing:undefined})); // On its way again.
+    /** Reads again what the fields and cards on screen lack because it did not come, for example as the session was over meanwhile; with
+     * `late` also what is still on its way, for too long. */
+    readMissed(late=false){
+      unread.clear();
+      if(late)for(const id of displayed){for(const {id:channel} of fieldOf(id)?.channels??[])reading.delete(`${id}\u0000stain\u0000${channel}`);
+        regions.delete(id);for(const {result} of partialOf(id))resultCache.delete(`${result.revision}\u0000${id}`);}
+      const again=new Set([...displayed].filter(id=>fieldOf(id)?.missing||!lost.has(id)&&fieldOf(id)?.error?.includes(RESULTS_FAILED)));
+      if(again.size)changeFields(again,field=>({...field,again:field.missing,error:lost.has(field.id)?field.error:withReason(field.error,RESULTS_FAILED,false)}));
       readShown();goOn();},
     /** The cards in view in a list of fields: their images are read now. */
     showCards(ids:readonly string[]){for(const id of ids)if(!cards.has(id))unread.delete(`${id}\u0000card`);cards=new Set(ids);keepSeen(ids.filter(id=>!displayed.has(id)));readCards();},

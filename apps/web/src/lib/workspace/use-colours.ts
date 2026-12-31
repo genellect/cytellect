@@ -1,6 +1,7 @@
 /** The colours of all images together. Which colour of one image is which of another is decided by the service alone, for the results and for
  * this list (one_colour.py): images can hold one stain under several IDs, and one ID can be the nuclei here and another stain there. */
 import {useEffect, useMemo, useState} from "react";
+import {askedTwice, unanswered} from "../unanswered";
 import type {WorkspaceColour} from "./api-adapter";
 import type {ReviewField} from "./review-preview";
 
@@ -25,17 +26,21 @@ export function channelIn(colours: readonly WorkspaceColour[], chosen: ChosenSta
 export const askedColour = (colours: readonly WorkspaceColour[], chosen: ChosenStain | null, usual?: ChosenStain): WorkspaceColour | undefined =>
   chosen && colourOf(colours, chosen) || usual && colourOf(colours, usual) || colours.find(({nuclear}) => !nuclear) || colours[0];
 
+const NONE: WorkspaceColour[] = [];
 const WAIT_MS = 250;  // while images come one by one
 
-export function useColours(get: ((workspace: string) => Promise<WorkspaceColour[]>) | undefined, workspace: string | undefined, fields: readonly ReviewField[]): WorkspaceColour[] {
+/** `read`: false while it is not known which stain of one image is which of another; no result is asked for by itself then. */
+export function useColours(get: ((workspace: string) => Promise<WorkspaceColour[]>) | undefined, workspace: string | undefined, fields: readonly ReviewField[]): {colours: WorkspaceColour[]; read: boolean} {
   const [found, setFound] = useState<{workspace: string; colours: WorkspaceColour[]} | null>(null);
   const said = useMemo(() => JSON.stringify(fields.map(({id, channels, nuclearChannelId, exclusionReason}) => [id, nuclearChannelId, !!exclusionReason, channels.map(({id, stain, label, role}) => [id, stain, label, role])])), [fields]);
   useEffect(() => {
     if (!get || !workspace || said === "[]") return;
     let gone = false;
     // Without an answer the channels of the image on the screen are offered.
-    const wait = setTimeout(() => void get(workspace).then(colours => {if (!gone) setFound({workspace, colours});}, () => undefined), WAIT_MS);
+    const wait = setTimeout(() => void askedTwice(() => get(workspace)).then(colours => {if (!gone) setFound({workspace, colours});},
+      error => {if (!gone && !unanswered(error)) setFound({workspace, colours: []});}), WAIT_MS);
     return () => {gone = true;clearTimeout(wait);};
   }, [get, workspace, said]);
-  return found && found.workspace === workspace ? found.colours : [];
+  const own = found && found.workspace === workspace ? found.colours : null;
+  return {colours: own ?? NONE, read: !get || !!own};
 }

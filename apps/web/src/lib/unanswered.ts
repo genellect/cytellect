@@ -8,3 +8,10 @@ export async function askedByHead<T>(ask: () => Promise<T>): Promise<T> {
   try {return await ask();}
   catch (error) {if (!unanswered(error) || Date.now() - begun > AT_ONCE_MS) throw error; return ask();}
 }
+/** So long after a failure it is asked again. */
+const AGAIN_MS = 1000;
+/** Asks once more by itself for what got no answer. After that the screen says so, and never takes it for the answer that there is nothing. */
+export async function askedTwice<T>(ask: () => Promise<T>): Promise<T> {
+  try {return await ask();}
+  catch (error) {if (!unanswered(error)) throw error; await new Promise(done => setTimeout(done, AGAIN_MS)); return ask();}
+}

@@ -259,19 +259,27 @@ An analysis opens in steps, and nothing waits for what it does not need:
 1. The analysis, its fields, adopted results, selection, stains, links, settings and messages are asked for together. On the Web service that
    is as soon as the page knows the number in its address, while it is still asked who is signed in and the script of the screen is on its
    way (`lib/workspace/early-reads.ts`); `request` gives an answer only to the person whom it is about. Each answer is taken once. One that
-   failed for want of a connection, or with 429 or 5xx, is asked for once more when the screen needs it.
+   had failed before the screen needed it, for want of a connection or with 429 or 5xx, is asked for once more; one that fails while the
+   screen waits for it is not.
 2. With these the names, the counts and the controls stand. A stain setting or a link that could not be read is said, and holds nothing up.
 3. The stains that the screen shows are read with the outlines of the results in use, and appear with them in one step: no image without its
    outlines, and no merge without one of its stains. Meanwhile 「画像を読み込み中…」 stands in the place,
    which has its final height. Two groups side by side appear together, on the range that they share; after two seconds the one that is there
-   stands alone, and the line above says 「表示範囲：画像ごと」. An image that cannot be read says so, with 「再読み込み」, and the merge goes on
-   with the stains that are there.
+   stands alone, and the line above says 「表示範囲：画像ごと」. The merge goes on without a stain that cannot be read, which is named below
+   the image.
 4. Behind them, after four seconds at most: the small images of the list, the table of the nuclei, the other stains of the field, the run, the
-   corrections, the colours of all images, the saved results and what the files say of their acquisition. One processor of the service answers all of it. A stain or a field that is chosen
+   corrections, the colours of all images, the saved results (at once, when 統計 or グラフ is opened) and what the files say of their acquisition. One processor of the service answers all of it. A stain or a field that is chosen
    meanwhile is read at once, and what arrives late changes no choice (`showFields`).
 
 With `?step=statistics` or `?step=figure` the saved result comes first. The images are read once it stands, once 画像 is opened, or after four
 seconds. Until it is known what is saved, 「読み込み中…」 stands alone: no measure, no number of fields and no button that calculates.
+
+**What could not be read is never taken for nothing.** Images, outlines, saved results, figures and the list of colours follow one rule
+(`lib/unanswered.ts`, `use-answer.ts`, `OnItsWay.tsx`): what gets no answer, 429 or 5xx is asked for once more by itself after a second; then the
+screen says what is missing and offers 「再読み込み」, which stays, with the focus, while it is asked again. The same is offered for what has been on
+its way for 15 seconds. While the list of saved results, one of them, or the colours could not be read, the screen calculates nothing by itself:
+only 「計算」 does. An adopted result whose values do not come now keeps its counts, so that its field is neither detected again nor left out of a
+comparison.
 
 What is decided on the screen is checked against the selection that the screen shows (`show` of the adapter). A reading that did not succeed
 as a whole changes neither.

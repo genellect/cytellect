@@ -115,8 +115,8 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
   const together=panes.every(pane=>!pane.field||there(pane.field))&&!(merged?layerSlots.some(slot=>slot.own):own),[opened,setOpened]=useState("");
   if(run&&together&&opened!==run.id)setOpened(run.id);
   // For a moment at most: after it each image stands as it is, and the line above says that the ranges are not the same.
-  const waiting=!!run&&!together&&opened!==run.id,opening=run?.id;
-  useEffect(()=>{if(!waiting||!opening||!panes.some(pane=>pane.field&&there(pane.field)))return;const timer=setTimeout(()=>setOpened(opening),TOGETHER_MS);return()=>clearTimeout(timer);});
+  const waiting=!!run&&!together&&opened!==run.id,opening=run?.id,someThere=panes.some(pane=>pane.field&&there(pane.field));
+  useEffect(()=>{if(!waiting||!opening||!someThere)return;const timer=setTimeout(()=>setOpened(opening),TOGETHER_MS);return()=>clearTimeout(timer);},[waiting,opening,someThere]);
   const display:PairDisplay|null=!run?null:waiting?{shared:false,waiting,fields:shownFields}:merged?{shared:stains.length<=4&&layerRanges.every(Boolean),composite:true,fields:shownFields,
       stains:layerRanges.flatMap(value=>value?[{name:channelName(panes.flatMap(pane=>pane.field?.channels.filter(item=>named.of(pane.field!.id,item.id)===value.channel)??[])[0]??{id:value.channel}),black:value.black,white:value.white}]:[])}
     :shared.status==="shared"&&!failed&&!own?{shared:true,black:(range??shared).black,white:(range??shared).white,fields:shownFields}:{shared:false,fields:shownFields};
