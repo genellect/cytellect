@@ -70,7 +70,7 @@
 | `CYTELLECT_RESTORE_DATABASE_URL` | 復元の命令 | — | 戻す先の、空の別の DB |
 | `CYTELLECT_WORKER_IMAGE` | 台を置く時 | — | 台のイメージのダイジェスト |
 | `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` / `MODAL_ENVIRONMENT` | API | — | 環境ごとのサービスユーザーの鍵 |
-| `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる |
+| `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる。鍵が 32 バイトの乱数（base64url で 43 文字）より短ければ、起動しない |
 | `CYTELLECT_AI_QUEUE` | API | — | 段階 5 から（K18）。AI の依頼を並べる Cloud Tasks の列。なければ、いまの待つ形のまま |
 | `CYTELLECT_DAILY_PLAN_USD` | API | — | 1 日の費用の予定。2 倍を超えたら知らせる（K20-2）。値は別紙 |
 | `CYTELLECT_ERROR_DSN` | API、ジョブ | — | エラーの連絡（Sentry）の宛先。なければ送らない |
@@ -209,7 +209,7 @@ class Draft:
 ### 5.1 名前
 
 ```text
-incoming/<研究室>/<取り込み>/<番号>                      選ばれたファイル（形式を問わない）。番号は、一覧の順（0 から）。同じ番号をもう一度送る時は `<番号>-<何回目か>`。圧縮の仕事（K5-3）が終わるまで、ここが置き場所になる
+incoming/<研究室>/<取り込み>/<番号>                      選ばれたファイル（形式を問わない）。番号は、一覧の順（0 から）。同じ番号をもう一度送る時は `<番号>-<何回目か>`。取り込みの台が圧縮する（K5-3）まで、ここが置き場所になる
 labs/<研究室>/<解析>/fields/<画像>/<試行>/<名前>.cyz     画像のファイル（ch<番号>.tif、ome.tif、labels.tif、array<番号>.npy、outline<番号>.npy）
 labs/<研究室>/<解析>/fields/<画像>/<試行>/preview<番号>.png  縮小画像。段階 4 から（K14）。圧縮しない
 labs/<研究室>/<解析>/imports/<取り込み>/<試行>/<番号>.cyz  取り込みで選ばれたファイル。圧縮の後
@@ -285,7 +285,7 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 | 期限切れ：`started` が空 | `queued` へ戻し、`attempts` − 1。`dispatches` が 5 以上なら、失敗にせず `waiting = "workers"` を付けて残す | — |
 | 期限切れ：`started` がある | `attempts` が 1 なら `queued` へ戻す。2 なら `failed`（`worker_interrupted`）。取り込みは、足した画像から続けるので、PC 版と同じ 10 回まで | — |
 
-- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出し、元画像の圧縮は 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（1,500 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
+- 1 回の実行の上限（`run_seconds`）：画像 1 枚の解析と GPU の工程は 180 秒。複数の画像をまとめる解析、統計、図、書き出しは 540 秒。取り込みは、大きさとファイルの数から決め、`jobs.run_seconds` に入れる（1,500 秒から 4 時間。W13-3）。台のプログラムは、どの仕事でも、上限を 60 秒過ぎたら自分で終わる。提供元の時間切れは、最長の仕事より長くする。
 - 1 件の実行は 2 回まで（GPU の工程と CPU の工程は、別に数える）。提供元の自動のやり直しは使わない（`retries=0`）。台が落ちて同じ入力がもう一度届いても、使い終わった票は `start` が断る。
 - 期限切れの処理は、`claim` のたびと、10 分ごとの定期処理で行う。最も遅い場合で、台が消えてから 240 秒 + 10 分 = 14 分、渡しただけで始まっていない仕事は 280 秒 + 10 分 = 14 分 40 秒で待ち行列へ戻る。
 
@@ -298,8 +298,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
 - 1 回の取引で、空いている台の数だけ `claim` し、取引を閉じてから、並行して `spawn` する。`spawn` は、失敗したら 1 秒後に 1 回だけやり直す。それでも失敗した分は、`queued` へ戻し（`attempts` と `dispatches` を 1 ずつ減らす）、`waiting = "workers"` を付ける。
 - 台の数は、`pool` ごとに、`running` と、期限の残る `cancelled`（まだ止まったと知らせてこない台）の数で数える。`cpu` は `CYTELLECT_CPU_CONTAINERS`、`gpu` は `CYTELLECT_GPU_CONTAINERS` まで。
 - 取り込み（`import`）は、1 つの解析で同時に 1 件だけ渡す。待っているものが 2 件以上あれば、先に作ったものから。
-- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し、取り込み）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。(3) 元画像の圧縮（`originals-compress`）は、待っているほかの仕事を渡し終えた後にだけ渡す。
-- `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出し、元画像の圧縮は渡し続ける。受け付けと表示も続ける。
+- 順番：(1) 解析の実行に属さない仕事（統計、図、1 件の直し、取り込み）を、作った順。(2) 解析の実行の工程は、動いている仕事が少ない研究室から（台を使っている仕事を、種類と `pool` を問わずに数える）。同じ研究室の中は、いまと同じ（実行、画像、工程の順）。
+- `service_flags.accept_analysis` が偽なら、`claim` は、種類が `analysis` の仕事を渡さない。ただし `config.cohort_sources` がある `analysis`（比べるために、保存した結果をまとめる仕事）は統計の一部として、停止の間も受け付けて渡す。統計、図、書き出しは渡し続ける。受け付けと表示も続ける。
 - 外の会社の不調では、解析を失敗にせず、待たせる。台が始まらない仕事には `waiting = "workers"`、保管先につながらない仕事には `waiting = "storage"` を付ける。この 2 つが付いた仕事は、ふだんの `claim` では渡さず、定期処理が `pool` ごとに 1 件だけ渡して試す。試すのは、前に渡した時刻（`handed`）がいちばん古いもの。毎回別の仕事になるので、その仕事だけの理由でだめなものが 1 つあっても、ほかの仕事は待ち続けない。`workers` はどれかの `start` が届いた時、`storage` はどれかの `finish` が成功した時に、同じ `pool` の残りからも印を外し、`dispatches` を 0 にする。
 - 取り込みの答え（`GET …/imports`）も、読む仕事が待つ理由を、同じ値で `waiting` に入れる。
 - `jobs.waiting` の値は、`budget`（サービス全体の月の枠）、`paused`（停止中）、`lab_images`（研究室の枠。W07-1）、`workers`、`storage`。渡した時に空にする。
@@ -334,6 +334,8 @@ ledger/deletions/<解析>/<ミリ秒>-<trash|restore|purge>.json  消した、�
   | `{"addresses": [[番号, 何回目か]]}` | `{"files": [{"number", "copy", "url", "codec", "bytes", "sha256"}]}` | 選んだファイルの住所。100 件まで。外されたか、送り直されたものは入らない |
   | `{"news": {"progress": {"read", "now"}, "found", "seen", "hashes": [{"number", "copy", "sha256"}], "field", "request"}}`（どれもなくてよい） | `{"now": {"revised", "listed", "out"}}` | 進み具合を書く。`field` があれば、その画像を足す。ほかの画像と入れ替わるもの（`waits`）は、`waiting_fields` で待つ。`hashes` は、`copy` がいまのものと同じで、まだ空の時だけ入れる |
   | `{"end": {"number", "last", "base", "came", "gone", "heirs", "facts", "changed", "returned", "open", "found", "read", "seconds"}}` | `{"more"}` | 決まった入れ替えを、1 つの取引で行う。どれも画像の番号で書く。`last` が真で `more` が偽なら、仕事も終わっている。`number` は、その試行の何回目の終わりか。答えは `job_attempts.worker` に残し、同じ番号には同じ答えを返す |
+  | `{"pack": [{"number", "copy"}]}` | `{"files": [{"number", "put", "headers", "get"}]}` | 仕事が終わった後だけ。圧縮したファイルの送り先と、読み返す住所。100 件まで。圧縮しないものは入らず、スイッチ `originals_compress` が偽なら空（K5-3） |
+  | `{"packed": {"files": [{"number", "copy", "sha256", "bytes", "stored_bytes"}], "seconds"}}` | `{"kept": [番号]}` | 置き場所を、圧縮したものに替え、元を消す。`kept` は、いま圧縮したものを指す番号。`seconds` は台が動いた秒数で、台帳に足す |
 
   - 何を読み、どの画像がどれと入れ替わるかは、台が、PC 版と同じコード（`import_book.Book`）で決める。API は、行を足す前に確かめ、書く。
   - 伝える画像（`field`）には、`outputs` に伝えたのと同じ `files` を入れる。API は、名前とハッシュ値が画像の記録と合うか、保管先にあるかを確かめてから、行を足す。`end` の取引の中では、保管先に聞かない。
@@ -497,7 +499,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 ## 9. 記録（W22）
 
-- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`expired`、`running`、`waiting`、`originals`、`uploads_expired`）。
+- 1 行に 1 つの JSON。残してよい項目は次だけ：`time`、`severity`、`event`、`route`（番号を入れる前の型）、`method`、`status`、`ms`、`request_id`、`job_id`、`attempt`、`stage`、`pool`、`workspace_id`、`lab_id`、`code`、`version`、`instance`、`count`、`bytes`、`seconds`、`error`（例外の型の名前）、`where`（自分たちのコードのファイルと行）、`tick` の数（`returned`、`handed`、`expired`、`running`、`waiting`、`uploads_expired`）。
 - `job_id`、`workspace_id`、`lab_id`、`request_id` は、UUID の形だけを通す。ほかの文字は、英数字と `-_.:/{}` だけで 200 文字まで。外れた値は `"invalid"` にする。URL の番号の所に書かれた文字が、そのまま残るのを防ぐ。
 - 残さない：ファイル名、フォルダー名、目的、条件、群の名前、測定値、画像、メールアドレス、利用者の IP アドレス、依頼の本文と問い合わせ文字列、例外の文と変数の中身。
 - 一覧にない項目を渡すと、`local` の試験では例外、`cloud` では項目を捨てて `event = "log_field_dropped"` を残す。
@@ -509,6 +511,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `request`、`library`、`process_error`、`log_field_dropped` | W22 | — |
 | `job_started`、`job_finished`、`job_failed` | K12 | — |
 | `import_read`（取り込みを読み終えた時。`count` に画像の数、`bytes` に選ばれた大きさ）、`import_left`（画像にならなかった理由ごと。`code` に理由、`count` に件数）、`job_paused`（時間が来て、次の台が続ける時）、`reading_refused`（台の知らせを断った時。例外の型と場所だけ） | W13-3 | — |
+| `originals_packed`（選ばれたファイルを圧縮したものに替えた時。`count` に数、`bytes` に減った大きさ） | K5-3 | — |
 | `tick` | K23 | 停止（30 分出ない時） |
 | `queue_wait` | K20-2 | 待ち |
 | `db_lock_wait`（100 ミリ秒以上待った時。`ms`） | K2-2（`Store.on_lock_wait`）が渡し、W22 が記録する | 待ち（5 秒以上の時だけ） |

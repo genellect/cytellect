@@ -340,34 +340,42 @@ class Objects:                                            # boto3 は作る時�
 |---|---|---|---|---|
 | 1 | 1-7 | 中 | K12-3、K23、W13-3 | なし |
 
-**目的** 元画像を、東京から外へ送らずに小さくする。Modal の台から保管先への通信には毎月の無料の範囲があり、東京からの通信には始めから料金がかかる。
+**目的** 選ばれたファイルを、東京から外へ送らずに小さくする。Modal の台から保管先への通信には毎月の無料の範囲があり、東京からの通信には始めから料金がかかる。
 
-**いまの動き** W13 は、送られた元画像を `incoming/` に置いたまま登録する（`codec` は `none`）。解析も表示も、この形で読める。
+**経緯** 始めは、登録した元画像を `tick` が作る別の仕事（`originals-compress`）で圧縮する案だった。その後、Web サービスの画像はすべて取り込みで作ることになり（W13）、測る面、輪郭を探す面、`ome.tif` は、取り込みの台が始めから圧縮して置いている。圧縮されずに残るのは、選ばれたファイルだけになった。取り込みの台は、そのファイルを手元に持っているので、読み終えた後に、その台が圧縮する。仕事の種類、`tick`、順番、待ちの上限は変えない。前に取り込んだファイルを後から圧縮する仕事も作らない。
 
-**変えるもの** 新規 `api/cloud/originals.py`、`worker/cloud/originals.py`、`tests/test_cloud_originals.py`、`tests/test_cloud_storage_size.py`。変更 `worker/child.py`（`bundle` がある時だけの種類）、`api/cloud/bundle.py`、`api/cloud/outputs.py`、`api/cloud/worker_routes.py`、`api/cloud/maintenance.py`、`api/cloud/job_queue.py`、`api/db.py` の `direct_jobs_waiting`、`api/app.py`（仕事の一覧）。
+**変えたもの** 新規 `api/cloud/originals.py`、`worker/cloud/originals.py`、`tests/test_cloud_originals.py`。変更 `api/cloud/reading.py`、`worker_routes.py`、`arrivals.py`、`ledger.py`、`objects.py`（`import_prefix`）、`worker/cloud/reading.py`、`runner.py`。
 
 **仕様**
-1. 仕事：`kind = "originals-compress"`、`revision_id` は解析の番号、`payload = {"keys": {"<画像>": {"ch0.tif": "<incoming/ の key>"}}}`。1 件は、1 つの解析の画像 20 枚まで、元画像の `bytes` の合計で 400 MiB まで（1 枚で超える画像は、1 枚で 1 件にする）。`run_seconds` は 540。
-2. 作る：`tick` が、`dispatch` の前の取引で `enqueue_originals(conn, now) -> int` を呼ぶ。仕事は `db.add_job` で作る（K6-1）。`codec` が `none` の画像があり、消されておらず、この種類の待ちと実行中の仕事がない解析ごとに 1 件、画像の並び順に作る。`service_flags` の `read_only` か `workers_on_cloudrun`（K21）が真の間と、`originals_compress` が偽の間は作らない。前の 24 時間に、同じ解析でこの種類が失敗していたら、1 枚ずつの仕事にする。24 時間に 3 回失敗した画像は飛ばし、次の画像へ進む（失敗は `event = "job_failed"` で分かる）。`tick` の答えに `"originals"`（作った数）を足す。
-3. 順番：`claim` は、待っているほかの仕事を渡し終えた後にだけ渡す。解析を止めるスイッチ（`accept_analysis`）では止めない。待つ仕事の上限（`direct_jobs_waiting`）、研究室の同時の数（W07）、待ちの通知（K20-2）には数えない。画面の仕事の窓口（`GET /v1/workspaces/{wid}/jobs` と、`/v1/jobs/{jid}` の下）からは見えず、番号で呼ばれても 404 を返す。
-4. 束（K12-1）：`payload.keys` の画像の `fields` の行と元画像だけ。`BundleStore` は、開く時に配列を作り直して記録したハッシュ値と比べるので、圧縮の前に、元画像から配列が戻ることも確かめられる。
-5. 台：`worker/cloud/originals.py` は、確かめた元画像を `<画像>/<名前>` に写すだけ。圧縮は、ほかの結果と同じ `pack`（K5-1）が行う。元画像の圧縮が、なし、LZW、Deflate、PackBits、LZMA、Zstandard のどれでもない時（JPEG など、読み取りの部品の版で画素が変わりうるもの）だけ、作り直した `channel-<id>.npy` も足す。残す一覧は `<画像>/` の下の `ch<番号>.tif`、`ome.tif`、`labels.tif`、`channel-<id>.npy`。
-6. 置き場所：`declare` は、この種類だけ `field_key(研究室, 解析, 画像, 試行, 名前)` を使う。`channel-<id>.npy` は `array<番号>.npy`。
-7. `finish`：`job_queue.finish` と同じ取引で `swap_originals(conn, job, outputs) -> list[str]` を呼ぶ。`fields.storage` のうち、`key` が `payload.keys` のままのものだけを、新しい値に替える。読み取りの番号 `reader` は、前の値を残す。替わっていたものは、そのままにする。`channel-<id>.npy` は、その画像の元画像がすべて替えられた時だけ足す。戻り値は、外れた `key`。
-   - 確定した後、同じ解析に動いている仕事がなければ、外れた `key` を保管先から消す。あれば残す（始まったばかりの解析が、15 分の住所でまだ読んでいることがある）。残したものと、消すのに失敗したものは、K16-2 の `incoming/` の掃除が消す。
-8. 保存量：`stored_bytes(store) -> (画像の数, バイト)`。`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` と、成功した仕事の `job_attempts.outputs` が指すオブジェクトの `stored_bytes` を、同じ `key` は 1 回だけ数えて足す。期限のある `EXPORT_KINDS` は除く。夜間の処理が、毎晩 `event = "nightly_step"`、`code = "stored_bytes"` で残す。
-9. 取り込み（R2）で選ばれたファイル（`imports.storage` の `none`）も、この種類の仕事で、`incoming/` から `import_key` の名前へ移す。測る面、輪郭を探す面、`ome.tif` は、取り込みの仕事が、ほかの結果と同じように `pack` して `field_key` の名前に置くので、ここでは扱わない。
+1. いつ：取り込みの仕事が `succeeded` になり、その場所が空き、台が `finish` を終えた後。画像は、その前に画面に出ている。圧縮のために、取り込みの終わりが遅れることはない。
+2. 圧縮するもの：その台が読んだ、選ばれたファイルのうち、まだ `none` のもの。画像にならなかったファイルも入る（後で、別の読み方で使うことがあるため）。空のファイルは除く。
+3. 流れ（窓口は `POST reading`。[契約 §6.4](contracts.md#64-台が呼ぶ窓口)）：
+   1. 台が `pack` で番号を伝え、送り先と、読み返す住所を受け取る。名前は `import_key`。
+   2. 台が 1 つずつ圧縮し（`pack` は、戻した中身が元と同じことを確かめる）、送り、保管先から読み返して、送ったものと SHA-256 を比べる。
+   3. 台が `packed` で伝える。API は、保管先にある大きさと、元のファイルの SHA-256 と大きさが前の記録と同じことを確かめ、`imports.storage` の置き場所を新しいものに替える。
+   4. 替えた後に、元の `incoming/` のオブジェクトを消す。使われなかった新しいオブジェクトも消そうとする。`labs/` は書いてから 14 日間、API からも消せないので、ふつうは残り、K16-2 の掃除が消す。
+4. 替えないもの：その間に、外された、送り直された、もう `none` でないファイル。解析が消された時、同じ取り込みを別の台が読んでいる時（元の住所を持っている）、スイッチ `originals_compress` が偽の時は、1 つも替えない。逆に、遅れて届いた `arrived` は、同じ回のものがもう記録されていれば、何も書かず、何も消さない（`arrivals.py` の `_note`）。その間に圧縮され、元が消えていることがあるため。
+5. 上限：1 回の取り込みにつき 120 秒（`SECONDS`）。1 秒に 40 MB として、残りの時間で終わらないファイルは始めない。ディスクの空きが足りない時も始めない。180 秒を過ぎても終わらなければ、台が自分で終わる。
+6. 失敗した時：取り込みの結果は変えず、だれにも知らせない。ファイルは送られた形のまま残り、同じように読める。同じ取り込みを次に読む時に、圧縮する。次に読まれなければ、そのまま残る。
+7. 費用：圧縮の秒数は、その試行の台帳の行に足す（`ledger.extend`）。記録は `event = "originals_packed"`（`count` に数、`bytes` に減った大きさ）。
+8. ファイルを外す時と、取り込みをやめる時は、圧縮したものも消す。解析を消す時は、`labs/<研究室>/<解析>/` と一緒に消える。
+9. 保存量：`stored_bytes(store, workspace)` が、`storage` を持つすべての表と、成功した仕事の `job_attempts.outputs` が指すオブジェクトの大きさを、同じ `key` は 1 回だけ数えて足す。期限のある `EXPORT_KINDS` は除く。毎晩の記録（`nightly_step`）は、夜間の処理（K16-2）を作る時に足す。
 
-**手順** 束と台の処理、`declare` と `finish`、`tick`、順番と数えない所、`stored_bytes` の順。
+**残る制約**
+- 圧縮の間も、台は 1 つ使われている。DB はその場所を空いたと数えるので、ほかの台がすべて動いている時に渡した仕事は、圧縮が終わるまで（長くて 180 秒）始まるのを待つことがある。
+- 圧縮の間に解析を完全に消すと、台がその後に送ったものは、どの行も指さないまま `labs/` に残る。14 日間は消せず、その後に K16-2 の掃除が消す。
+- スイッチを変える命令（`cytellect cloud flag`）は、まだない（[K20-1](units-operations.md#k20-1-停止のスイッチ) が作る）。API は、表 `service_flags` の行だけを読む。
+- 選ばれたファイルの圧縮だけでは、取り込みの画像は CO-08 の基準（25 MB の画像で 20 MB 以下）に届かない。同じ画素を、選ばれたファイル、測る面、`ome.tif` の 3 か所に持つため。登録済みの公開画像 12 点（選ばれた大きさの合計 234 MB、2026-12-31、手元の `cloud_stack.py`。解析、統計、図を含む）で、合計 335 MB、25 MB あたり 36 MB だった。点ごとには、25 MB あたり 3 から 65 MB（元が 0.3 MB の圧縮された写真 1 点を除く）。`ome.tif` を除いて数えると、25 MB あたり 26 MB。基準と、`ome.tif` を持ち続けるかは、オーナーが決める。
 
-**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_originals.py tests/test_cloud_storage_size.py`）
-- `tests/test_cloud_originals.py`：公開画像 18 枚で、`tick` が 1 件を作り、2 回目の `tick` は作らない。待っている解析の後に渡る。終わると 18 枚の `codec` が `cyz` になり、`incoming/` が空になる。途中で 1 枚の `key` が替わったら、その 1 枚だけが残る。同じ解析が動いている間は `incoming/` を消さない。台が途中で消えても、次の試行が最後まで終わる。圧縮の前と後の画像から、同じ解析の結果が出る。`accept_analysis` が偽でも動く。壊れた 1 枚があっても、ほかの画像は圧縮される。
-- `tests/test_cloud_storage_size.py::test_one_image_stays_below_20_mb`（CO-08）：登録済みの公開画像を並べて 2048 × 2048 画素、3 チャンネルの 25 MB にし、登録、圧縮、取り込んだ輪郭からの解析、比較の統計、図まで動かして、`stored_bytes` を枚数で割る。手元の試作では 15.6 MB（元画像 15.2、解析 0.3、統計と図 0.2）。CO-08 は、登録した TIFF の基準。取り込みの画像は、選ばれたファイルのほかに、測る面と `ome.tif` で同じ画素を 2 回持つ（[契約 §5.1](contracts.md#51-名前)）。公開の 5 つのファイル（CZI 3 つ、LIF、OIB）では、圧縮の後の合計が、選ばれたファイルの大きさの 55% から 105% だった。取り込みの基準は、取り込みを `cloud` につなぐ前に決める。
-- 手元の試作：18 枚の元画像 14.8 MB が、K12-2 と同じ票と窓口だけで 9.1 MB になり、替わっていた 1 枚は残り、同じ解析の結果が 1 バイトも違わなかった。
+**試験**（CI。`uv run --extra cloud pytest tests/test_cloud_originals.py`。SQLite と PostgreSQL）
+- 圧縮が始まる時に、仕事は終わり、画像は出ている。圧縮したものを戻すと、選ばれたファイルと 1 バイトも違わない。次に読む時は、圧縮したファイルから同じ値の画像ができる。
+- 窓口が答えない、送れない、読み返せない、中身が違う、空きか時間が足りない：どれでも取り込みは成功し、元のファイルが残る。1 つの失敗は、ほかのファイルを止めない。
+- 答えが失われて 2 回伝えても、結果は同じ。圧縮の間に、外す、送り直す、別の台が読む、解析を消す、スイッチを切る、のどれが起きても、行の指すファイルはなくならない。
+- 正しくない知らせ（別の SHA-256、大きさ、番号）では替えない。
 
-**完了の条件** CO-08 に合格する。テスト環境で、登録した 18 枚が、解析の後の 2 回の `tick` までに `cyz` になる。その間に、Cloud Run から外への通信が、元画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
+**完了の条件** 上の試験に合格し、CO-08 の測り方と基準が決まる。テスト環境で、取り込んだファイルが `cyz` になり、Cloud Run から外への通信が、画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
 
-**戻し方** RB-2。`cytellect cloud flag originals_compress false --reason <文>` で、新しい仕事を作らない。圧縮の前の元画像も、後の元画像も、そのまま読める。
+**戻し方** RB-2。`service_flags` の `originals_compress` を偽にすると、圧縮を始めない。圧縮の前のファイルも、後のファイルも、そのまま読める。
 
 ### K12-1 束と、束だけで動く実行
 
@@ -564,7 +572,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 - 写す解析：消されておらず（`deleted` が偽）、外す研究室でなく、`backed_up` が空か `updated`（K16-1）より前のもの。1 つの解析ごとに、次の順に行う。
   1. `read()` で `updated` と、`fields`、`numerical_tables`、`jobs`、`job_attempts` の行を読む。
   2. バックアップの一覧を引き、まだない画像、表、試行だけを写す。試行は、成功した仕事の `result_dir` が指すもので、`EXPORT_KINDS`（K5-2）を除く。書き出しは作り直せるため。
-  3. 元画像（取り込みでは、選ばれたファイル、面、`ome.tif`。`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` が指すものも）は、`codec` が `cyz` になったものを、`fields/` に 1 回だけ写す。その夜までに圧縮が終わっていないもの（`none`）は、そのままの形で `raw/` に写し、圧縮の後に `fields/` へ 1 回写す。登録した日のうちに、別の会社に 1 つは写しがあるようにするため。
+  3. 元画像（取り込みでは、選ばれたファイル、面、`ome.tif`。`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` が指すものも）は、`codec` が `cyz` になったものを、`fields/` に 1 回だけ写す。圧縮されていないもの（`none`。圧縮は、次に読まれるまで起きないことがある）は、そのままの形で `raw/` に写し、圧縮の後に `fields/` へ 1 回写す。登録した日のうちに、別の会社に 1 つは写しがあるようにするため。
   4. 写すものが残っていなければ、`backed_up` に 1 で読んだ `updated` を書く。`none` の画像が残る間は書かず、次の晩にもう一度見る（`raw/` に同じ画像があれば、写し直さない）。
 - 同時に 4 件、合わせて 256 MiB まで。40 分で新しい写しを始めるのを止め、残りは次の晩に回す。残った数を記録する。R2 から Cloud Run への通信と、東京の中の Cloud Run から Cloud Storage への通信なので、外への通信の料金はかからない。
 - 書き込みは、標準の `urllib` で `PUT https://storage.googleapis.com/<バケット>/<名前>` を呼ぶ（依存を足さない）。ヘッダーは `x-goog-if-generation-match: 0`（同じ名前への 2 回目を断る）、`x-goog-storage-class`、`Content-MD5`。412 の時は、大きさと MD5 が同じなら写し終えたものとし、違えばその解析を失敗にして次へ進む。鍵は、Cloud Run の中からだけ使えるメタデータサーバー（`metadata.google.internal`）で、専用のサービスアカウントの短い時間のトークンを取る。鍵のファイルを作らない。
@@ -602,7 +610,7 @@ deletions/<解析>/<ミリ秒>-<出来事>.json  標準。`ledger/deletions/` �
 - `restore-database --prepared`：提供元の機能で別の場所に戻した DB（`CYTELLECT_RESTORE_DATABASE_URL`）に使う。書き出しは入れず、下の 1 と 2 だけを行う。この時は、表があっても始める。`restore-workspace` と、つなぎ先の切り替えの前に、必ず動かす。
 - `restore-database --dump <名前>`：空の別の DB（`CYTELLECT_RESTORE_DATABASE_URL`）に `pg_restore --single-transaction --exit-on-error` で戻す。表が 1 つでもあれば始めない。続けて、戻した DB で次を行う。
   1. 実行中と待ちの仕事を `worker_interrupted` で失敗にし、解析の実行を `cancelled` にする（古い依頼が勝手に動き出さないように）。`service_flags` を空にする。
-  2. `settle_originals`：`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` の `incoming/` の `key` が保管先になければ、`labs/<研究室>/<解析>/fields/<画像>/` の下で同じ名前の `.cyz` を探し、戻した SHA-256 が記録と同じなら、それに替える。書き出しの後に圧縮（K5-3）が終わると、`incoming/` の元画像は消えているため。
+  2. `settle_originals`：`fields.storage`、`replaced_fields.storage`、`waiting_fields.storage`、`imports.storage` の `incoming/` の `key` が保管先になければ、`labs/<研究室>/<解析>/fields/<画像>/`（`imports.storage` は `…/imports/<取り込み>/`）の下で同じ名前の `.cyz` を探し、戻した SHA-256 が記録と同じなら、それに替える。書き出しの後に圧縮（K5-3）が終わると、`incoming/` の元画像は消えているため。
 - 戻した後に、必ず `cytellect cloud replay-deletions --since <書き出しを始めた時刻> --apply`（K16-1）を、戻した DB に向けて動かす。その後に消した解析が、戻ったままにならないようにするため。
 - `restore-workspace --workspace <番号>`：戻した別の DB から、`workspace_id` がその番号の行を、すべての表について（`workspaces` は `id` で）、いまの DB へ 1 つの取引で写す。いまの DB に同じ番号の行があれば止まり、`--replace` を付けた時だけ、いまの行を消してから写す。表の一覧は `api/db.py` の表の定義から作り、`workspace_id` のない表（`sessions`、`invitations` など）と、`usage_ledger`、`purges` は写さない。最後に、その解析だけ `settle_originals` を行う。
 - `restore-files --workspace <番号>`：DB の `storage` と `outputs` が指す `key` のうち、保管先にないものを、バックアップの `.tar` から戻す。元画像は `fields/`、なければ `raw/` を見る。`.tar` の中は、名前ではなく `sha256` で探す。圧縮の前に写した画像（`codec` が `none`）は、`pack` してから DB の `key` に書き、`stored_bytes` が違えば行も直す。
@@ -720,7 +728,7 @@ figures/<仕事>/…              図の仕事の figure.zip の中身
 **仕様**
 - `service_flags` の `workers_on_cloudrun`（なければ偽）が真なら、`dispatch()` は、渡す時に `CloudRunSpawner` を使う。切り替えは手で行い（`cytellect cloud flag workers_on_cloudrun true --reason <文>`）、自動にしない（短い不調で行き来すると、GPU の種類が混ざるため）。
 - `CloudRunSpawner.spawn(pool, ticket)`：`POST https://run.googleapis.com/v2/projects/<番号>/locations/<場所>/jobs/<名前>:run` を、メタデータサーバーで取ったトークンで呼び、環境変数 `CYTELLECT_TICKET` と `CYTELLECT_APP_BASE` だけを上書きする。`wake` は、`claim` の票で同じことをする。
-- 台は、`runner --once` で環境変数の票を 1 件だけ処理して終わる。票、窓口、束、出力は Modal と同じ。元画像の圧縮（K5-3）だけは、東京から外への通信が増えるので、この間は渡さない。
+- 台は、`runner --once` で環境変数の票を 1 件だけ処理して終わる。票、窓口、束、出力は Modal と同じ。選ばれたファイルの圧縮（K5-3）だけは、東京から外への通信が増えるので、この間は `originals_compress` を偽にする。
 - ジョブは 2 つ。やり直しは 0、時間切れは 600 秒。
 
 | 名前 | 場所 | 大きさ | 同時の数 |

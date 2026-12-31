@@ -35,6 +35,10 @@ def test_the_list_is_complete_and_varied():
     (lambda images: images[0].update(seen=None), "when its answer was decided"),
     (lambda images: images[0].update(draw={"seed": "7", "drawn": "2026-12-25"}), "the draw it comes from"),
     (lambda images: images[0].update(draw=None), "the draw it comes from"),
+    (lambda images: images[0].update(chosen_for="x"), "chosen for a question that is not listed"),
+    (lambda images: next(image for image in images if "chosen_for" in image).update(draw={"seed": 7, "drawn": "2026-12-31"}), "or drawn as well"),
+    (lambda images: [images.remove(image) for image in list(images) if "chosen_for" in image], "a question without its rule"),
+    (lambda images: [image.pop("chosen_for", None) for image in images], "BioImage Archive: "),
     (lambda images: images[0].update(exception={"plane": "middle"}), "has no reason"),
     (lambda images: images[0].update(colours=["DAPI", "GFP"]), "has no reason"),
     (lambda images: images[0].update(colours_not_in_file=True), "and none is listed"),
@@ -48,6 +52,20 @@ def test_what_makes_a_list_wrong_is_said(change, problem):
     catalog = copy.deepcopy(CATALOG)
     change(catalog["images"])
     assert any(problem in line for line in variety.problems(catalog))
+
+
+@pytest.mark.parametrize("missing", ["rule", "written"])
+def test_a_question_names_its_rule_and_where_that_is_written(missing):
+    catalog = copy.deepcopy(CATALOG)
+    next(iter(catalog["chosen_for"].values()))[missing] = ""
+    assert any("a question without its rule" in line for line in variety.problems(catalog))
+
+
+def test_the_check_says_how_many_images_stand_outside_the_share(capsys):
+    assert variety.main(["check"]) == 0
+    said = capsys.readouterr().out
+    for question in CATALOG["chosen_for"]:
+        assert f"{sum(image.get('chosen_for') == question for image in CATALOG['images'])} of them chosen for {question}" in said
 
 
 def test_whole_draws_join_the_list_one_after_the_other():

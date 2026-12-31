@@ -175,6 +175,8 @@ Modal's own spend limit stays in place as the outer bound.
 | `LEGACY_INVITATIONS` | variable | `"false"` closes `/v1/admin/invitations`, `/v1/devices` and invitation tokens after installations have moved to login |
 | `WEB_ENVIRONMENT` | variable | `staging` or `production`: the Web service this Worker signs in for. Empty, or anything else, keeps the [Web sign-in](#web-sign-in) closed |
 | `WEB_APP_ORIGIN` | variable | Address of the Web app, `https://` and host only, for the mail to a person whom the owner put in a [lab](proposal-service.md#labs) and for the way back from Google. Empty or malformed: that mail is not sent, `/admin` says so, and the Web sign-in is closed |
+| `HOSTED_API_TOKEN_SHA256` | variable | SHA-256 (hex) of the key with which the Web service's API asks for [labs](proposal-service.md#lab-requests): at least 32 random bytes in base64url, `CYTELLECT_PROPOSAL_TOKEN` there. Two, separated by a comma, while the key is changed. Empty refuses the API's requests. Needs migration `0006` |
+| `LAB_PROPOSAL_USD_MONTH`, `LAB_HOURLY_REQUESTS` | variables | Monthly proposal USD of a lab without its own limit on `/admin` (the users' default when empty), and requests per lab and hour. A malformed value means 0: that lab's requests are refused |
 | `GOOGLE_LOGIN_CLIENT_ID`, `GOOGLE_LOGIN_CLIENT_SECRET` | secrets | The OAuth client (type "Web application") of the [Web sign-in](#web-sign-in), one for each environment. Without them the Web sign-in is closed |
 | `IDENTITY_SIGNING_KEY` | secret | Ed25519 private key (a JWK with a `kid`) that signs the statement of user, lab and role for the hosted API. Without it none is issued |
 

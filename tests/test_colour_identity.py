@@ -4,6 +4,7 @@ import pytest
 from cytellect_analysis.colour_identity import (
     Colour,
     KnownColours,
+    marker_of,
     name_in,
     related,
     stain_of,
@@ -336,3 +337,8 @@ def test_a_name_is_what_somebody_wrote_and_no_number():
     assert (of("EdU"), of("488"), of("Green"), of("c2", "C3")) == ("EdU", "488", "Green", "C3")
     # An ID that was made of the name in the file says it, too; one that stands for nothing does not.
     assert of("edu", source="filename", name="edu") == "edu" and of("edu", source="unresolved", name="edu") is None
+
+
+def test_a_marker_is_known_beside_the_dye_that_a_record_writes_behind_it():
+    """As in nucleolar-definition.test.ts: both sides read the same names."""
+    assert [marker_of(name) for name in ("NCL (Opal 570)", "FBL (Opal 570)", " npm1 ", "CD8", "(Opal 520)", None)] == ["ncl", "fbl", "npm1", "cd8", "", ""]

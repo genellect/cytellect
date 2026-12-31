@@ -21,6 +21,9 @@ export interface IntakeTarget {run_id: string; group_id: string; sample: string 
 /** What an earlier version recorded about the files of a row (#284), before every file was imported as it is. The names of
  * files are research data and stay on this PC. */
 export interface IntakeRecord {names: string[]; state: "pending" | "rejected" | "registered"; stage?: "inspect" | "register"; code?: string; target?: IntakeTarget; separate?: true}
+/** Why an image without any measurement is left out, when the researcher does that for all of them at once. Methods and the legend say it
+ * (NOT_MEASURED in region_contracts.py), and by it they are taken back together. */
+export const NOT_MEASURED = "測定がないため、利用者が除外";
 export interface SelectionEntry {id: string; field_id: string | null; revision_id: string | null; exclusion_reason: string | null; target_revisions?: Partial<Record<"nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell", string>>; intake?: IntakeRecord}
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
@@ -360,8 +363,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       const left = selection!.entries.filter(entry => entry.field_id || !ids.includes(entry.id));
       if (left.length < selection!.entries.length) await saveSelection(workspace, left);
     },
-    async excludeField(workspace: string, id: string, reason: string | null) {
-      return saveSelection(workspace, selection!.entries.map(entry => entry.id === id ? {...entry, exclusion_reason: reason} : entry));
+    /** Of entries of the selection, in one save. */
+    async excludeField(workspace: string, id: string | readonly string[], reason: string | null) {
+      const ids = new Set([id].flat());
+      return saveSelection(workspace, selection!.entries.map(entry => ids.has(entry.id) ? {...entry, exclusion_reason: reason} : entry));
     },
     async run(workspace: string, field: string, recipe: Recipe, onState?: (state: string) => void, measurement: MeasurementPolicy = rawMeasurement, options: {adopt?: boolean} = {}) {
       await assertSelection(workspace);

@@ -37,7 +37,7 @@ TEXT = re.compile(r"[A-Za-z0-9_.:/{}-]{1,200}")
 # What may be written, in this order. services/app-worker/src/log.ts has the same names (tests/test_cloud_logs.py).
 NUMBERED = ("request_id", "job_id", "attempt", "workspace_id", "lab_id")
 WRITTEN = ("time", "severity", "event", "route", "method", "stage", "pool", "code", "version", "instance", "error", "where")
-COUNTED = ("status", "ms", "count", "bytes", "seconds", "returned", "handed", "expired", "running", "waiting", "originals", "uploads_expired")
+COUNTED = ("status", "ms", "count", "bytes", "seconds", "returned", "handed", "expired", "running", "waiting", "uploads_expired")
 FIELDS = (*WRITTEN[:3], *NUMBERED, *WRITTEN[3:], *COUNTED)
 INSTANCE = secrets.token_hex(4)  # This process, among those that run at once.
 OUR_CODE = re.compile(r"(?:^|/)(cytellect_[a-z]+/[a-z0-9_/]+\.py)$")

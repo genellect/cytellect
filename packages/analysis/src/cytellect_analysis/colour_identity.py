@@ -89,6 +89,11 @@ def stain_of(text: str | None) -> str | None:
     return next(iter(dyes)) if len(dyes) == 1 else None
 
 
+def marker_of(stain: str | None) -> str:
+    """What a stain shows, without the dye that a record writes behind it: "CD8 (Opal 520)" is CD8. As markerOf in nucleolar-definition.ts."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", stain or "").strip().casefold()
+
+
 def plain(text: str | None) -> str:
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
 

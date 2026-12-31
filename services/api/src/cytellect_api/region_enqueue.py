@@ -283,7 +283,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     if parent is not None and parent["config"].get("nuclear_scales"):
         config["nuclear_scales"] = parent["config"]["nuclear_scales"]  # The way of every field of a mixed set stays named.
     if parent is not None:
-        config.update({name: parent["config"][name] for name in ("nuclear_channels", "image_order") if parent["config"].get(name)})
+        config.update({name: parent["config"][name] for name in ("nuclear_channels", "image_order", "list_order") if parent["config"].get(name)})
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),

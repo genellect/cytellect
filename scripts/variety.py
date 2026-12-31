@@ -55,6 +55,11 @@ def plain(name: str) -> bool:
     return bool(re.fullmatch(r"[^/\\:\x00-\x1f]+", name)) and name not in (".", "..")
 
 
+def questions(catalog: dict) -> collections.Counter:
+    """How many images a rule chose for each question."""
+    return collections.Counter(image["chosen_for"] for image in catalog["images"] if "chosen_for" in image)
+
+
 def problems(catalog: dict) -> list[str]:
     """What is wrong with the list: its form, its kinds, and the share of one source among the images chosen by hand."""
     images, found = catalog["images"], []
@@ -67,6 +72,8 @@ def problems(catalog: dict) -> list[str]:
             found.append(f"{name}: not the name of a folder")
         if image["expect"]["answer"] not in ANSWERS or not image["expect"]["why"]:
             found.append(f"{name}: no expected answer with its reason")
+        if "chosen_for" in image and (image["chosen_for"] not in catalog["chosen_for"] or "draw" in image):
+            found.append(f"{name}: chosen for a question that is not listed, or drawn as well")
         if image["licence"] not in LICENCES:
             found.append(f"{name}: licence {image['licence']}")
         # A drawn image is listed with its answer before the product sees it: `seen` is false until then.
@@ -100,7 +107,12 @@ def problems(catalog: dict) -> list[str]:
         for kind, missing in catalog["kinds"][axis].items():
             if (kind in held) == bool(missing):  # `missing` says why no image of the kind was found.
                 found.append(f"{axis}: {kind} {'is said to be missing' if missing else 'has no image and no reason'}")
-    by_hand = [image["source"] for image in images if "draw" not in image]
+    # Those that a rule chose for one question (`chosen_for` lists the questions) are no part of the sample that people put together.
+    asked = questions(catalog)
+    for question, about in catalog["chosen_for"].items():
+        if not (about.get("rule") and about.get("written")) or not asked[question]:
+            found.append(f"{question}: a question without its rule, the place where that is written, or an image")
+    by_hand = [image["source"] for image in images if "draw" not in image and "chosen_for" not in image]
     for source, count in collections.Counter(by_hand).items():
         if count * SHARE > len(by_hand):
             found.append(f"{source}: {count} of {len(by_hand)} images chosen by hand")
@@ -304,6 +316,8 @@ def main(arguments=None) -> int:
     if args.command == "check":
         found = problems(catalog)
         print("\n".join(found) or f"{len(catalog['images'])} images")
+        for question, count in questions(catalog).items():
+            print(f"{count} of them chosen for {question}, not counted in the share of a source")
         return bool(found)
     if args.command == "fetch":
         return bool(fetch(catalog, args.output, args.id, args.kind, args.ci))

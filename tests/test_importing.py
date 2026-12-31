@@ -2,6 +2,7 @@
 is said. The planes made here are synthetic (合成), numbers drawn at random: they check the arithmetic and the arrangement, not a
 biological image. The files of the makers are real ones (fixtures/public/formats)."""
 import hashlib
+import importlib.util
 import io
 import json
 import shutil
@@ -15,10 +16,20 @@ from cytellect_analysis import importing
 from cytellect_analysis.acquisition_record import image_type
 from cytellect_analysis.colour_identity import Colour, KnownColours
 from cytellect_analysis.import_images import Images
-from cytellect_analysis.import_planes import hue_of, positions, put_together, type_of_sum
+from cytellect_analysis.import_planes import (
+    holds_regions,
+    hue_of,
+    mask_of,
+    positions,
+    put_together,
+    said_of,
+    type_of_sum,
+)
 from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
-from cytellect_analysis.importing import Reading, common_name, main, named, with_gaps
+from cytellect_analysis.importing import Reading, common_name, main, named, specification, with_gaps
+from cytellect_analysis.one_colour import Image as OneImage
+from cytellect_analysis.one_colour import colours_of
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
 from cytellect_analysis.region_contracts import RegionImageInfo
@@ -943,3 +954,118 @@ def test_the_type_of_the_numbers_of_a_colour_and_the_range_of_fractions(root):
     assert list(ranges) == [read.info("three").channels[1].channel_id] and "value_ranges" not in read.info("two").model_dump(mode="json")
     own = next(iter(ranges.values()))
     assert own.largest == 1 and 0 <= own.smallest <= own.background < 1
+
+
+# --- images of regions, beside the images they were drawn on ---
+
+BBBC039 = Path(__file__).parents[1] / "fixtures/public/bbbc039"
+
+
+def beside(root, name="{}_mask"):
+    """The five images of BBBC039 with their masks beside them. Nuclei that touch have 1, 2 and 3 there, all others have 1: a number is
+    many pieces, and only its name and its place say what such a file is."""
+    images, masks = (sorted((BBBC039 / folder).iterdir()) for folder in ("image", "mask"))
+    for index, (image, mask) in enumerate(zip(images, masks, strict=True)):
+        shutil.copyfile(image, root / f"a{index}.tif")
+        shutil.copyfile(mask, root / f"{name.format(f'a{index}')}.png")
+
+
+@pytest.mark.parametrize("name", ["{}_mask", "{}_cp_masks", "{}Mask"])
+def test_the_masks_beside_the_images_of_a_public_set_are_set_aside(root, name):
+    beside(root, name)
+    read = Import(root)
+    assert list(read.fields) == [f"a{index}" for index in range(5)] and [one["why"] for one in read.aside] == ["regions"] * 5
+    assert len(Import(root, use=frozenset(one["id"] for one in read.aside)).fields) == 10  # one press takes them as images
+
+
+def test_a_mask_of_few_values_without_its_image_or_its_name_is_an_image(root):
+    """Which can be left out like any other. That a photograph is set aside would be the worse error."""
+    beside(root, "{}_nuclei")
+    assert len(Import(root).fields) == 10
+    beside(root)
+    for index in range(5):
+        (root / f"a{index}.tif").unlink()
+        (root / f"a{index}_nuclei.png").unlink()
+    Image.fromarray(np.zeros((40, 40), np.uint8)).save(root / "a0.png")  # of another size
+    assert len(Import(root).fields) == 6
+
+
+def test_the_masks_of_several_colours_of_one_image_are_set_aside_together(root):
+    regions = np.zeros((60, 60), np.uint16)
+    for number in range(4):
+        regions[5:25, 14 * number + 2:14 * number + 13] = number * 3 % 4 + 1
+    for number, stain in enumerate(("DAPI", "GFP")):
+        tifffile.imwrite(root / f"a1_{stain}.tif", numbers(60, 60), metadata=None)
+        tifffile.imwrite(root / f"a1_{stain}_mask.tif", np.roll(regions, 9 * number, axis=0), metadata=None)
+    colours = [(stain, {"colour": stain, "stain": stain}) for stain in ("DAPI", "GFP")]
+    plan = {"fields": [planned("a1", *((f"a1_{stain}.tif", more) for stain, more in colours)), planned("a1_mask", *((f"a1_{stain}_mask.tif", more) for stain, more in colours))]}
+    read = Import(root, plan)
+    assert list(read.fields) == ["a1"] and [(one["why"], len(one["files"]) if "files" in one else 2) for one in read.aside] == [("regions", 2)]
+    # An image that was put together with a mask stays an image, with all of its colours.
+    plan = {"fields": [planned("a1", ("a1_DAPI.tif", {"colour": "DAPI"}), ("a1_GFP_mask.tif", {"colour": "GFP"}))]}
+    (root / "a1_GFP.tif").unlink()
+    (root / "a1_DAPI_mask.tif").unlink()
+    read = Import(root, plan)
+    assert len(read.info("a1").channels) == 2 and not read.aside
+    assert np.array_equal(read.array("dapi", "a1"), tifffile.imread(root / "a1_DAPI.tif"))
+
+
+def test_numbered_regions_are_known_by_their_pixels_with_crumbs_and_where_they_touch():
+    drawn = np.zeros((200, 200), np.uint16)
+    for number in range(16):  # squares that touch, in no order, as a program numbers them
+        y, x = divmod(number, 4)
+        drawn[20 + 40 * y:60 + 40 * y, 20 + 40 * x:60 + 40 * x] = 1 + number * 5 % 16
+    drawn[0:8:2, 0:8:2] = np.arange(1, 17).reshape(4, 4)  # a crumb of each: twice as many pieces as numbers
+    assert holds_regions(drawn) and holds_regions(drawn[10:110, 10:110]) and holds_regions(drawn + 7)
+    assert not holds_regions((drawn > 0).astype(np.uint8)) and holds_regions((drawn > 0).astype(np.uint8), called=True)
+    assert [mask_of(name) for name in ("a1_mask", "a1_cp_masks", "a1Mask", "img 3 MASK", "ROI1", "Cy3-labeled", "Mask_Tanaka", "unmask", "mask", "a1_seg")] == [
+        "a1", "a1", "a1", "img 3", *[None] * 6]
+
+
+@pytest.mark.parametrize("file", sorted((BBBC039 / "image").iterdir()), ids=lambda file: file.name[8:14])
+def test_a_picture_is_never_taken_for_regions_however_few_steps_it_has(file):
+    """Of a real image: dark, of few photons, with two values (a camera of one bit, or made black and white), saturated, and smoothed before."""
+    from scipy.ndimage import gaussian_filter
+    picture_ = tifffile.imread(file).astype(float)
+    low, top = np.percentile(picture_, (1, 99.9))
+    for shown in (picture_, gaussian_filter(picture_, 4)):
+        part = (shown - low) / (top - low)
+        for levels in (1, 2, 3, 6, 12, 40):
+            for gain in (1, 8):
+                assert not holds_regions(np.clip(part * levels * gain, 0, levels).astype(np.uint8)), (levels, gain)
+        for photons in (0.03, 0.1, 0.3):
+            counted = np.random.default_rng(1).poisson(np.clip(part, 0, 1) / np.clip(part, 0, 1).mean() * photons)
+            assert not any(holds_regions(kind) for kind in (counted.astype(np.uint16), (counted > 0).astype(np.uint8)))
+
+
+@pytest.mark.parametrize("place", ["ROI1/cell", "Cy3-labeled/cell", "EdU label/cell", "SEG2-KO/cell", "Mask_Tanaka/cell", "masks/cell", "GFP_contour", "a_foreground"])
+def test_a_word_in_the_name_of_a_picture_or_its_folder_sets_nothing_aside(root, place):
+    picture_ = tifffile.imread(sorted((BBBC039 / "image").iterdir())[0]).astype(float)
+    dark = np.random.default_rng(2).poisson(picture_ / picture_.mean() * 0.1).astype(np.uint8)
+    (root / place).parent.mkdir(exist_ok=True)
+    tifffile.imwrite(root / f"{place}.tif", dark, metadata=None)
+    assert len(Import(root).fields) == 1
+
+
+def test_a_marker_and_its_dye_are_the_name_of_a_colour_together(root):
+    """Of slides on which several markers have one dye, and one marker has another dye on each: these are not equally bright."""
+    place = importlib.util.spec_from_file_location("flow_files", Path(__file__).parents[1] / "scripts/flow_files.py")
+    files = importlib.util.module_from_spec(place)
+    place.loader.exec_module(files)
+
+    def slide(name, *colours):
+        planes = [numbers(300, 320) for _ in colours]
+        files.write_qptiff(root / name, planes, {"channels": [{"name": marker, "ms": 5, **({"dye": dye} if dye else {})} for marker, dye in colours], "um": 0.5})
+    slide("1.qptiff", ("Nuclei", "DAPI"), ("PanCK", "Opal 690"), ("CD8", "Opal 520"))
+    slide("2.qptiff", ("DAPI", None), ("CD68", "Opal 690"), ("CD8", "Opal 570"), ("PanCK", "Opal 690"))
+    read = Import(root)
+    said = {name: {channel.stain: channel.channel_id for channel in read.info(name).channels} for name in ("1", "2")}
+    assert [[*said[name]] for name in ("1", "2")] == [["DAPI", "PanCK (Opal 690)", "CD8 (Opal 520)"], ["DAPI", "CD68 (Opal 690)", "CD8 (Opal 570)", "PanCK (Opal 690)"]]
+    assert [channel.label for channel in read.info("1").channels] == [*said["1"]]
+    assert said["1"]["DAPI"] == said["2"]["DAPI"] and said["1"]["PanCK (Opal 690)"] == said["2"]["PanCK (Opal 690)"]
+    assert said["2"]["CD68 (Opal 690)"] not in said["1"].values()
+    # In a comparison a marker with two dyes is two colours.
+    images = [OneImage(name, [channel.model_dump(mode="json") for channel in read.info(name).channels], said[name]["DAPI"]) for name in ("1", "2")]
+    assert sorted(sorted(colour.ids) for colour in colours_of(images)) == [["1"], ["1", "2"], ["1", "2"], ["2"], ["2"]]
+    # A name beside a dye that no record calls a marker is that of a detector or a track, and says less.
+    assert specification("x", said_of(Channel(name="Track 1", dye="Opal 520")), "ome_metadata", 0)["label"] == "Opal 520"
