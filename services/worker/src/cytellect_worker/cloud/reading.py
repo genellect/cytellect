@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from cytellect_api.capacity import RESERVE_BYTES, ended_by_full_disk
-from cytellect_api.channel_assignments import entries_of
+from cytellect_api.channel_assignments import entries_of, said_by_person
 from cytellect_api.cloud.compression import pack
 from cytellect_api.cloud.logs import described
 from cytellect_api.cloud.reading import MOST_ADDRESSES, OF_THE_PIXELS, OF_THE_READING, told_info
@@ -52,7 +52,7 @@ class FarBook(Book):
     def __init__(self, told: Mapping[str, Any], rows: list[dict[str, Any]], former: Sequence[dict[str, Any]]):
         self.images, self.record = self, told["record"]  # type: ignore[assignment]  # see arrived() and there()
         self.rows, self.former = rows, {row["id"]: {"metadata": None, **row} for row in former}
-        self.forms, self.given, self._started = told["forms"], entries_of(told["assignments"]), told["started"]
+        self.forms, self.given, self._started = told["forms"], entries_of(said_by_person(told["assignments"])), told["started"]
         self._used, self._set_aside_by, self._arrived = {(iid, key) for iid, key in told["used"]}, told["aside"], set(told["arrived"])
 
     def arrived(self, record: Mapping[str, Any]) -> set[int]:

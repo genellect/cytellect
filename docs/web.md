@@ -150,12 +150,32 @@ stand beside it (above 1050 px). The public demo shows none of these. The input 
 Nothing is confirmed ([genellect/cytellect#337](https://github.com/genellect/cytellect/issues/337); it replaces the confirmation card
 of #317). Right after images are added, what their names settle is saved and nuclei are detected: a recorded stain name
 known as a nuclear stain (DAPI, Hoechst, DRAQ), the runs and groups that the names tell (「群と実験回：フォルダー名 変える」, or ファイル名, opens
-実験; marks that can mean several things and tell images of one group and run apart are named there: 「名前にあり、群に使っていない印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. Without a known stain name the images of
-one field are shown side by side (「核が写っている画像を選ぶ」) where that field is opened; the list says which fields wait for
-it, and the others can be looked at and detected meanwhile. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
+実験; marks that can mean several things and tell images of one group and run apart are named there: 「名前にあり、群に使っていない印：P1、P2」) and a control named as one; 「対照にする」 on the other image changes it. The image is always shown at once. An only colour
+is the one whose nuclei are looked for. Among several without a known stain name the pixels say it, and where they are in doubt
+the colour most like nuclei is taken; 「核の色」 above the image names the one in use and changes it in one step. As long as no name says which colour that is and its outlines are not used, the merge shows all colours (four at
+most), and the red, green and blue of a picture are drawn in their own. Only where nothing
+gives a guess, such as `WT_c1.tif` and `KO_c2.tif` as images of their own, the colours stand in a row above the image (「核が写っている
+画像を選ぶ」), once a detection or 「測定」 needs the answer; the list says which fields wait for it. Images that are measured
+already are never given a guess. A guess is saved as one (`decided` of a group of channel assignments: `name` by the names in the file, `image`
+by the pixels and the other images; absent, a person chose) and is no evidence for the next image: it is made anew with every image that
+comes, for all images with the same colours together, so that the order and the number of additions do not matter. What a person has chosen,
+adopted or measured stays, also when its result cannot be read at the moment, and nothing is saved until the saved roles were read. So does the role that an image took from one before it for which a person chose it or whose file says it:
+leaving that one out, or changing it alone, changes no other. Taking back an answer of the assistant puts back the roles that applying it
+recorded, unless somebody changed them since or adopted results that rest on them: adopted results never leave the screen for it. A person
+who set a wrong name right goes before that name for the later images whose files say the same. A guess, and a stain that came with it, says
+nothing to the reading of the next files and to the assistant; whoever applies an answer that names the same colour has chosen it. The colour
+beside the image is the saved one until another one is saved, for the outlines, 測定 and 採用 belong to it. A guess is shown as one
+(「Green（推測）」) until a person picks a colour, also the same one. The choice holds for all images like this one and says for how many (「ほか 2 枚も
+変わる」). All of them are detected again as candidates (「核 164（候補）」), those too whose nuclei were in use, also while another region is worked on.
+Nothing is measured or adopted by itself: what is in use stays saved with the corrections by hand and comes back with its colour, also after the
+page was opened again, until the nuclei of another colour are taken into use: 測定 (全視野) or 「この輪郭を使う」 does that. A result records it as well:
+`nuclear_role_source` is `recorded_stain` while the colour is called DAPI, Hoechst or DRAQ, else `user_selected_role`; `nuclear_roles` beside the
+recipe names the images for which no person chose (`name` or `image`), and the Methods text says `automatic_role` for a guess. The recipe
+itself, the record of the reading and the saved roles have no value that an earlier version does not know: it opens the workspace and its
+results, and during a deployment the analysis computers of the version before go on. It changes no outline: outlines
+corrected by hand stay when a person confirms the guess. The words 核 and 抗体 (nuclei, antibody) in the names of files are colours:
 `対照1_核.tif` and `対照1_抗体.tif` are one image, and nothing is asked. One answer counts for the images that agree in their colours, in
-what their names say of them and in how they were taken; all of these are shown (small pictures, 「ほか 7 枚も同じ」), and no other image takes
-it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
+what their names say of them and in how they were taken (「ほか 7 枚も同じ」), and no other image takes it. Every image keeps the stain names of its own file, DAPI beside Hoechst too. Below the images stand the pixel size with its source and
 「変える」, and whether the files record the same acquisition settings. 「この輪郭で 18 視野を比べる」 adopts the outlines
 and opens the comparison. An answer that names one nuclear stain says so (「核染色：…（AI の案）」) and records it when it
 is applied; an answer that names several offers the choice. From prompt `2026-12-22.1` the AI never asks about any of
@@ -186,17 +206,17 @@ Images that come later get their stains in the same way, and nothing of the imag
 replaced: `dapi` and `DAPI` are compared as one ([one rule](methods.md)). DAPI in one image and Hoechst in another are one colour, the nuclei; the figure's legend then names both. One run covers
 the new images together with the candidates that were not used yet. The image shows their outlines and the per-nucleus table as each field finishes, and
 adopting them stays the researcher's action. The detection runs behind the researcher's work: measuring, asking the AI, adopting
-and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for no
-detection and for no opening: it shows a new, empty analysis at once. The service goes on with the detection of the one before, which shows
-what was found when it is opened again, and nothing of that one can come to the new one. A save, a correction, an undo or the
-making of a workspace needs the page for a moment and comes to its end first: the press is kept and said in a line of its own
-(「終わりしだい新しいワークスペースを開きます」; in the Web service, where the button leads to the list, 「新しい解析」), and an error is shown
-instead of leaving. While a measurement, a trial or an answer of the assistant runs or waits for its turn, and while anything waits for the detection, the button is off and its
-tooltip says what for; one that begins after a press was kept is done, and the press is taken back in words. While an outline is drawn the
-button is off, as all others. Chosen or dropped files are always for the analysis that was on the screen, also when it is left before they
-are read or sent, or before its workspace is made; what is dropped while a press is kept is not taken, and that is said. In the
-local edition 「戻る」 of the browser brings back the analysis that was left, as long as its workspace was made; the page is read anew
-for it. Saving another nuclear stain or stain
+and applying stay available and start once it ends (measuring then adopts what it found). 「新しいワークスペース」 waits for
+nothing: it shows a new, empty analysis at once, whatever is under way (in the Web service it leads to the list), and what is chosen next is
+for that one. Each open analysis has a screen of its own (`LocalWorkspaces.tsx`, `CloudWorkspace.tsx`), so nothing of one can come into
+another. The one that was left goes on behind until its work is done: files are sent, saves are made, a measurement is used as if the
+researcher had stayed, an action that waits for the detection begins after it. An answer of the assistant waits there to be applied;
+nothing is applied or started without the researcher. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
+other. The page holds the analysis on the screen, the one that was left last, with its image, its zoom and its open settings, and every one
+that still works, has an outline that is being drawn or an error that nobody has read; the others are closed and read anew. The keyboard goes
+to the heading of the images then. While an analysis is read, neither a number of images nor 未測定 is said before they are known. An empty
+new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product, and
+while something works it does so without another start of the page. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 
@@ -220,8 +240,8 @@ field's result is one request (`region-result`, A4), and neither the end of the 
 (「接続：確認中」) and never starts the same run again. When one field fails, the same run without it is requested
 again (its finished steps are reused, not recomputed) and the fields that succeeded are adopted; the failed field keeps
 「失敗」, its reason and 「再試行」. A nuclear detection asked for while no chosen field has a nuclear
-stain does not start and says so (「核の検出には、核染色の指定が必要です。」, with 設定); in a run of several
-fields, a field without one fails as 「核染色の指定なし」.
+stain does not start and says so (「核の検出には、核の色の指定が必要です。」, and leads to 核の色); in a run of several
+fields, a field without one fails as 「核の色の指定なし」.
 
 Statistics display cells/fields/independent units separately. Confirm
 the experimental units explicitly. Matplotlib figures and source CSVs are downloaded

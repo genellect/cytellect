@@ -536,10 +536,11 @@ def test_without_another_reader_the_colour_of_the_nuclei_is_not_checked(monkeypa
             raise variety_run.Broken("stopped", "as far as this test goes")
 
     way = variety_run.Way(Api(), {"id": "T1", "nuclei": 0, "expect": {"answer": "automatic"}}, [], Path())
-    field = {"id": "f", "image_info": {"channels": [{"channel_id": "dapi", "stain": "DAPI"}]}}
+    field = {"id": "f", "display_name": "f", "image_info": {"channels": [{"channel_id": "dapi", "stain": "DAPI"}]}}
     with pytest.raises(variety_run.Broken):  # the detection goes on, on the colour that the screen takes
         way.detected(SimpleNamespace(wid="w", assignments_version=1), field, [], {})
     assert way.failures == [] and "別の読み手" in way.unchecked[0]
+    assert [one["verdict"] for one in way.record["chosen"]] == ["unread"]
 
 
 # --- the estimate --------------------------------------------------------------------------------------------------------

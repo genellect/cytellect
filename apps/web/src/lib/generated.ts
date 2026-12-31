@@ -2768,6 +2768,8 @@ export interface components {
             channel_ids: string[];
             /** Assignments */
             assignments: components["schemas"]["ChannelAssignment"][];
+            /** Decided */
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /** ChannelAssignments */
         ChannelAssignments: {
@@ -2788,6 +2790,8 @@ export interface components {
             assignments: components["schemas"]["ChannelAssignment"][];
             /** Field Ids */
             field_ids?: string[] | null;
+            /** Decided */
+            decided?: ("name" | "image" | "as_person" | "as_name") | null;
         };
         /**
          * ChannelBackground
@@ -4480,6 +4484,8 @@ export interface components {
             how?: ("one_place" | "several_places" | "undecided") | null;
             /** Nuclei */
             nuclei?: string | null;
+            /** Nuclei Likely */
+            nuclei_likely?: string | null;
         };
         /**
          * FieldResult

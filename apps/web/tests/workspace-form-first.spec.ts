@@ -33,7 +33,6 @@ test("images come first, with every choice added to the ones before, and go to t
   await expect(page.getByRole("cell").filter({hasText:"処理 · 2 視野"})).toBeVisible();
   // The image view opens with the settings panel closed, as the demo does.
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();
-  await page.getByRole("region",{name:"核の画像"}).getByRole("button",{name:"核の画像はない",exact:true}).click();
   await expect(page.getByRole("button",{name:"2 画面",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(page.getByRole("complementary",{name:"画像解析",exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"設定パネル",exact:true}).click();

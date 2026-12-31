@@ -10,7 +10,6 @@ const AGAIN_MS = 2000;
 /** The images on their way into the workspace of a screen: each is shown as soon as it is read. ``plan``: which files are
  * one image, read from their names. ``enabled``: the public demo takes none. */
 export function useImports(r: Runtime, {plan, enabled = true}: {plan?: (paths: readonly string[]) => ImportPlan; enabled?: boolean} = {}): ImportsState & Imports {
-  // (Each analysis makes its own workspace: this is the first, and `beginNew` is told the others.)
   const [imports] = useState(() => createImports({plan, workspace: r.workspaceForImages, onFields: () => {void r.takeFields().catch(() => {/* They are shown when the workspace is read again. */});}}));
   const state = useSyncExternalStore(imports.subscribe, imports.getSnapshot, imports.getSnapshot), workspace = r.workspaceId ?? null;
   const open = useEffectEvent(() => imports.open(workspace, new Set(r.data?.fields.map(({id}) => id))));

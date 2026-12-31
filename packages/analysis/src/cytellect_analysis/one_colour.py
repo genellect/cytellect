@@ -356,7 +356,7 @@ def without(gone: set[str], report: Mapping[str, Any], config: Mapping[str, Any]
             return {fid: own for fid, own in value.items() if fid not in gone}
         return [item for item in value if (item["field_id"] if isinstance(item, Mapping) else item) not in gone]
     parts = ("field_tables", "field_masks", "field_outcomes", "field_failures", "excluded_failed_fields", "exclusions", "nuclear_channels", "image_order")
-    more = ("field_ids", "field_snapshot", "exclusions", "cohort_sources", "nuclear_scales", "nuclear_channels", "image_order")
+    more = ("field_ids", "field_snapshot", "exclusions", "cohort_sources", "nuclear_scales", "nuclear_roles", "nuclear_channels", "image_order")
     return ({**report, **{name: kept(report[name]) for name in parts if report.get(name)}},
             {**config, **{name: kept(config[name]) for name in more if config.get(name)}})
 

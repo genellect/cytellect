@@ -4,10 +4,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from cytellect_analysis.nuclear_colour import that_shows_nuclei
+from cytellect_analysis.nuclear_colour import nuclei_among
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def that_shows_nuclei(planes):
+    """What is certain; where there is anything to say, the likely one is that same colour, or it is named alone."""
+    sure, likely = nuclei_among(planes)
+    assert sure is None or likely is None
+    return sure
 
 
 def cells(name):
@@ -38,3 +45,18 @@ def test_nothing_is_said_where_the_pixels_do_not_tell():
 def test_it_is_never_the_other_colour_of_a_plate(well):
     planes = {name: tifffile.imread(ROOT / f"fixtures/public/bbbc013/{well}-{name}.tif") for name in ("gfp", "dapi")}
     assert that_shows_nuclei(planes) in ("dapi", None)
+
+
+def test_the_likely_one_is_named_where_the_pixels_are_in_doubt_and_never_an_empty_one():
+    dna, actin, empty = cells("dna"), cells("actin"), np.zeros((264, 264), np.uint8)
+    # A few nuclei are too few to be sure of: the corner of the image has some.
+    few = {"c1": actin[:90, :90], "c2": dna[:90, :90]}
+    assert nuclei_among(few) == (None, "c2")
+    assert nuclei_among({"c1": empty, "c2": actin}) == (None, "c2")
+    assert nuclei_among({"c1": empty, "c2": empty}) == nuclei_among({"c1": dna}) == (None, None)
+
+
+@pytest.mark.parametrize("well", ["A01", "A06", "A12"])
+def test_the_likely_one_of_a_plate_is_the_stain_of_the_nuclei(well):
+    planes = {name: tifffile.imread(ROOT / f"fixtures/public/bbbc013/{well}-{name}.tif") for name in ("gfp", "dapi")}
+    assert "dapi" in nuclei_among(planes)

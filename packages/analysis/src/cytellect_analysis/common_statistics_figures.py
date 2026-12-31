@@ -43,6 +43,7 @@ from .figures import (
 from .gfp_selection import recorded_gate_lines
 from .import_words import methods_lines
 from .json_files import write_text_json
+from .list_order import listed, rows_listed
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
@@ -287,7 +288,8 @@ def common_statistics_methods(result):
     return "\n\n".join(lines) + "\n"
 
 
-def _tables(result):
+def _tables(result, list_order=()):
+    """The tables of a result, image by image in ``list_order``; the result itself keeps the order in which it was calculated."""
     tables = {"experimental-units": result["unit_summary"], "unit-ledger": result["unit_ledger"],
               "counts": result["counts"], "missingness": result["missingness"]}
     sources = [("x-", result["x_source"]), ("y-", result["y_source"])] if result["analysis_kind"] == "region-association" else [("", result)]
@@ -316,7 +318,10 @@ def _tables(result):
             tables["estimates-groups"] = estimates["groups"]
             tables["estimates-runs"] = estimates["runs"]
     tables.update(compartment_missing_tables(result))
-    return tables
+    if not list_order:
+        return tables
+    tables["unit-ledger"] = [{**row, **{name: listed(row[name], list_order) for name in ("field_ids", "excluded_fields")}} for row in tables["unit-ledger"]]
+    return {name: rows_listed(rows, list_order) for name, rows in tables.items()}
 
 
 def _unit_axis(spec, ja):
@@ -390,12 +395,14 @@ RUN_VALUE_KINDS = frozenset({"box", "violin", "histogram", "paired", "distributi
 
 
 def render_common_statistics(result, output: Path, *, methods_template=None, figure_version=FIGURE_VERSION,
-                             images=None, formats=FIGURE_FORMATS, validated=False):
+                             images=None, formats=FIGURE_FORMATS, validated=False, list_order=()):
     """``images``: original channel arrays and saved labels of the fields a publication figure may show
     (``{field_id: {"channels": {...}, "labels": ...}}``), loaded by the worker.
 
     ``validated``: the caller has just made ``result`` with ``CommonStatisticsResult``; it is drawn as it is. Checking it once
     more makes a second copy of every region, which a comparison of a thousand images has no memory for.
+
+    ``list_order``: the images as the list on the screen has them (list_order.py), for the tables and the check of the images.
 
     ``formats``: the files drawn, SVG first. The statistics job of the workspace draws ``SCREEN_FORMATS`` (the SVG the
     screen shows), and the PDF and PNG are drawn from the same saved result when the figure is saved (a figure-render
@@ -439,9 +446,9 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
             nearest = {"box": "box", "violin": "violin"}.get(plot["kind"], "points")
             plot = canonical["spec"]["plot"] = {**plot, "kind": "superplot",
                                                 "presentation": {**plot["presentation"], "observations": nearest}}
-        return _render_publication(canonical, output, template, order, images, formats, figure_version)
+        return _render_publication(canonical, output, template, order, images, formats, figure_version, list_order)
     if figure_version in PUBLICATION_VERSIONS and not ja and (association or plot["kind"] in ("superplot", "unit-mean-bar")):
-        return _render_publication(canonical, output, template, order, images, formats, figure_version)
+        return _render_publication(canonical, output, template, order, images, formats, figure_version, list_order)
     if figure_version in PUBLICATION_VERSIONS and plot.get("presentation"):
         # Run-value forms keep their drawing at the chosen publication size; a request naming no
         # presentation keeps the width and height it asked for.
@@ -584,7 +591,7 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
                     attach_svg_sources(output / f"figure.{suffix}", fig)
         finally:
             plt.close(fig)
-    tables = _tables(canonical)
+    tables = _tables(canonical, list_order)
     tables["graphical-summary"] = graphical_summary
     csv_files = []
     for name, values in tables.items():
@@ -623,7 +630,7 @@ def _write_svg_font_stack(path: Path):
 
 
 def _render_publication(canonical, output: Path, template, order, images=None, formats=FIGURE_FORMATS,
-                        figure_version=FIGURE_VERSION):
+                        figure_version=FIGURE_VERSION, list_order=()):
     """The publication figure. A comparison 3.0.0 is drawn at every width: its names take the room that they need
     (figure_names.py), and what then still touches gets more. A panel becomes wider; a figure of a fixed width keeps only the
     P values on its brackets, then none (the legend has them), and becomes wider only where its names cannot stand."""
@@ -635,14 +642,14 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         tries += [(wider, False, only) for wider in (15.0, 30.0, 60.0, 120.0, 240.0, 480.0) if wider > 45.0 * panel for only in (None, "none")]
     for wider, effects, annotation in tries:
         try:
-            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
+            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation, list_order)
         except ValueError as error:
             if str(error) not in ("figure_text_outside_canvas", "figure_labels_overlap") or (wider, effects, annotation) == tries[-1]:
                 raise
     raise AssertionError("unreachable")
 
 
-def _publication(canonical, output: Path, template, order, images, formats, figure_version, wider: float, effects: bool, annotation: str | None):
+def _publication(canonical, output: Path, template, order, images, formats, figure_version, wider: float, effects: bool, annotation: str | None, list_order=()):
     """Common-statistics figures 2.0.0 and 2.1.0: the publication layout of plan.md (FS, FQ, FA, FL)."""
     from .figure_forms import figure_forms
     from .figure_legend import association_legend, comparison_legend
@@ -777,14 +784,14 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
         # A check that cannot be laid out is left out (with its reason); it never fails the comparison's own figure.
         try:
             fields = render_field_check(canonical, order, output, font_size=size.font_size,
-                                        series_colors=(plot.get("style") or {}).get("series_colors"), formats=formats)
+                                        series_colors=(plot.get("style") or {}).get("series_colors"), formats=formats, list_order=list_order)
         except ValueError as error:
             if str(error) not in ("figure_labels_overlap", "figure_text_outside_canvas", "figure_font_glyphs_unavailable"):
                 raise
             for name in ("fields.svg", "fields.pdf", "fields.png"):
                 (output / name).unlink(missing_ok=True)
             fields = {"skipped": str(error), "files": []}
-    tables = _tables(canonical)
+    tables = _tables(canonical, list_order)
     tables["graphical-summary"] = drawn.summary
     csv_files = []
     for name, values in tables.items():

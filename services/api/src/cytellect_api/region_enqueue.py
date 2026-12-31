@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Literal
 
+from cytellect_analysis.compartment_review import found_alike
 from cytellect_analysis.engine import nuclear_detection_shape
 from cytellect_analysis.masks import polygon_mask
 from cytellect_analysis.region_contracts import (
@@ -24,6 +25,7 @@ from .channel_assignments import (
     assignments_at,
     assignments_of,
     effective_assignments,
+    unsaid_roles,
     validate_assigned_roles,
     with_nuclear,
 )
@@ -209,7 +211,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
             raise HTTPException(409, "parent_revision_unavailable")
         if not set(parent["config"]["field_ids"]).issubset({f["id"] for f in selected}):
             raise HTTPException(409, "batch_must_include_reused_fields")
-        if (parent["config"]["recipe"] != body.recipe.model_dump(mode="json")
+        if (not found_alike(parent["config"]["recipe"], body.recipe.model_dump(mode="json"))
                 and not can_rebind_compartment(store, parent["config"]["recipe"], body.recipe.model_dump(mode="json"),
                                                wid, [f["id"] for f in selected])):
             raise HTTPException(409, "batch_reuse_requires_unchanged_recipe")
@@ -269,6 +271,8 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
               "field_ids": [f["id"] for f in selected], "field_snapshot": {f["id"]: field_snapshot(f) for f in selected}}
     if assignment_snapshot["version"]:
         config["channel_assignments"] = assignments_of(assignment_snapshot, config["field_ids"])
+    if hasattr(body.recipe, "nuclear_role_source") and (roles := unsaid_roles(assignment_snapshot, config["field_ids"])):
+        config["nuclear_roles"] = roles
     if annotation_updates:
         assert parent is not None
         config["channel_annotation_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"],
@@ -279,7 +283,7 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     if parent is not None and parent["config"].get("nuclear_scales"):
         config["nuclear_scales"] = parent["config"]["nuclear_scales"]  # The way of every field of a mixed set stays named.
     if parent is not None:
-        config.update({name: parent["config"][name] for name in ("nuclear_channels", "image_order") if parent["config"].get(name)})
+        config.update({name: parent["config"][name] for name in ("nuclear_channels", "image_order", "list_order") if parent["config"].get(name)})
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),

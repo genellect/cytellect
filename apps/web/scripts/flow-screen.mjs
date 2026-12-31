@@ -142,7 +142,9 @@ export async function openScreen(page, {origin, invitation, account = null, act,
     /** One choice in the file dialogue: a folder with all it holds, or files. */
     async choose(paths, folder) {
       begun = true;
-      await act("choose", folder ? "フォルダー" : "画像", () => page.locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
+      // The page can hold the analysis that was left before this one, out of sight: the files are for the one that is seen.
+      const seen = page.locator("main:visible");
+      await act("choose", folder ? "フォルダー" : "画像", async () => (await seen.count() ? seen : page).locator(`input[type=file]${folder ? "[webkitdirectory]" : ":not([webkitdirectory]):not([accept*=csv])"}`).first().setInputFiles(folder ?? paths));
       await arrived();
     },
 

@@ -35,6 +35,18 @@ def test_nuclear_and_compartment_defaults_preserve_source_binding():
     assert inner.recipe.nucleolar_revision_id == "child_rev"
 
 
+def test_a_recorded_stain_is_said_only_while_the_colour_is_called_so():
+    def said(before=None, stain="DAPI", **how):
+        assignments = {**ASSIGNMENTS, **how, "assignments": [{**one, "stain": stain} if one["role"] == "nuclear" else one for one in ASSIGNMENTS["assignments"]]}
+        parents = {"nuclei": {"id": "r", "config": {"recipe": {**nucleus()["config"]["recipe"], "nuclear_role_source": before}}}} if before else {}
+        return build_run_request(spec(), "nuclei", "field", parents, assignments).recipe.nuclear_role_source
+    # A person, the name of the file, and a guess: who it was stands beside the recipe.
+    assert (said(), said(decided="name"), said(decided="image")) == ("user_selected_role", "recorded_stain", "user_selected_role")
+    assert said(stain="nuclei", decided="name") == said(stain=None, decided="name") == "user_selected_role"
+    # What an earlier result was made with holds while it is true.
+    assert (said("recorded_stain"), said("recorded_stain", "NucBlue"), said("user_selected_role")) == ("recorded_stain", "user_selected_role", "user_selected_role")
+
+
 def test_visible_settings_and_background_apply_to_nuclei():
     request = build_run_request(spec(nuclearMaxSide=1024, nuclearProbability=0.7, nuclearNms=0.2, background="automatic"), "nuclei", "field", {}, ASSIGNMENTS)
     assert request.recipe.version == "1.5.0"

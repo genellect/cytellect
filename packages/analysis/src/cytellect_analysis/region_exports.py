@@ -22,6 +22,7 @@ from .exports_csv import write_csv
 from .field_bands import band_rows, in_bands, let_go, save_plane
 from .images import read_tiff, sha256
 from .import_words import FOR_A_SCREEN, methods_sentence, summed
+from .list_order import described_as_listed, listed
 from .masks import polygon_mask, validate_label_array
 from .nuclear_detection import (
     ENLARGED_DIAMETER_PX,
@@ -48,6 +49,7 @@ from .region_contracts import (
     RegionSignalRecipe,
     ScaledNuclearRecipe,
     SizedNuclearRecipe,
+    role_evidence,
     scientific_specification,
 )
 from .region_measurement_v2 import measure_regions_versioned
@@ -430,7 +432,7 @@ def _region_methods(config, report, provenance):
         lines.append("Display-RGB fields: " + ", ".join(display_fields) + ".")
     if isinstance(request.recipe, (AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe)):
         lines = [line.replace("a confirmed nuclear-stain channel", "the adopted nuclear-role channel") for line in lines]
-        lines.append(f"Nuclear role evidence: {request.recipe.nuclear_role_source}; adoption does not certify segmentation quality.")
+        lines.append(f"Nuclear role evidence: {role_evidence(request.recipe.nuclear_role_source, config)}; adoption does not certify segmentation quality.")
     # How the size of the detection copy was chosen. Every field says so itself: a set can hold fields that were sized
     # in different ways, each of which belongs to a version of the recipe.
     scales = {fid: (provenance.get("fields", {}).get(fid, {}).get("detector") or {}).get("detection_scale") or {}
@@ -477,7 +479,7 @@ def _region_methods(config, report, provenance):
                      + json.dumps(request.recipe.detector.model_dump(mode="json"), sort_keys=True) + ".")
     if others := config.get("nuclear_channels"):
         lines.append("The nuclei have another channel ID in some fields: " + ", ".join(f"{fid} {cid}" for fid, cid in sorted(others.items())) + ".")
-    for fid in request.field_ids:
+    for fid in listed(request.field_ids, config.get("list_order")):
         info = RegionImageInfo.model_validate(config["field_snapshot"][fid]["image_info"])
         labels = "; ".join(f"{channel.channel_id}: {channel.label} (stain: {channel.stain or 'not recorded'})"
                            for channel in info.channels)
@@ -549,7 +551,7 @@ def _intensity_source(info):
 
 def _long_rows(report, config):
     exclusions = {(item["field_id"], item.get("region_id")): item["reason"] for item in report["exclusions"]}
-    for fid in sorted(report["field_tables"]):
+    for fid in listed(sorted(report["field_tables"]), config.get("list_order")):
         table = report["field_tables"][fid]
         channels = {item["channel"]["channel_id"]: item["channel"] for item in table["channel_provenance"]}
         metadata = config["field_snapshot"][fid]["metadata"]
@@ -678,6 +680,7 @@ def _calculate_statistics(report, config, result, dependencies, provenance, feat
                                           nuclear=nuclear, features=features)
     calculated["revision_id"] = report["revision_id"]
     if result.get("analysis_kind") == "descriptive":
+        described_as_listed(calculated, config)
         from .experiment_strata import with_stratum
 
         with_stratum(calculated, config)
@@ -706,13 +709,13 @@ def _calculate_statistics(report, config, result, dependencies, provenance, feat
     return calculated
 
 
-def _render_statistics(calculated, folder, *, methods_template=None, saved_figure=None):
+def _render_statistics(calculated, folder, *, methods_template=None, saved_figure=None, list_order=()):
     if _uses_common_statistics(calculated):
         from .common_statistics_figures import render_common_statistics
 
         version = (saved_figure or {}).get("common_statistics_figure_version", "1.0.0")
         return render_common_statistics(calculated, folder, methods_template=methods_template,
-                                        figure_version=version)
+                                        figure_version=version, list_order=list_order or ())
     if calculated["analysis_kind"] == "region-comparison":
         from .region_comparison_figures import render_region_comparison
 
@@ -836,7 +839,7 @@ def _add_statistics(bundle: _Bundle, *, report, config, provenance, statistics_r
         else:
             template, saved_figure = _statistics_methods_template(result), result.get("figure")
             del result  # Its regions are the calculated ones, which are drawn next.
-            figure = _render_statistics(calculated, folder, methods_template=template, saved_figure=saved_figure)
+            figure = _render_statistics(calculated, folder, methods_template=template, saved_figure=saved_figure, list_order=config.get("list_order"))
         _json(folder / "result.json", {**calculated, "figure": figure})
         bundle.pack()
         index += 1
@@ -863,7 +866,7 @@ def _fill_bundle(bundle: _Bundle, destination: Path, *, report, config, provenan
             bundle.pack()
     _write_long_rows(content / "regions.csv", report, config)
     write_csv(content / "field-outcomes.csv", [{"field_id": fid, "outcome": status}
-                                                for fid, status in report["field_outcomes"].items()])
+                                                for fid in listed(report["field_outcomes"], config.get("list_order")) for status in [report["field_outcomes"][fid]]])
     for fid, source in sorted(mask_files.items()):
         record = report["field_masks"][fid]
         source = Path(source)
@@ -1082,7 +1085,7 @@ def replay_region_bundle(bundle_dir: Path, raw_dir: Path, output_dir: Path):
             paged_outputs.append({"statistics_index": path.parent.name, "status": replayed["figure"]["status"]})
         else:
             replayed["figure"] = _render_statistics(replayed, folder, methods_template=_statistics_methods_template(result),
-                                                    saved_figure=result.get("figure"))
+                                                    saved_figure=result.get("figure"), list_order=config.get("list_order"))
         _json(folder / "result.json", replayed)
     comparison = {
         "matched_saved_measurements": tables == report["field_tables"],

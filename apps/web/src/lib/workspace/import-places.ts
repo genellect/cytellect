@@ -15,7 +15,8 @@ export function savedPlaces(): Places {
   try {return JSON.parse(sessionStorage.getItem(KEY) ?? "{}") as Places;} catch {return {};}
 }
 export function savePlaces(places: Places): void {
-  const kept = Object.entries(places).slice(-MOST);
+  // (Several analyses can be open in one page, each with what it knew when it was opened.)
+  const kept = Object.entries({...savedPlaces(), ...places}).slice(-MOST);
   try {if (kept.length) sessionStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));} catch {/* The images are placed by hand. */}
 }
 /** The images that came for a cell and are not in the experiment yet. `shown`: the images of the workspace; `stood`: those that this page

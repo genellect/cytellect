@@ -66,7 +66,8 @@ FAILURES = {
     "bits": ("検出器のビット数の記録が落ちる", "R2"),
     "saturation": ("飽和した画素の割合が違う", "F9"),
     "aside": ("領域の番号の画像を、測る画像として扱う", "R2"),
-    "nuclear_colour": ("核の色を取り違える", "F8"),
+    "asked": ("画像を開いた時に、どの色が核かを尋ねる", "F8"),
+    "nuclear_colour": ("核の色の推測が外れる", "F8"),
     "detection": ("核の検出が失敗する", "F7"),
     "no_nuclei": ("核があるのに 0 個", "F7"),
     "nuclei_in_nothing": ("核のない視野で、核を検出する", "F7"),
@@ -460,7 +461,7 @@ class Way:
         self.api, self.image, self.files, self.output, self.keep = api, image, files, output, False
         self.failures: list[dict[str, str]] = []
         self.unchecked: list[str] = []
-        self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "asked": "none", "readers": {}}
+        self.record: dict[str, Any] = {"id": image["id"], "fields": 0, "answer": "refused", "said": [], "nuclei": [], "chosen": [], "asked": "none", "readers": {}}
 
     def fails(self, kind: str, said: str) -> None:
         said = web_access.without_addresses(said)
@@ -747,26 +748,33 @@ class Way:
             self.fails("figure", f"図のファイル：{figure.status_code}")
 
     def detected(self, space, field: dict, colours: list[dict], matched: dict[str, dict]) -> None:
-        """The nuclei, on the colour that the screen takes. Where it asks, the answer is what the list knows of the stains."""
+        """The nuclei, on the colour that the screen takes: always one, and never a question. Where the list knows another one, that is a
+        failure, and the way goes on with the right colour, as with a researcher who corrects it. Where it knows none, the choice is
+        only recorded: what is outlined there are no nuclei, and the image is still one to be outlined by hand."""
         from cytellect_showcase import build
 
         fid, channels = field["id"], field["image_info"]["channels"]
         proposed, at = screen(fields=[field]).get(fid), self.image.get("nuclei")
-        # The screen asks which colour shows the nuclei before anything else, or knows it; of a picture on a bright ground it does neither.
+        # Of a picture on a bright ground, and of light through the sample, the screen neither chooses nor asks.
         if self.record["asked"] != "asked":
             self.record["asked"] = "asked" if proposed == "" else "decided" if proposed else "none"
+        known = None if at is None else next((cid for cid, one in matched.items() if one["number"] == at), None)
+        if proposed == "":
+            self.fails("asked", field["display_name"])
+        if at is not None and not colours:
+            self.unchecked.append("核の色：ファイルの色を、別の読み手で確かめていない")
+        if proposed:
+            verdict = "unknown" if at is None else "unread" if not colours else "right" if proposed == known else "wrong"
+            self.record["chosen"].append({"field": field["display_name"], "colour": proposed, "listed": known, "verdict": verdict})
+            if verdict == "wrong":
+                self.fails("nuclear_colour", f"「{proposed}」を核とした。一覧では「{known}」（{at + 1} 色目）")
         if not self.api.engine:
             self.unchecked.append("核の検出：Fiji がない")
             return
-        known = None if at is None else next((cid for cid, one in matched.items() if one["number"] == at), None)
-        if at is not None and not colours:
-            self.unchecked.append("核の色：ファイルの色を、別の読み手で確かめていない")
-        elif proposed and proposed != known:
-            self.fails("nuclear_colour", f"「{proposed}」を核とした。一覧では{f' {at + 1} 色目' if at is not None else '、核の色はない'}")
-        nuclear = proposed or known
+        nuclear = known or proposed
         if not nuclear:
             if self.image["expect"]["answer"] == "automatic" and at is None:
-                self.unchecked.append("核の検出：どの色が核かを、画面が尋ねる。一覧にも答えがない")
+                self.unchecked.append("核の検出：画面が色を選ばず、一覧にも答えがない")
             return
         space.assignments_version = self.api.put(f"/v1/workspaces/{space.wid}/channel-assignments", {"version": space.assignments_version, "assignments": [
             {"channel_id": channel["channel_id"], "stain": channel["stain"], "role": "nuclear" if channel["channel_id"] == nuclear else "measure"} for channel in channels]})["version"]
@@ -781,13 +789,13 @@ class Way:
         count = len({row["region_id"] for row in self.api.get(f"/v1/revisions/{revision}/region-measurements")["field_tables"][fid]["rows"]})
         empty = "何も写っていない視野" in self.image["kinds"]["look"]
         self.record["nuclei"].append({"field": field["display_name"], "count": count, "colour": nuclear})
-        if self.record["answer"] == "outline":
+        if self.record["answer"] == "outline" and known:
             self.record["answer"] = "automatic"
         if count == 0 and not empty and self.image["expect"]["answer"] == "automatic":
             self.fails("no_nuclei", f"{field['display_name']}：0 個")
         if count and empty:
             self.fails("nuclei_in_nothing", f"{count} 個")
-        if count and (labels := self.saved(space, "nuclei", revision, field, nuclear, matched)) is not None and nuclear in matched:
+        if count and (labels := self.saved(space, "nuclei", revision, field, nuclear, matched)) is not None and known and nuclear in matched:
             view(matched[nuclear]["top"], labels).save(self.output / "outlines" / f"{self.image['id']}-{len(self.record['nuclei'])}.jpg", quality=85)
 
 
@@ -1004,8 +1012,11 @@ def report(catalog: dict, output: Path) -> str:
     said += [f"| 期待した答え | {' | '.join(ANSWERS.values())} |", "|---|" + "---|" * len(ANSWERS),
              *(f"| {ANSWERS[wanted]} | {' | '.join(str(expected[wanted, answer]) for answer in ANSWERS)} |" for wanted in ANSWERS if any(key[0] == wanted for key in expected))]
     asked, decided = ([image for image in images if results[image["id"]]["asked"] == how] for how in ("asked", "decided"))
-    said.append(f"\n画像の代わりに、どの色が核かを尋ねる画面が開く：{len(asked)} 点。うち、一覧で核の色が分かっている {sum('nuclei' in image for image in asked)} 点：{'、'.join(image['id'] for image in asked if 'nuclei' in image)}。"
-                f"ほか：{'、'.join(image['id'] for image in asked if 'nuclei' not in image)}。画面が自分で決めた：{len(decided)} 点\n")
+    chosen = {verdict: [image["id"] for image in decided if verdict in {one["verdict"] for one in results[image["id"]].get("chosen", ())}] for verdict in ("right", "wrong", "unknown", "unread")}
+    said.append(f"\n核の色を、画像を開いた時に尋ねる：{len(asked)} 点{'（' + '、'.join(image['id'] for image in asked) + '）' if asked else ''}。画面が選ぶ：{len(decided)} 点。"
+                f"一覧と同じ {len(chosen['right'])} 点、違う {len(chosen['wrong'])} 点{'（' + '、'.join(chosen['wrong']) + '）' if chosen['wrong'] else ''}、"
+                f"一覧に核の色がない {len(chosen['unknown'])} 点：{'、'.join(chosen['unknown'])}"
+                f"{'、別の読み手で確かめていない ' + str(len(chosen['unread'])) + ' 点：' + '、'.join(chosen['unread']) if chosen['unread'] else ''}\n")
     for axis, title in AXES.items():
         said += [f"### {title}\n", f"| 種類 | 点数 | {' | '.join(ANSWERS.values())} | 不合格のある点 |", "|---|" + "---|" * (len(ANSWERS) + 2)]
         for kind in catalog["kinds"][axis]:

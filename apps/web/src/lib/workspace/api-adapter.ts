@@ -23,7 +23,11 @@ export interface IntakeRecord {names: string[]; state: "pending" | "rejected" | 
 export interface SelectionEntry {id: string; field_id: string | null; revision_id: string | null; exclusion_reason: string | null; target_revisions?: Partial<Record<"nuclei" | "gfp" | "ncl" | "nucleoli" | "nucleoplasm" | "cell", string>>; intake?: IntakeRecord}
 export interface WorkspaceSelection {version: number; entries: SelectionEntry[]}
 export interface ChannelAssignment {channel_id: string; stain: string | null; role: "nuclear" | "measure" | "unused"}
-export interface ChannelAssignmentGroup {id:string;field_ids:string[];channel_ids:string[];assignments:ChannelAssignment[]}
+/** How roles that no person chose were found: by the names in the image's own file, or by its pixels and the other images. */
+/** How roles that no person chose for these images were found: by the names in their own files, by their pixels and the other images (a guess), or
+ * as those of images before them with the same colours, which a person had chosen or the names of their files say. */
+export type Decided = "name" | "image" | "as_person" | "as_name";
+export interface ChannelAssignmentGroup {id:string;field_ids:string[];channel_ids:string[];assignments:ChannelAssignment[];decided?:Decided}
 /** A colour of all images together. `channel_id` stands for it in a request; `ids`: what its channel is called in every image that has it. */
 export type WorkspaceColour = components["schemas"]["WorkspaceColour"];
 export interface ChannelAssignments {version: number; assignments: ChannelAssignment[];groups?:ChannelAssignmentGroup[];global_field_ids?:string[]}
@@ -216,6 +220,8 @@ export function assertWorkspaceConnection(host: string, origin: string) {
   if (origin && loopback(new URL(origin, `https://${host}`).hostname) && !loopback(host)) throw new Error("公開サイトからはローカルの解析サーバーに接続できません。デスクトップの「Cytellect」から開いてください。");
 }
 
+/** Whether a recorded stain is one of those that show nuclei and nothing else (records_nuclei of the service). */
+export const recordsNuclei = (stain: string | null): boolean => /^(?:dapi|hoechst(?:33258|33342)?|draq[57]?)$/.test((stain ?? "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
 export function nuclearRecipe(channel: ChannelDefinition, detectionMaxSide?: number | null): Recipe {
   if (channel.role !== "nuclear") throw new Error("核検出に使うチャンネルを選択してください。");
   if (detectionMaxSide != null && (!Number.isInteger(detectionMaxSide) || detectionMaxSide < 64 || detectionMaxSide > 2048)) throw new Error("検出用画像の長辺は64〜2048pxで指定してください。");
