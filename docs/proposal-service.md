@@ -225,6 +225,8 @@ model call; a refused request calls no model and is not added to any monthly amo
 | Hourly requests (`DEVICE_HOURLY_REQUESTS`) | Every device token | 60 per device and hour by default; a malformed value refuses every request | 429 `{"code":"rate_limited","retry_after_seconds"}` |
 | User's monthly cost (`USER_PROPOSAL_USD_MONTH`, or the user's own limit on `/admin`) | Login tokens, summed over the user's devices | 5 USD by default | 429 `{"code":"quota_exceeded","resets_at"}` |
 | Device's monthly cost (`DEVICE_PROPOSAL_USD_MONTH`) | Invitation tokens only, each device on its own | 5 USD by default; a malformed value is 0, so that device's requests are refused | 429 `{"code":"quota_exceeded","resets_at"}` |
+| Lab's hourly requests (`LAB_HOURLY_REQUESTS`) | The Web service's API, for each lab | A malformed value refuses every request of a lab | 429 `{"code":"rate_limited","retry_after_seconds"}` |
+| Lab's monthly cost (`LAB_PROPOSAL_USD_MONTH`, or the lab's own limit on `/admin`) | The Web service's API, for each lab | The users' default when empty; a malformed value is 0 | 429 `{"code":"quota_exceeded","resets_at"}` |
 | Monthly budget (`MONTHLY_BUDGET_USD`) | Everyone | Required; the service is disabled without it | 429 `{"code":"monthly_budget_exhausted","resets_at"}` |
 | Budget incident (usage beyond the reserved worst case) | Everyone | Until the operator resolves it | 503 `{"code":"budget_reconciliation_required","billed":false}` |
 
@@ -240,6 +242,17 @@ A device's monthly cost is its settled cost in `settlements` plus its outstandin
 reservations, checked together with the budget in the same single statement as a
 user's. A login token is never limited per device: only its user's limit applies.
 `resets_at` is the first instant of the next UTC month.
+
+<a id="lab-requests"></a>**Requests of the Web service's API** (in preparation). That API asks for all labs
+with one key, which is no device token. When the SHA-256 of the presented key is in
+`HOSTED_API_TOKEN_SHA256`, the service reads the lab's number from the header
+`X-Cytellect-Lab`: without the number of a lab in use, the answer is 403
+`{"code":"lab_unknown"}`. The hourly limit and the request IDs are then kept under
+`lab:<number>`, and the reservation has to fit the monthly budget and the lab's limit in one
+statement. Only the lab's number is written to the ledger: the service does not know which
+person asked. From any other key the header changes nothing. The API takes the number from
+the owner of the analysis, never from what a browser sends, and a PC sends no such header.
+Emptying `HOSTED_API_TOKEN_SHA256` stops the API's requests and nothing else.
 
 The local API (`proposals.py`, shared by proposals and discussions) tells these
 refusals apart for the researcher ([cost controls §6.4](drafts/cost-controls/plan.md)):

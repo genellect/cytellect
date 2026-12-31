@@ -207,6 +207,30 @@ def test_costs_degrade_on_a_ledger_before_migration_0005(owner, capsys):
     assert_private(output)
 
 
+def test_costs_say_how_many_laboratories_had_spending_and_name_none(owner, capsys):
+    labs = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]
+    db = ledger_database(MIGRATIONS)
+    for lab, spent in zip(labs, (0.03, 0.5, 0), strict=True):
+        db.execute("INSERT INTO labs (id, name, created_at) VALUES (?, ?, 1)", [lab, f"laboratory {lab[:4]}"])
+        db.execute("INSERT INTO reservations (id, month, amount_usd, created_at, lab_id) VALUES (?, ?, 0.5, 1, ?)", [f"of {lab}", MONTH, lab])
+        db.execute("INSERT INTO settlements (id, month, spent_usd, created_at, lab_id) VALUES (?, ?, ?, 1, ?)", [f"of {lab}", MONTH, spent, lab])
+    db.commit()
+    with cloudflare(db):
+        output, report = run_costs(capsys), json.loads(run_costs(capsys, "--json"))
+    # 0.5 of 1.00; the one whose requests cost nothing is not counted.
+    assert "laboratories with spend: 2, highest share of the month: 50.0%" in output
+    assert (report["ledger"]["labs_with_spend"], report["ledger"]["highest_lab_share_percent"]) == (2, 50.0)
+    assert not any(lab in text or lab[:4] in text for lab in labs for text in (output, json.dumps(report)))
+    assert_private(output)
+
+
+def test_costs_degrade_on_a_ledger_before_migration_0006(owner, capsys):
+    with cloudflare(ledger_database([path for path in MIGRATIONS if path.name < "0006"])):
+        output = run_costs(capsys)
+    assert "spend per laboratory: not available before migration 0006" in output and "laboratories with spend" not in output
+    assert "users with spend: 1" in output
+
+
 def test_costs_note_unreadable_analytics_and_settings(owner, capsys):
     with cloudflare(ledger_database(MIGRATIONS), settings={"success": False}, settings_status=403,
                     usage={"data": None, "errors": [{"message": "not authorized"}]}):

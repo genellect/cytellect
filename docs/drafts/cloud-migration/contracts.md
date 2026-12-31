@@ -70,7 +70,7 @@
 | `CYTELLECT_RESTORE_DATABASE_URL` | 復元の命令 | — | 戻す先の、空の別の DB |
 | `CYTELLECT_WORKER_IMAGE` | 台を置く時 | — | 台のイメージのダイジェスト |
 | `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` / `MODAL_ENVIRONMENT` | API | — | 環境ごとのサービスユーザーの鍵 |
-| `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる |
+| `CYTELLECT_PROPOSAL_URL` / `CYTELLECT_PROPOSAL_TOKEN` | API | — | 既存。AI の中継サービスの住所と、API の鍵。どちらかがなければ、AI の機能だけが止まる。鍵が 32 バイトの乱数（base64url で 43 文字）より短ければ、起動しない |
 | `CYTELLECT_AI_QUEUE` | API | — | 段階 5 から（K18）。AI の依頼を並べる Cloud Tasks の列。なければ、いまの待つ形のまま |
 | `CYTELLECT_DAILY_PLAN_USD` | API | — | 1 日の費用の予定。2 倍を超えたら知らせる（K20-2）。値は別紙 |
 | `CYTELLECT_ERROR_DSN` | API、ジョブ | — | エラーの連絡（Sentry）の宛先。なければ送らない |

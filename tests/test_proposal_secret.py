@@ -62,3 +62,28 @@ def test_even_valid_token_is_refused_inside_checkout(secret_env, tmp_path):
     secret_env.setenv("CYTELLECT_PROPOSAL_TOKEN_FILE", str(secret))
     with pytest.raises(ValueError, match="^proposal_token_file_invalid$"):
         Settings.from_env()
+
+
+@pytest.mark.parametrize("from_a_file", [False, True])
+@pytest.mark.parametrize("length", [42, 43])
+def test_the_key_of_the_web_service_is_long_enough_wherever_it_is_from(secret_env, tmp_path, from_a_file, length):
+    """A PC sends the token of its own device, whose length the relay has chosen."""
+    from test_cloud_app import configured
+
+    token = "sensitive".ljust(length, "k")
+    values = configured("staging", tmp_path) | {"CYTELLECT_DATA_DIR": str(tmp_path / "data")}
+    if from_a_file:
+        (tmp_path / "key").write_text(token, encoding="ascii")
+    values["CYTELLECT_PROPOSAL_TOKEN" + "_FILE" * from_a_file] = str(tmp_path / "key") if from_a_file else token
+    for name, value in values.items():
+        secret_env.setenv(name, value)
+    if length < 43:
+        with pytest.raises(ValueError, match="^cloud_setting_invalid: CYTELLECT_PROPOSAL_TOKEN$"):
+            Settings.from_env()
+    else:
+        settings = Settings.from_env()
+        assert settings.proposal_token == token and "sensitive" not in repr(settings)
+    for name in values:
+        if name != "CYTELLECT_DATA_DIR" and not name.startswith("CYTELLECT_PROPOSAL"):
+            secret_env.delenv(name)
+    assert Settings.from_env().proposal_token == token

@@ -54,6 +54,8 @@ test("the relay of the staging environment is the disabled one but for its place
     Object.assign(disabled.vars, {
       OWNER_EMAIL: "${RELAY_OWNER_EMAIL}", MAIL_FROM: "${RELAY_MAIL_FROM}",
       WEB_ENVIRONMENT: "staging", WEB_APP_ORIGIN: "${APP_ORIGIN}",
+      // The API's requests are refused, and a lab has nothing to use, until the owner allows a trial of the AI.
+      HOSTED_API_TOKEN_SHA256: "", LAB_PROPOSAL_USD_MONTH: "0", LAB_HOURLY_REQUESTS: "0",
     });
     assert.deepEqual(JSON.parse(readFileSync(new URL("../wrangler.staging.json", import.meta.url), "utf8")), disabled);
   } finally { rmSync(root, { recursive: true, force: true }); }
