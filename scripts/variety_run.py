@@ -891,6 +891,12 @@ def run(args, images: list[dict]) -> int:
     before = {*silent.read_text(encoding="utf-8").split()} if silent.is_file() else set[str]()
     warning, error = ("::warning::", "::error::") if os.environ.get("GITHUB_ACTIONS") else ("", "")
 
+    first: list[BaseException] = []  # why the run ends. The others under way are stopped by it, and say no more than that.
+
+    def ends(api, problem: BaseException) -> None:
+        first.append(problem)
+        api.ending.set()
+
     def one(api, image: dict, alone: bool = False) -> None:
         record: dict[str, Any] = {}
         if api.ending.is_set():
@@ -918,7 +924,7 @@ def run(args, images: list[dict]) -> int:
                 if not alone:
                     with turn:
                         if not api.ending.is_set():  # else those that were under way are noted
-                            api.ending.set()
+                            ends(api, problem)
                             silent.write_text("\n".join(sorted(before | under_way)), encoding="utf-8")
                     raise
                 time.sleep(READY_SECONDS)  # and if the service is away, version_now() ends the run
@@ -928,8 +934,8 @@ def run(args, images: list[dict]) -> int:
                 raise api.failed[0]
             if api.version_now() != version:
                 raise web_access.Replaced("the service has another version now: give another folder")
-        except BaseException:
-            api.ending.set()  # the others under way end, too, and none is begun
+        except BaseException as problem:
+            ends(api, problem)  # the others under way end, too, and none is begun
             if kept := record.get("analysis"):  # Nothing will name it.
                 left_behind(api, args.output / "open", kept)
             raise
@@ -967,10 +973,11 @@ def run(args, images: list[dict]) -> int:
                     together.submit(one, api, image, True).result()
                 for own in [together.submit(one, api, image) for image in left_over if image not in suspects]:
                     own.result()
-            except web_access.Replaced as away:
-                raise SystemExit(f"Stopped: {away}") from None
-            except web_access.Away as away:
-                raise SystemExit(f"Stopped: {away}. The same command goes on with the images that have no record yet") from None
+            except web_access.Away:
+                if not isinstance(first[0], web_access.Away):
+                    raise first[0] from None
+                raise SystemExit(f"Stopped: {first[0]}" + (
+                    "" if isinstance(first[0], web_access.Replaced) else ". The same command goes on with the images that have no record yet")) from None
             finally:
                 if sys.exc_info()[0] is not None:
                     api.ending.set()

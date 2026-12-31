@@ -46,7 +46,7 @@ class Away(Exception):
 
 
 class Replaced(Away):
-    """The service has another version now. What this one has begun cannot go on in the same folder."""
+    """The service has another version now, or the session is another one's: the same command would not go on."""
 
 
 class Silent(Away):
@@ -201,7 +201,7 @@ class WebApi(build.Api):
     @staticmethod
     def _still(answer: httpx.Response) -> None:
         if answer.status_code == 409 and "account_changed" in answer.text:
-            raise Away("the session is that of somebody else now, and nothing more is sent")
+            raise Replaced("the session is that of somebody else now, and nothing more is sent")
 
     def who(self) -> str:
         """The account that is signed in now, as the header names it."""

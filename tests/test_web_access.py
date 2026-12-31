@@ -140,7 +140,7 @@ def test_every_request_names_the_account_and_one_that_has_changed_ends_the_run(m
     assert {account for _, account in asked} == {"u1.l1"} and {method for method, _ in asked} == {"GET", "POST", "PUT", "DELETE"}
     now["account"] = "u2.l2"
     for one in tries:
-        with pytest.raises(web_access.Away, match="somebody else"):
+        with pytest.raises(web_access.Replaced, match="somebody else"):
             one()
     (tmp_path / "w").touch()
     with pytest.raises(web_access.Away, match="somebody else"):
@@ -645,3 +645,26 @@ def test_what_a_record_names_is_not_cleared_away(many):
         (opened / number).touch()
     many(lambda name: None)
     assert many.state.deleted == ["/v1/workspaces/w3"] and not [*opened.iterdir()]
+
+
+@pytest.mark.parametrize(("reason", "again"), [
+    (web_access.Replaced("the service has another version now: give another folder"), False), (web_access.Away("the disk is nearly full"), True),
+    (web_access.Silent("the service does not answer (503)"), True), (ValueError("a fault of the tool"), None)])
+def test_what_ended_the_run_is_said_and_not_what_it_did_to_the_others(many, reason, again):
+    """The run waits for the first image first. That one only hears that the run has ended."""
+    begun, ended = threading.Event(), threading.Event()
+
+    def way(name):
+        if name == "T0":
+            begun.set()
+            ended.wait(10)
+            time.sleep(0.2)
+            raise web_access.Away("the run was stopped")
+        begun.wait(10)
+        ended.set()
+        raise reason
+
+    with pytest.raises(SystemExit if again is not None else ValueError) as stopped:
+        many(way, at_once=2)
+    assert str(reason) in str(stopped.value) and "the run was stopped" not in str(stopped.value)
+    assert ("The same command" in str(stopped.value)) == bool(again)
