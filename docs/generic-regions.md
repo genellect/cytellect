@@ -340,9 +340,9 @@ an image, which can be left out of the analysis like any other: that a photograp
 most masks of one value as public collections name them, a mask for several files of one colour each, outlines with soft edges, labels
 in colours or as fractions, and stacks of labels.
 
-Tried on 2026-12-31 with files of 13 public collections. By their pixels 87 of 87 files with numbered regions are found, and none of 484 with
+Tried on 2026-12-31 with files of 12 public collections. By their pixels 87 of 87 files with numbered regions are found, and none of 484 with
 one value or a few; of these, 478 would be with such a name beside their image. Of 346 different public pictures, as they are, of few photons, dark, of one
-bit and black and white, none is taken for a mask under any name; two or three of the pictures as they are would be if they were named and placed as one.
+bit and black and white, none is taken for a mask under any name; three of the pictures as they are would be if they were named and placed as one.
 
 ### Names that can be read in two ways
 
