@@ -2,8 +2,6 @@
 import math
 
 import numpy as np
-import pandas as pd
-from skimage.filters import threshold_otsu
 
 from .contracts import Recipe, required_channel_roles
 from .field_bands import in_bands
@@ -186,6 +184,9 @@ def measure(channels, nuclei, nucleoli, background_mask, recipe: Recipe, metadat
     return cells, objects, manual_rows
 
 def apply_gfp_gate(rows, recipe: Recipe):
+    import pandas as pd
+    from skimage.filters import threshold_otsu
+
     if not rows:
         return []
     if recipe.id == "ncl-legacy-rgb" and recipe.legacy.gfp_mode == "otsu-qc-batch":

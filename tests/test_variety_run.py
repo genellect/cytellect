@@ -43,7 +43,7 @@ def through(tmp_path, monkeypatch):
         folder.mkdir(parents=True, exist_ok=True)
         for one in (path, *more):
             shutil.copy(one, folder)
-        failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out"), [image])
+        failed = variety_run.run(variety_run.arguments(images=tmp_path / "images", output=tmp_path / "out", again=True), [image])
         record = json.loads((tmp_path / "out/results.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert bool(failed) == bool(record["failures"] or record["answer"] == "absent")  # where nothing ran the run fails, too
         return record, variety_run.report({**variety.load("catalog.json"), "images": [image]}, tmp_path / "out")

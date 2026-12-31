@@ -145,7 +145,7 @@ def test_the_service_is_described_as_planned_and_with_nothing_else():
                 "spec": {"serviceAccountName": "api@accounts.example", "containerConcurrency": 40, "timeoutSeconds": 900, "containers": [{
                     "image": GIVEN["CLOUD_IMAGE"], "ports": [{"name": "http1", "containerPort": 8080}], "resources": SIZE,
                     # Not /v1/ready: a container that starts while the database stops for a moment is to stay.
-                    "startupProbe": {"httpGet": {"path": "/v1/health", "port": 8080}, "periodSeconds": 2, "failureThreshold": 60}}]}},
+                    "startupProbe": {"httpGet": {"path": "/v1/health", "port": 8080}, "periodSeconds": 1, "failureThreshold": 120}}]}},
             # The version that people use keeps them until the new one was tried.
             "traffic": [{"revisionName": "cytellect-api-00007-abc", "percent": 100}]}}
     # Only the first of all has none before it.

@@ -10,9 +10,6 @@ from typing import Annotated, Any, Literal
 import numpy as np
 import tifffile
 from pydantic import Field, FiniteFloat, model_validator
-from scipy import ndimage as ndi
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 
 from .field_bands import band_rows, let_go
 from .pixel_values import Brightness
@@ -109,6 +106,8 @@ def imagej_otsu(counts: np.ndarray) -> int:
 
 def _blurred(image: np.ndarray, sigma: float) -> Iterator[np.ndarray]:
     """The image as the threshold sees it, band by band."""
+    from scipy import ndimage as ndi
+
     reach = int(4 * sigma + 0.5)
     for rows in band_rows(image.shape):
         around = slice(max(0, rows.start - reach), min(image.shape[0], rows.stop + reach))
@@ -219,6 +218,9 @@ def _pairs_at_the_border(labels: np.ndarray, core: tuple[slice, slice]) -> list[
 def _numbered(labels: np.ndarray, last: int, touching: list[np.ndarray], least: int) -> None:
     """Give the regions their numbers: 1, 2, 3 ... in the order of their first pixels. Those that touch are one; one with
     fewer than ``least`` pixels is none."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
     pairs = np.concatenate(touching, axis=1) if touching else np.zeros((2, 0), np.int64)
     count, region = connected_components(coo_matrix((np.ones(pairs.shape[1], bool), pairs), shape=(last + 1, last + 1)), directed=False)
     areas, first = np.zeros(count, np.int64), np.full(count, math.prod(labels.shape), np.int64)
