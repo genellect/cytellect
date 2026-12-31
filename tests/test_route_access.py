@@ -450,7 +450,7 @@ def test_ids_in_bodies_answer_like_unknown_ids(labs, route, name):
 
     def sent(number):
         labs.back()
-        return ask(person, *route, CASES[route], labs.mine, of=at.of, given=filled(at.given, {**labs.mine, HERE[1:-1]: number}))
+        return ask(person, *route, CASES[route] if route in CASES else OPEN[route].case, labs.mine, of=at.of, given=filled(at.given, {**labs.mine, HERE[1:-1]: number}))
 
     def said(response):
         return response.status_code, response.is_success or response.json()["detail"]

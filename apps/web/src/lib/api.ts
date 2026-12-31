@@ -1,7 +1,7 @@
 import {isShowcaseNoticeCode, showcaseActive, showcaseNotices, showcaseTransport} from "./showcase";
 import {reportConnection} from "./local-connection";
 import {cloudMessage} from "./cloud-messages";
-import {ACCOUNT_HEADER, noteAnswer, noteRefusal, openedFor} from "./web-session";
+import {ACCOUNT_HEADER, arrival, noteAnswer, noteRefusal, openedFor} from "./web-session";
 import {refusalMessage} from "./workspace/intake-reasons";
 import type {components} from "./generated";
 export const LOCAL_MODE = process.env.NEXT_PUBLIC_CYTELLECT_WEB_MODE === "local";
@@ -79,11 +79,14 @@ async function localExchange(send: () => Promise<Response>, path: string, method
 function assertLocalHost() {
  if(LOCAL_MODE && typeof window!=="undefined" && !LOOPBACK_HOSTS.includes(window.location.hostname)) {reportConnection("origin"); throw new ApiError("local_host_required",403);}
 }
+/** On the Web service only what reads may be asked before it is known who is there: where the answer is another's, it is asked once more. */
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
  const showcase = !API_CONFIGURED && showcaseActive();
  if(!API_CONFIGURED && !showcase) throw new ApiError("server_not_configured",503);
  assertLocalHost();
- const headers = new Headers(options.headers);
+ const headers = new Headers(options.headers), named = !!openedFor();
+ // What is written says whose it is. A page that somebody else has just taken over, or that does not know yet, writes nothing.
+ if (CLOUD_MODE && !named && !["GET", "HEAD"].includes(options.method ?? "GET")) throw new ApiError("account_changed", 409);
  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
  if (options.method && !["GET", "HEAD"].includes(options.method)) headers.set("X-Cytellect-Request", "1");
  if (openedFor()) headers.set(ACCOUNT_HEADER, openedFor());
@@ -93,6 +96,11 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
    const code = await detailCode(result, "request_failed");
    noteRefusal(result.status, code);
    throw new ApiError(code, result.status, await detailReasons(result), await detailFields(result));
+ }
+ // Asked before the page knew who is there, an answer waits until it does. It may be about somebody who was signed in a moment before.
+ if (CLOUD_MODE && !named) {
+   await arrival();
+   if (result.headers.get(ACCOUNT_HEADER) !== openedFor()) return request<T>(path, options);
  }
  noteAnswer();
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).

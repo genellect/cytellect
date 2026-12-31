@@ -25,7 +25,7 @@ async function load(mode: "cloud" | "local" | "web") {
 }
 type Edition = Awaited<ReturnType<typeof load>>;
 let cloud: Edition, local: Edition, web: Edition;
-beforeAll(async () => {cloud = await load("cloud"); local = await load("local"); web = await load("web"); vi.unstubAllEnvs();});
+beforeAll(async () => {cloud = await load("cloud"); (await import("./web-session")).openFor("p.l"); local = await load("local"); web = await load("web"); vi.unstubAllEnvs();});
 afterEach(() => vi.unstubAllGlobals());
 
 /** The PC edition's words, and what only the person who installs or runs Cytellect can do. Nobody bills a researcher of the Web service. */

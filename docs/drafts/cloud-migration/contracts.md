@@ -418,7 +418,8 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 
 | 窓口 | 作業 | 呼ぶ人 |
 |---|---|---|
-| `GET /v1/ready` | K7 | 公開の手順、監視 |
+| `GET /v1/ready` | K7 | 公開の手順、監視、入口（画面を開いた人のために、止まった API を起こす） |
+| `GET /v1/workspace-cards?newest=`、`?ids=&ids=` | W09-1 | 画面（解析のカードに出すものを、24 件まで 1 回で受け取る。自分の研究室のものだけを返し、1 つもなければ 404） |
 | `POST /v1/internal/maintenance/tick` | K23 | 定期処理（Cloud Scheduler） |
 | `POST /v1/internal/worker/{start,claim,heartbeat,outputs,reading,finish}` | K12、W13-3 | 解析の台 |
 | `POST /v1/workspaces/{wid}/imports/{iid}/addresses`、`POST /v1/workspaces/{wid}/imports/{iid}/arrived` | W13-2 | 画面（選んだファイルを保管先へ送る。`local` では登録しない） |
@@ -449,10 +450,13 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | `/v1/internal/*`（そのほか） | 404 |
 | `GET /v1/ready` | ログインなしで API へ。答えは 10 秒だけ使い回す |
 | `/v1/*` | Cookie を確かめ、身元の書類を付けて API へ。Cookie がなければ 401 `session_required` |
-| そのほか | 静的なファイル |
+| `/`、`/workspace/`、`/account/` | ログインの Cookie も、その印（`__Host-cytellect-here`）もなければ `/login/?next=` へ移す（302）。あれば画面のファイル。この 3 つと `/login/` では、答えを待たずに API を起こす |
+| `/_next/static/*` | 静的なファイル。名前が中身で変わるので、200 と 304 の時だけ `immutable` を付ける |
+| そのほか | 静的なファイル（Worker を動かさない） |
 
 - 依頼の本文の上限は 32 MiB（Cloud Run の上限）。画像は、保管先へ直接送る。
 - 外から来た `X-Cytellect-Identity`、`X-Serverless-Authorization`、`X-Forwarded-*` は消してから、入口が付け直す。
+- `/v1/*` の応答に、書類の人と研究室を `X-Cytellect-Account: <人の番号>.<研究室の番号>` で書く。画面は、誰がログインしているかを知る前に頼んだ答えを、これで見分ける。
 - `/v1/*` の応答は `Cache-Control: private` か `no-store` のままにし、共用のキャッシュに置かない。
 - ログインが終わったと言えるのは、中継サービスだけ。API が書類を断った時（401）は、入口が書類を取り直し、本文のない依頼だけを 1 回やり直す。だめなら 503 `busy_try_again`。画面がログインを求めるのは、401 を受けた時だけ。
 - 画面は、自分のタブを開いた人を `X-Cytellect-Account: <人の番号>.<研究室の番号>` で名乗る。身元の書類と違えば、入口が 409 `account_changed` で断る（ほかのタブで、別の人がログインした時）。画面は、すぐ中身を捨てて、いまの人の画面を開き直す。このヘッダーは API へ渡さない。
