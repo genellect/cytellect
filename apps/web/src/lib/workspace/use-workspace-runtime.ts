@@ -1565,7 +1565,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       publish({drawings:[...state.drawings,{...drawing,id:++drawnBefore,ids:drawnIds(drawing),field,target,state:"waiting",reason:"",reload:false}]});void saveDrawings();},
     stepsLeft,dropDrawing(id:number){drawingIs(id,null);},
     /** Whether the numbers of an image are those of outlines that are being changed. */
-    updating(field:string){return state.correcting===field||state.drawings.some(one=>one.field===field&&one.state!=="refused");},
+    updating(field:string){return !oneRequest()?undefined:state.correcting===field||state.drawings.some(one=>one.field===field&&one.state!=="refused");},
     waitingEdit,
     /** The correction that was measured and kept, while what it corrects is still adopted: that of these outlines, else of those that are
      * made from one another with them. A correction of nuclei is kept because nucleoli were adopted, and nucleoli are then on screen. */

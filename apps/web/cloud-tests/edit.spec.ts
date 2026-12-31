@@ -46,11 +46,11 @@ test("a correction is one request: the drawing is an outline at once, and its nu
   await page.route("**/region-corrections", async route => { await held; await route.continue(); });
   const requests = await asked(page, async () => {
     await save(page);
-    await expect(sent(page)).toBeVisible(); await expect(page.getByRole("complementary", { name: "視野一覧" })).toContainText("更新中 · 細胞ROI 1");
+    await expect(sent(page)).toBeVisible(); await expect(page.getByRole("complementary", { name: "視野一覧" })).toContainText("細胞ROI 1更新中");
     go(); await expect(outlines(page)).toHaveCount(2);
   });
   expect(requests).toEqual(["POST /v1/revisions/*/region-corrections"]);
-  await expect(sent(page)).toHaveCount(0); await expect(page.getByText("更新中")).toHaveCount(0); await expect(button(page, "領域を描画")).toBeFocused();
+  await expect(sent(page)).toHaveCount(0); await expect(page.getByText("更新中").filter({ visible: true })).toHaveCount(0); await expect(button(page, "領域を描画")).toBeFocused();
   // Back and forth, one request each, and as it was saved after a reload.
   expect(await asked(page, () => button(page, "元に戻す").click())).toEqual(["POST /v1/workspaces/*/selection"]); await expect(outlines(page)).toHaveCount(1);
   expect(await asked(page, () => button(page, "やり直す").click())).toEqual(["POST /v1/workspaces/*/selection"]); await expect(outlines(page)).toHaveCount(2);
@@ -126,7 +126,7 @@ test("a correction goes on while another analysis is opened, and is there on the
   const go = await hold(page, "**/region-corrections");
   await draw(page, 200, 200); await save(page); await expect(sent(page)).toBeVisible(); const before = page.url();
   await button(page, "新しいワークスペース").click(); await expect(page).not.toHaveURL(before); await expect(outlines(page)).toHaveCount(0);
-  go(); await page.waitForTimeout(1500); await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0); await expect(page.getByText("更新中")).toHaveCount(0);
+  go(); await page.waitForTimeout(1500); await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0); await expect(page.getByText("更新中").filter({ visible: true })).toHaveCount(0);
   await page.goBack(); await expect(page).toHaveURL(before); await expect(outlines(page)).toHaveCount(2); await expect(sent(page)).toHaveCount(0);
   await draw(page, 320, 200); await save(page); await expect(outlines(page)).toHaveCount(3); await button(page, "元に戻す").click(); await expect(outlines(page)).toHaveCount(2);
   await page.reload(); await expect(outlines(page)).toHaveCount(2);
@@ -168,4 +168,31 @@ test("a correction whose answer is lost is not made twice", async ({ page }) => 
   await draw(page, 200, 200); await save(page);
   await expect(outlines(page)).toHaveCount(2); expect(times).toBe(2);
   await page.reload(); await expect(outlines(page)).toHaveCount(2);
+});
+
+test("nothing moves under a press when a correction begins or ends to be saved", async ({ page }) => {
+  // Place and size of what is around the image, by what it says without its numbers.
+  const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>("header button, aside button, [class*=measureToggle] button, [class*=tableHeading] button, h3, table")]
+    .filter(own => own.checkVisibility({ visibilityProperty: true })).map(own => {const box = own.getBoundingClientRect();
+      return [own.tagName === "TABLE" ? "table" : (own.getAttribute("title") || own.textContent!).replace(/更新中( · )?|( · )?\d+/g, ""), [box.x, box.y, ...(own.tagName === "BUTTON" ? [box.width, box.height] : [])].map(Math.round)];})));
+  type Places = Awaited<ReturnType<typeof places>>;
+  const moved = (before: Places, now: Places) => Object.keys(before).filter(name => now[name] && String(now[name]) !== String(before[name])).map(name => `${name} ${before[name]} -> ${now[name]}`);
+  let go = () => {}, held = Promise.resolve();
+  await page.route("**/region-corrections", async route => { await held; await route.continue(); });
+  const image = page.getByLabel(/の画像操作$/), bar = page.locator("[class*=measureToggle]"), values = bar.getByRole("button", { name: /測定値/ });
+  for (const [width, height, table] of [[1440, 900, false], [1100, 800, true], [390, 844, false], [390, 844, true]] as const) {
+    await page.setViewportSize({ width, height }); if ((await values.getAttribute("aria-expanded")) !== String(table)) await values.click();
+    // The last region goes, and one comes: the number beside 測定値 goes and comes as well.
+    for (const change of ["選択領域を削除", "元に戻す"]) {
+      if (change === "選択領域を削除") { await outlines(page).first().focus(); await page.keyboard.press("Enter"); await expect(button(page, change)).toBeEnabled(); }
+      const undo = change === "元に戻す"; if (undo) await page.route("**/selection", async route => { if (route.request().method() === "POST") await held; await route.fallback(); });
+      held = new Promise<void>(resolve => { go = resolve; }); await image.hover(); await page.waitForTimeout(300);
+      const before = await places(); expect(Object.keys(before)).toEqual(expect.arrayContaining(["この視野を除外"]));
+      await button(page, change).click(); await page.waitForTimeout(400); expect.soft(moved(before, await places()), `${change} ${width}, table ${table}: while it is saved`).toEqual([]);
+      go(); await expect(outlines(page)).toHaveCount(undo ? 1 : 0); await expect(page.getByText("更新中").filter({ visible: true })).toHaveCount(0); await page.waitForTimeout(400);
+      // A table under the image that has a row more is higher.
+      const after = await places(); if (table) for (const own of [before, after]) for (const place of Object.values(own)) place[1] = 0;
+      expect.soft(moved(before, after), `${change} ${width}, table ${table}: saved`).toEqual([]);
+    }
+  }
 });
