@@ -13,7 +13,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy import ndimage
 
 # The smoothing of the outline, as a fraction of the equivalent radius (chosen on public nucleus masks, see methods).
 SMOOTHING_FRACTION = 0.1
@@ -22,6 +21,8 @@ SMOOTHING_FRACTION = 0.1
 def circularity(mask: np.ndarray) -> float | None:
     """``4πA/P²`` of the object in a 2-D boolean ``mask`` (one object, cropped or not), clipped to 1; None when the
     outline cannot be traced (fewer than 3 pixels)."""
+    from scipy import ndimage
+
     mask = np.asarray(mask, dtype=bool)
     area = int(mask.sum())
     if mask.ndim != 2 or area < 3:

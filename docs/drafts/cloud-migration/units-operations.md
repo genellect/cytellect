@@ -172,7 +172,7 @@
 | `cloud-api` | `/opt/venv` と、`/app` に `LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.txt`、`runtime-entrypoint.py`。利用者 10001。設定は `CYTELLECT_RUNTIME=cloud`、`CYTELLECT_DATA_DIR=/tmp/cytellect`（`TMPDIR` と `MPLCONFIGDIR` もその中）、`CYTELLECT_CODE_REVISION`。版は `--build-arg CYTELLECT_CODE_REVISION=<40 桁>` で渡し、なければ組み立てが止まる。`cytellect serve --host 0.0.0.0 --port 8080` で動く |
 | `cloud-check` | `cloud-api` に、試験が読み込む pytest と httpx（版は `uv.lock`）、`tests/`、`fixtures/public/`、`scripts/cloud_measure.py` |
 
-- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 2.3 秒、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機。Cloud Run では測っていない）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
+- 大きさは、中身が約 0.8 GB、送る時に 248 MB（`cloud-check` は 256 MB）。CPU 1、1 GiB で、起動に使う計算は約 1.6 秒（2026-12-31 に減らした。Cloud Run での起動は[下](#w20-1-api-のイメージとテスト環境の土台)の「起動を軽く保つ」）、メモリーは約 0.2 GB、停止は 1 秒以内（2026-12-25、開発の計算機）。`base` から始めると、`uv` のキャッシュまで残って約 1.4 GB、コンパイルしないと約 6.5 秒になる。
 - 同じコミットからは、いつ組み立てても同じファイルになる。ファイルの時刻もそろえると、digest まで同じになる（組み立て方は [W20-2](#w20-2-テスト環境への自動の反映)）。時刻を書き残す所（`uv` の導入の記録、コンパイルしたファイル、利用者の行）は、書かないか、時刻によらない形にしてある。
 - 動かすファイルは、どれも利用者 10001 には書き換えられない。書くのは `/tmp` だけ。
 - 本番の DB の住所は、イメージの `/etc/ssl/certs/ca-certificates.crt` を指す（K7）。土台のイメージに入っている。
@@ -199,9 +199,20 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 同時の数、最小、最大 | 40、0、3（サービスと版の両方に書く） | `taskCount` は 1。`parallelism` は書かない | 同左 |
 | 時間切れ | 900 秒 | 600 秒 | 3,600 秒 |
 | やり直し | — | 0 回 | 1 回 |
-| そのほか | 起動時の CPU の増強。`ingress: all`。起動の確認は `/v1/health` を 2 秒ごとに 60 回まで | 引数を替えて、上の表の `cloud` のコマンドにも使う | — |
+| そのほか | 起動時の CPU の増強。`ingress: all`。起動の確認は `/v1/health` を 1 秒ごとに 120 回まで（1 秒は、[指定できる最小](https://docs.cloud.google.com/run/docs/configuring/healthchecks)） | 引数を替えて、上の表の `cloud` のコマンドにも使う | — |
 | 秘密 | `cytellect-api` | `cytellect-api` と `cytellect-jobs` | 同左 |
 
+- **起動を軽く保つ**（2026-12-31。目標は [PF-10](tests.md#速さ)）。Cloud Run では、手元で 3 秒の起動に 12〜18 秒かかっていた。イメージのファイルは、読む時に初めて運ばれ、システムコールも手元より遅い。効くのはイメージの大きさではなく（[説明](https://docs.cloud.google.com/run/docs/tips/general)）、起動が開くファイルの数なので、最初の答えに要らないものは、使う関数の中で読み込む：matplotlib、scipy、scikit-image、pandas、保管先の道具（boto3）。エラーの知らせ先の道具（sentry_sdk）は、住所がある時だけ、これまでどおり起動の時に読み込む（手元で約 0.07 秒。先送りすると、読み込みの途中のエラーと停止の扱いが複雑になるため）。`tests/test_cloud_app.py` が、設定をそろえた起動で、どれも読み込まないことを確かめる。
+
+  | 手元で、イメージと同じ形に入れて測った値（中央値） | 前 | 後 |
+  |---|---|---|
+  | 起動から `/v1/health` まで。ファイルがメモリーにある時 | 2.9 秒 | 1.5〜2.0 秒 |
+  | 同じ。ファイルをディスクから読む時 | 3.9〜4.5 秒 | 1.8〜2.2 秒 |
+  | 起動に使う計算 | 3.0 秒 | 1.5〜1.8 秒 |
+  | 開くファイル、ファイルのシステムコール、ディスクから読む量 | 2,653、約 31,000 回、135 MB | 1,193、約 9,700 回、59 MB |
+  | 起動の直後の `/v1/workspaces`（DB まで往復 5 ms、TLS）。0.5 秒後 | 156 ms、156 ms | 118 ms、55 ms |
+
+  先送りした分は、台ごとに 1 回、初めて使う依頼が払う（手元で、画像の横の比較 1.23 秒、図の描き直し 0.73 秒、輪郭 0.17 秒、保管先の最初のファイル約 0.5 秒。Cloud Run では、その数倍かもしれない）。研究者に待たせないため、台が受けた最初の定期処理が、仕事の後にまとめて読み込む（[K23](units-database.md#k23-定期処理の窓口)）。人が起こした台では、次の定期処理が来るまで（最長 10 分）、初めて使う人が待つ。起動の直後に別のスレッドで読み込む形は、最初の名前を遅らせ、依頼がない間は計算の時間をもらえないので、採らなかった。最初のエラーの知らせも別のスレッドで行い、依頼を待たせない。DB への最初の接続は、起動の終わりに、待たずに開いておく。DB が答えなくても、起動は止まらない。Cloud Run での値は、置いた後に測る。
 - 起動の確認に `/v1/ready` を使わない。DB が一時的に止まった時に、台が起動できなくなるため。
 - `cytellect-migrate` と `cytellect-nightly` にも、API と同じ必須の値（`CLOUD_REQUIRED` と、テスト環境の `CYTELLECT_RETENTION_SECONDS`）を渡す。`cytellect cloud migrate` は `CYTELLECT_WORKSPACE_RETENTION_MODE` を DB に記録する。記録と違う値の API は、DB に書けない（K7）。環境で違う値（保存の決まり、日数）は、`render` が環境の名前から入れる。
 - 秘密は `latest` の版を指す。前の版の API へ戻した時も、いまの鍵で動く。
@@ -310,7 +321,7 @@ Cloud Run の設定。JSON で書く（`gcloud` は YAML として読む。JSON 
 | 2 | `api` | 新しい版を、名前を付けて通信なしで置き、動いたら、その名前に全部の通信を向ける。いま通信を受けている版を読めなければ、置かずに止まる | 戻す |
 | 3 | `containers` | `modal deploy --env <環境> --tag <コミット> infra/modal_analysis.py`。イメージの digest（`CYTELLECT_WORKER_IMAGE`）と、台の数の上限（`CYTELLECT_CPU_CONTAINERS`、`CYTELLECT_GPU_CONTAINERS`）、仕事の渡し方（`CYTELLECT_DISPATCH_MODE`）を渡す。台の数と渡し方は、API と同じ値。続けて `cloud check`（台の関数があるかまで） | 戻す |
 | 4 | `relay` | テスト環境だけ。ログインの記録の移行を先に当て、中継サービスを置く | 前の版の入口でも動くので、そのまま残す |
-| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。版を指定しなくても新しい版が答えるまで待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
+| 5 | `front` | `front` で設定を書き出し、W03-2 の `assets` で画面のファイルをそろえる。通信 0% で置き、版を指定するヘッダー（`Cloudflare-Workers-Version-Overrides`。Worker の名前と版の番号）で `cloud_check.py page` を通し、100% にする。置いたことが Cloudflare の各地に届くまでは、番号を指定しても前の版が答えるので、20 秒おきに 12 回まで待つ。版を指定しなくても新しい版が答えるまで、同じだけ待つ（次の確認と、次の公開の `assets` が、前の版を見ないため）。`CLOUD_LIVE=none` があれば、前の版の部品を引き継がない（`--live none`） | 通信は前の版のまま |
 | 6 | 確認 | `cloud_check.py closed` と、変数 `CHECK_LEVEL` の確認 | 戻す |
 
 - 置く版のファイル（設定、入口、台）は、そのコミットから取り出したものを使う。動かす手順（`cloud_place.sh` など）は、`main` の先頭のもの。戻す時も、直した手順で動く。

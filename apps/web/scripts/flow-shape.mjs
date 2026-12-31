@@ -65,6 +65,8 @@ const ACTIONS = ["choose", "offers", "measure", "place", "leave"], AGAIN = ["fre
 
 /** The page never came to rest within the time that one experiment has: a product that hangs. */
 export class NeverAtRest extends Error {}
+/** The service holds the work back: it has no container free, or no budget. That says nothing of the product. */
+export class HeldBack extends Error {}
 /** An answer of a side that is not as it is said above. */
 class Misshapen extends Error {}
 const need = (right, what, value) => {if (!right) throw new Misshapen(`${what}: ${JSON.stringify(value) ?? "nothing"}`);};

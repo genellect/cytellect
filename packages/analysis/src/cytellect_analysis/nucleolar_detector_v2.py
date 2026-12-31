@@ -44,9 +44,6 @@ from typing import Literal
 
 import numpy as np
 from pydantic import Field, FiniteFloat, TypeAdapter, model_validator
-from scipy import ndimage as ndi
-from skimage.measure import regionprops
-from skimage.restoration import rolling_ball
 
 from .masks import region_boxes, validate_label_array
 from .region_windows import Window, grown, inside
@@ -127,6 +124,8 @@ def effective_minimum_area(parameters: AnyNucleolarDetectorV2, pixel_area_um2: f
 
 def marker_noise(marker: np.ndarray, nuclei: np.ndarray) -> tuple[np.ndarray, float]:
     """Smoothed marker plane and the field noise of cellpose-sam-ncl-parent/4.2.0."""
+    from scipy import ndimage as ndi
+
     original = marker.astype(np.float64)
     smoothed = ndi.gaussian_filter(original, CONTRAST_SMOOTHING_SIGMA_PX, mode="reflect")
     noise = NOISE_FLOOR
@@ -154,6 +153,9 @@ def _detection_signals(plane: np.ndarray, windows: dict[int, Window],
     A pixel of the copy depends only on the pixels within ``reach`` of it, so the filters read each window grown by that
     much. When the grown windows add up to the image or more, as for crowded nuclei, the filters read the image once.
     """
+    from scipy import ndimage as ndi
+    from skimage.restoration import rolling_ball
+
     radius = parameters.background_radius_px if parameters.source == "marker" else 0
     sigma = effective_smoothing_sigma(parameters)
     reach = radius + int(4.0 * sigma + 0.5)  # the ball, and SciPy's Gaussian, which ends at 4 sigma
@@ -173,6 +175,8 @@ def _detection_signals(plane: np.ndarray, windows: dict[int, Window],
 
 
 def _components(mask: np.ndarray) -> tuple[np.ndarray, int]:
+    from scipy import ndimage as ndi
+
     labels, count = ndi.label(mask, structure=np.ones((3, 3), bool))
     return labels, int(count)
 
@@ -185,6 +189,9 @@ def detect_nucleoli_v2(nuclear: np.ndarray, marker: np.ndarray | None, nuclei: n
     ``pixel_area_um2`` is the field's confirmed calibration (x size times y size); only protocol
     2.2.0 uses it, for the physical minimum area.
     """
+    from scipy import ndimage as ndi
+    from skimage.measure import regionprops
+
     parameters = TypeAdapter(AnyNucleolarDetectorV2).validate_python(parameters)
     contrast = isinstance(parameters, NucleolarDetectorV22)
     minimum = effective_minimum_area(parameters, pixel_area_um2) if contrast else None

@@ -3,6 +3,8 @@ the database says what time it is (Store.now)."""
 
 import base64
 import json
+import subprocess
+import sys
 import time
 
 import pytest
@@ -278,3 +280,27 @@ def test_each_call_leaves_a_line_of_json_in_the_log(tmp_path, capsys):
     counts = tick(client).json()
     done, _ = lines(capsys.readouterr().out)
     assert done.items() >= {"severity": "INFO", "event": "tick", **counts}.items()
+
+
+def test_the_first_call_of_a_container_loads_what_the_start_leaves_out(tmp_path, monkeypatch, capsys):
+    """Once. A library that does not come is noted, and the call has done its work all the same."""
+    api, client = service(tmp_path)
+    loaded, load = [], maintenance.importlib.import_module
+    monkeypatch.setattr(maintenance.importlib, "import_module", lambda name: loaded.append(name) or load(name))
+    monkeypatch.setattr(maintenance, "LATE", (("json", "loads"), ("a_library_that_is_not_there", "x"), ("csv", "reader")))
+    assert client.post(TICK).status_code == 403 and loaded == []
+    capsys.readouterr()
+    assert [tick(client).status_code for _ in range(2)] == [200, 200] and loaded == ["json", "a_library_that_is_not_there"]
+    events = [(line["event"], line.get("error")) for line in lines(capsys.readouterr().out)]
+    assert events == [("tick", None), ("process_error", "ModuleNotFoundError"), ("request", None), ("tick", None), ("request", None)]
+
+
+def test_the_late_libraries_are_those_of_the_routes(tmp_path):
+    """After the first call no route has any of them left to load. They are the ones that test_cloud_app.py keeps out of the start."""
+    program = ("import sys, cytellect_api.app\nfrom types import SimpleNamespace\nfrom cytellect_api.cloud import maintenance\n"
+               "maintenance.load_late(SimpleNamespace(files=None))\nbefore = {*sys.modules}\n"
+               "import cytellect_analysis.figures, cytellect_analysis.common_statistics_figures, cytellect_analysis.experiment_comparison_text\n"
+               "from cytellect_analysis.masks import contours\nimport numpy as np\ncontours(np.eye(9, dtype=np.uint32))\n"
+               "print(sorted(name for name in {*sys.modules} - before if name.split('.')[0] in ('matplotlib', 'scipy', 'skimage', 'pandas', 'statsmodels')))")
+    ended = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, cwd=tmp_path)
+    assert ended.stdout.splitlines()[-1:] == ["[]"], (ended.stdout, ended.stderr)

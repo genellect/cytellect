@@ -141,10 +141,10 @@ def test_the_judge_is_asked_for_the_experiments_that_have_a_record(monkeypatch):
 class Researcher:
     """What stands in for the researcher's program: it writes what it has seen. `needs`: how often it has to be told before it
     ends; 0 when it ends by itself."""
-    needs, writes, told = 0, True, []
+    needs, writes, told, environment = 0, True, [], {}
 
-    def __init__(self, command):
-        type(self).told = []
+    def __init__(self, command, env):
+        type(self).told, type(self).environment = [], env
         task = json.loads(Path(command[-2]).read_text(encoding="utf-8"))
         if self.writes:
             record = {"id": task["experiment"]["id"], "events": [{"op": "choose", "what": task["view"]}], "seconds": 1, "task": task}
@@ -170,7 +170,7 @@ class Researcher:
 @pytest.fixture
 def played(tmp_path, monkeypatch):
     """Plays F09 with files of a few bytes."""
-    def play(content=lambda index: bytes([index]), **researcher):
+    def play(content=lambda index: bytes([index]), session=None, **researcher):
         def build(listed, experiment, root, cache):
             made = []
             for index, file in enumerate(experiment["files"]):
@@ -184,7 +184,7 @@ def played(tmp_path, monkeypatch):
         monkeypatch.setattr(yard.shutil, "which", lambda name: name)
         monkeypatch.setattr(yard.subprocess, "Popen", type("Own", (Researcher,), researcher))
         args = SimpleNamespace(origin="http://localhost/", invitation="開けて", keep=False, minutes=15, view="workspace", version="abc")
-        return yard.play(LISTED, by_id(LISTED, "F09"), args, tmp_path)
+        return yard.play(LISTED, by_id(LISTED, "F09"), args, tmp_path, session)
     return play
 
 
@@ -200,6 +200,51 @@ def test_the_researcher_is_told_the_truth_and_the_files_and_nothing_stays(played
     assert (record["version"], len(record["measured"])) == ("abc", 10)
     assert json.loads((tmp_path / "records/workspace/F09.json").read_text(encoding="utf-8")) == record
     assert not (tmp_path / "records/workspace/task.json").exists() and not (tmp_path / "now/F09").exists()  # The invitation is in the first.
+
+
+def test_a_session_reaches_the_browser_and_no_file(played, tmp_path):
+    record = played(session=SimpleNamespace(environment=lambda: {"CYTELLECT_WEB_SESSION": "of nobody"}))
+    assert yard.subprocess.Popen.environment["CYTELLECT_WEB_SESSION"] == "of nobody"
+    assert "of nobody" not in json.dumps(record)  # it holds the whole task
+    assert not any(b"of nobody" in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+def test_records_of_a_service_name_one_state_of_it(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(yard.__file__).parent))
+    import web_access
+
+    versions, played = [], []
+
+    def said():
+        if (version := versions.pop(0)) is None:
+            raise web_access.Silent("the service does not answer (503)")
+        return version
+
+    monkeypatch.setattr(web_access, "web_api", lambda session: SimpleNamespace(version=said))
+    monkeypatch.setattr(yard.urllib.request, "build_opener", lambda *handlers: SimpleNamespace(open=lambda *given, **named: SimpleNamespace(close=lambda: None)))
+
+    def play(listed, experiment, args, cache, session):
+        played.append(args.version)
+        path = cache / "records" / args.view / f"{experiment['id']}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": experiment["id"], "events": [], "broken": "…", "seconds": 1, "measured": "2026-12-30", "version": args.version}), encoding="utf-8")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(yard, "play", play)
+    run = ["run", "--cache", str(tmp_path), "--origin", "https://app.example", "--session-added", "--id", "F09"]
+    versions[:] = ["1" * 40, "1" * 40]
+    assert yard.main(run) == 0 and played == ["1" * 40]
+    versions[:] = ["1" * 40, "2" * 40]
+    with pytest.raises(SystemExit, match="another version now"):
+        yard.main(run)
+    assert not (tmp_path / "records/workspace/F09.json").exists()
+    versions[:] = ["1" * 40, None]
+    with pytest.raises(SystemExit, match="does not answer: F09 is not recorded"):
+        yard.main(run)
+    assert not (tmp_path / "records/workspace/F09.json").exists()
+    versions[:] = ["development", "development"]
+    yard.main(run)
+    assert played[-1].startswith("development (")  # not put together with those of another run
 
 
 def test_what_was_seen_before_the_time_was_over_is_kept(played):
