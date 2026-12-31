@@ -856,10 +856,10 @@ def ledger_report(reader: CloudflareReader, database: str, month: str) -> tuple[
     notes: list[str] = []
     ledger: dict[str, object] = {}
 
-    def rows(sql: str, params: list[object], what: str) -> list[dict] | None:
+    def rows(sql: str, params: list[object], what: str, since: str = "0005") -> list[dict] | None:
         found, reason = reader.select(database, sql, params)
         if found is None:
-            notes.append(f"{what}: not available before migration 0005" if reason == "schema"
+            notes.append(f"{what}: not available before migration {since}" if reason == "schema"
                          else f"{what}: query failed ({reason})")
         return found
 
@@ -891,7 +891,7 @@ def ledger_report(reader: CloudflareReader, database: str, month: str) -> tuple[
         ledger["notices"] = [{"threshold": "incident" if str(row.get("threshold")).startswith("incident") else str(row.get("threshold")),
                               "sent": bool(row.get("sent"))} for row in notices]
     total = _number(ledger.get("ledger_usd"))
-    # Aggregates only: never a device hash or an address.
+    # Aggregates only: never a device hash, an address or the number of a laboratory.
     devices = rows("SELECT COUNT(*) AS count, COALESCE(MAX(usd), 0) AS top FROM (SELECT SUM(spent_usd) AS usd "
                    "FROM settlements WHERE month = ? AND device IS NOT NULL GROUP BY device HAVING SUM(spent_usd) > 0)",
                    [month], "spend per device")
@@ -903,6 +903,11 @@ def ledger_report(reader: CloudflareReader, database: str, month: str) -> tuple[
     if users:
         ledger["users_with_spend"] = int(_number(users[0].get("count")))
         ledger["highest_user_share_percent"] = _share(_number(users[0].get("top")), total)
+    labs = rows("SELECT COUNT(*) AS count, COALESCE(MAX(proposal_usd), 0) AS top FROM lab_ai_usage "
+                "WHERE month = ? AND proposal_usd > 0", [month], "spend per laboratory", "0006")
+    if labs:
+        ledger["labs_with_spend"] = int(_number(labs[0].get("count")))
+        ledger["highest_lab_share_percent"] = _share(_number(labs[0].get("top")), total)
     return ledger, notes
 
 
@@ -1009,6 +1014,9 @@ def cost_text(report: dict) -> str:
     if "users_with_spend" in ledger:
         lines.append(f"  users with spend: {ledger['users_with_spend']}, highest share of the month: "
                      f"{ledger['highest_user_share_percent'] or 0}%")
+    if "labs_with_spend" in ledger:
+        lines.append(f"  laboratories with spend: {ledger['labs_with_spend']}, highest share of the month: "
+                     f"{ledger['highest_lab_share_percent'] or 0}%")
     if report["limits"]:
         lines.append("Limits (Worker variables): " + ", ".join(f"{name}={value or '(empty)'}"
                                                                 for name, value in report["limits"].items()))

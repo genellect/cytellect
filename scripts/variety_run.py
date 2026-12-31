@@ -75,7 +75,7 @@ FAILURES = {
 }
 READY_SECONDS = 11  # after which the entry asks the API again whether it is ready (services/app-worker/src/index.ts, READY_MS)
 FEWEST_FREE = 1024**3  # bytes on the disk: below it no further image is begun
-JOB_SECONDS = 1800
+JOB_SECONDS = 7200  # the nuclei of a field of 40 million pixels took 28 minutes on a busy computer
 SHEET = 12  # images on a sheet of outlines
 
 

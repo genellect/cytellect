@@ -22,7 +22,6 @@ from typing import Any
 from sqlalchemy import Connection, and_, exists, or_, select, update
 
 from ..db import (
-    ORIGINALS_COMPRESS,
     Store,
     attempts,
     imports,
@@ -164,10 +163,10 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
 
     def order(job):
         """What someone asked for by itself comes first, as it was made. Then the runs: the laboratory that uses the fewest containers
-        is next, and its steps follow each other as on a PC (Store.claim). The originals are made smaller when nothing else can go."""
+        is next, and its steps follow each other as on a PC (Store.claim)."""
         if job["run_created"] is not None:
             return 1, busy[job["lab_id"]], job["run_created"], job["run_field"], job["run_step"], job["id"]
-        return 2 if job["kind"] == ORIGINALS_COMPRESS else 0, 0, job["created"], 0, 0, job["id"]
+        return 0, 0, job["created"], 0, 0, job["id"]
 
     def most(job):
         return ledger.worst_usd(job["pool"], longest_seconds(job))

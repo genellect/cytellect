@@ -33,6 +33,8 @@ from cytellect_api.db import Store, uid
 from cytellect_api.files import StorageError
 
 from ..supervision import AnalysisSession
+from .originals import SECONDS as PACKING_SECONDS
+from .originals import Original, pack_originals
 from .reading import read_import
 from .run import Ended, run_bundle, settings_of
 
@@ -293,6 +295,8 @@ class Runner:
         ended: Ended | None = None
         carried: dict[str, Any] | None = None
         trouble: dict[str, Any] | None = None
+        originals: Sequence[Original] = ()
+        shutil.rmtree(self.folder / "import", ignore_errors=True)  # of an import whose end was not taken
         job, on_gpu = _job_of(work), _on_gpu(work)
         try:
             self._warmed(job["kind"] == "analysis")
@@ -300,7 +304,7 @@ class Runner:
             if job["kind"] == "import":  # It has sent its images one by one.
                 read = read_import(service, work, job["lease"], self.folder / "import", cancel, begun + work["run_seconds"] - IMPORT_SPARE,
                                    begun - boot_seconds, self.waits, self.memory_mb)
-                error, carried, trouble = read.error, read.carried, read.trouble
+                error, carried, trouble, originals = read.error, read.carried, read.trouble, read.originals
             else:
                 ended = run_bundle(self.folder, work, self._session, cancel, self.memory_mb)
                 error = "job_cancelled" if cancel.is_set() else ended.error
@@ -325,7 +329,7 @@ class Runner:
             error = "worker_interrupted"
         seconds = boot_seconds + time.monotonic() - begun
         said = {"error": error, "outcome": ended.outcome if ended is not None and error is None else None,
-                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and goes_on(),
+                "usage": {"seconds": round(seconds, 1), "peak_rss_mb": ended.peak_rss_mb if ended else 0}, "next": not (on_gpu and error) and not originals and goes_on(),  # Nobody shall wait until those are packed.
                 **({"carried": carried} if carried is not None and error in ("import_paused", "storage_unavailable") else {}), **({"trouble": trouble} if trouble else {})}
         if len(json.dumps(said)) > LARGEST_BODY:
             said["outcome"] = None  # The service reads it from the report when somebody needs it.
@@ -337,7 +341,22 @@ class Runner:
             return "failed"
         finally:
             hanging.cancel()
+        if originals:
+            self._pack(service, originals, lambda: boot_seconds + time.monotonic() - begun)
         return "ok" if error is None else "failed"
+
+    def _pack(self, service: Service, originals: Sequence[Original], worked: Callable[[], float]) -> None:
+        """The import has ended, and its place is free for others. What goes wrong here is told to nobody."""
+        hanging = threading.Timer(PACKING_SECONDS + OVER_SECONDS, give_up)
+        hanging.daemon = True
+        hanging.start()
+        try:
+            pack_originals(service, originals, self.folder / "originals", worked, self.stopping)
+        except Exception:
+            pass
+        finally:
+            hanging.cancel()
+            shutil.rmtree(self.folder / "import", ignore_errors=True)
 
     def _send(self, service: Service, job: Mapping[str, Any], ended: Ended, cancel: threading.Event) -> str | None:
         """The files of a result to their objects. The code of what went wrong, or None."""

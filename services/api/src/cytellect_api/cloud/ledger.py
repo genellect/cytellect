@@ -60,6 +60,15 @@ def settle(conn: Connection, attempt: str, stage: str, now: float, seconds: floa
         usd=kept.reserved_usd if known is None else min(kept.reserved_usd, known * UNIT_USD_PER_SECOND[kept.pool])))
 
 
+def extend(conn: Connection, attempt: str, stage: str, seconds: float | None) -> None:
+    """The container went on after the end of its job, for so many seconds in all. A smaller number changes nothing."""
+    row = usage_ledger.c
+    kept = conn.execute(select(row.pool, row.seconds, row.reserved_usd).where(row.id == f"{attempt}:{stage}", row.state == "settled")).first()
+    if kept is not None and kept.seconds is not None and seconds is not None and seconds > kept.seconds:
+        conn.execute(update(usage_ledger).where(row.id == f"{attempt}:{stage}").values(
+            seconds=seconds, usd=min(kept.reserved_usd, seconds * UNIT_USD_PER_SECOND[kept.pool])))
+
+
 def drop(conn: Connection, attempt: str, stage: str) -> None:
     """No container was started for the attempt."""
     conn.execute(delete(usage_ledger).where(usage_ledger.c.id == f"{attempt}:{stage}", usage_ledger.c.state == "reserved"))

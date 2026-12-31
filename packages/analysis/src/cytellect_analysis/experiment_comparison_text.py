@@ -15,6 +15,7 @@ from .acquisition_record import SCALES_MAY_DIFFER
 from .figure_style import p_stars, p_text, signed
 from .group_comparison_contracts import metric_scale
 from .one_colour import provenance_of
+from .region_contracts import NOTHING_MEASURED
 
 # One independent unit, several, and the heading of the colours that tell them apart.
 WORDS = {"run": ("experiment", "experiments", "Experiment"), "animal": ("animal", "animals", "Animal")}
@@ -514,6 +515,8 @@ def by_hand(result: dict[str, Any], *, always: bool = False) -> list[str]:
             told.append(f"{_count(images, 'image', 'images')} of {_listed(name for name, _ in places)} {'was' if images == 1 else 'were'} left out by the researcher")
     if images := sum(own["images"] for own in record["left_out"] if own["unit"] is None and not own.get("condition")):
         told.append(f"{_count(images, 'further image' if told else 'image', 'further images' if told else 'images')} {'was' if images == 1 else 'were'} left out by the researcher")
+    if unmeasured := result["selection"].get(NOTHING_MEASURED):
+        told.append(f"{_count(unmeasured, 'image', 'images')} that {'was' if unmeasured == 1 else 'were'} left out had no measurement")
     # That there was nothing is said only where it is known, and in Methods.
     if not told and always and record.get("left_out_complete"):
         told.append("no image was left out by the researcher")

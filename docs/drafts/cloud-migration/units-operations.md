@@ -591,7 +591,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | `accept_analysis` = `false`（停止） | `true` | 見る、輪郭の修正（K13）、統計、図、書き出し、削除 | 新しい実行、検出のやり直し、失敗した解析のやり直しは 503 `analysis_paused`。待っている解析は、`jobs.waiting = "paused"` を付けて残す |
 | `read_only` = `true`（見るだけ） | `false` | 見る、書き出し（`export`、`figure-render`、`publication-package`、W18 のまとめてのダウンロード、それらを動かす `POST /v1/jobs/{jid}/run`。K22）と、何も保存しない POST（`channel-gate`、`gfp-gate`、`plans/preview`、`ai/check`）。ログインとログアウトは中継サービスが扱うので、いつも動く | ほかの書き込みはすべて 503 `service_read_only`（「いまは見るだけの状態です。新しい解析と変更は止めています。」）。待っている仕事は、書き出しの種類だけを渡す |
 
-- `claim` は、停止の間、種類が `analysis` の仕事だけを渡さない（[契約 §6.2](contracts.md#62-渡す順番と台数)）。比べるために保存した結果をまとめる仕事（`config.cohort_sources` があるもの）は、統計の一部として、受け付けて渡す。統計、図、書き出しは、K22 まで解析の台で動くため。元画像の圧縮（K5-3）も続ける。
+- `claim` は、停止の間、種類が `analysis` の仕事だけを渡さない（[契約 §6.2](contracts.md#62-渡す順番と台数)）。比べるために保存した結果をまとめる仕事（`config.cohort_sources` があるもの）は、統計の一部として、受け付けて渡す。統計、図、書き出しは、K22 まで解析の台で動くため。選ばれたファイルの圧縮（K5-3）も続ける。
 - 動いている解析は最後まで動かす（1 枚の解析は最長 180 秒、複数の画像をまとめる解析は最長 540 秒）。すぐに切る時は、[手順書](runbooks.md#9-解析を止める再開する)の「強さ 3」を使う。台と定期処理の窓口（`/v1/internal/*`）は、見るだけの間も断らない。動いている仕事の結果を受け取るため。
 - 停止の確認は、仕事を入れる取引と `claim` の取引の中で、毎回 DB を読む。手元に控えない。見るだけの状態は、依頼のたびの負担を避けるため、API の台ごとに 10 秒だけ控える。
 - `flag` は、1 つの取引で値、理由、時刻を書き（`updated_by` は `cli`）、`flag_changed` を記録し、すべてのスイッチのいまの値を JSON で出す。何回動かしても同じ結果になる。知らない名前は、終了コード 2 で断る。
@@ -639,7 +639,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | 研究室をまたぐ疑い | `cross_lab_refused` か `lab_mismatch` が 1 件でもある | 数分 |
 | 費用 | その日（日本時間）の台帳の合計（確定した額と、確保した額）が、1 日の予定 `CYTELLECT_DAILY_PLAN_USD` の 2 倍を超えた（`cost_over_plan`） | 次の受け渡しか、10 分以内の `tick` |
 | バックアップ | DB の書き出しと画像のバックアップが最後に成功した時刻（`service_flags` の `nightly_done`。K19-1）から 25 時間が過ぎた（`backup_stale`）。または、段の 1 つが失敗した（`nightly_failed`） | 26 時間以内 |
-| 待ち | 待っている仕事のうち最も古いものが、作られてから 15 分を過ぎた（`queue_wait`）。`waiting` が `budget`、`paused`、`lab_images` のものと、元画像の圧縮は数えない。`workers` と `storage`（外の会社の不調）は数える。または、DB の順番待ちが 5 秒以上（`db_lock_wait`。10 秒で依頼が 503 になる） | 15〜25 分、数分 |
+| 待ち | 待っている仕事のうち最も古いものが、作られてから 15 分を過ぎた（`queue_wait`）。`waiting` が `budget`、`paused`、`lab_images` のものは数えない。`workers` と `storage`（外の会社の不調）は数える。または、DB の順番待ちが 5 秒以上（`db_lock_wait`。10 秒で依頼が 503 になる） | 15〜25 分、数分 |
 
 - 26 時間の条件は、Google Cloud の「記録が来ない時」の条件では書けない（上限は 23.5 時間）。そのため、10 分ごとの `tick` が時刻を比べて `backup_stale` を出す。`tick` 自体が止まった時は、「停止」の 2 つ目の条件で気づく。
 - 死活監視は、[Google Cloud の uptime check](https://docs.cloud.google.com/sdk/gcloud/reference/monitoring/uptime/create) を 2 つ。1 分ごと、アジア、欧州、米国の 3 か所から、証明書も確かめる。`/v1/ready` は、入口がログインなしで通す（[契約 §8.2](contracts.md#82-入口servicesapp-workerの振り分け)）。入口は、答えを 10 秒だけ使い回し（W03-1）、外からの大量の依頼で API の台が増えないようにする。

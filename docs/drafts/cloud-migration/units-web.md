@@ -414,9 +414,9 @@ END;
 
 **目的** 東京の API が、中継サービスのいまの AI の窓口（`/v1/proposals`、`/v1/discussions`）を使えるようにし、金額を研究室ごとに記録する。
 
-**いまの動き** AI の窓口は、利用者の端末のトークンか、招待で作った端末のトークンを受ける（`relay/index.ts:352-364`）。1 時間の回数、依頼の番号、金額の予約は、端末と利用者ごとに数える（`:397-415`）。API は `CYTELLECT_PROPOSAL_URL` と `CYTELLECT_PROPOSAL_TOKEN` で呼ぶ（`api/proposals.py:176-190` の `post_to_service`）。接続の確認（`POST /v1/ai/check`、`:771-798`）も、同じ 2 つの窓口に中身のない依頼を送る。
+**いまの動き** AI の窓口は、利用者の端末のトークンか、招待で作った端末のトークンを受ける。1 時間の回数、依頼の番号、金額の予約は、端末と利用者ごとに数える。API は `CYTELLECT_PROPOSAL_URL` と `CYTELLECT_PROPOSAL_TOKEN` で呼ぶ（`api/proposals.py` の `post_to_service`）。接続の確認（`POST /v1/ai/check`）も、同じ 2 つの窓口に中身のない依頼を送る。
 
-**変えるもの** `relay/index.ts`、`relay/store.ts`（`reserveForLab`、`settle`）、`relay/lab-requests.test.ts`（新規）、`wrangler.toml.example`、`api/config.py`（`Settings.proposal_lab: str | None = None`。環境変数はない）、`api/proposals.py`（`effective_settings`、`post_to_service`、`ai_check` の `probe`）と、`effective_settings` を呼ぶ 4 か所（`api/proposals.py:762`、`:776`、`:862`、`api/discussions.py:148`）、`tests/test_proposals.py`、`tests/test_ai_status.py`。
+**変えるもの** `relay/index.ts`、`relay/store.ts`（`reserveForLab`、`settle`）、`relay/auth-store.ts`（使っている研究室と、その上限を読む `labInUse`）、`relay/lab-requests.test.ts`（新規）、`wrangler.toml.example`、`wrangler.staging.json`（鍵は空、2 つの上限は 0）、`api/config.py`（`Settings.proposal_lab: str | None = None`。環境変数はない）、`api/proposals.py`（`effective_settings`、`post_to_service`、`ai_check` の `probe`）と、`effective_settings` を呼ぶ 4 か所（`api/proposals.py` の 3 つと `api/discussions.py`）、`tests/test_proposals.py`、`tests/test_ai_status.py`。
 
 **仕様**
 - 中継サービスの設定：`HOSTED_API_TOKEN_SHA256`（API の鍵の SHA-256。鍵を替える間だけ、カンマで 2 つ書ける。空なら閉じる）、`LAB_PROPOSAL_USD_MONTH`（研究室ごとの月の上限。値は別紙。空なら利用者の既定と同じ値、書き方の誤りは 0）、`LAB_HOURLY_REQUESTS`（1 時間の回数。空なら 240）。
@@ -424,11 +424,11 @@ END;
 - 中継サービスの側：トークンのハッシュが `HOSTED_API_TOKEN_SHA256` と一致した時だけ、`X-Cytellect-Lab` を読む。番号がない、閉じた研究室なら 403 `lab_unknown`。端末のトークンの依頼では、このヘッダーを無視する。
 - 数える名前は `lab:<番号>`。1 時間の回数と、依頼の番号（`Idempotency-Key`）の 1 回だけの受け付けに使う。
 - `reserveForLab(id, month, amount, budget, now, lab, limit)` は、全体の予算と研究室の上限の両方に入る時だけ、1 つの文で `reservations` に書く。上限は `labs.proposal_usd_month`、なければ `LAB_PROPOSAL_USD_MONTH`。入らなければ、研究室の上限なら 429 `quota_exceeded` と `resets_at`、全体の予算なら、いまの利用者の時と同じ答え。
-- `reservations` と `settlements` には `lab_id` だけを書き、`user_email` と端末の列は空にする。中継サービスは、どの利用者の依頼かを知らない。
+- `reservations` と `settlements` には `lab_id` だけを書き、`user_email` と端末の列は空にする。中継サービスは、どの利用者の依頼かを知らない。`settle` が `lab_id` を書くのは、研究室の依頼の時だけ。PC 版の依頼の文は、0006 の前と同じままで、0006 のない DB でも動く。
 - API は、403 `lab_unknown` を `proposal_service_unauthorized` として扱い、`X-Cytellect-Lab` の値を記録に残さない。
 - 支払った答えを失わない決まり（提案と考察の両方。K2-2 で入れた）を保つ：答えが届いた後の読み取りと保存は、DB が混み合う間、貸し出しの期限までやり直す（`while_busy`）。混み合いを、文脈の変更（409 `proposal_context_changed`）と読まない。答えの文の NUL は、受け取る所で除く。
 
-**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。`tests/test_proposals.py`：研究室の持ち主の時だけ、ヘッダーを付ける。PostgreSQL で、答えの直後に DB が 2 秒使えなくても、NUL を含む答えでも、答えが保存され、モデルの呼び出しは 1 回。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。
+**試験** `relay/lab-requests.test.ts`（モデルは代わりのもの）：研究室と全体の両方で数え、利用者と端末には数えない。上限に達したら 429 と再開日。端末のトークンが研究室を名乗っても、何も変わらない。鍵を 2 つ書いた時は両方が通る。PC 版の依頼は、研究室の設定とヘッダーがあってもなくても、答え、DB への文、台帳、モデルへ送る中身が同じ。`tests/test_proposals.py`：`cloud` の時だけ、解析の持ち主の研究室をヘッダーに付ける（提案、考察、接続の確認）。PC の依頼のヘッダーは、いままでと同じ。`tests/test_postgres.py`：PostgreSQL で、答えの直後に DB が 2 秒使えなくても、NUL を含む答えでも、答えが保存され、モデルの呼び出しは 1 回。コマンド：`pnpm --filter @cytellect/proposal-worker test`、`uv run pytest tests/test_proposals.py tests/test_ai_status.py tests/test_result_discussion_api.py`。`tests/test_postgres.py` は [PostgreSQL で](../../../CONTRIBUTING.md#postgresql-で試験する)。
 
 **完了の条件** 同じ依頼を 2 回送っても、支払いは 1 回。PC 版の依頼の答えと数え方が変わらない。
 
@@ -766,7 +766,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
    - `received` は、届いた大きさ。`arrived` の後に `received` が `bytes` より小さければ、足りない分がある。画面は、もう一度 `addresses` を尋ねる。失敗のコードにはしない。
    - 同じ依頼は、何度しても同じ答えになる。
 3. 名前は `incoming/<研究室>/<取り込み>/<番号>`。同じ番号のファイルをもう一度送る時（読めなかったファイルの選び直し）は、後ろに `-<何回目か>` を付ける。1 つの名前には 1 回しか書けないため。ファイル名は入れない。
-4. `arrived` がすること。大きいファイルは、部分がそろっていれば 1 つにまとめる。まとまったものの大きさを保管先に尋ね、告げた大きさと同じなら `imports.storage["<番号>"]` に書く：`{"key", "codec": "none", "bytes", "stored_bytes", "sha256": null}`（選び直したものは `"copy"` も）。違えば、保管先から消し、届いていないものとして答える。前に送ったものがあれば、記録を替えた後に消す。1 回の依頼の分を、1 つの取引でまとめて書く。
+4. `arrived` がすること。大きいファイルは、部分がそろっていれば 1 つにまとめる。まとまったものの大きさを保管先に尋ね、告げた大きさと同じなら `imports.storage["<番号>"]` に書く：`{"key", "codec": "none", "bytes", "stored_bytes", "sha256": null}`（選び直したものは `"copy"` も）。同じ回のものがもう記録されていれば、書き換えない（別の窓が先に記録し、台が読んで圧縮していることがある。K5-3）。違えば、保管先から消し、届いていないものとして答える。前に送ったものがあれば、記録を替えた後に消す。1 回の依頼の分を、1 つの取引でまとめて書く。
    - まとめるのは、大きさを確かめた部分だけ（番号と `ETag` で指す）。その間に部分が替わったか失われれば（R2 は、送り直した部分が途中で切れると、前のものも失う）、保管先が `InvalidPart` で断る。届いていないものとして答え、送った分は残す。
    - 記録したもの以外は、`received` を `bytes` より小さく答える。保管先が 1 つのファイルだけ断った時（429 など）も同じで、ほかのファイルは記録する。全部断られた時は 503。
    - `files` と `storage` は、ファイルが 1 万個あると 1.6 MB と 0.9 MB になる。`addresses` と `arrived` は、尋ねられた番号の分だけを SQL の中で取り出し、書き込む。DB から API への量は、1 万個の取り込みで `arrived` 1 回（4 個）が 4.9 MB から 4 kB、`addresses` 1 回（16 個）が 2.4 MB から 4 kB になった（PostgreSQL で測った）。読む仕事（W13-3）も `note()` で書く。
@@ -876,7 +876,7 @@ def receive_field(store, settings, touch, wid, sent, uploads) -> dict: ...      
 - 1 つの取り込みは、組ごとに見えたもの（`seen`、1 組に約 0.8 KB）を 1 回の依頼で送るので、およそ 35,000 組を超えると、本文の上限（30 MiB）で止まる。
 - 台のディスクは、Modal の文書では、指定しなければ 1 台につき 512 GiB まで（[公式の説明](https://modal.com/docs/guide/resources)、2026-12-29 に確かめた）。東京の保管先からの速さは、まだ測っていない。台の側の手間（取りながら SHA-256 を測って書く）は、手元の計算機の中だけの通信で、1 GB に 1〜2 秒だった（2026-12-29、1 GB を 1 つ、125 MB を 8 つ、2 MB を 500）。実際の時間は、ほぼ、保管先からの通信で決まる。
 - 長い取り込みのために、`Cpu` の `timeout` を最長の取り込みに合わせる。ほかの仕事は、台のプログラムが、仕事ごとの上限を 60 秒過ぎたら自分で終わる。止まった仕事が、台を何時間も使わないようにするため。
-- 送られた元のファイルは `incoming/` に残り、K5-3 が圧縮して移す。
+- 送られた元のファイルは、読み終えた後に、同じ台が圧縮して移す（K5-3）。
 
 ### W14-1 画像の確認をブラウザーで行う
 

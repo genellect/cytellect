@@ -62,17 +62,18 @@ def test_invalid_settings_never_reach_execution(mutation):
     assert codes(draft(processing=value)) == ["proposal_shape_invalid"]
 
 
-def test_dapi_poor_uses_nuclear_channel_and_marker_requires_actual_identity():
+@pytest.mark.parametrize("fbl", ["FBL", "FBL (Opal 570)"])
+def test_dapi_poor_uses_nuclear_channel_and_marker_requires_actual_identity(fbl):
     value = processing()
     value["nucleoli"]["channel"] = "ncl"
     assert "proposal_processing_nucleoli_channel_invalid" in codes(draft(processing=value))
     value["nucleoli"]["detector"]["source"] = "marker"
     assert "proposal_processing_marker_not_established" in codes(draft(processing=value))
     context = CONTEXT.model_copy(update={"channels": [*CONTEXT.channels[:2],
-        ContextChannel(token="c3", stain="FBL")]})
+        ContextChannel(token="c3", stain=fbl)]})
     value["nucleoli"]["channel"] = "c3"
     raw = draft(processing=value)
-    raw["channels"][2]["stain"] = "FBL"
+    raw["channels"][2]["stain"] = fbl
     assert validate_draft(context, raw, model="test", prompt_version="new").draft.processing is not None
 
 
@@ -135,6 +136,12 @@ def test_npm1_defines_nucleoli_only_when_the_researcher_chose_it():
     # NPM1 can leave nucleoli under stress, so the model may not pick it as the definition on its own.
     unasked = MARKER_CONTEXT.model_copy(update={"goal": "核小体の面積割合を比べたい"})
     assert "proposal_processing_marker_not_established" in codes(marker_draft(), unasked)
+    # Nor with the dye that a slide's record writes behind it.
+    dyed = unasked.model_copy(update={"channels": [ContextChannel(token="c1", stain="Hoechst", role="nuclear"), ContextChannel(token="c2", stain="NPM1 (Opal 570)"), ContextChannel(token="c3", stain="5-EU")]})
+    raw = marker_draft()
+    raw["channels"][1]["stain"] = "NPM1 (Opal 570)"
+    assert "proposal_processing_marker_not_established" in codes(raw, dyed)
+    assert validate_draft(dyed.model_copy(update={"goal": MARKER_CONTEXT.goal}), raw, model="m", prompt_version="p").draft.processing is not None
     asked_before = unasked.model_copy(update={"previous_goal": "核小体は nucleophosmin で決めてください"})
     assert validate_draft(asked_before, marker_draft(), model="m", prompt_version="p").draft.processing is not None
     saved = validate_draft(MARKER_CONTEXT, marker_draft(), model="m", prompt_version="p").draft.processing
@@ -150,13 +157,14 @@ def test_npm1_defines_nucleoli_only_when_the_researcher_chose_it():
     assert validate_draft(fbl, raw, model="m", prompt_version="p").draft.processing is not None
 
 
-def test_an_ncl_metric_needs_its_ncl_channel_measured():
+@pytest.mark.parametrize("ncl", ["NCL", "Nucleolin (Opal 570)"])
+def test_an_ncl_metric_needs_its_ncl_channel_measured(ncl):
     # NCL acquired but marked unused: the plan measures no NCL, so the NCL log2 ratio cannot be proposed on it.
     context = MARKER_CONTEXT.model_copy(update={"background_available": True, "channels": [
-        *MARKER_CONTEXT.channels, ContextChannel(token="c4", stain="NCL")]})
+        *MARKER_CONTEXT.channels, ContextChannel(token="c4", stain=ncl)]})
     raw = marker_draft(metrics=[{"metric": "ncl_log2_nucleoplasm_over_nucleoli", "channel": "c4"}],
                        figures=[{"kind": "paired", "metric": "ncl_log2_nucleoplasm_over_nucleoli", "channel": "c4"}])
-    raw["channels"].append({"token": "c4", "stain": "NCL", "role": "unused", "reason": "今回は測らない"})
+    raw["channels"].append({"token": "c4", "stain": ncl, "role": "unused", "reason": "今回は測らない"})
     assert "proposal_ncl_metric_invalid" in codes(raw, context)
     raw["channels"][3]["role"] = "measure"
     assert validate_draft(context, raw, model="m", prompt_version="p").draft.metrics[0].channel == "c4"

@@ -257,6 +257,8 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
             raise HTTPException(422, "invalid_request_parameters")
         try:
             answer = {"continue": True, **reading.read(store, job, body)}
+            if (done := answer.pop("exchanged", None)) and done["count"]:
+                noted("originals_packed", job, claims["attempt"], **done)
             if answer.get("more") is False and body["end"]["last"]:
                 read, left = reading.summary(store, job)
                 noted("import_read", job, claims["attempt"], **read)

@@ -22,7 +22,7 @@ from ..files import StorageError
 from ..imports import ReceivedView
 from ..request_body import Checked
 from ..views import AddressesRequest, ArrivedRequest, FileAddresses
-from .objects import LINK_SECONDS, ObjectExists, Objects, Part, incoming_key, incoming_prefix
+from .objects import LINK_SECONDS, ObjectExists, Objects, Part, import_prefix, incoming_key, incoming_prefix
 
 PIECE = 16 * 1024**2  # bytes. On a slow line a larger piece shows no progress for minutes, and a break costs as much
 MOST_PARTS = 10_000  # that the storage takes of one file: a file of more than 160 GB goes in larger ones
@@ -134,15 +134,18 @@ class CloudArrivals:
 
     def remove(self, record: Mapping[str, Any], number: int) -> None:
         with self._store.transaction() as conn:
-            lab = self._lab(conn, record["workspace_id"])
+            lab, packed = self._lab(conn, record["workspace_id"]), entries_of(conn, record["id"], [number])
             _strike(conn, record["id"], number)
         own = re.compile(re.escape(incoming_key(lab, record["id"], number)) + r"(-[0-9]+)?")
         self._delete(lab, record["id"], lambda key: own.fullmatch(key) is not None)
+        self._objects.delete_quietly([entry["key"] for entry in packed.values() if entry["codec"] != "none"])
 
     def forget(self, wid: str, iid: str) -> None:
         with self._store.read() as conn:
             lab = self._lab(conn, wid)
         self._delete(lab, iid, lambda key: True)
+        with contextlib.suppress(StorageError):
+            self._objects.delete([key for key, *_ in self._objects.list(import_prefix(lab, wid, iid))])
 
     # --- the way of the bytes ---
 
@@ -212,8 +215,9 @@ class CloudArrivals:
                  "received": size if number in noted else 0 if isinstance(come := found[number], StorageError) else _short(come, size)} for number in asked]
 
     def _note(self, lab: str, record: Mapping[str, Any], new: Collection[int]) -> set[int]:
-        """Returns the files that are noted: one may have been taken out meanwhile, or is to come once more."""
-        iid = record["id"]
+        """Returns the files that are noted: one may have been taken out meanwhile, or is to come once more. Where another window has noted
+        the same copy since, that stands: a container may have read the file, and put a packed one in its place (originals.py)."""
+        iid, there = record["id"], set[int]()
         with self._store.transaction() as conn:
             choices = conn.execute(select(imports.c.choices).where(imports.c.id == iid)).scalar_one_or_none()
             if choices is None:
@@ -222,13 +226,17 @@ class CloudArrivals:
             kept = {}
             for number in new:
                 size, copy = record["files"][number]["bytes"], record["files"][number].get("copy", 0)
-                if number in now and now[number].get("copy", 0) == copy and number not in choices.get("out", ()):
+                if number not in now or now[number].get("copy", 0) != copy or number in choices.get("out", ()):
+                    continue
+                if number in before and before[number].get("copy", 0) == copy:
+                    there.add(number)
+                else:
                     kept[number] = {"key": self._key(lab, record, number), "codec": "none", "sha256": None, "bytes": size, "stored_bytes": size} | ({"copy": copy} if copy else {})
             if kept:
                 note(conn, iid, kept)
-        old = [before[number]["key"] for number, entry in kept.items() if number in before and before[number]["key"] != entry["key"]]
-        self._objects.delete_quietly([*old, *(self._key(lab, record, number) for number in new if number not in kept)])
-        return {*kept}
+        useless = {before[number]["key"] for number in kept if number in before} | {self._key(lab, record, number) for number in new if number not in there and number not in kept}
+        self._objects.delete_quietly(sorted(useless - {entry["key"] for entry in ({**before, **kept}).values()}))
+        return {*kept, *there}
 
     # --- one file ---
 
