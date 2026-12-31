@@ -30,6 +30,17 @@ export function correctedMasks(before: readonly Outline[], {changed, removed_ids
   return {regions: [...before.filter(({id}) => !touched.has(id)), ...changed].sort((one, other) => one.id - other.id), metadata};
 }
 
+/** What was drawn or chosen on an image, to be saved: `on` are the outlines of the regions that it corrects, as they were then. */
+export interface Drawing {operation: MaskOperation | "delete"; polygon: Point[]; region?: number; merged: number[]; on: Record<number, string>}
+/** One that is on its way, or that was refused and is kept until it is saved again or given up. `ids`: the regions that it corrects;
+ * `reload`: something else was saved elsewhere, and is to be read first. */
+export interface SentDrawing extends Drawing {id: number; ids: number[]; state: "waiting" | "saving" | "refused"; reason: string; reload: boolean}
+export const drawnIds = ({operation, region, merged}: Pick<Drawing, "operation" | "region" | "merged">) => operation === "add" || region === undefined ? operation === "merge" ? [...merged] : [] : operation === "merge" ? [...merged] : [region];
+/** The outlines of these regions, by which it is told whether they are still the same. */
+export const outlinesOf = (regions: readonly Outline[], ids: readonly number[]): Record<number, string> =>
+  Object.fromEntries(ids.map(id => [id, JSON.stringify(regions.filter(region => region.id === id).map(({points}) => points))]));
+export const sameOutlinesOn = (on: Drawing["on"], regions: readonly Outline[]) => Object.entries(outlinesOf(regions, Object.keys(on).map(Number))).every(([id, value]) => on[Number(id)] === value);
+
 /** What another adopted result changes on the image: the regions of before that go or look otherwise, and how those look that come. */
 export function outlineChange(before: readonly Outline[], after: readonly Outline[]): {ids: number[]; outlines: Point[][]} {
   const by = (regions: readonly Outline[]) => {const all = new Map<number, Point[][]>();for (const {id, points} of regions) all.set(id, [...all.get(id) ?? [], points]);return all;};

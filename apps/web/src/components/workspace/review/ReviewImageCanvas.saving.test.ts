@@ -17,8 +17,9 @@ beforeEach(() => {
 afterEach(() => {act(() => root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 const square = (x: number): [number, number][] => [[x, 0], [x + 10, 0], [x + 10, 10], [x, 10]];
+const BASE: ReviewImageCanvasProps = {src: "blob:a", width: 64, height: 64, label: "視野 1", contours: [{id: 1, points: square(0)}, {id: 2, points: square(20)}], selected: 1, onSelect: () => {}, editingKey: "f:nuclei:r1", place: "f:nuclei"};
 function draw(props: Partial<ReviewImageCanvasProps>) {
-  const all: ReviewImageCanvasProps = {src: "blob:a", width: 64, height: 64, label: "視野 1", contours: [{id: 1, points: square(0)}, {id: 2, points: square(20)}], selected: 1, onSelect: () => {}, editingKey: "f:nuclei:r1", shownAtOnce: true, ...props};
+  const all: ReviewImageCanvasProps = {...BASE, ...props};
   act(() => root.render(createElement(ReviewImageCanvas, all)));
   act(() => {host.querySelector("image")!.dispatchEvent(new Event("load"));});
 }
@@ -26,48 +27,69 @@ const press = (name: string) => act(async () => {host.querySelector<HTMLButtonEl
 const point = (x: number, y: number) => act(() => {const event = new MouseEvent("pointerdown", {bubbles: true, button: 0, clientX: x, clientY: y});Object.assign(event, {pointerId: 1});host.querySelector("[data-drawing]")!.dispatchEvent(event);});
 const outline = async (tool: string) => {await press(tool);for (const [x, y] of [[30, 30], [40, 30], [40, 40]]) point(x, y);};
 const sent = () => host.querySelector("[data-sent]")?.getAttribute("points"), leaving = () => [...host.querySelectorAll("[data-leaving]")].map(node => node.getAttribute("data-region"));
-/** An answer that comes when it is told to. */
-function answer() {let yes = () => {}, no = (_error: Error) => {void _error;};const save = vi.fn(() => new Promise<void>((resolve, reject) => {yes = resolve;no = reject;}));return {save, yes: () => act(async () => yes()), no: () => act(async () => no(new Error("refused")))};}
+/** The runtime's list of what was sent, as the workspace hands it to the image. */
+type Sent = NonNullable<ReviewImageCanvasProps["drawings"]>[number];
+const waitingFor = (own: Partial<Sent>): Sent => ({id: 1, operation: "add", ids: [], polygon: [], merged: [], on: {}, state: "saving", reason: "", reload: false, ...own});
+const polygon = () => host.querySelector("polygon:not([data-sent]):not([data-kept])")?.getAttribute("points"), alert = () => host.querySelector("[role=alert]")?.textContent, box = () => host.querySelector<HTMLElement>("[data-review-frame] > [tabindex]")!;
+const triangle: [number, number][] = [[30, 30], [40, 30], [40, 40]], TRIANGLE = "30,30 40,30 40,40";
 
 describe("a correction that is being saved", () => {
-  it("shows the drawing as an outline at once, and leaves it to the answer", async () => {
-    const {save, yes} = answer();draw({onEdit: save});await outline("領域を描画");
-    expect(sent()).toBeUndefined();await press("描画を保存");
-    expect(save).toHaveBeenCalledWith("add", [[30, 30], [40, 30], [40, 40]], 1, []);expect(sent()).toBe("30,30 40,30 40,40");expect(leaving()).toEqual([]);
-    await yes();expect(sent()).toBeUndefined();expect(host.querySelector('button[aria-label="領域を描画"]')).not.toBeNull();
+  it("is let go of at once, shown as it will be, and the next one is drawn meanwhile", async () => {
+    const onSave = vi.fn(), onEditingChange = vi.fn(), own = {onEdit: vi.fn(), onSave, onEditingChange};
+    draw(own);await outline("領域を描画");await press("描画を保存");
+    expect(onSave).toHaveBeenCalledWith({operation: "add", polygon: triangle, region: 1, merged: [], on: {}});expect(own.onEdit).not.toHaveBeenCalled();expect(onEditingChange.mock.calls).toEqual([[true], [false]]);
+    const drawings = [waitingFor({polygon: triangle})];draw({...own, drawings});expect(sent()).toBe(TRIANGLE);expect(alert()).toBeUndefined();
+    await press("領域を描画");for (const [x, y] of [[10, 30], [20, 30], [20, 40]]) point(x, y);
+    // The answer comes while it is drawn: the outlines are others, and the drawing goes on.
+    draw({...own, editingKey: "f:nuclei:r2", contours: [{id: 1, points: square(0)}, {id: 2, points: square(20)}, {id: 3, points: triangle}], drawings: []});
+    expect(sent()).toBeUndefined();expect(polygon()).toBe("10,30 20,30 20,40");await press("描画を保存");expect(onSave).toHaveBeenCalledTimes(2);
   });
-  it("gives a drawing back to be saved again when it is refused", async () => {
-    const {save, no} = answer();draw({onEdit: save});await outline("領域を描画");await press("描画を保存");await no();
-    expect(sent()).toBeUndefined();expect(host.querySelector("[role=alert]")!.textContent).toBe("保存できませんでした。描画は保持しています。");
-    await press("描画を保存");expect(save).toHaveBeenCalledTimes(2);expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+  it("fades what is taken away, and holds no value of before", () => {
+    const values = {label: "核の面積", text: (id: number) => `${id}00`}, named = () => [...host.querySelectorAll("[data-region]")].map(node => node.getAttribute("aria-label")), own = {values, onEdit: vi.fn(), onSave: vi.fn()};
+    draw(own);expect(named()).toEqual(["領域 1 · 核の面積：100", "領域 2 · 核の面積：200"]);
+    const taking: Array<[Partial<Sent>, string[]]> = [[{operation: "replace", ids: [1], polygon: triangle}, ["1"]], [{operation: "merge", ids: [1, 2], merged: [1, 2]}, ["1", "2"]], [{operation: "delete", ids: [2]}, ["2"]]];
+    for (const [drawing, gone] of taking) {
+      draw({...own, drawings: [waitingFor(drawing)]});expect(leaving()).toEqual(gone);expect(named()).toEqual(["領域 1", "領域 2"]);}
+    // An undo and a redo.
+    draw({...own, drawings: [], changing: {ids: [2], outlines: [square(40)]}});expect(leaving()).toEqual(["2"]);expect(sent()).toBe("40,0 50,0 50,10 40,10");expect(named()[0]).toBe("領域 1");
+    draw(own);expect(leaving()).toEqual([]);expect(named()[1]).toBe("領域 2 · 核の面積：200");
   });
-  it("keeps a new outline that was refused when the others are read again, and never a drawing for one of them", async () => {
-    const {save, no} = answer(), own = {onEdit: save, newOutlineKey: "f:nuclei"};draw(own);await outline("領域を描画");await press("描画を保存");await no();
-    draw({...own, editingKey: "f:nuclei:r2", contours: [{id: 1, points: square(0)}, {id: 3, points: square(40)}]});
-    expect(host.querySelector("polygon")!.getAttribute("points")).toBe("30,30 40,30 40,40");await press("描画を保存");expect(save).toHaveBeenCalledTimes(2);await no();
-    // Another image or region is another place.
-    draw({...own, editingKey: "g:nuclei:r2", newOutlineKey: "g:nuclei"});expect(host.querySelector("polygon")).toBeNull();await press("描画の取り消し");
-    draw(own);await outline("輪郭を再描画");draw({...own, editingKey: "f:nuclei:r2"});
-    expect(host.querySelector("polygon")).toBeNull();expect(host.querySelector("[role=alert]")!.textContent).toContain("描画を取り消してから再編集してください");
+  it("comes back with its reason when it is refused, with the keys of a drawing, and can be saved again or given up", async () => {
+    const onSave = vi.fn(), onDrop = vi.fn((_id: number) => {void _id;again([]);}), onReload = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop, onReload}, again = (drawings: Sent[]) => act(() => root.render(createElement(ReviewImageCanvas, {...BASE, ...own, drawings}))), refused = waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"});
+    draw({...own, drawings: [refused]});
+    expect(polygon()).toBe(TRIANGLE);expect(alert()).toBe("保存できませんでした。ほかの領域と重なっています。");expect(document.activeElement).toBe(box());
+    await act(async () => {box().dispatchEvent(new KeyboardEvent("keydown", {key: "Backspace", bubbles: true}));});expect(polygon()).toBe("30,30 40,30");point(40, 40);
+    await press("描画を保存");expect(onDrop).toHaveBeenCalledWith(1);expect(onSave).toHaveBeenCalledTimes(1);
+    draw({...own, drawings: [{...refused, id: 2, reload: true, reason: "再読み込みしてください。"}]});const again_ = host.querySelector<HTMLButtonElement>("[role=alert] button")!, was = polygon();
+    // The box lies on the image: a press on it, or Enter, is none on the image.
+    act(() => {again_.dispatchEvent(Object.assign(new MouseEvent("pointerdown", {bubbles: true, button: 0, clientX: 5, clientY: 5}), {pointerId: 1}));again_.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));});
+    expect(polygon()).toBe(was);expect(onSave).toHaveBeenCalledTimes(1);await act(async () => {again_.click();});expect(onReload).toHaveBeenCalledTimes(1);
+    await act(async () => {box().dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));});expect(onDrop).toHaveBeenLastCalledWith(2);
   });
-  it("fades what is taken away: the region that is drawn anew, those that are joined, the one that is deleted", async () => {
-    const drawn = answer();draw({onEdit: drawn.save});await outline("輪郭を再描画");await press("描画を保存");expect(leaving()).toEqual(["1"]);await drawn.yes();expect(leaving()).toEqual([]);
-    const joined = answer();draw({onEdit: joined.save});await press("領域を結合");await act(async () => {host.querySelector('[data-region="2"]')!.dispatchEvent(new MouseEvent("click", {bubbles: true}));});await press("描画を保存");expect(leaving()).toEqual(["1", "2"]);await joined.yes();
-    const deleted = answer();draw({onDelete: deleted.save});await press("選択領域を削除");expect(deleted.save).toHaveBeenCalledWith(1);expect(leaving()).toEqual(["1"]);
-    await deleted.no();expect(leaving()).toEqual([]);expect(host.querySelector("[role=alert]")!.textContent).toBe("操作を完了できませんでした。");
+  it("waits where the image is not on the screen: another screen is not held up by it", () => {
+    const onEditingChange = vi.fn(), own = {onEdit: vi.fn(), onSave: vi.fn(), onEditingChange, drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]};
+    draw({...own, away: true});expect(onEditingChange).not.toHaveBeenCalled();draw(own);expect(onEditingChange.mock.calls).toEqual([[true]]);expect(polygon()).toBe(TRIANGLE);
   });
-  it("shows what an undo or a redo changes, also on an image that is opened again meanwhile, and no value of before", async () => {
-    const values = {label: "核の面積", text: (id: number) => `${id}00`}, named = () => [...host.querySelectorAll("[data-region]")].map(node => node.getAttribute("aria-label"));
-    const own = {values, changing: null};draw(own);expect(named()[0]).toBe("領域 1 · 核の面積：100");
-    draw({...own, changing: {ids: [2], outlines: [square(40)]}});
-    expect(leaving()).toEqual(["2"]);expect(sent()).toBe("40,0 50,0 50,10 40,10");expect(named()).toEqual(["領域 1", "領域 2"]);
-    draw(own);expect(leaving()).toEqual([]);expect(sent()).toBeUndefined();expect(named()[1]).toBe("領域 2 · 核の面積：200");
-    // The one that is drawn here is not shown twice.
-    const {save, yes} = answer();draw({...own, onEdit: save});await outline("領域を描画");await press("描画を保存");draw({...own, onEdit: save, changing: {ids: [], outlines: [[[30, 30], [40, 30], [40, 40]]]}});
-    expect(host.querySelectorAll("[data-sent]")).toHaveLength(1);await yes();
+  it("leaves the drawing that goes on alone when the one before is refused, says so, and brings that one after it", async () => {
+    const onSave = vi.fn(), own = {onEdit: vi.fn(), onSave, onDrop: vi.fn()}, first = waitingFor({polygon: square(20)});
+    draw({...own, drawings: [first]});await press("領域を描画");point(1, 40);point(5, 40);
+    draw({...own, drawings: [{...first, state: "refused", reason: "ほかの領域と重なっています。"}]});
+    expect(polygon()).toBe("1,40 5,40");expect(host.querySelector("[data-kept]")).not.toBeNull();expect(alert()).toBe("前の描画を保存できませんでした。ほかの領域と重なっています。");
+    point(5, 45);await press("描画を保存");expect(onSave.mock.calls[0][0].polygon).toEqual([[1, 40], [5, 40], [5, 45]]);
+    expect(polygon()).toBe("20,0 30,0 30,10 20,10");expect(host.querySelector("[data-kept]")).toBeNull();
+  });
+  it("can be saved after the outlines were read again, unless the region that it corrects is another one now", async () => {
+    const onSave = vi.fn(), own = {onEdit: vi.fn(), onSave};draw(own);await outline("輪郭を再描画");
+    draw({...own, editingKey: "f:nuclei:r2", contours: [{id: 1, points: square(0)}]});expect(polygon()).toBe(TRIANGLE);expect(alert()).toBeUndefined();
+    draw({...own, editingKey: "f:nuclei:r3", contours: [{id: 1, points: square(5)}]});expect(polygon()).toBeUndefined();expect(alert()).toContain("描画を取り消してから再編集してください");
+    await press("描画の取り消し");await outline("輪郭を再描画");draw({...own, editingKey: "g:nuclei:r3", place: "g:nuclei", contours: [{id: 1, points: square(5)}]});expect(polygon()).toBeUndefined();
+  });
+  it("is deleted at once as well, also while another correction is saved", async () => {
+    const onSave = vi.fn();draw({onEdit: vi.fn(), onDelete: vi.fn(), onSave, drawings: [waitingFor({polygon: triangle})]});await press("選択領域を削除");
+    expect(onSave).toHaveBeenCalledWith({operation: "delete", polygon: [], region: 1, merged: [], on: {1: JSON.stringify([square(0)])}});
   });
   it("looks as before where a correction is a job", async () => {
-    const {save} = answer();draw({onEdit: save, shownAtOnce: false});await outline("領域を描画");const drawing = () => host.querySelector("polygon")!.outerHTML, before = drawing();
+    const save = vi.fn(() => new Promise<void>(() => {}));draw({onEdit: save});await outline("領域を描画");const drawing = () => host.querySelector("polygon")!.outerHTML, before = drawing();
     await press("描画を保存");expect(drawing()).toBe(before);expect(leaving()).toEqual([]);
   });
 });

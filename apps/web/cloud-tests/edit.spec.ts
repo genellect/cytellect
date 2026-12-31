@@ -29,8 +29,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/login/?next=%2Fworkspace%2F"); await page.getByRole("link", { name: "Google でログイン" }).click(); await page.getByRole("link", { name: "takahashi@example.ac.jp" }).click();
   await expect(start(page).or(page.getByRole("heading", { name: "画像を追加" }))).toBeVisible();
   await page.locator('input[type="file"]:not([webkitdirectory]):not([accept*=csv])').first().setInputFiles(IMAGES);
-  // The nuclei are looked for by themselves, and nothing finds them here.
-  await expect(page.getByRole("complementary", { name: "視野一覧" })).toContainText("検出待ち", { timeout: 60_000 }); await button(page, "実行を中止").click();
+  // The nuclei are looked for by themselves. Nothing finds them on this computer, unless its stack does the analyses.
+  await expect(page.getByRole("complementary", { name: "視野一覧" })).toContainText(/検出待ち|（候補）/, { timeout: 60_000 }); if (await button(page, "実行を中止").isVisible()) await button(page, "実行を中止").click();
   const region = page.getByRole("toolbar", { name: "画像の表示" }).getByRole("combobox", { name: "領域" });
   await region.selectOption({ label: "細胞ROI" });
   await button(page, "測定").click();
@@ -84,20 +84,37 @@ test("a refusal says what happened and keeps the drawing, which is saved once th
   // Another tab corrects the same outlines meanwhile.
   await other.bringToFront(); await draw(other, 320, 320); await save(other); await expect(outlines(other)).toHaveCount(2);
   await page.bringToFront(); await save(page);
-  await expect(page.getByRole("alert").filter({ hasText: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。" })).toBeVisible();
-  await expect(page.getByText("保存できませんでした。描画は保持しています。")).toBeVisible(); await expect(sent(page)).toHaveCount(0);
-  await button(page, "保存状態を再読み込み").click(); await expect(button(page, "描画を保存")).toBeEnabled(); await expect(outlines(page)).toHaveCount(2);
+  // Why stands at the drawing, with what helps, and nowhere else.
+  const why = page.getByRole("alert").filter({ hasText: /./ });
+  await expect(why).toHaveCount(1); await expect(why).toContainText("保存できませんでした。保存されている内容が、画面に出ているものと違います。再読み込みしてください。"); await expect(sent(page)).toHaveCount(0);
+  await why.getByRole("button", { name: "再読み込み" }).click(); await expect(why).toHaveCount(0); await expect(button(page, "描画を保存")).toBeEnabled(); await expect(outlines(page)).toHaveCount(2);
   await save(page); await expect(outlines(page)).toHaveCount(3); await page.reload(); await expect(outlines(page)).toHaveCount(3);
 });
 
-test("the next correction waits for the one before, and goes on from it", async ({ page }) => {
+test("the next one is drawn while one is saved, and saved after it", async ({ page }) => {
   const go = await hold(page, "**/region-corrections"); let sentNow = 0;
   page.on("request", request => { if (request.url().endsWith("/region-corrections")) sentNow++; });
-  await draw(page, 200, 200); await save(page); await expect(sent(page)).toBeVisible();
-  // Nothing can be drawn, deleted or undone over outlines that are about to change.
-  await expect(button(page, "領域を描画")).toHaveCount(0); await outlines(page).first().click({ force: true }); await page.keyboard.press("Delete"); await page.waitForTimeout(300); expect(sentNow).toBe(1);
-  go(); await expect(outlines(page)).toHaveCount(2); await draw(page, 320, 200); await save(page); await expect(outlines(page)).toHaveCount(3);
-  expect(sentNow).toBe(2); await page.reload(); await expect(outlines(page)).toHaveCount(3);
+  await draw(page, 200, 200); await save(page); await expect(sent(page)).toHaveCount(1);
+  // The rest of the page is free as well.
+  for (const name of ["統計", "画像"]) await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name, exact: true }).click();
+  await expect(sent(page)).toHaveCount(1); await draw(page, 320, 200); await save(page); await expect(sent(page)).toHaveCount(2); await expect(button(page, "元に戻す")).toBeDisabled();
+  await draw(page, 440, 200); expect(sentNow).toBe(1);
+  go(); await expect(outlines(page)).toHaveCount(3); await expect(sent(page)).toHaveCount(0); expect(sentNow).toBe(2);
+  // What was being drawn when the answers came goes on.
+  await save(page); await expect(outlines(page)).toHaveCount(4); await page.reload(); await expect(outlines(page)).toHaveCount(4);
+});
+
+test("a drawing over another region comes back with the reason, the keys work, and nothing moves", async ({ page }) => {
+  const image = page.locator("[data-review-frame]").filter({ visible: true }), place = async () => { const { x, y, width } = (await image.boundingBox())!; return [x, y, width]; }, before = await place(), why = page.getByRole("alert").filter({ hasText: /./ });
+  await draw(page, 60, 60); await save(page); await expect(why).toHaveCount(1);
+  await expect(why).toHaveText("保存できませんでした。ほかの領域と重なっています。重ならないように描くか、「領域を結合」を使ってください。"); expect(await place()).toEqual(before);
+  const points = () => page.locator("svg polygon").filter({ visible: true }).last().getAttribute("points"), four = (await points())!.split(" ").length;
+  await page.keyboard.press("Backspace"); expect((await points())!.split(" ")).toHaveLength(four - 1); await page.keyboard.press("Escape");
+  await expect(why).toHaveCount(0); await expect(button(page, "領域を描画")).toBeEnabled(); await expect(outlines(page)).toHaveCount(1);
+  // Refused while another screen is open, it is said there, and one press leads to it.
+  const go = await hold(page, "**/region-corrections"); await draw(page, 60, 60); await save(page); await page.getByRole("navigation", { name: "作業の切替" }).getByRole("button", { name: "統計", exact: true }).click(); go();
+  await expect(why).toContainText("輪郭を保存できませんでした。描画は保持しています。"); await why.getByRole("button", { name: "開く" }).click();
+  await expect(why).toContainText("ほかの領域と重なっています。"); await expect(button(page, "描画を保存")).toBeEnabled();
 });
 
 test("a correction goes on while another analysis is opened, and is there on the way back", async ({ page }) => {
@@ -108,6 +125,14 @@ test("a correction goes on while another analysis is opened, and is there on the
   await page.goBack(); await expect(page).toHaveURL(before); await expect(outlines(page)).toHaveCount(2); await expect(sent(page)).toHaveCount(0);
   await draw(page, 320, 200); await save(page); await expect(outlines(page)).toHaveCount(3); await button(page, "元に戻す").click(); await expect(outlines(page)).toHaveCount(2);
   await page.reload(); await expect(outlines(page)).toHaveCount(2);
+});
+
+test("an undo and a redo show on the image what they change while they are saved", async ({ page }) => {
+  await draw(page, 200, 200); await save(page); await expect(outlines(page)).toHaveCount(2);
+  const go = await hold(page, /\/v1\/workspaces\/[^/]+\/selection$/), leaving = page.locator("[data-leaving]").filter({ visible: true });
+  await button(page, "元に戻す").click(); await expect(leaving).toHaveCount(1); await expect(leaving).toHaveAttribute("data-region", "2"); await expect(sent(page)).toHaveCount(0);
+  go(); await expect(outlines(page)).toHaveCount(1); await expect(leaving).toHaveCount(0);
+  await button(page, "やり直す").click(); await expect(outlines(page)).toHaveCount(2); await expect(sent(page)).toHaveCount(0);
 });
 
 test("a correction whose answer is lost is not made twice", async ({ page }) => {

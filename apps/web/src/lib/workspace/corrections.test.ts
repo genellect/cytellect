@@ -7,6 +7,7 @@ vi.mock("../api", async original => ({...await original<typeof import("../api")>
 import {ApiError} from "../api";
 import type {Point} from "../types";
 import {createApiAdapter, type Recipe, type SavedResult, type SelectionEntry} from "./api-adapter";
+import {outlinesOf} from "./corrections";
 import type {ReviewTarget} from "./review-preview";
 import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
 
@@ -232,6 +233,37 @@ describe("a correction as one request (K13-3)", () => {
     await expect(edit.add(runtime, "nuclei")).rejects.toThrow("保存されている内容が、画面に出ているものと違います。再読み込みしてください。");
     expect(shown(runtime)).toEqual(before);expect(runtime.canUndo("f1", "nuclei")).toBe(false);
     await runtime.reload();await edit.add(runtime, "nuclei");expect(runtime.currentResult("f1", "nuclei")!.masks.regions).toHaveLength(4);
+  });
+  const drawing = (runtime: Runtime, more: object = {}, target: ReviewTarget = "nuclei") => {const {ids, ...own} = {operation: "add" as const, polygon: drawn, merged: [], ids: [] as number[], ...more};
+    return {...own, on: outlinesOf(runtime.currentResult("f1", target)!.masks.regions, ids)};};
+  const list = (runtime: Runtime) => runtime.getSnapshot().drawings.map(({operation, state, reason}) => [operation, state, reason]);
+  it("saves what is drawn while another one is saved in its turn, over the outlines that are there then", async () => {
+    const {log} = service(true), runtime = await open();log.length = 0;
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "replace", region: 2, ids: [2], polygon: triangle(50)}));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 3, ids: [3], polygon: []}));
+    expect(list(runtime).map(([operation]) => operation)).toEqual(["add", "replace", "delete"]);expect(runtime.updating("f1")).toBe(true);expect(runtime.unfinished()).toBe(true);
+    await vi.waitFor(() => expect(list(runtime)).toEqual([]));await quiet();
+    expect(log).toHaveLength(3);expect(runtime.currentResult("f1", "nuclei")!.masks.regions).toEqual([{id: 1, points: triangle(4)}, {id: 2, points: triangle(50)}, {id: 4, points: drawn}]);
+    expect(runtime.unfinished()).toBe(false);for (let left = 3; left--;) await runtime.undo("f1", "nuclei");expect(revisionOf(runtime, "nuclei")).toBe("a-nuclei");
+  });
+  it("keeps a refused drawing with its reason and nowhere else, and saves the next one all the same", async () => {
+    service(true);const runtime = await open(), answered = api.post.getMockImplementation()!;
+    api.post.mockImplementationOnce(async () => {throw new ApiError("region_background_overlaps_measured_regions", 422);});
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {polygon: triangle(50)}));
+    await vi.waitFor(() => expect(list(runtime)).toEqual([["add", "refused", expect.stringContaining("重なります")]]));
+    expect(runtime.getSnapshot()).toMatchObject({error: "", busy: false});expect(runtime.currentResult("f1", "nuclei")!.masks.regions.at(-1)!.points).toEqual(triangle(50));
+    expect(runtime.getSnapshot().drawings[0]).toMatchObject({polygon: drawn, reload: false, field: "f1", target: "nuclei"});expect(runtime.unfinished()).toBe(true);expect(runtime.updating("f1")).toBe(false);
+    runtime.dropDrawing(runtime.getSnapshot().drawings[0].id);expect(list(runtime)).toEqual([]);expect(runtime.unfinished()).toBe(false);void answered;
+  });
+  it("offers to read again only where something was changed elsewhere, and the drawing is there after it", async () => {
+    const saved = service(true), runtime = await open();saved.elsewhere();
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime));await vi.waitFor(() => expect(list(runtime)[0]?.[1]).toBe("refused"));
+    expect(runtime.getSnapshot().drawings[0]).toMatchObject({reload: true, reason: "保存されている内容が、画面に出ているものと違います。再読み込みしてください。"});
+    await runtime.reload();expect(runtime.getSnapshot().drawings).toEqual([expect.objectContaining({state: "refused", reload: false, reason: "", polygon: drawn})]);
+  });
+  it("does not correct a region that has become another one meanwhile", async () => {
+    const {log} = service(true), runtime = await open();log.length = 0;
+    runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "delete", region: 2, ids: [2], polygon: []}));runtime.saveDrawing("f1", "nuclei", drawing(runtime, {operation: "replace", region: 2, ids: [2]}));
+    await vi.waitFor(() => expect(list(runtime)).toEqual([["replace", "refused", "直す領域が、別の輪郭に変わっています。"]]));expect(log).toHaveLength(1);
   });
   it("says a refusal of the measurement from the side of the edit", async () => {
     service(true);const runtime = await open();
