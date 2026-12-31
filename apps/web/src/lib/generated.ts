@@ -1441,8 +1441,9 @@ export interface paths {
         put?: never;
         /**
          * Accept Run
-         * @description Uses what the run found. Of some of its images, or of one region, alone, that leaves it as an adopted run of its own, and the
-         *     rest waits as before: nothing is computed for it.
+         * @description Uses what the run found of the images that are named. Without a name these are the ones that are not left out: nobody approved the
+         *     outlines of an image that is out. Some of its images, or one region, leave the run as an adopted run of their own, and the rest
+         *     waits as before: nothing is computed for it.
          */
         post: operations["accept_run_v1_workspaces__wid__runs__run_id__accept_post"];
         delete?: never;
@@ -8966,7 +8967,7 @@ export interface components {
         };
         /**
          * RunAcceptance
-         * @description `field_ids`: the images whose results are used; without them, all of the run. `target`: the region that is used, with those it is
+         * @description `field_ids`: the images whose results are used; without them, all of the run that are not left out. `target`: the region that is used, with those it is
          *     made from; without it, all that the run found.
          */
         RunAcceptance: {

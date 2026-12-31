@@ -403,8 +403,8 @@ def test_a_cancelled_run_starts_nothing(tmp_path):
 
 
 def test_an_image_that_is_left_out_while_its_results_are_adopted_loses_neither(tmp_path):
-    """Scene 20: the results of a run are adopted while another tab excludes its image. The outlines are its own and are adopted either way. An
-    exclusion that was saved stays; one that was asked for with the selection of before is refused, and says so."""
+    """Scene 20: the results of a run are adopted while another tab excludes its image. The outlines that a person named are its own and are
+    adopted either way. An exclusion that was saved stays; one that was asked for with the selection of before is refused, and says so."""
     client, store, wid = started(tmp_path)
     fids, request = ready_to_run(client, wid, images=4)
     path = f"/v1/workspaces/{wid}/selection"
@@ -416,7 +416,7 @@ def test_an_image_that_is_left_out_while_its_results_are_adopted_loses_neither(t
         advance_workspace_runs(store, client.app.state.settings)
         selection = client.get(path).json()
         next(entry for entry in selection["entries"] if entry["field_id"] == fid)["exclusion_reason"] = "out of focus"
-        responses = together(store, partial(tab(client).post, f"/v1/workspaces/{wid}/runs/{run}/accept"),
+        responses = together(store, partial(tab(client).post, f"/v1/workspaces/{wid}/runs/{run}/accept", json={"field_ids": [fid]}),
                              partial(later, turn, partial(tab(client).post, path, json=selection)))
         answers.append(told(responses))
         entry = next(entry for entry in client.get(path).json()["entries"] if entry["field_id"] == fid)

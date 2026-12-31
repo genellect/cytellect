@@ -653,11 +653,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     const value=state.progress[id],runs=background!==null||activeRunId!==null||following;
     return value==="準備中"||value==="採用中"||runs&&(value==="待機"||value==="検出中")||background!==null&&value===undefined&&!!confirmedNuclear(id);
   }
-  function withoutMeasurement(id:string){
-    if(expectsOutlines(id))return false;
+  /** Whether nothing of an image in the analysis is in use, of any region. */
+  function unused(id:string){
     const entry=adapter.selection()?.entries.find(value=>value.field_id===id);
-    return !!entry&&!entry.exclusion_reason&&!entry.revision_id&&!Object.values(entry.target_revisions??{}).some(Boolean)&&!Object.values(candidateStore.get(id)??{}).some(Boolean);
+    return !!entry&&!entry.exclusion_reason&&!entry.revision_id&&!Object.values(entry.target_revisions??{}).some(Boolean);
   }
+  const withoutMeasurement=(id:string)=>!expectsOutlines(id)&&unused(id)&&!Object.values(candidateStore.get(id)??{}).some(Boolean);
   function candidate(field:string,target:ReviewTarget){const value=candidateStore.get(field)?.[target];return value&&saysOf(value.settingsFingerprint,target)===saysOf(candidateSignature(field),target)?value:undefined;}
   /** The candidate to show (display only, never adopted from here). Applying an answer changes the settings that candidates
    * are bound to; while its run is on, nuclei of the same recipe, which the run reuses, stay on screen until it reads them. */
@@ -747,12 +748,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return new Set(kept);
   }
   /** Uses the outlines that were found of an image: those of `target`, with those they are made from. `alone`: of no other image; else also
-   * those of the images whose outlines on the screen come from the same run. What is not used stays a candidate. */
+   * those of the images in the analysis whose outlines on the screen come from the same run: the ones the button counts. What is not used,
+   * also of an image that is left out, stays a candidate. */
   async function acceptPrepared(field:string,target:ReviewTarget,alone=false){
     if(!candidate(field,target))return false;
     const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted"&&!onlyLeftOutFailed(serverRun,run.state))return false;
-      const own=new Set(run.steps.map(step=>step.field_id).filter(id=>id===field||!alone&&candidateStore.get(id)?.[target]?.runId===serverRun)),later=childTargets[target]??[];
-      const rest=run.steps.some(step=>later.includes(step.target)),part=run.steps.some(step=>!own.has(step.field_id)&&(alone||!fieldOf(step.field_id)?.exclusionReason));
+      const own=new Set(run.steps.map(step=>step.field_id).filter(id=>id===field||!alone&&!fieldOf(id)?.exclusionReason&&candidateStore.get(id)?.[target]?.runId===serverRun)),later=childTargets[target]??[];
+      const rest=run.steps.some(step=>later.includes(step.target)),part=run.steps.some(step=>!own.has(step.field_id));
       const kept=await acceptOthers(serverRun,part?[...own]:undefined,rest?target:undefined);
       rememberRunAdoption({...run,steps:run.steps.filter(step=>!later.includes(step.target))},id=>own.has(id)&&!kept.has(id));
       const waits=[...own].flatMap(id=>{const left=kept.has(id)?[]:later.flatMap(key=>{const value=candidateStore.get(id)?.[key];return value?.runId===serverRun?[[key,value] as const]:[];});dropCandidates(id,target);return left.map(value=>[id,...value] as const);});
@@ -1475,7 +1477,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     excludeField(field:string|readonly string[],reason:string|null){return leaveOut(()=>[field].flat(),reason);},
     /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted,
      * and none is being looked for. */
-    withoutMeasurement,expectsOutlines,
+    withoutMeasurement,unused,expectsOutlines,
     /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
     leaveOutUnmeasured(ids:readonly string[]){return leaveOut(()=>ids.filter(withoutMeasurement),NOT_MEASURED);},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,

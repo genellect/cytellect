@@ -143,10 +143,10 @@ export async function importWorkspace(page:Page,context:BrowserContext,{find,exi
         steps:ids.map(id=>({field_id:id,target:"nuclei",state:"succeeded",revision_id:`r-${id}_${nuclear(id)}`,job_id:`job-${id}`,recipe:recipe(nuclear(id)),error:null}))};
       state.runs.push(run);return json(run,202);}
     const asked=/\/runs\/(run-\d+)(\/accept|\/cancel)?$/.exec(path),run=asked&&state.runs.find(({id})=>id===asked[1]);
-    if(run&&asked[2]==="/accept"){const only=(request.postDataJSON() as {field_ids?:string[]}|null)?.field_ids,used=run.steps.filter(step=>!only||only.includes(step.field_id)),left=run.steps.filter(step=>!used.includes(step));state.version++;const own=new Map(used.map(step=>[step.field_id,step.revision_id]));
+    if(run&&asked[2]==="/accept"){const only=(request.postDataJSON() as {field_ids?:string[]}|null)?.field_ids,used=run.steps.filter(step=>only?only.includes(step.field_id):!state.entries.some(entry=>entry.field_id===step.field_id&&entry.exclusion_reason)),left=run.steps.filter(step=>!used.includes(step));state.version++;const own=new Map(used.map(step=>[step.field_id,step.revision_id]));
       // Those that were not asked for wait in the run; the others leave it.
       const done=left.length?{...run,id:`${run.id}-${used[0].field_id}`,state:"adopted",steps:used}:Object.assign(run,{state:"adopted"});if(left.length){run.steps=left;state.taken.push(done);}
-      state.entries=fields.map(({id})=>own.has(id)?{id,field_id:id,revision_id:own.get(id)!,target_revisions:{nuclei:own.get(id)!},exclusion_reason:null}:state.entries.find(entry=>entry.field_id===id)??{id,field_id:id,revision_id:null,exclusion_reason:null});return json(done);}
+      state.entries=fields.map(({id})=>own.has(id)?{id,field_id:id,revision_id:own.get(id)!,target_revisions:{nuclei:own.get(id)!},exclusion_reason:state.entries.find(entry=>entry.field_id===id)?.exclusion_reason??null}:state.entries.find(entry=>entry.field_id===id)??{id,field_id:id,revision_id:null,exclusion_reason:null});return json(done);}
     if(run)return json(run);
     const measured=/\/revisions\/r-(field-\d+)(?:_([^/]+))?\/(region-result|nucleus-table)$/.exec(path);
     if(measured?.[3]==="nucleus-table")return json(nucleusTableFixture({fieldId:measured[1],revision:path.split("/")[3],channels:[{channel_id:"c1",label:"c1",stain:null}],nuclei:[]}));
