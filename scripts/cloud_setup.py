@@ -1401,6 +1401,9 @@ def person(notes: Notes, remove: bool) -> None:
     same = [number for number, lab in before.labs.items() if plain_name(lab["name"]) == plain_name(name)]
     if same and not joinable(before.labs, name):
         raise Stop(f"研究室「{name}」が 2 つ以上あるか、閉じられています。どれか決められないので、何も登録していません。別の名前にしてください")
+    checked = before.who(CHECK_EMAIL)
+    if checked and checked["lab_id"] in same:  # Its laboratory under another name: whoever gets in there is seen by the check person.
+        raise Stop(f"研究室「{shown(before.labs[same[0]]['name'])}」には、確認用の利用者が入っています。何も変えていません。別の名前にしてください")
     number = same[0] if same else str(uuid.uuid4())
     failed = import_rows(worker, {"email": email, "name": name, "lab": number, "now": int(time.time() * 1000)}, "join-lab.sql")
     after = registered(worker)

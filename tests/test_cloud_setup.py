@@ -1697,6 +1697,15 @@ def test_person_leaves_the_check_person_and_its_laboratory_alone(placed, email, 
     assert everything(placed) == there if before else rows(placed, "SELECT * FROM users") == []
 
 
+def test_person_knows_the_laboratory_of_the_check_person_by_who_is_in_it(placed):
+    assert placed.run("check-person") == 0
+    change(placed, "UPDATE labs SET name = '前の研究室'")  # by hand, in the console of D1
+    there = everything(placed)
+    as_somebody(placed, PERSON, "前の研究室")
+    assert placed.run("person") == 1 and "確認用の利用者が入っています" in placed.words and "何も変えていません" in placed.words
+    assert everything(placed) == there and mixed(placed) == []
+
+
 ENTERS, ANOTHER, LEAVES = ("person", LAB), ("person", "検証"), ("person", "--remove")
 
 
