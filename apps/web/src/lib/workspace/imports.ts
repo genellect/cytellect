@@ -408,55 +408,86 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     } finally {if (long) {by.compared = null;publish();}}
     return found;
   }
-  /** Which files of an import the chosen ones are. Those that are there are known by what they hold: under another name it is the same file, and
-   * with one other byte it is another one. What has not come whole cannot be compared. It is known by its path, its size and its time of
-   * change; and, in a folder that is known by the files that are there, by its name and its size. `given`: the researcher gave the files to
-   * this import; then the name and the size are enough where nothing speaks against the folder. */
+  /** Which files of an import the chosen ones are. One that is there is known by what it holds: under another name it is the same file, and
+   * with one other byte it is another one. Of one that is missing nobody knows what it holds. All images of an experiment have one size, two
+   * folders one name for each, and empty channels one content: so where a chosen file may be the missing one as well as one that is there,
+   * or that of another folder, its folder decides, which is known by its other files. Where that is not known either, it is none of them and
+   * is sent as a new one: an image that comes twice is seen, one in the place of another is not. `given`: the researcher gave the files to
+   * this import, and perhaps without their folder. */
   async function recognise(other: Own, chosen: readonly File[], signal: AbortSignal, by: Own, given = false): Promise<Map<File, FileView>> {
     const kept = await filesOf(other, signal), bySign = new Map(kept.map(one => [signOf(one), one])), signs = new Map(chosen.map(file => [file, signOf(asked(file))])), signed = (file: File) => bySign.get(signs.get(file)!), found = new Map<File, FileView>();
-    const whole = ({bytes, received}: FileView) => received >= bytes, there = kept.filter(whole), sizes = new Set(there.flatMap(({bytes}) => bytes || [])), names = new Set(there.map(({path}) => nameOf(path)));
+    const whole = ({bytes, received}: FileView) => received >= bytes, there = kept.filter(whole), sizes = new Set(there.flatMap(({bytes}) => bytes || [])), called = grouped(there, ({path}) => nameOf(path));
     for (const file of chosen) {const one = signed(file);if (one && (!one.bytes || !whole(one))) found.set(file, one);}
-    const likely = (file: File) => signed(file) ? 0 : names.has(nameOf(intakePath(file))) ? 1 : 2, alike = chosen.filter(file => sizes.has(file.size) && !found.has(file)).sort((one, two) => likely(one) - likely(two));
+    const likely = (file: File) => signed(file) ? 0 : called.has(nameOf(intakePath(file))) ? 1 : 2, alike = chosen.filter(file => sizes.has(file.size) && !found.has(file)).sort((one, two) => likely(one) - likely(two));
     let rest = FIRST_COMPARED;
     const later = alike.findIndex(({size}, at) => (rest -= size) < 0 && at > 0), first = later < 0 ? alike.length : later;
     const holds = await alikeIn(other, by, alike.slice(0, first), signed, signal);
     if (first < alike.length && holds.size) for (const [file, numbers] of await alikeIn(other, by, alike.slice(first), signed, signal)) holds.set(file, numbers);
 
-    // What a chosen file may be: one of those that hold the same, or a missing one of its name and size.
-    interface May {file: File; one: FileView; rank: number[]}
-    const byNumber = new Map(kept.map(one => [one.number, one])), missing = grouped(kept.filter(one => !whole(one)), ({path, bytes}) => JSON.stringify([nameOf(path), bytes]));
-    const from = (file: File) => folderAbove(intakePath(file)), pair = (file: File, one: FileView) => JSON.stringify([from(file), folderAbove(one.path)]), all: May[] = [], votes = new Map<string, number>();
-    for (const file of chosen) if (!found.has(file)) {
-      const name = nameOf(intakePath(file)), same = (holds.get(file) ?? []).flatMap(number => byNumber.get(number) ?? []), called = same.filter(({path}) => nameOf(path) === name);
-      for (const one of called.length ? called : same.slice(0, 50)) {all.push({file, one, rank: []});votes.set(pair(file, one), (votes.get(pair(file, one)) ?? 0) + 1);}
-      for (const one of signed(file) ? [] : missing.get(JSON.stringify([name, file.size])) ?? []) all.push({file, one, rank: []});
+    const byNumber = new Map(kept.map(one => [one.number, one])), same = new Map([...holds].map(([file, numbers]) => [file, numbers.flatMap(number => byNumber.get(number) ?? [])]));
+    const missing = grouped(kept.filter(one => !whole(one)), ({path, bytes}) => JSON.stringify([nameOf(path), bytes])), lacking = new Set([...missing.values()].flatMap(all => all.map(({bytes}) => bytes)));
+    const from = (file: File) => folderAbove(intakePath(file)), named = (file: File) => nameOf(intakePath(file)), mayBe = (file: File) => missing.get(JSON.stringify([named(file), file.size])) ?? [];
+    /** 「KO copy」 and 「backup/KO」 are called like 「KO」. */
+    const last = (folder: string) => nameOf(folder.slice(0, -1)), akin = (folder: string, to: string) => folder === to || !!to && last(folder).includes(last(to));
+    /** Which folder of the import a chosen folder is: a file that is there once speaks for its folder, and another one under the name of one
+     * that is there speaks against it. `sure`: those of the first kind that cannot be a missing one. */
+    const speaks = new Map<string, Map<string, {sure: number; all: number}>>(), speaker = (file: File) => {const of = same.get(file);return of?.length === 1 ? folderAbove(of[0].path) : null;};
+    for (const file of chosen) {
+      const folders = speaks.get(from(file)) ?? new Map<string, {sure: number; all: number}>(), say = (to: string, sure: number, all: number) => {const now = folders.get(to) ?? {sure: 0, all: 0};folders.set(to, {sure: now.sure + sure, all: now.all + all});}, to = speaker(file);
+      speaks.set(from(file), folders);
+      if (to !== null) say(to, mayBe(file).length ? 0 : 1, 1);
+      for (const one of called.get(named(file)) ?? []) if (!same.get(file)?.includes(one)) say(folderAbove(one.path), 0, -1);
     }
-    // First the one of before, then that of its path, of its name, of the folder with which it has most in common; and of two such, the one that is there.
-    for (const may of all) {const {file, one} = may;may.rank = [Number(signed(file) === one), Number(one.path === intakePath(file)), Number(nameOf(one.path) === nameOf(intakePath(file))), votes.get(pair(file, one)) ?? 0, Number(whole(one))];}
-    const used = new Map([...found].map(([file, {number}]) => [number, signs.get(file)!])), waiting = new Map<File, FileView>();
-    for (const {file, one} of all.sort((a, b) => {const at = a.rank.findIndex((value, at) => value !== b.rank[at]);return at < 0 ? 0 : b.rank[at] - a.rank[at];})) {
+    const standing = (folder: string, to: string) => {const {sure, all} = speaks.get(folder)?.get(to) ?? {sure: 0, all: 0};return [sure, all, Number(akin(folder, to))];};
+    const more = (one: readonly number[], two: readonly number[]) => {const at = one.findIndex((value, at) => value !== two[at]);return at < 0 ? 0 : one[at] - two[at];};
+    const folderOfAll = new Map([...speaks].map(([folder, all]) => {
+      const [one, two] = [...all.keys()].map(to => ({to, rank: standing(folder, to)})).filter(({rank}) => rank[1] > 0).sort((a, b) => more(b.rank, a.rank));
+      return [folder, one && (!two || more(one.rank, two.rank) > 0) ? one.to : null];
+    }));
+    /** Whether a chosen file comes from a folder of the import. Where other folders of it have a file of that name, too, the chosen folder has to be
+     * called like it: it may be one of images from several of them. */
+    const allCalled = grouped(kept, ({path}) => nameOf(path)), isFrom = (file: File, to: string) => folderOfAll.get(from(file)) === to && (akin(from(file), to) || (allCalled.get(named(file)) ?? []).every(({path}) => folderAbove(path) === to));
+    /** Whether a chosen file that holds the same as one that is there cannot be a missing one instead. */
+    function certain(file: File, one: FileView): boolean {
+      if (one.path === intakePath(file)) return true;
+      const folder = from(file), to = folderAbove(one.path), others = mayBe(file);
+      if (nameOf(one.path) === named(file) ? !others.length : !lacking.has(file.size)) return true;
+      if (others.some(({path}) => folderAbove(path) === to || akin(folder, folderAbove(path)) && !akin(folder, to))) return false;
+      return isFrom(file, to) && standing(folder, to)[1] > Number(speaker(file) === to);
+    }
+    const all = chosen.flatMap(file => {
+      if (found.has(file)) return [];
+      const of = same.get(file) ?? [], sameName = of.filter(({path}) => nameOf(path) === named(file));
+      // First the one of before, then that of its path, of its name, and of the folder with which it has most in common.
+      return (sameName.length ? sameName : of.slice(0, 50)).filter(one => signed(file) === one || certain(file, one))
+        .map(one => ({file, one, rank: [Number(signed(file) === one), Number(one.path === intakePath(file)), Number(nameOf(one.path) === named(file)), ...standing(from(file), folderAbove(one.path))]}));
+    });
+    const used = new Map([...found].map(([file, {number}]) => [number, signs.get(file)!]));
+    for (const {file, one} of all.sort((a, b) => more(b.rank, a.rank))) {
       // (One may be chosen twice.)
-      if (found.has(file) || waiting.has(file) || (used.get(one.number) ?? signs.get(file)) !== signs.get(file)) continue;
-      used.set(one.number, signs.get(file)!);(whole(one) ? found : waiting).set(file, one);
+      if (found.has(file) || (used.get(one.number) ?? signs.get(file)) !== signs.get(file)) continue;
+      used.set(one.number, signs.get(file)!);found.set(file, one);
     }
     // Every folder may have one small file that is always the same, such as a list of settings. So a file of another folder, or with another name,
     // is the one that is there only where fewer of its folder are new than are there.
     const folders = grouped(chosen, from);
-    for (const moved of grouped([...found].filter(([file, one]) => signed(file) !== one), ([file, one]) => pair(file, one)).values()) {
+    for (const moved of grouped([...found].filter(([file, one]) => signed(file) !== one), ([file, one]) => JSON.stringify([from(file), folderAbove(one.path)])).values()) {
       const to = folderAbove(moved[0][1].path), folder = folders.get(from(moved[0][0]))!;
-      const known = folder.filter(file => found.has(file) && folderAbove(found.get(file)!.path) === to), fresh = folder.filter(file => !found.has(file) && !missing.get(JSON.stringify([nameOf(intakePath(file)), file.size]))?.some(({path}) => folderAbove(path) === to));
+      const known = folder.filter(file => found.has(file) && folderAbove(found.get(file)!.path) === to), fresh = folder.filter(file => !found.has(file) && !mayBe(file).some(({path}) => folderAbove(path) === to));
       if (fresh.length >= known.length) for (const [file] of moved) found.delete(file);
     }
-    // A missing file is the chosen one of its name where more files of the folder and of its kind are the same, byte for byte, than are others
-    // under the same name.
-    const kinds = (file: File, one: FileView) => JSON.stringify([pair(file, one), one.path.slice(one.path.lastIndexOf(".") + 1)]), speaks = new Map<string, number>(), byName = waiting.size ? grouped(chosen, file => nameOf(intakePath(file))) : new Map<string, File[]>();
-    if (waiting.size) for (const one of there) for (const file of byName.get(nameOf(one.path)) ?? []) speaks.set(kinds(file, one), (speaks.get(kinds(file, one)) ?? 0) + (found.get(file) === one ? 1 : -1));
-    for (const [file, one] of waiting) {
-      const score = speaks.get(kinds(file, one)) ?? 0, alone = byName.get(nameOf(one.path))!.filter(({size}) => size === one.bytes).length === 1;
-      if (score > 0 || given && alone && !score) found.set(file, one);
+    // A missing file is the chosen one of its name in its folder, where files of its kind say which that is.
+    const ending = (path: string) => path.slice(path.lastIndexOf(".") + 1), proven = new Set([...found].filter(([, one]) => whole(one)).map(([file, one]) => JSON.stringify([from(file), folderAbove(one.path), ending(one.path)])));
+    for (const file of chosen) if (!found.has(file)) {
+      const folder = from(file);
+      const place = mayBe(file).filter(one => {const to = folderAbove(one.path);return !used.has(one.number) && isFrom(file, to) && proven.has(JSON.stringify([folder, to, ending(one.path)]));});
+      // Alone, without its folder: by its time of change, where no other one can be meant.
+      const alone = given && !place.length && !same.get(file)?.length ? mayBe(file).filter(({modified}) => modified === file.lastModified) : [];
+      // One that was sent without its time, as the service had another one of that time (`take`), and has not come whole.
+      const timeless = signed(file) && !same.get(file)?.length ? mayBe(file).filter(({path, modified}) => modified === null && path === intakePath(file)) : [];
+      const [one] = place.length ? place : alone.length === 1 ? alone : timeless;
+      if (one && !used.has(one.number)) {used.set(one.number, signs.get(file)!);found.set(file, one);}
     }
-    // One that was sent without its time, as the service had another one of that time (`take`), and has not come whole.
-    for (const one of kept) if (one.modified === null && !whole(one)) for (const file of chosen) if (!found.has(file) && file.size === one.bytes && intakePath(file) === one.path) found.set(file, one);
     return found;
   }
   /** Files that earlier imports still lack go on there, from where they stopped, first where most of the chosen ones are known. What was
@@ -467,7 +498,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     const open = await Promise.all(others.filter(lacks).map(async other => {
       const known = await recognise(other, chosen, signal, own), named = new Set(other.view!.without_picture.flatMap(({why, numbers}) => why === "not_received" ? numbers : []));
       // One may have arrived after the reading, which names it still.
-      return {other, known, signed: [...known].filter(([file, one]) => same(one, asked(file))).length, wanted: (file: File) => {const one = known.get(file);return !!one && (one.received < one.bytes || named.has(one.number));}};
+      return {other, known, awaits: (await filesOf(other, signal)).filter(({received, bytes}) => received < bytes), signed: [...known].filter(([file, one]) => same(one, asked(file))).length, wanted: (file: File) => {const one = known.get(file);return !!one && (one.received < one.bytes || named.has(one.number));}};
     }));
     const planned = plan([...chosen.map(intakePath), ...own.unopened]).fields?.map(({files}) => files.map(({path}) => path)) ?? [], images = new Map(planned.flatMap(paths => paths.map(path => [path, paths] as const))), imageOf = (file: File) => images.get(intakePath(file)) ?? [intakePath(file)];
     let left = chosen;
@@ -477,9 +508,10 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       shares.set(other, share);for (const file of share) other.means.set(file, known.get(file)!);
       left = left.filter(file => imageOf(file).some(one => more.has(one)));
     }
-    // Of the others, an image that lies whole in an import that was read to its end is there.
+    // Of the others, an image that lies whole in an import that was read to its end is there. (One may be a missing one of its name as well.)
+    const nameAndSize = (path: string, bytes: number) => JSON.stringify([nameOf(path), bytes]), awaited = new Set(open.flatMap(({awaits}) => awaits.map(({path, bytes}) => nameAndSize(path, bytes))));
     for (const other of shares.size && left.length ? others.filter(({stage, view}) => stage === "done" && view!.state === "done") : []) {
-      const known = await recognise(other, left, signal, own), there = new Set(left.flatMap(file => {const one = known.get(file);return one && one.received >= one.bytes ? [intakePath(file)] : [];}));
+      const known = await recognise(other, left, signal, own), there = new Set(left.flatMap(file => {const one = known.get(file);return one && one.received >= one.bytes && (same(one, asked(file)) || !awaited.has(nameAndSize(intakePath(file), file.size))) ? [intakePath(file)] : [];}));
       left = left.filter(file => !imageOf(file).every(one => there.has(one)));
     }
     const all = [...shares.keys()];
@@ -528,7 +560,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       const again = own.means.get(file) ?? before.get(file), cut = !!again?.received && again.received < again.bytes && !same(again, one);
       // (A copy of one that gave no image is meant for that one, though another file holds the same.)
       const broken = meant(kept.filter(({path}) => none.has(path)), ({path}) => path), other = !!broken && !!again && nameOf(again.path) !== nameOf(broken.path);
-      const missing = cut || other ? undefined : again ?? kept.find(other => other.received < other.bytes && nameOf(other.path) === nameOf(one.path) && other.bytes === one.bytes && other.modified === one.modified);
+      const missing = cut || other ? undefined : again;
       const old = missing ? undefined : cut ? again : broken;
       if (old) replaced.add(old.number);
       return {...one, path: (missing ?? old)?.path ?? meant(own.unopened, path => path) ?? one.path,
