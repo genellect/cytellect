@@ -231,7 +231,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const markerChannel=target==="nucleoli"||target==="nucleoplasm"||(target==="nuclei"&&colorBy==="compartments")?markerOf():undefined;
   // The stains are those of the whole analysis. One is chosen (`chosenStain`), on an image or in 統計, and stays, whichever image is open; what
   // shows it in an image, and what 統計 and グラフ ask for, follow from it. An image without it shows another one, and changes no choice.
-  const colours=useColours(demo?undefined:r.adapter.getColours,demo?undefined:data?.workspaceId,fields);
+  const colours=useColours(demo?undefined:r.getColours,demo?undefined:data?.workspaceId,fields);
   const channelOf=(value:ReviewField|undefined)=>channelIn(colours,chosenStain,value);
   const actualChannel=channelOf(field)||markerChannel||field?.nuclearChannelId||field?.channels.find(value=>value.role==="nuclear")?.id||field?.channels[0]?.id||"";
   // A merge of which one stain alone could be read shows that one, and not the stain that is missing.

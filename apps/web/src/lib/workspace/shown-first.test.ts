@@ -105,3 +105,12 @@ it("lets the list and the table of a field go on after some seconds without its 
     await vi.advanceTimersByTimeAsync(200);expect(table).toHaveBeenCalledTimes(1);
   } finally {vi.useRealTimers();}
 });
+
+it("asks for the run and the corrections behind the picture, and is busy until then", async () => {
+  const runtime = createWorkspaceRuntime(), later = () => api.request.mock.calls.map(([path]) => String(path)).filter(path => /runs\/current/.test(path));
+  // As the screen does once it has the names.
+  const stop = runtime.subscribe(() => {if (runtime.getSnapshot().data) {stop();runtime.showFields(["a"], {a: ["dapi"]});}}), opening = runtime.load("w");
+  await give("a dapi");expect(later()).toEqual([]);expect(runtime.getSnapshot().busy).toBe(true);
+  await give("a regions");await opening;
+  expect(later()).toHaveLength(1);expect(runtime.getSnapshot()).toMatchObject({busy: false, loading: false});
+});

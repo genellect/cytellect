@@ -93,6 +93,8 @@ const RESULT_CACHE_LIMIT=240;
 const FIELDS_KEPT=120;
 /** How long the cards and tables of the screen wait for its picture. */
 const PICTURE_WAIT_MS=4000;
+/** How long the screen may take to say which fields it shows; one in a tab that nobody looks at never does. */
+const SHOWN_MS=200;
 /** How many cards of a list read their image at once. */
 const CARDS_AT_ONCE=4;
 type Adapter = ReturnType<typeof createApiAdapter>;
@@ -1228,7 +1230,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       // The list, the names and the counts come first; the screen then asks for the images that it shows (showFields).
       // The recorded demo reads its fields whole. What is shown first loads first: a two-group design opens side by side on the first
       // run's field of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const opening=recorded()?openingPair(await openingDesign(id)):[];const told=id?readMessages(id):undefined;await refresh(id,true,recorded()&&opening.length<2?1:undefined,opening.length>1?opening:undefined);if(state.data?.workspaceId)publish({messages:await(told??readMessages(state.data.workspaceId))});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      try{const opening=recorded()?openingPair(await openingDesign(id)):[];const told=id?readMessages(id):undefined;await refresh(id,true,recorded()&&opening.length<2?1:undefined,opening.length>1?opening:undefined);
+        // What follows comes behind the picture that the screen now asks for, as one processor answers all of it.
+        if(!recorded()&&!left()){await Promise.race([painted(),pause(SHOWN_MS)]);await runtime.behindPicture();}
+        if(state.data?.workspaceId)publish({messages:await(told??readMessages(state.data.workspaceId))});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
       if(left())return;
       try{
         if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();void followEdits();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},
@@ -1525,6 +1530,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(pictureWaits())await new Promise<void>(go=>{waitingForPicture.push(go);});
     },
     async nucleusTable(...given:Parameters<Adapter["nucleusTable"]>){await runtime.behindPicture();return adapter.nucleusTable(...given);},
+    async getColours(workspace:string){await runtime.behindPicture();return adapter.getColours(workspace);},
     async acquisition(workspace:string){await runtime.behindPicture();return adapter.acquisition(workspace);},
     /** Reads again what the fields and cards on screen lack because it did not come: the session was over meanwhile. */
     readMissed(){
