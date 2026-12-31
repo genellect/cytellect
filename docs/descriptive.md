@@ -117,6 +117,8 @@ Artifacts include `plot-data.csv`, `field-summary.csv`, `selection.csv`, optiona
 channel/stain labels, mask and background provenance, source-table hashes and
 font identity. The returned artifact list includes only generated files;
 no nonexistent `comparisons.csv` link is emitted. Derived data remain private.
+The images stand in the order of the list on the screen in all of them, for sets of images assembled since `list_order`
+([region cohorts](region-cohorts.md#the-order-of-the-images)); in earlier ones by their IDs.
 
 The caption and Methods explicitly state the descriptive scope, absent
 inference, unestablished acquisition comparability, selection and missingness.

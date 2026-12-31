@@ -70,6 +70,9 @@ places and in both forms, the saved one and the one that was read. An unknown fi
 uploaded files) and in every other record. A new value of a field that is there is a new fact, and gets a field of its own; only the way in
 which a colour was recognised (`matched`) is read as `new` where it is not known. Versions before this rule (until 69cc7782e) refuse all.
 
+The configuration of an analysis is read by name, and what a version does not know there changes nothing for it: `list_order` of a set of
+images ([order of the images](region-cohorts.md#the-order-of-the-images)) is such an entry. A result, which is checked as a whole, gets none.
+
 ## SQLite and PostgreSQL
 
 The tables, the migrations and the code above are the same for both. The PC and Docker versions and the public demo use SQLite. The Web service sets `CYTELLECT_DATABASE_URL`; only then is [`cloud/postgres.py`](../services/api/src/cytellect_api/cloud/postgres.py) imported, and only the extra `cloud` (`uv sync --extra cloud`) installs the driver, psycopg, and boto3 for the [object storage](#the-api-of-the-web-service).
