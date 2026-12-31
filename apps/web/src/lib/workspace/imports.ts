@@ -13,8 +13,9 @@ import {WAITING_MESSAGES, waitingInFull} from "../cloud-messages";
 import type {components} from "../generated";
 import {HELD_POLL_MS} from "./api-adapter";
 import {intakePath} from "./dropped-files";
-import {away, codeOf, ofAll, out, toApi, toStorage, TRIES, within, type Carry, type FileWay} from "./file-ways";
+import {away, codeOf, ofAll, out, read, toApi, toStorage, TRIES, within, type Carry, type FileWay} from "./file-ways";
 import {browserClaims, type Claims} from "./import-claims";
+import {blocksOf} from "./file-content";
 import {laterPlan, namedBy} from "./later-plan";
 import {surelyNoImage} from "./not-images";
 
@@ -45,8 +46,8 @@ export type Stage =
   | "done";
 
 export interface UnderWay {
-  /** The files travel first; then the pictures are taken out of them. */
-  phase: "sending" | "reading";
+  /** Files that are chosen again are compared with those that are there; the others travel; then the pictures are taken out of them. */
+  phase: "comparing" | "sending" | "reading";
   /** Files of how many. */
   done: number; of: number;
   /** How much of the files has arrived, while they travel. */
@@ -115,7 +116,7 @@ export const heldImport = (own: UnderWay | null, {what = "画像の読み取り"
   const why = own?.waiting ? WAITING_MESSAGES[own.waiting] : undefined;
   return !own || !why ? "" : `${whole ? waitingInFull(why) : `${why} · `}${what}${own.done < own.of ? `：${own.done} / ${own.of}` : ""}`;
 };
-const STEPS = {sending: "ファイルを取り込み中", reading: "画像を読み取り中"};
+const STEPS = {comparing: "届いたファイルと照合中", sending: "ファイルを取り込み中", reading: "画像を読み取り中"};
 /** What is under way, and how many of the files are through. */
 export const imagesUnderWay = ({under}: Pick<ImportsState, "under">): {step: string; done: number; of: number} | null =>
   under && {step: (under.waiting && WAITING_MESSAGES[under.waiting]) || STEPS[under.phase], done: under.done, of: under.of};
@@ -154,8 +155,12 @@ interface Own {
   stage: Stage; error: string; view: ImportView | null; theirs: boolean;
   /** By the number of each file in the import: what this page can send, how the import calls it, and how much of it the service has. */
   files: Map<number, File>; known: Map<number, {path: string; bytes: number}>; there: Map<number, number>;
-  /** What is left to do: files that the import is given, files to be sent, a look at what the service has, a reading. */
-  given: File[]; todo: Set<number>; again: boolean; read: boolean;
+  /** What is left to do: files that the import is given, each choice by itself, files to be sent, a look at what the service has, a reading. */
+  given: File[][]; todo: Set<number>; again: boolean; read: boolean;
+  /** Given ones that a stop came before, while they were compared: the service has not heard of them. */
+  paused: File[][];
+  /** How many of the chosen files are compared with those that are there, where that takes a while. */
+  compared: {done: number; of: number} | null;
   /** Which of its files are one image, by their names. Null when it was not this page that said so. `replan`: the service is still to
    * hear of it. */
   plan: ImportPlan | null; replan: boolean;
@@ -178,14 +183,26 @@ const LOOK_MS = 3000;
 const ended = ({state}: ImportView) => state === "done" || state === "failed" || state === "cancelled";
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 /** Two files are one only when all of this agrees: uncompressed images of a camera all have the same size. */
-const same = (a: Announced | FileView, b: Announced) => a.path === b.path && a.bytes === b.bytes && a.modified === b.modified;
-const signOf = ({path, bytes, modified}: Announced | FileView) => JSON.stringify([path, bytes, modified]);
 const asked = (file: File): Announced => ({path: intakePath(file), bytes: file.size, modified: file.lastModified});
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** (As `Map.groupBy`, which browsers have only since 2023 and 2024.) */
+const grouped = <T, K>(all: readonly T[], key: (one: T) => K) => {
+  const groups = new Map<K, T[]>();
+  for (const one of all) {const group = groups.get(key(one));if (group) group.push(one);else groups.set(key(one), [one]);}
+  return groups;
+};
+/** The name of a file with that of its folder. */
+const placeOf = (path: string) => path.split("/").slice(-2).join("/");
+/** Which of these has the longest end in common with a path; none where two have. */
+function nearest<T>(path: string, all: readonly T[], pathOf: (one: T) => string): T | undefined {
+  const own = path.split("/").reverse(), ends = all.map(one => {const other = pathOf(one).split("/").reverse(), at = own.findIndex((part, at) => part !== other[at]);return at < 0 ? own.length : at;});
+  const most = Math.max(...ends), first = ends.indexOf(most);
+  return ends.lastIndexOf(most) === first ? all[first] : undefined;
+}
 const sum = (values: Iterable<number>) => {let all = 0;for (const value of values) all += value;return all;};
 const base = (workspace: string, id?: string) => `/v1/workspaces/${workspace}/imports${id ? `/${id}` : ""}`;
 const json = (body: unknown, method = "POST"): RequestInit => ({method, body: JSON.stringify(body)});
-const holds = ({files, there}: Own) => [...files].some(([number, file]) => (there.get(number) ?? 0) < file.size);
+const holds = ({files, there, paused}: Own) => paused.length > 0 || [...files].some(([number, file]) => (there.get(number) ?? 0) < file.size);
 /** All files have arrived, as far as this page knows. */
 const complete = ({known, there}: Own) => known.size > 0 && [...known].every(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes);
 /** The files that gave no image, though they had arrived. */
@@ -195,7 +212,7 @@ const unread = (view: ImportView | null) => new Set(view?.without_picture.flatMa
 /** Files are missing that nobody sends now. */
 const lacks = ({view, stage}: Own) => !!view && ["unclear", "waiting", "stopped", "done"].includes(stage) && (view.state === "receiving" || unread(view).size > 0);
 /** Where an import stands when nothing is left to do for this page. */
-const rest = (own: Own): Stage => !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
+const rest = (own: Own): Stage => own.paused.length ? "stopped" : !own.view || own.view.state === "done" || own.view.state === "failed" ? "done" : own.view.state === "receiving" && !holds(own) && !complete(own) ? "waiting" : "stopped";
 const EMPTY: ImportsState = {items: [], views: [], under: null, elsewhere: null, apart: null, arrived: [], promised: [], error: ""};
 
 export function createImports({workspace, onFields, plan = () => ({fields: []}), send = request, wait = pause, claims = browserClaims(), way = CLOUD_MODE ? toStorage() : toApi}: ImportsOptions) {
@@ -205,21 +222,22 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   let stops = 0;
   const listeners = new Set<() => void>();
   const here = () => owns.filter(own => own.workspace === opened), find = (key: string) => owns.find(own => own.key === key || own.view?.id === key);
-  const make = (key: string, workspaceId: string | null, view: ImportView | null = null): Own => ({key, workspace: workspaceId, stage: "done", error: "", view, theirs: false, files: new Map(), known: new Map(), there: new Map(), given: [], todo: new Set(),
+  const make = (key: string, workspaceId: string | null, view: ImportView | null = null): Own => ({key, workspace: workspaceId, stage: "done", error: "", view, theirs: false, files: new Map(), known: new Map(), there: new Map(), given: [], paused: [], compared: null, todo: new Set(),
     again: false, read: false, plan: null, replan: false, asked: !!view, finished: view?.state === "done", failed: new Map(), left: [], arrived: [], images: [], unopened: [], change: null, walk: null, stop: new AbortController(), ending: null, remains: !!view && claims.before(view.id), looks: 0, patience: 1});
 
   function progressOf(own: Own): UnderWay {
     const {view, files, known, there} = own;
+    if (own.stage === "sending" && own.compared) return {phase: "comparing", ...own.compared, now: null};
     if (own.stage === "sending") {
-      const of = files.size + own.given.length;
-      return {phase: "sending", done: view ? of - own.todo.size - own.given.length : 0, of, bytes: {done: sum([...files.keys()].map(number => there.get(number) ?? 0)), of: sum([...files.values()].map(({size}) => size))}, now: null};
+      const given = sum(own.given.map(({length}) => length)), of = files.size + given;
+      return {phase: "sending", done: view ? of - own.todo.size - given : 0, of, bytes: {done: sum([...files.keys()].map(number => there.get(number) ?? 0)), of: sum([...files.values()].map(({size}) => size))}, now: null};
     }
     if (view?.state === "receiving") return {phase: "sending", done: [...known].filter(([number, {bytes}]) => (there.get(number) ?? 0) >= bytes).length, of: view.progress.files, now: null};
     return {phase: "reading", done: view?.progress.read ?? 0, of: view?.progress.files ?? 0, now: view?.progress.now ?? null, waiting: view?.waiting};
   }
   function together(all: readonly UnderWay[]): UnderWay | null {
     // Of those that are held back, the ones that are only to be read in another way have nothing to count.
-    const sending = all.filter(({phase}) => phase === "sending"), unread = all.every(({waiting}) => waiting) ? all.filter(({done, of}) => done < of) : [], own = sending.length ? sending : unread.length ? unread : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
+    const sending = all.filter(({phase}) => phase === "sending"), unread = all.every(({waiting}) => waiting) ? all.filter(({done, of}) => done < of) : [], comparing = all.filter(({phase}) => phase === "comparing"), own = sending.length ? sending : comparing.length ? comparing : unread.length ? unread : all, total = (of: (one: UnderWay) => number) => sum(own.map(of));
     if (!own.length) return null;
     return {phase: own[0].phase, done: total(({done}) => done), of: total(({of}) => of), now: own.find(({now}) => now)?.now ?? null, ...(own.every(({waiting}) => waiting) ? {waiting: own[0].waiting} : {}),
       ...(own.some(({bytes}) => bytes) ? {bytes: {done: total(({bytes}) => bytes?.done ?? 0), of: total(({bytes}) => bytes?.of ?? 0)}} : {})};
@@ -229,7 +247,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     const shown = here(), views = shown.flatMap(({view}) => view ?? []);
     state = {
       items: shown.map((own): ImportItem => ({key: own.key, stage: own.stage, view: own.view, error: own.error, failed: [...[...own.failed].map(([number, one]) => ({...one, number})), ...own.unopened.map(path => ({path, why: "unreadable"}))], left: [...own.left],
-        missing: own.stage === "waiting" || own.stage === "stopped" ? [...own.known].flatMap(([number, {path, bytes}]) => (own.there.get(number) ?? 0) < bytes ? [path] : []) : [], holds: holds(own), theirs: own.theirs})), views,
+        missing: own.stage === "waiting" || own.stage === "stopped" ? [...own.known].flatMap(([number, {path, bytes}]) => (own.there.get(number) ?? 0) < bytes ? [path] : []).concat(own.paused.flat().map(intakePath)) : [], holds: holds(own), theirs: own.theirs})), views,
       under: together(shown.filter(active).map(progressOf)), elsewhere: together(shown.filter(({stage}) => stage === "elsewhere").map(progressOf)),
       apart: together(owns.filter(own => active(own) && !shown.includes(own)).map(progressOf)),
       arrived: shown.flatMap(({arrived}) => arrived),
@@ -367,34 +385,72 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     if (cause) throw cause;
   }
 
+  const contents = new WeakMap<File, Promise<string | null>>();
+  /** What a chosen file holds; null where the browser cannot tell. It is read once for all imports. */
+  function contentOf(file: File, signal: AbortSignal): Promise<string | null> {
+    const known = contents.get(file) ?? blocksOf().content(file.size, (from, to) => read(file, from, to, leaving.signal)).catch(() => null);
+    contents.set(file, known);
+    return within(known, signal);
+  }
+  /** The counterparts of chosen files in an import: those of the same folder name and file name, each of one file only. Every one of them
+   * has to be the same file: one that has come holds the same, and one that is missing, of which nobody knows what it holds, was changed
+   * at the same time. Null where one is not: another experiment has the same names, and none of its files may take a place in this one.
+   * `by`: the import that shows how far this is. */
+  async function counterparts(other: Own, chosen: readonly File[], signal: AbortSignal, by: Own): Promise<Map<File, FileView> | null> {
+    const kept = await filesOf(other, signal), theirs = grouped(kept, ({path}) => placeOf(path)), ours = grouped(chosen, file => placeOf(intakePath(file))), found = new Map<File, FileView>(), broken = new Set(imageless(other.view));
+    for (const file of chosen) {
+      const path = intakePath(file), one = nearest(path, theirs.get(placeOf(path)) ?? [], ({path}) => path);
+      if (one && nearest(one.path, ours.get(placeOf(path))!, intakePath) === file) found.set(file, one);
+      // Asked for one file, the researcher chooses it alone, and not with its folder: its time says which it is, where only one has it.
+      const alike = one || path.includes("/") ? [] : kept.filter(({path: other, bytes, modified}) => nameOf(other) === path && bytes === file.size && modified === file.lastModified);
+      if (alike.length === 1 && !ours.has(placeOf(alike[0].path))) found.set(file, alike[0]);
+    }
+    const whole = ({received, bytes}: FileView) => received >= bytes, timely = (file: File, one: FileView) => file.lastModified === one.modified;
+    /** Whether that speaks against the choice. A copy of a file that gave no image may differ. */
+    const differs = (file: File, one: FileView) => !(broken.has(one.path) && found.delete(file));
+    for (const [file, one] of found) if ((file.size !== one.bytes || !whole(one) && !timely(file, one)) && differs(file, one)) return null;
+    const there = [...found].filter(([, one]) => whole(one) && one.bytes), long = sum(there.map(([{size}]) => size)) >= LARGE;
+    try {
+      const said: Array<{file: File; one: FileView; content: string}> = [];
+      for (const [done, [file, one]] of there.entries()) {
+        if (long) {by.compared = {done, of: there.length};publish();}
+        const content = await contentOf(file, signal);
+        if (content) said.push({file, one, content});else if (!timely(file, one) && differs(file, one)) return null; // a browser that cannot hash goes by the time
+      }
+      for (let at = 0; at < said.length; at += 1000) {
+        const some = said.slice(at, at + 1000), numbers = await ask<number[][]>(`${place(other)}/files/known`, signal, json({files: some.map(({file, one, content}) => ({bytes: file.size, content, number: timely(file, one) ? one.number : null}))}));
+        if (some.some(({file, one}, index) => !numbers[index].includes(one.number) && differs(file, one))) return null;
+      }
+    } finally {if (long) {by.compared = null;publish();}}
+    return found;
+  }
   /** Files that earlier imports still lack go on there, from where they stopped, first where most of the chosen ones are known. What was
    * chosen with them stays an import of its own: read together, new names would change what the names of the images that are there mean.
    * An image of which the earlier import knows only some files keeps all of its files together here. Answers the imports that took some. */
   async function takers(own: Own, signal: AbortSignal): Promise<Own[]> {
-    const others = owns.filter(one => one !== own && one.workspace === own.workspace && one.view), chosen = [...own.files.values()].map(file => ({file, path: intakePath(file), sign: signOf(asked(file))})), shares = new Map<Own, File[]>();
+    const others = owns.filter(one => one !== own && one.workspace === own.workspace && one.view), chosen = [...own.files.values()], shares = new Map<Own, File[]>();
     const open = await Promise.all(others.filter(lacks).map(async other => {
-      const kept = await filesOf(other, signal), missing = new Set(kept.filter(({bytes, received}) => received < bytes).map(({path}) => path));
+      const known = await counterparts(other, chosen, signal, own) ?? new Map<File, FileView>(), named = new Set(other.view!.without_picture.flatMap(({why, numbers}) => why === "not_received" ? numbers : []));
       // One may have arrived after the reading, which names it still.
-      const late = new Set([...unread(other.view)].filter(path => !missing.has(path)));
-      return {other, known: new Set(kept.map(signOf)), wanted: new Set(kept.filter(({path, bytes, received}) => received < bytes || late.has(path)).map(signOf))};
+      return {other, known, wanted: (file: File) => {const one = known.get(file);return !!one && (one.received < one.bytes || named.has(one.number));}};
     }));
-    const count = ({known}: typeof open[number]) => chosen.filter(({sign}) => known.has(sign)).length;
-    const planned = plan([...chosen.map(({path}) => path), ...own.unopened]).fields?.map(({files}) => files.map(({path}) => path)) ?? [], images = new Map(planned.flatMap(paths => paths.map(path => [path, paths] as const))), imageOf = (path: string) => images.get(path) ?? [path];
+    const planned = plan([...chosen.map(intakePath), ...own.unopened]).fields?.map(({files}) => files.map(({path}) => path)) ?? [], images = new Map(planned.flatMap(paths => paths.map(path => [path, paths] as const))), imageOf = (file: File) => images.get(intakePath(file)) ?? [intakePath(file)];
     let left = chosen;
-    for (const {other, known, wanted} of open.sort((one, two) => count(two) - count(one))) {
-      if (!left.some(({sign}) => wanted.has(sign))) continue;
-      const more = new Set(left.filter(({sign}) => !known.has(sign)).map(({path}) => path));
-      shares.set(other, left.filter(({sign}) => known.has(sign)).map(({file}) => file));left = left.filter(({path}) => imageOf(path).some(one => more.has(one)));
+    for (const {other, known, wanted} of open.sort((one, two) => two.known.size - one.known.size)) {
+      if (!left.some(wanted)) continue;
+      const more = new Set(left.filter(file => !known.has(file)).map(intakePath));
+      shares.set(other, left.filter(file => known.has(file)));
+      left = left.filter(file => imageOf(file).some(one => more.has(one)));
     }
     // Of the others, an image that lies whole in an import that was read to its end is there.
     for (const other of shares.size && left.length ? others.filter(({stage, view}) => stage === "done" && view!.state === "done") : []) {
-      const whole = new Set((await filesOf(other, signal)).filter(({bytes, received}) => received >= bytes).map(signOf)), there = new Set(left.filter(({sign}) => whole.has(sign)).map(({path}) => path));
-      left = left.filter(({path}) => !imageOf(path).every(one => there.has(one)));
+      const known = await counterparts(other, chosen, signal, own), there = new Set([...known ?? []].flatMap(([file, {received, bytes}]) => received >= bytes ? [intakePath(file)] : []));
+      left = left.filter(file => !imageOf(file).every(one => there.has(one)));
     }
     const all = [...shares.keys()];
-    if (all.length) own.files = new Map(left.map(({file}, number) => [number, file]));
+    if (all.length) own.files = new Map(left.map((file, number) => [number, file]));
     if (all.length && !left.length) {all[0].left.push(...own.left);all[0].unopened.push(...own.unopened);}
-    for (const [other, files] of shares) other.given.push(...files);
+    for (const [other, files] of shares) other.given.push(files);
     return all;
   }
   /** Makes the import of the chosen files, but of those that earlier imports lack. False when none is left. */
@@ -428,15 +484,25 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   /** Gives the import more files: those that it lacks go on where they stopped, another copy takes the place of one that gave no image,
    * and the others are new in it. */
   async function take(own: Own, signal: AbortSignal) {
-    const files = [...own.given], kept = await filesOf(own, signal), none = new Set(imageless(own.view)), replaced = new Set<number>();
+    const files = own.given[0], before = await counterparts(own, files, signal, own);
+    if (!before) {
+      // They are of something else that is called the same: an import of its own. What is missing here stays so.
+      own.given = own.given.slice(1);
+      const next = make(crypto.randomUUID(), own.workspace);
+      next.files = new Map(files.entries());owns.push(next);void carry(next);
+      return;
+    }
+    const kept = await filesOf(own, signal), none = new Set(imageless(own.view)), replaced = new Set<number>();
     const wanted = files.map(file => {
-      const one = asked(file);
+      const one = asked(file), missing = before.get(file);
       // Asked for one file, the researcher chooses it alone, and not with the folder that it was chosen with before.
-      const meant = <T,>(all: readonly T[], of: (value: T) => string) => {const alike = all.filter(value => nameOf(of(value)) === nameOf(one.path));return alike.find(value => of(value) === one.path) ?? (alike.length === 1 ? alike[0] : undefined);};
-      const missing = kept.find(other => same(other, one)) ?? kept.find(other => other.received < other.bytes && nameOf(other.path) === nameOf(one.path) && other.bytes === one.bytes && other.modified === one.modified);
+      const meant = <T,>(all: readonly T[], of: (value: T) => string) => {
+        const alike = all.filter(value => one.path.includes("/") ? placeOf(of(value)) === placeOf(one.path) : nameOf(of(value)) === one.path);
+        return alike.find(value => of(value) === one.path) ?? (alike.length === 1 ? alike[0] : undefined);
+      };
       const old = missing ? undefined : meant(kept.filter(({path}) => none.has(path)), ({path}) => path);
       if (old) replaced.add(old.number);
-      return {...one, path: (missing ?? old)?.path ?? meant(own.unopened, path => path) ?? one.path};
+      return {...one, path: (missing ?? old)?.path ?? meant(own.unopened, path => path) ?? one.path, modified: missing ? missing.modified : one.modified};
     });
     const at = await ask<FileView[]>(`${place(own)}/files`, signal, json({files: wanted}));
     at.forEach(({number, path, bytes, received}, index) => {
@@ -453,7 +519,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     if (fresh.size || added.some(path => named.has(path))) own.replan = true;
     own.images.push(...imagesOf(added, own.plan));
     found(own, files);
-    own.given = own.given.slice(files.length);own.read = true;
+    own.given = own.given.slice(1);own.read = true;
   }
   /** What the service has decides what is left to do: the files that it lacks and this page still has, and then the reading. */
   async function compare(own: Own, signal: AbortSignal) {
@@ -551,6 +617,8 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
     try {await Promise.race([own.walk, held]);} finally {listeners.delete(look);}
   }
   /** Goes on at once with something new to do, also with an import that is only watched. */
+  /** With all that it lacked when it was stopped. */
+  const goOn = (own: Own) => {own.again = !!own.view;own.given.unshift(...own.paused.splice(0));};
   async function onward(own: Own) {
     if (own.stage === "elsewhere" || own.stage === "unclear") await halt(own);
     own.patience = 1;
@@ -620,7 +688,7 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
   }
   async function quitAll(list: readonly Own[]) {
     const changes = [...new Set(list.flatMap(({change}) => change ? withEarlier(change) : []))];
-    for (const own of list) {own.given = [];own.todo.clear();enter(own, "stopping");}
+    for (const own of list) {if (own.view) own.paused.push(...own.given);own.given = [];own.todo.clear();enter(own, "stopping");}
     const ending = Promise.all(list.map(quit)).then(() => undo(changes)).then(() => {for (const own of list) if (own.ending === ending) own.ending = null;});
     for (const own of list) own.ending = ending;
     await ending;
@@ -710,19 +778,19 @@ export function createImports({workspace, onFields, plan = () => ({fields: []}),
       if (!own) return;
       own.left.push(...chosen.filter(file => !files.includes(file)).map(intakePath));
       // Nothing of it was sent yet: it begins with these.
-      if (!own.view && !own.files.size) {own.files = new Map(files.entries());found(own, files);}else own.given.push(...files);
+      if (!own.view && !own.files.size) {own.files = new Map(files.entries());found(own, files);}else if (files.length) own.given.push(files);
       publish();
       if (!files.length) return;
       // A stop comes to its end first; then the import goes on with all that it lacks.
       while (own.ending) await own.ending;
-      if (own.view && (own.stage === "stopped" || own.stage === "stopping")) own.again = true;
+      if (own.view && (own.stage === "stopped" || own.stage === "stopping")) goOn(own);
       await onward(own);
     },
     /** Goes on with an import from what the service has: it is sent what it lacks and this page still has, and read once more. */
     async resume(key: string) {
       const own = find(key);
       if (!own || active(own) || own.stage === "stopping") return;
-      own.again = !!own.view;
+      goOn(own);
       await onward(own);
     },
     /** Uses pictures that were set aside, or sets them aside again. The others stay as they are, also those that another window chose. */

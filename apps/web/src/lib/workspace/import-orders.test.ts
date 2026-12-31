@@ -34,7 +34,9 @@ function check(world: World, window: Window) {
       if (item.stage === "waiting") expect(item.holds).toBe(false);
       continue;
     }
-    expect(item.stage).toBe("done");expect(view.state).toBe("done");
+    // (Files that were given to it and that the service has not heard of, as a stop came first, wait here.)
+    if (item.stage === "stopped") expect([item.holds, item.missing.length > missing.length]).toEqual([true, true]);else expect(item.stage).toBe("done");
+    expect(view.state).toBe("done");
     // Every file is an image, or lies aside, or is named with a reason.
     // (Of files that are one image, the first one names what lies aside. One that cannot be opened now keeps the image that it gave before.)
     const without = view.without_picture.filter(({kept}) => !kept), old = new Set(view.without_picture.flatMap(({kept, numbers}) => kept ? numbers : []));
@@ -148,14 +150,15 @@ async function play(seed: number, tell: (world: World) => void) {
     const [window] = windows();
     world.log.push("the connection is there");world.offline = false;asks(window.imports.reconnected());expect(await world.rest()).toBe(true);
     check(world, window);checkContent(world, chosen);
-    for (const {key, stage, view, failed, left} of window.state().items) {
+    for (const {key, stage, view, failed, left, holds} of window.state().items) {
       const stored = world.service.imports().find(({client}) => client === key), missing = stored?.files.filter(file => !file.out && file.content.length < file.bytes).map(({path}) => path) ?? [];
       if (!stored) {expect(left.length + failed.length).toBeGreaterThan(0);continue;}
       // Nothing ends but by the researcher's word, and that word reaches the service. Without an image, nothing is left of it,
       // unless its image went into a larger one.
       // (It waits for files when the stop came before the answer to their announcement: this page has let go of them.)
       if (halted.has(key)) {expect(RESTS).toContain(stage);expect(view!.fields.length > 0 || view!.aside.some(({why}) => why === "copy") || world.service.finished(stored.id)).toBe(true);continue;}
-      expect([stored.id, stage]).toEqual([stored.id, "done"]);
+      // (Read in another way since, it still keeps the files that it had been given just before the stop: `check`.)
+      expect([stored.id, stage]).toEqual([stored.id, stage === "stopped" && stoppedOnce.has(key) && holds && view!.state === "done" ? "stopped" : "done"]);
       // Every file that did not arrive is named with the reason why. (Of one that was stopped, the service says that it did not.)
       if (!stoppedOnce.has(key)) expect(failed.map(({path}) => path).sort()).toEqual(missing.sort());
     }

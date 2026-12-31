@@ -391,6 +391,36 @@ def test_a_file_that_gave_nothing_is_taken_once_more_when_it_is_chosen_again(lab
     assert client.get("/v1/workspaces").json()[0]["bytes"] == 8
 
 
+def content_of(content, block=16 * 1024**2):
+    """As the browser says it (apps/web/src/lib/workspace/file-content.ts)."""
+    parts = [hashlib.sha256(content[at:at + block]) for at in range(0, len(content), block)]
+    return parts[0].hexdigest() if len(parts) == 1 else hashlib.sha256(b"".join(part.digest() for part in parts)).hexdigest()
+
+
+def test_files_that_are_chosen_again_are_known_by_what_they_hold(lab, monkeypatch):
+    client, _, wid = lab
+    monkeypatch.setattr(module, "CONTENT_BLOCK", 4)
+    contents = [b"day1", b"day2", b"long file", b"long", b"gone", b"day1"]
+    iid = announce(client, wid, [(f"{number}.tif", content) for number, content in enumerate(contents)]).json()["id"]
+    for number in (0, 1, 2, 4, 5):
+        assert send(client, wid, iid, number, contents[number]).status_code == 200
+    assert client.delete(f"/v1/workspaces/{wid}/imports/{iid}/files/4", headers=HEADERS).status_code == 200
+
+    def known(*files):
+        answer = client.post(f"/v1/workspaces/{wid}/imports/{iid}/files/known", headers=HEADERS, json={"files": [
+            {"bytes": len(content), "content": content_of(content, 4), "number": number} for content, number in files]})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    before = module.content_of.cache_info().misses
+    assert known((b"day2", 1)) == [[1]] and module.content_of.cache_info().misses == before + 1  # the others are not read for it
+    assert known((b"day2", None), (b"long file", None), (b"day1", 0), (b"day1", None)) == [[1], [2], [0], [0, 5]]  # all that hold the same
+    # One other byte makes another file, also under the same name. What was taken out is not there.
+    assert known((b"day3", 0), (b"Long file", 2), (b"gone", None), (b"gone", 4)) == [[], [], [], []]
+    assert known((b"long", 3)) == [[3]] and known((b"long", None)) == [[]]  # nobody knows what that one holds
+    assert module.content_of.cache_info().misses == before + 4  # each is read once
+
+
 def test_a_file_can_be_taken_out_of_an_import(lab):
     client, store, wid = lab
     iid = announce(client, wid, [("a.tif", b"II*\0"), ("huge.czi", bytes(900)), ("b.tif", b"II*\0")]).json()["id"]

@@ -97,6 +97,11 @@ describe("the Web service", () => {
     next.add(["a.tif", "im"], ["b.tif", LONG]);await world.rest();
     expect(next.asked("PUT")).toEqual([]);expect(next.stored()).toEqual(["im", LONG]);expect(next.item()).toMatchObject({stage: "done"});
   });
+  it("takes a file as sent that cannot be read once more only to say what it holds", async () => {
+    const {world, window, asked, stored, item, until} = await opened(), file = world.file("a.tif", LONG);
+    void window.imports.add([file]);await until(() => asked("PUT").length === 4);world.unreadable.add("a.tif");await world.rest();
+    expect(item()).toMatchObject({stage: "done", failed: [], error: ""});expect(stored()).toEqual([LONG]);
+  });
   it("sends a file from its beginning when the storage has thrown its parts away", async () => {
     const {world, window, asked, add, until} = await opened();
     add(["a.tif", LONG]);await until(() => asked("PUT").length === 3);world.close(window);world.service.forget();world.log.length = 0;

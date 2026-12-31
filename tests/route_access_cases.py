@@ -119,6 +119,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("PUT", "/v1/workspaces/{wid}/imports/{iid}/arrangement"): Case({"version": 0}),
     ("GET", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/files"): Case(FILES),
+    ("POST", "/v1/workspaces/{wid}/imports/{iid}/files/known"): Case({"files": [{"bytes": 1, "content": "0" * 64}]}),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/addresses"): Case({"numbers": [0]}),
     ("POST", "/v1/workspaces/{wid}/imports/{iid}/arrived"): Case({"numbers": [0]}),
     ("DELETE", "/v1/workspaces/{wid}/imports/{iid}/files/{number}"): Case(),

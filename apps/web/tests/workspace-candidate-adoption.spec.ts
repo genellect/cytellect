@@ -132,6 +132,18 @@ test("going on from 統計 compares the nuclear area, set before the outlines ar
   await expect.poll(shown).toBe("面積");
 });
 
+test("the statistics of an analysis that is left are calculated once it is shown again, and not behind another one",async({page,context})=>{
+  const fixture=await candidateWorkspace(context,page),calculated:string[]=[];await page.goto("/workspace?id=w");
+  page.on("request",request=>{if(request.method()==="POST"&&/\/(region-cohorts|common-statistics)$/.test(request.url()))calculated.push(request.url());});
+  const panel=await openStatistics(page);await panel.getByRole("group",{name:"検出した輪郭"}).getByRole("button",{name:"この輪郭で 2 視野を比べる",exact:true}).click();await expect.poll(()=>fixture.accepted).toEqual(["preview"]);
+  let go!:()=>void;const free=new Promise<void>(done=>{go=done;});await page.route("**/runs/measure/accept",async route=>{await free;await route.fallback();});
+  await panel.getByRole("button",{name:"必要な測定値を計算",exact:true}).click();await expect.poll(()=>fixture.started.length).toBe(1);
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();const before=calculated.length;
+  await page.getByRole("button",{name:"新しいワークスペース",exact:true}).click();await expect(page.getByRole("button",{name:"画像を選択",exact:true})).toBeVisible();
+  go();await expect.poll(()=>fixture.accepted).toEqual(["preview","measure"]);await page.waitForTimeout(1500);expect(calculated).toHaveLength(before);
+  await page.goBack();await expect.poll(()=>calculated.length).toBeGreaterThan(before);expect(fixture.unexpected).toEqual([]);
+});
+
 test("a run with a failed field offers no adoption: 統計 and the image say why and what to do, and 「必要な測定値を計算」 adopts no candidate",async({page,context})=>{
   const fixture=await candidateWorkspace(context,page,true);await page.goto("/workspace?id=w");
   const reason="1 視野の解析に失敗したため、輪郭を使えません。失敗した視野を除外するか、もう一度実行してください。";

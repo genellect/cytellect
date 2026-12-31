@@ -96,9 +96,11 @@ function says({error, view, missing}: ImportItem): string {
   if (view?.state === "cancelled") return `読み取りを中止した。まだ読んでいないファイルが ${Math.max(0, view.progress.files - view.progress.read)} 個ある。`;
   return missing.length || error ? "取り込みが、途中で止まっている。" : "取り込みを中止した。";
 }
+/** All of it has come, and the service reads on: only this page does not hear of it until the person has signed in, and then follows it by itself. */
+const readOn = ({stage, error, view, holds, missing}: ImportItem) => CLOUD_MODE && stage === "stopped" && error === "session_required" && !holds && !missing.length && (view?.state === "queued" || view?.state === "reading");
 export function importsReport(items: readonly ImportItem[], told: Told = {}, stains: Stains = new Map()): ImportsReport {
   const shown = items.filter(item => (told[item.key] ?? -1) < saidOf(item, stains));
-  const halted = items.filter(({stage, error}) => stage === "waiting" || stage === "stopped" || stage === "stopping" && !!error).map(item => ({item, says: item.stage === "stopping" ? "中止を、まだ伝えられていない。つながると中止する。"
+  const halted = items.filter(item => item.stage === "waiting" || item.stage === "stopped" && !readOn(item) || item.stage === "stopping" && !!item.error).map(item => ({item, says: item.stage === "stopping" ? "中止を、まだ伝えられていない。つながると中止する。"
     : item.stage === "waiting" ? "前の取り込みが、途中で止まっている。同じファイルをもう一度選ぶと、続きから始まる。" : says(item)}));
   const broken = items.filter(({stage, view}) => stage === "done" && view?.problem);
   // What did not arrive of an import that is halted is said with it.

@@ -141,6 +141,13 @@ class FileAddresses(BaseModel):
     parts: list[PartAddress] = Field(description="What has not come yet, some parts at a time: ask again when they are sent. Empty when all is there")
 
 
+CONTENT_BLOCK = 16 * 1024**2
+Content = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", description="What a file holds, whatever it is called: its SHA-256, and of one of more "
+                               "than 16 MiB the SHA-256 of the SHA-256s (32 bytes each) of its blocks of 16 MiB")]
+
+
 class ArrivedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     numbers: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1, max_length=1000, description="Files of an import, by their places in its list")]
+    contents: list[Content | None] = Field(default=[], max_length=1000, description="What the browser has sent of each, in the order of `numbers`: by it the file is "
+                                           "known when it is chosen again")

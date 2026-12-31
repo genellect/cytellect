@@ -104,7 +104,7 @@ class Arrivals(LocalArrivals):
     def addresses(self, record, numbers):
         return [{"number": number, "received": 0, "url_expires": 0, "parts": []} for number in numbers]
 
-    def arrived(self, record, numbers):
+    def arrived(self, record, numbers, _contents):
         return [{"number": number, "received": 0, "bytes": record["files"][number]["bytes"]} for number in numbers]
 
 

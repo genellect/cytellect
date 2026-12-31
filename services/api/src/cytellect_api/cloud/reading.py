@@ -36,7 +36,7 @@ from ..files import StoredFileDamaged
 from ..import_book import Book, GivenBack, with_facts, written
 from ..stored_arrays import kept_files
 from . import job_queue, originals
-from .arrivals import all_copies, entries_of, note
+from .arrivals import all_copies, content_in, entries_of, note
 from .objects import UUID, belongs, field_key
 from .outputs import missing
 
@@ -173,6 +173,9 @@ class CloudBook(Book):
                 raise ValueError("invalid_request_parameters")
             found = {number: {**entry, "sha256": said[number]["sha256"]} for some in batched(said, PAGE) for number, entry in entries_of(conn, self.record["id"], some).items()
                      if entry["sha256"] is None and entry.get("copy", 0) == said[number]["copy"]}
+            for entry in found.values():
+                if "content" in entry and content_in(entry) != entry["content"]:
+                    del entry["content"]  # the browser has said it wrongly
             if found:
                 note(conn, self.record["id"], found)
 

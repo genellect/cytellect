@@ -207,6 +207,33 @@ test("images dropped after the session has ended are kept, and come once the per
   await expect(notice).toHaveCount(0);
 });
 
+test("when the session ends while images that have all arrived are read, only the files that wait are called stopped, and all go on after the sign-in", async ({ page, context }) => {
+  await signIn(page, SATO, "/workspace/");
+  // The image is there, and its import has not been seen to end: for this page it is read on.
+  let looks = 0;
+  const views = /\/v1\/workspaces\/[^/]+\/imports\/[^/?]+(?:\?.*)?$/;
+  await page.route(views, async route => {
+    const answer = await route.fetch(), view = await answer.json() as { state?: string };
+    if (answer.ok()) looks++;
+    await route.fulfill({ response: answer, json: view.state === "done" ? { ...view, state: "reading" } : view });
+  });
+  await dropFolder(page);
+  await expect(added(page)).toHaveCount(1);
+  const before = looks; await expect.poll(() => looks).toBeGreaterThan(before);
+  await context.clearCookies();
+  await expect(page.getByText("ログインの期限が切れました。")).toBeVisible();
+  // Nothing of it stopped: the service reads on. What is dropped now waits.
+  await expect(page.getByText(/画像を読み取り中/)).toHaveCount(0);
+  await expect(page.getByText("取り込みが、途中で止まっている。")).toHaveCount(0);
+  await drop(page, SECOND_FIELD);
+  await expect(page.getByText("取り込みが、途中で止まっている。")).toHaveCount(1);
+  await page.unroute(views);
+  const [tab] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "ログイン", exact: true }).click()]);
+  await Promise.all([closes(tab), enter(tab, SATO)]);
+  await expect(added(page)).toHaveCount(2);
+  await expect(page.getByText("取り込みが、途中で止まっている。")).toHaveCount(0);
+});
+
 test("somebody else who signs in from the line gets their own screen, and the one that waited is emptied", async ({ page, context }) => {
   await signIn(page, SATO, "/workspace/");
   await dropFolder(page);
@@ -313,6 +340,19 @@ test("「戻る」 after a drop shows the list while the images go on, and nothi
   await page.getByRole("link", { name: "cytellect" }).click();
   await page.getByRole("link", { name: "EdU_inhibitor" }).first().click();
   await expect(added(page)).toHaveCount(1);
+});
+
+test("after 「戻る」 and 「進む」 the keyboard goes on in the list, and at the heading of the images, whether something works or not", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  await dropFolder(page);
+  const list = page.getByRole("main", { name: "解析の一覧", exact: true }), images = page.getByRole("complementary", { name: "視野一覧" }).getByText(/^視野( \d+)?$/);
+  for (const works of [true, false]) {
+    if (!works) { await expect(added(page)).toBeVisible(); await expect(page.locator("header").getByRole("status").first()).toContainText("核の検出を開始中", { timeout: 60_000 }); await page.waitForTimeout(1000); }
+    await page.goBack();
+    await expect(list).toBeFocused();
+    await page.goForward();
+    await expect(images).toBeFocused();
+  }
 });
 
 test("the + of an analysis leads to a new one also while its nuclei wait to be detected, and that goes on", async ({ page }) => {

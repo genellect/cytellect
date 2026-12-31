@@ -80,7 +80,8 @@ def exchanged(store: Store, job: Mapping[str, Any], asked: Any, seconds: float |
         old = {number: entry["key"] for number, entry in before.items()
                if number not in lacks and all(entry[what] == new[number][what] for what in ("sha256", "bytes"))}
         if old:
-            note(conn, job["revision_id"], {number: new[number] for number in old})
+            # What the browser has said that the file holds stays: by it the file is known when it is chosen again (arrivals.py, content_in).
+            note(conn, job["revision_id"], {number: new[number] | {what: before[number][what] for what in ("content",) if what in before[number]} for number in old})
         named = {entry["key"] for entry in entries_of(conn, job["revision_id"], new).values()}
     objects.delete_quietly([*old.values(), *(entry["key"] for entry in new.values() if entry["key"] not in named)])
     kept = sorted(number for number, entry in new.items() if entry["key"] in named)
