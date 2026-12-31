@@ -471,6 +471,7 @@ export const messages:Record<string,string> = {
  invitation_invalid:"招待コードが無効、期限切れ、または使用済みです。",
  // Local mode: shown only after a new session (one per request) did not resolve the 401.
  session_required:LOCAL_MODE ? "作業画面のセッション：終了。再開には、デスクトップの「Cytellect」から開いた画面が必要です。" :"セッションが失効しました。新しい招待で接続してください。",
+ busy_try_again:"混み合っています。少し待ってから、もう一度試してください。",
  too_many_attempts:"試行回数が多すぎます。1分後にもう一度お試しください。",
  confirm_background_for_every_field:"すべての視野で背景ROIを描いて確認してください。",
  unsupported_or_invalid_image:"画像の軸・bit深度・サイズ・チャンネルの対応を確認してください。",

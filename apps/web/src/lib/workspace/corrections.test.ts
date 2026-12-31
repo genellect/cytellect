@@ -1,0 +1,224 @@
+/** A correction of the outlines, as one request (K13-3) and as before. The API is a small one in memory with one image that is corrected and
+ * one that is not: it knows both ways, answers as the real one does (region_corrections.py), and keeps what was asked. Its outlines are
+ * made-up triangles: what is tested is which requests are sent and what is on screen after them, not a measurement. */
+import {beforeEach, describe, expect, it, vi} from "vitest";
+const api = vi.hoisted(() => ({request: vi.fn(), post: vi.fn(), preview: vi.fn()}));
+vi.mock("../api", async original => ({...await original<typeof import("../api")>(), API_CONFIGURED: true, request: api.request, post: api.post, fetchPrivateResponse: api.preview}));
+import {ApiError} from "../api";
+import type {Point} from "../types";
+import {createApiAdapter, type Recipe, type SavedResult, type SelectionEntry} from "./api-adapter";
+import type {ReviewTarget} from "./review-preview";
+import {createWorkspaceRuntime, defaultRuntimeSettings, runtimeRecipe} from "./use-workspace-runtime";
+
+type Outline = {id: number; points: Point[]};
+type Revision = {id: string; field: string; target: ReviewTarget; recipe: Recipe; outlines: Outline[]; excluded: Array<{field_id: string; region_id: number; reason: string}>};
+type Change = {field_id: string; operation: string; ids: number[]; polygon: Point[]; reason?: string; selection_version: number; channel_assignment_version: number; expected_mask_revision_id: string};
+const triangle = (x: number): Point[] => [[x, 1], [x + 3, 1], [x + 3, 4]];
+const drawn = triangle(40), channels = [{channel_id: "c1", label: "DAPI", stain: "DAPI"}, {channel_id: "c2", label: "NCL", stain: "NCL"}];
+const stain = {token: "c1", stain: "DAPI", role: "nuclear", evidence: "user"} as const, settings = defaultRuntimeSettings();
+/** The recipes that the settings make, so that the results are those that the screen looks for. */
+const nuclei = runtimeRecipe("nuclei", stain, settings, {}, null), cells = runtimeRecipe("cell", stain, settings, {}, null);
+const used = (revision: string, recipe: Recipe) => ({result: {revision} as SavedResult, recipe});
+const compartment = (target: "nucleoli" | "nucleoplasm", nuclear: string, nucleoli?: string) => {
+  const inside = runtimeRecipe("nucleoli", stain, settings, {nuclei: used(nuclear, nuclei)}, null);
+  return target === "nucleoli" ? inside : runtimeRecipe("nucleoplasm", stain, settings, {nuclei: used(nuclear, nuclei), nucleoli: used(nucleoli!, inside)}, null);
+};
+
+/** `corrections`: what the session says; undefined as an API that does not know the way. */
+function service(corrections?: boolean) {
+  const revisions = new Map<string, Revision>(), jobs = new Map<string, string>(), log: string[] = [];
+  let serial = 0, selection: {version: number; entries: SelectionEntry[]}, stains = 1;
+  const outlines = (...ids: number[]): Outline[] => ids.map(id => ({id, points: triangle(id * 4)}));
+  const save = (value: Omit<Revision, "id">, id = `made-${++serial}`) => {revisions.set(id, {...value, id});return revisions.get(id)!;};
+  for (const [field, of] of [["f1", "a"], ["f2", "b"]]) {
+    const own = {field, excluded: []};
+    save({...own, target: "nuclei", recipe: nuclei, outlines: outlines(1, 2, 3)}, `${of}-nuclei`);
+    save({...own, target: "nucleoli", recipe: compartment("nucleoli", `${of}-nuclei`), outlines: outlines(1, 2, 3)}, `${of}-nucleoli`);
+    save({...own, target: "nucleoplasm", recipe: compartment("nucleoplasm", `${of}-nuclei`, `${of}-nucleoli`), outlines: outlines(1, 2, 3)}, `${of}-nucleoplasm`);
+    save({...own, target: "cell", recipe: cells, outlines: outlines(1, 2, 3)}, `${of}-cell`);
+  }
+  selection = {version: 5, entries: [["f1", "a"], ["f2", "b"]].map(([id, of]) => ({id, field_id: id, revision_id: `${of}-nuclei`, exclusion_reason: null,
+    target_revisions: {nuclei: `${of}-nuclei`, nucleoli: `${of}-nucleoli`, nucleoplasm: `${of}-nucleoplasm`, cell: `${of}-cell`}}))};
+  const report = (one: Revision) => ({revision_id: one.id, protocol_version: "3.0.0", field_failures: [], exclusions: one.excluded,
+    field_tables: {[one.field]: {rows: [...new Set(one.outlines.map(({id}) => id))].flatMap(region_id => channels.map(({channel_id}) => ({region_id, channel_id, area_px: one.outlines.filter(({id}) => id === region_id).length * 5, area_um2: null, mean: region_id, median: 1, integrated: 3}))),
+      channel_provenance: [{channel: {channel_id: "c1"}}]}}});
+  const config = ({recipe}: Revision) => ({recipe, measurement: {version: "1.1.0", mode: "raw_intensity"}, backgrounds: {}, confirmed_channel_ids: []});
+  const mask = (one: Revision) => ({mask_revision_id: `mask-${one.id}`});
+  function changed(before: Revision, {operation, ids, polygon, reason}: Change): Revision {
+    const rest = before.outlines.filter(({id}) => !ids.includes(id)), next = Math.max(...before.outlines.map(({id}) => id)) + 1;
+    const made: Record<string, Outline[]> = {add: [...before.outlines, {id: next, points: polygon}], replace: [...rest, {id: ids[0], points: polygon}], split: [...rest, {id: ids[0], points: triangle(60)}, {id: next, points: polygon}],
+      // A region can have several outlines.
+      merge: [...rest, ...before.outlines.filter(({id}) => ids.includes(id)).map(({points}) => ({id: Math.min(...ids), points}))], delete: rest, exclude: before.outlines};
+    return save({...before, outlines: made[operation].sort((one, other) => one.id - other.id), excluded: operation === "exclude" ? [...before.excluded, {field_id: before.field, region_id: ids[0], reason: reason!}] : before.excluded});
+  }
+  /** What else is adopted once this is (update_target_adoption). */
+  function adopt(entry: SelectionEntry, one: Revision, plasm?: Revision) {
+    const used = {...entry.target_revisions};
+    if (one.target === "nuclei") delete used.nucleoli;
+    if (one.target === "nuclei" || one.target === "nucleoli") delete used.nucleoplasm;
+    used[one.target] = one.id;if (plasm) used.nucleoplasm = plasm.id;
+    entry.target_revisions = used;entry.revision_id = one.id;
+  }
+  const refuse = (code: string, status = 409) => {throw new ApiError(code, status);};
+  function correct(rid: string, change: Change) {
+    const before = revisions.get(rid)!, entry = selection.entries.find(({field_id}) => field_id === before.field)!;
+    if (change.selection_version !== selection.version || !Object.values(entry.target_revisions!).includes(rid)) refuse("workspace_selection_changed");
+    if (change.channel_assignment_version !== stains) refuse("channel_assignments_changed");
+    expect(change.expected_mask_revision_id).toBe(mask(before).mask_revision_id);
+    const one = changed(before, change), was = {...entry.target_revisions}, old = one.target === "nucleoli" ? revisions.get(was.nucleoplasm ?? "") : undefined;
+    const plasm = old && save({...old, recipe: compartment("nucleoplasm", was.nuclei!, one.id), outlines: old.outlines.map(outline => outline.id === 1 ? {id: 1, points: triangle(70)} : outline)});
+    adopt(entry, one, plasm);selection = {...selection, version: selection.version + 1};
+    const said = (from: Revision, to: Revision) => {const same = (id: number) => JSON.stringify(from.outlines.filter(value => value.id === id)) === JSON.stringify(to.outlines.filter(value => value.id === id)), there = new Set(to.outlines.map(({id}) => id));
+      return {target: to.target, revision_id: to.id, report: report(to), config: config(to), masks: {changed: to.outlines.filter(({id}) => !same(id)), removed_ids: [...new Set(from.outlines.map(({id}) => id))].filter(id => !there.has(id)), metadata: mask(to)}};};
+    return {results: [said(before, one), ...(plasm ? [said(old!, plasm)] : [])], selection, dropped: Object.entries(was).filter(([target]) => !(target in entry.target_revisions!)).map(([target, revision_id]) => ({target, revision_id}))};
+  }
+  const read = (path: string): unknown => {
+    const {pathname, searchParams} = new URL(path, "http://api"), at = pathname.replace("/v1/workspaces/w", "");
+    if (pathname === "/v1/session") return {authenticated: true, ...(corrections === undefined ? {} : {corrections})};
+    if (at === "") return {id: "w", title: "one"};
+    if (at === "/region-fields") return ["f1", "f2"].map(id => ({id, workspace_id: "w", display_name: id, metadata: {}, image_info: {shape: [80, 80], channels, inputs: {}}}));
+    if (at === "/selection") return selection;
+    if (at === "/adopted-results") return selection.entries.flatMap(entry => Object.values(entry.target_revisions!).map(id => {const one = revisions.get(id)!;
+      return {field_id: one.field, revision_id: id, protocol_version: "3.0.0", exclusions: one.excluded, ...config(one), mask_revision_id: mask(one).mask_revision_id, regions: new Set(one.outlines.map(outline => outline.id)).size, channels: ["c1", "c2"], saturated: [], channel_provenance: [], stains: {c1: "DAPI", c2: "NCL"}, failure: null};}));
+    if (at === "/channel-assignments") return {version: stains, assignments: [{channel_id: "c1", stain: "DAPI", role: "nuclear"}, {channel_id: "c2", stain: "NCL", role: "measure"}]};
+    if (at === "/field-links") return {version: 0, entries: []};
+    if (at === "/analysis-spec") return {version: 1, spec: null};
+    if (at === "/messages" || at === "/assistant-messages") return {messages: []};
+    if (at === "/runs/current") return null;
+    const job = /^\/v1\/jobs\/([^/]+)$/.exec(pathname);if (job) return {id: job[1], state: "succeeded", revision_id: jobs.get(job[1])};
+    const result = /^\/v1\/revisions\/([^/]+)\/region-result$/.exec(pathname);
+    if (result) {const one = revisions.get(result[1])!;expect(searchParams.get("field_id")).toBe(one.field);return {report: report(one), masks: {regions: one.outlines, metadata: mask(one)}, config: config(one)};}
+    throw new Error(`not in this API: ${path}`);
+  };
+  const write = (path: string, body: unknown): unknown => {
+    const revision = /^\/v1\/revisions\/([^/]+)\/([a-z-]+)$/.exec(path);
+    if (path === "/v1/workspaces/w/current") return {};
+    if (path === "/v1/workspaces/w/selection") {
+      const wanted = body as typeof selection;if (wanted.version !== selection.version) refuse("workspace_selection_changed");
+      for (const entry of wanted.entries) {const own = selection.entries.find(({id}) => id === entry.id)!;if (entry.revision_id !== own.revision_id) adopt(own, revisions.get(entry.revision_id!)!);}
+      return selection = {...selection, version: selection.version + 1};
+    }
+    if (revision?.[2] === "region-corrections") return correct(revision[1], body as Change);
+    const before = revisions.get(revision![1])!, asked = body as Change & {exclusions: Array<{region_id: number; reason: string}>};
+    const one = changed(before, revision![2] === "region-edits" ? asked : {...asked, operation: "exclude", ids: [asked.exclusions.at(-1)!.region_id], polygon: [], reason: asked.exclusions.at(-1)!.reason});
+    jobs.set(`job-${one.id}`, one.id);return {job_id: `job-${one.id}`, revision_id: one.id};
+  };
+  api.request.mockImplementation(async (path: string) => {log.push(`GET ${path}`);return structuredClone(read(path));});
+  api.post.mockImplementation(async (path: string, body: unknown) => {log.push(`POST ${path}`);return structuredClone(write(path, structuredClone(body)));});
+  return {log, revisions, selection: () => selection, elsewhere: () => {selection = {...selection, version: selection.version + 1};}, stained: () => {stains++;}};
+}
+let made = 0;
+beforeEach(() => {
+  vi.clearAllMocks();made = 0;
+  vi.stubGlobal("URL", Object.assign(URL, {createObjectURL: () => `blob:${made++}`, revokeObjectURL: vi.fn()}));
+  api.preview.mockImplementation(async () => new Response(new Blob(["png"]), {status: 200}));
+});
+const waits = vi.fn(async () => {});
+const open = async () => {const runtime = createWorkspaceRuntime({adapter: createApiAdapter({wait: waits})});runtime.showFields(["f1"]);await runtime.load("w");await quiet();return runtime;};
+/** Lets what was started in the background finish. */
+const quiet = () => vi.waitFor(async () => {const count = api.request.mock.calls.length + api.preview.mock.calls.length;await new Promise(resolve => setTimeout(resolve, 3));expect(api.request.mock.calls.length + api.preview.mock.calls.length).toBe(count);});
+type Runtime = Awaited<ReturnType<typeof open>>;
+const revisionOf = (runtime: Runtime, target: ReviewTarget) => runtime.currentResult("f1", target)!.revision;
+const edit = {
+  add: (runtime: Runtime, target: ReviewTarget) => runtime.editMask("f1", target, revisionOf(runtime, target), "add", drawn),
+  replace: (runtime: Runtime, target: ReviewTarget) => runtime.editMask("f1", target, revisionOf(runtime, target), "replace", drawn, 2),
+  split: (runtime: Runtime, target: ReviewTarget) => runtime.editMask("f1", target, revisionOf(runtime, target), "split", drawn, 2),
+  merge: (runtime: Runtime, target: ReviewTarget) => runtime.editMask("f1", target, revisionOf(runtime, target), "merge", [], 2, [2, 3]),
+  delete: (runtime: Runtime, target: ReviewTarget) => runtime.correct("f1", target, revisionOf(runtime, target), "delete", 2),
+  exclude: (runtime: Runtime, target: ReviewTarget) => runtime.correct("f1", target, revisionOf(runtime, target), "exclude", 2),
+};
+type Operation = keyof typeof edit;
+/** What the screen draws of the images: everything but the addresses of the pictures, which a reading keeps. */
+const shown = (runtime: Runtime) => structuredClone(runtime.getSnapshot().data!.fields);
+/** The outlines and numbers of the field, without the names of the revisions, which differ between two services. */
+const numbers = (runtime: Runtime) => Object.fromEntries((["nuclei", "nucleoli", "nucleoplasm", "cell"] as const).map(target => {const one = runtime.currentResult("f1", target);return [target, one && {rows: one.rows, regions: one.masks.regions, excluded: one.exclusions}];}));
+
+describe("a correction as one request (K13-3)", () => {
+  for (const target of ["nuclei", "nucleoli", "nucleoplasm", "cell"] as const) for (const operation of Object.keys(edit) as Operation[]) {
+    if (target === "nucleoplasm" && operation !== "exclude") continue;
+    it(`shows ${operation} of ${target} as a new reading of the workspace shows it`, async () => {
+      const {log} = service(true), runtime = await open();log.length = 0;
+      await edit[operation](runtime, target);await quiet();
+      expect(log).toHaveLength(1);expect(log[0]).toMatch(/^POST \/v1\/revisions\/a-\w+\/region-corrections$/);
+      const now = shown(runtime);
+      expect(runtime.getSnapshot()).toMatchObject({busy: false, error: "", correcting: "", operation: ""});
+      const fresh = createWorkspaceRuntime({adapter: createApiAdapter()});fresh.showFields(["f1"]);await fresh.load("w");await quiet();
+      const pictures = ({previews: _own, listImages: _list, ...field}: (typeof now)[number]) => {void _own;void _list;return field;};
+      expect(now.map(pictures)).toEqual(shown(fresh).map(pictures));
+      expect(now[0].previews).toMatchObject({c1: expect.stringMatching(/^blob:/), c2: expect.stringMatching(/^blob:/)});
+    });
+    it(`gives the same outlines and numbers for ${operation} of ${target} as the way before`, async () => {
+      service(true);const one = await open();await edit[operation](one, target);const now = numbers(one);
+      service(false);const other = await open();await edit[operation](other, target);await quiet();const before = numbers(other);
+      // Before, corrected nucleoli left the nucleoplasm unmeasured; now it is made again from them.
+      if (target === "nucleoli") {expect(before.nucleoplasm).toBeUndefined();expect(now.nucleoplasm).toBeDefined();delete now.nucleoplasm;delete before.nucleoplasm;}
+      expect(now).toEqual(before);
+    });
+  }
+  it("keeps the outlines that did not change as the same objects", async () => {
+    service(true);const runtime = await open(), before = runtime.currentResult("f1", "nuclei")!.masks.regions;
+    await edit.replace(runtime, "nuclei");const after = runtime.currentResult("f1", "nuclei")!.masks.regions;
+    expect(after.map(({id}) => id)).toEqual([1, 2, 3]);expect(after[0]).toBe(before[0]);expect(after[2]).toBe(before[2]);expect(after[1].points).toEqual(drawn);
+  });
+  it("says while it is sent which image has numbers of the outlines before", async () => {
+    service(true);const runtime = await open(), said: string[] = [];
+    runtime.subscribe(() => {const {busy, correcting} = runtime.getSnapshot();said.push(`${busy} ${correcting}`);});
+    await edit.add(runtime, "nuclei");expect([...new Set(said)]).toEqual(["false ", "true f1"]);expect(said.at(-1)).toBe("false ");
+  });
+  it("goes back and forth with one request each, in the order of the corrections", async () => {
+    const {log} = service(true), runtime = await open();
+    await edit.add(runtime, "nuclei");const first = numbers(runtime);await edit.delete(runtime, "nuclei");const second = numbers(runtime);log.length = 0;
+    await runtime.undo("f1", "nuclei");expect(numbers(runtime)).toEqual(first);
+    await runtime.undo("f1", "nuclei");expect(revisionOf(runtime, "nuclei")).toBe("a-nuclei");expect(runtime.canUndo("f1", "nuclei")).toBe(false);
+    // The nucleoli and nucleoplasm of these nuclei were let go by the correction, and do not come back by themselves.
+    expect(runtime.currentResult("f1", "nucleoli")).toBeUndefined();expect(runtime.currentResult("f1", "cell")).toBeDefined();
+    await runtime.redo("f1", "nuclei");await runtime.redo("f1", "nuclei");expect(numbers(runtime)).toEqual(second);expect(runtime.canRedo("f1", "nuclei")).toBe(false);
+    await quiet();expect(log).toEqual(Array(4).fill("POST /v1/workspaces/w/selection"));
+    const now = shown(runtime);await runtime.reload();expect(shown(runtime)).toEqual(now);
+  });
+  it("takes one at a time: a second one that starts meanwhile is refused, and nothing of it is sent", async () => {
+    const {log} = service(true), runtime = await open();log.length = 0;
+    const first = edit.add(runtime, "nuclei");await expect(edit.delete(runtime, "nuclei")).rejects.toThrow("現在の処理");await first;
+    expect(log).toHaveLength(1);expect(runtime.currentResult("f1", "nuclei")!.masks.regions.map(({id}) => id)).toEqual([1, 2, 3, 4]);
+  });
+  it.each([["no answer comes", new TypeError("Failed to fetch")], ["the service is busy", new ApiError("busy_try_again", 503)]])("sends the very same request once more when %s", async (_when, failure) => {
+    const {log} = service(true), runtime = await open(), answered = api.post.getMockImplementation()!;log.length = 0;waits.mockClear();
+    api.post.mockImplementationOnce(async () => {throw failure;});
+    await edit.add(runtime, "nuclei");
+    const sent = api.post.mock.calls;expect(sent).toHaveLength(2);expect(sent[1]).toEqual(sent[0]);expect(waits).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot().error).toBe("");
+    // Twice without an answer: it is said, and what was on screen stays.
+    const before = shown(runtime);api.post.mockImplementation(async () => {throw failure;});
+    await expect(edit.add(runtime, "nuclei")).rejects.toBe(failure);
+    expect(shown(runtime)).toEqual(before);expect(runtime.getSnapshot()).toMatchObject({busy: false, correcting: ""});expect(runtime.getSnapshot().error).toBeTruthy();
+    if (failure instanceof ApiError) expect(runtime.getSnapshot().error).toBe("混み合っています。少し待ってから、もう一度試してください。");
+    api.post.mockImplementation(answered);await edit.add(runtime, "nuclei");expect(runtime.currentResult("f1", "nuclei")!.masks.regions).toHaveLength(5);
+  });
+  it.each(["the outlines", "the stains"])("asks to read again where %s were changed elsewhere, and shows nothing of the correction", async what => {
+    const saved = service(true), runtime = await open(), before = shown(runtime);
+    if (what === "the outlines") saved.elsewhere();else saved.stained();
+    await expect(edit.add(runtime, "nuclei")).rejects.toThrow("保存されている内容が、画面に出ているものと違います。再読み込みしてください。");
+    expect(shown(runtime)).toEqual(before);expect(runtime.canUndo("f1", "nuclei")).toBe(false);
+    await runtime.reload();await edit.add(runtime, "nuclei");expect(runtime.currentResult("f1", "nuclei")!.masks.regions).toHaveLength(4);
+  });
+  it("says a refusal of the measurement from the side of the edit", async () => {
+    service(true);const runtime = await open();
+    api.post.mockImplementationOnce(async () => {throw new ApiError("region_background_overlaps_measured_regions", 422);});
+    await expect(edit.add(runtime, "nuclei")).rejects.toThrow("指定した背景の範囲と重なります");expect(api.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a correction as before, while the service does not offer the one request", () => {
+  const reading = ["GET /v1/session", "GET /v1/workspaces/w", "GET /v1/workspaces/w/region-fields", "GET /v1/workspaces/w/adopted-results", "GET /v1/workspaces/w/selection", "GET /v1/workspaces/w/channel-assignments", "GET /v1/workspaces/w/field-links", "GET /v1/workspaces/w/analysis-spec"];
+  const checked = ["GET /v1/workspaces/w/selection", "GET /v1/workspaces/w/channel-assignments", "GET /v1/workspaces/w/selection"];
+  it.each([false, undefined])("sends the same requests in the same order (corrections: %s)", async corrections => {
+    const {log} = service(corrections), runtime = await open();
+    const sent = async (act: () => Promise<unknown>) => {log.length = 0;await act();await quiet();return [...log];};
+    const saving = (from: string, route: string, to: string) => [...checked, "POST /v1/workspaces/w/current", `POST /v1/revisions/${from}/${route}`, `GET /v1/jobs/job-${to}`, `GET /v1/revisions/${to}/region-result?field_id=f1`, "POST /v1/workspaces/w/selection", ...reading];
+    // The reading after it reads the new revision once more, for the screen.
+    const again = (requests: string[], to: string) => [...requests, `GET /v1/revisions/${to}/region-result?field_id=f1`].sort();
+    expect((await sent(() => edit.add(runtime, "nuclei"))).sort()).toEqual(again(saving("a-nuclei", "region-edits", "made-1"), "made-1"));
+    expect((await sent(() => edit.delete(runtime, "nuclei"))).sort()).toEqual(again(saving("made-1", "region-edits", "made-2"), "made-2"));
+    expect((await sent(() => edit.exclude(runtime, "nuclei"))).sort()).toEqual(again(saving("made-2", "region-reconfigure", "made-3"), "made-3"));
+    expect((await sent(() => runtime.undo("f1", "nuclei"))).sort()).toEqual([...checked, "GET /v1/revisions/made-2/region-result?field_id=f1", "POST /v1/workspaces/w/selection", ...reading].sort());
+  });
+});

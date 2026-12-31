@@ -9150,6 +9150,11 @@ export interface components {
             retention_hours: number | null;
             /** Mode */
             mode?: "local" | null;
+            /**
+             * Corrections
+             * @description Whether the screen sends a correction as one request (region-corrections)
+             */
+            corrections?: boolean;
         };
         /**
          * SetAside

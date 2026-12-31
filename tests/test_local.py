@@ -17,6 +17,7 @@ from types import ModuleType, SimpleNamespace
 import httpx
 import psutil
 import pytest
+from cytellect_analysis.options import fast
 from cytellect_api import local as local_module
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
@@ -68,6 +69,15 @@ def test_local_bootstrap_cookie_only_and_owner_survives_relaunch(tmp_path):
     assert "default-src 'none'" in api_policy and "script-src" not in api_policy
 
 
+@pytest.mark.parametrize(("paths", "one_request"), [("", False), (",", False), ("measurement", False), ("corrections", True)])
+def test_the_session_says_whether_a_correction_is_one_request(paths, one_request, tmp_path, monkeypatch):
+    """The screen sends corrections as before unless it is told so (K13-3)."""
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)
+    client, _, _, _ = local(tmp_path)
+    assert client.post("/v1/local/session", headers=HEADERS).json()["corrections"] is one_request
+    assert [client.get(path).json()["corrections"] for path in ("/v1/session", "/v1/local/session")] == [one_request, one_request]
+
+
 
 def test_a_session_revoked_at_launcher_stop_is_refused_until_bootstrapped_again(tmp_path):
     """The tab that started an in-app update keeps a revoked cookie; POST /v1/local/session renews it."""
@@ -90,7 +100,7 @@ def test_the_opening_session_check_answers_200_and_never_mints_a_session(tmp_pat
     probe = client.get("/v1/local/session")
     assert probe.status_code == 200
     assert probe.json() == {"authenticated": False, "mode": "local", "retention_mode": "ttl",
-                            "retention_hours": 24}
+                            "retention_hours": 24, "corrections": fast("corrections")}
     assert not app.state.store.rows(sessions) and not client.cookies
     client.post("/v1/local/session", headers=HEADERS)
     assert client.get("/v1/local/session").json()["authenticated"] is True

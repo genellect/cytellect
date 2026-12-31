@@ -6,6 +6,7 @@ import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-vi
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
 import {WAITING_MESSAGES} from "../cloud-messages";
+import {correctedMasks, type CorrectionAnswer, type CorrectionChange} from "./corrections";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
 import type { ChannelDefinition } from "./grouping";
@@ -13,7 +14,7 @@ import type {NclObjectProcessingDetector} from "./nucleolar-definition";
 import type {AnyCellposeProcessingDetector} from "./cellpose-settings";
 import type { ProposalProcessing, NuclearProcessingDetector, SignalProcessingDetector } from "./proposal-processing";
 import {localProposal, type ProposalChannelLink} from "./proposal-mapping";
-import type {FieldResult, ResultSummary} from "./result-regions";
+import {isPartial, type FieldResult, type ResultSummary} from "./result-regions";
 
 /** A run and a group of the experiment design, and the sample. */
 export interface IntakeTarget {run_id: string; group_id: string; sample: string | null}
@@ -213,6 +214,7 @@ export type AcceptedEdit = Pick<WaitingEdit, "job_id" | "revision_id" | "field_i
 export type WaitingEdit = components["schemas"]["WaitingEdit"];
 const adoptedIn = (row: SelectionEntry | undefined): Array<string | null> => row ? [row.revision_id, ...Object.values(row.target_revisions ?? {})] : [];
 const ADOPTED_BY_API = CLOUD_MODE ? "?adopt=true" : "";
+export const EXCLUDED_BY_HAND = "ワークスペースで対象から除外（利用者の操作）";
 /** The server answered and refused the write (4xx), so nothing was accepted and it may be sent again. */
 export const refusedWrite = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
 export function assertWorkspaceConnection(host: string, origin: string) {
@@ -310,9 +312,9 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     if (!adoptedIn(row).includes(saved.revision)) throw new Error(SELECTION_CHANGED);
     return saved;
   }
-  async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
+  /** One field of a saved result as the workspace holds it, from what the API answers. */
+  function savedResult(saved: RegionResult, revision: string, field: string, recipe?: Recipe): SavedResult {
     if (recipe) revisionRecipes.set(revision, recipe);
-    const saved = await client.request<RegionResult>(`/v1/revisions/${revision}/region-result?field_id=${encodeURIComponent(field)}`);
     const report = saved.report;
     if (report.revision_id !== revision) throw new Error("保存された測定値と解析版が一致しません。");
     const failure = report.field_failures.find(item => item.field_id === field);
@@ -324,6 +326,10 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
     return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks: saved.masks, exclusions: report.exclusions, protocol: report.protocol_version,
       ...(table.channel_provenance ? {channelProvenance: table.channel_provenance} : {}),
       measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
+  }
+  async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
+    if (recipe) revisionRecipes.set(revision, recipe);
+    return savedResult(await client.request<RegionResult>(`/v1/revisions/${revision}/region-result?field_id=${encodeURIComponent(field)}`), revision, field, recipe);
   }
   return {
     async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
@@ -441,7 +447,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         : client.post<{job_id: string; revision_id: string}>(`/v1/revisions/${result.revision}/region-reconfigure${ADOPTED_BY_API}`, {
           field_ids: [result.field], recipe, measurement: measurementOf(result), backgrounds: result.backgrounds??{},
           ...(result.confirmedChannelIds?.length?{confirmed_channel_ids:result.confirmedChannelIds}:{}),
-          exclusions: [...result.exclusions, {field_id: result.field, region_id: region, reason: "ワークスペースで対象から除外（利用者の操作）"}],
+          exclusions: [...result.exclusions, {field_id: result.field, region_id: region, reason: EXCLUDED_BY_HAND}],
         }));
       return corrected(workspace, {...created, field_id: result.field}, recipe, onJob);
     },
@@ -474,6 +480,29 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       }));
       return corrected(workspace, {...created, field_id: result.field}, recipe, onJob);
     },
+    /** A correction as one request (K13-3): the service saves, measures and adopts it, or nothing of it. `shown`: the results on
+     * screen, whose outlines the answer changes. Without an answer, or while the service is busy, the same request is sent once
+     * more: one that was saved already is answered as before and adds nothing. */
+    async correctRegions(result: SavedResult, recipe: Recipe, change: CorrectionChange, assignments: number, shown: Partial<Record<string, SavedResult>>) {
+      if (!selection) throw new Error("保存状態を再読み込みしてください。");
+      const body: components["schemas"]["RegionCorrection"] = {field_id: result.field, region_set_id: recipe.region_set_id, ...change,
+        expected_mask_revision_id: result.masks.metadata.mask_revision_id, selection_version: selection.version, channel_assignment_version: assignments};
+      const send = () => client.post<CorrectionAnswer>(`/v1/revisions/${result.revision}/region-corrections`, body);
+      const answer = await sendEdit(() => send().catch(async error => {
+        if (!connectionLost(error) && !(error instanceof ApiError && error.status >= 500)) throw error;
+        await client.wait();
+        return send();
+      }));
+      selection = answer.selection;
+      const made = answer.results.flatMap(({target, revision_id: revision, report, config, masks}) => {
+        const before = target ? shown[target] : undefined;
+        return before && !isPartial(before) ? [{target: target as RunTarget, recipe: config.recipe ?? recipe,
+          result: savedResult({report, config, masks: correctedMasks(before.masks.regions, masks)}, revision, result.field, config.recipe ?? recipe)}] : [];
+      });
+      return {made, complete: made.length === answer.results.length};
+    },
+    /** Adopts a result that is at hand, in one request: the service refuses it when something else was saved meanwhile. */
+    adoptHeld: adopt,
     async gfpGate(workspace: string, body: {gfp_channel_id: string; percentile: number; unit?: "nucleus" | "cell_roi"; method?: "negative_control" | "manual" | "batch_otsu"; threshold?: number; values?: "raw" | "corrected"; fields: Array<{field_id: string; revision_id: string; control: boolean}>}) {
       return client.post<GfpGateResult>(`/v1/workspaces/${workspace}/gfp-gate`, body);
     },

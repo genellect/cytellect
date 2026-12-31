@@ -1,0 +1,43 @@
+/** A correction of the outlines as one request (K13-3 of the cloud migration plan): what is sent, and what its answer changes of
+ * what is on screen. Nothing of the workspace is read again. */
+import type {components} from "../generated";
+import {ApiError} from "../api";
+import type {Point} from "../types";
+import type {MaskOperation, Recipe, SavedResult, WorkspaceSelection} from "./api-adapter";
+
+type Answer = components["schemas"]["RegionCorrectionView"];
+type Corrected = Omit<Answer["results"][number], "report" | "config" | "masks">;
+/** The answer, with the report, the settings and the outlines in the types in which the workspace holds them. */
+export type CorrectionAnswer = Omit<Answer, "results" | "selection"> & {selection: WorkspaceSelection; results: Array<Corrected & {
+  report: {revision_id: string; protocol_version?: string; field_tables: Record<string, {rows: SavedResult["rows"]; channel_provenance?: SavedResult["channelProvenance"]}>;
+    field_failures: Array<{field_id: string; reason: string}>; exclusions: SavedResult["exclusions"]};
+  config: {recipe: Recipe | null; measurement?: SavedResult["measurement"]; backgrounds?: SavedResult["backgrounds"]; confirmed_channel_ids?: string[]};
+  masks: {changed: Outline[]; removed_ids: number[]; metadata: SavedResult["masks"]["metadata"]}}>};
+type Outline = SavedResult["masks"]["regions"][number];
+/** What is changed: the regions, what was drawn, and why regions are left out (`exclude` only). */
+export type CorrectionChange = Required<Pick<components["schemas"]["RegionCorrection"], "operation" | "ids" | "polygon">> & {reason?: string};
+
+/** The regions that a drawing changes: none for a new one, the chosen ones for a merge, else the selected one. */
+export function drawnChange(operation: MaskOperation, polygon: Point[], region?: number, merged: readonly number[] = []): CorrectionChange {
+  if (operation === "merge" ? merged.length < 2 : polygon.length < 3 || (operation !== "add" && !region)) throw new Error("修正する領域と輪郭を指定してください。");
+  return {operation, ids: operation === "add" ? [] : operation === "merge" ? [...merged] : [region!], polygon: operation === "merge" ? [] : polygon};
+}
+
+/** The outlines after a correction, in the order in which the service lists them. A region can have several outlines; those that did not
+ * change stay the same objects, so that nothing is drawn again for them. */
+export function correctedMasks(before: readonly Outline[], {changed, removed_ids, metadata}: CorrectionAnswer["results"][number]["masks"]): SavedResult["masks"] {
+  const touched = new Set([...removed_ids, ...changed.map(({id}) => id)]);
+  return {regions: [...before.filter(({id}) => !touched.has(id)), ...changed].sort((one, other) => one.id - other.id), metadata};
+}
+
+/** Of a field's results, those that the saved selection uses. What was made from outlines that changed is not among them. */
+export function stillAdopted<T extends {result: {revision: string}}>(results: Partial<Record<string, T>>, selection: WorkspaceSelection | null, field: string): Partial<Record<string, T>> {
+  const entry = selection?.entries.find(value => value.field_id === field), used = new Set([entry?.revision_id, ...Object.values(entry?.target_revisions ?? {})]);
+  return Object.fromEntries(Object.entries(results).filter(([, value]) => !!value && used.has(value.result.revision)));
+}
+
+const CHANGED = ["workspace_selection_changed", "channel_assignments_changed", "stale_region_mask"];
+/** What is said where the saved outlines or stains are no longer those on screen, whoever changed them. */
+export const CONTENT_CHANGED = "保存されている内容が、画面に出ているものと違います。再読み込みしてください。";
+export const contentChanged = (error: unknown) => error instanceof ApiError && CHANGED.includes(error.code);
+export const said = (error: unknown) => contentChanged(error) ? new Error(CONTENT_CHANGED) : error;

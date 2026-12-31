@@ -198,7 +198,7 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
           classification={saved||candidate?undefined:states(field.id)} colorBy={colorBy} legend={saved||candidate?undefined:legend(field.id)} fills={saved||candidate?undefined:fills(field.id)}
           selected={shown} label={`${pane.group.label} ${field.label}`}
           onSelect={select} editingKey={`${field.id}:${target}:${value?.revision||"none"}`}
-          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)}
+          correction={saved||candidate?undefined:r.drawnEdit(field.id,target)} editDisabled={r.busy||!editable||!!r.waitingEdit(field.id,target)} shownAtOnce={r.data?.corrections} newOutlineKey={r.data?.corrections?`${field.id}:${target}`:undefined}
           onEdit={editable?(operation,polygon,n,merged)=>r.editMask(field.id,target,value!.revision,operation,polygon,n,merged):undefined}
           onDelete={editable?n=>r.correct(field.id,target,value!.revision,"delete",n):undefined}
           onUndo={editable?()=>r.undo(field.id,target):undefined} onRedo={editable?()=>r.redo(field.id,target):undefined}
@@ -214,12 +214,12 @@ export function PairStage({design,fields,runtime:r,target,channelOf,stains:named
         {tablesShown&&field&&(!!value||!!nuclear)&&<div className={styles.paneTable} role="region" aria-label={`${pane.group.label} の測定値`} tabIndex={0}>
           {/* Each table names what it lists; the next step sits once, beside the last group's table (MV-06, MV-09). */}
           {/* The next step sits once, beside the last group's table: on its summary line when the nucleus table is shown. */}
-          <TableHeading heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows,field.id)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
+          <TableHeading updating={r.correcting===field.id&&!(nuclear&&(nucleusView||colorBy==="positivity"))} heading={heading(colorBy==="positivity"||(!!nuclear&&nucleusView),rows,field.id)} short={lowTable} next={index===panes.length-1&&(lowTable||!(colorBy!=="compartments"&&nuclear&&(nucleusView||colorBy==="positivity")))?next:null}>
             {colorBy==="outline"&&nuclear&&<div className={styles.tableViews} role="group" aria-label={`${pane.group.label} の表の切り替え`}><button aria-pressed={!nucleusView} onClick={()=>setNucleusView(false)}>このチャンネル</button><button aria-pressed={nucleusView} onClick={()=>setNucleusView(true)}>核ごとの表</button></div>}
           </TableHeading>
           {colorBy==="compartments"?partition?.(field)
           :<>
-          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
+          {nuclear&&(nucleusView||colorBy==="positivity")?<ConnectedNucleusTable updating={r.correcting===field.id} follows={r.data?.corrections} load={r.adapter.nucleusTable} save={r.adapter.saveNucleusTable} field={field.id} nuclearRevision={nuclear.nuclearRevision} request={requested?.request(field.id)}
             nucleolarRevision={nuclear.nucleolarRevision} adoption={nuclear.adoption} candidates={requested?.candidates?.(field.id)} exclusion={field.exclusionReason} channels={field.channels} gate={colorBy==="positivity"?gateTable(field.id):undefined} selected={shownNucleus} onSelect={selectNucleus}
             aside={index===panes.length-1&&next&&!lowTable?<NextStep next={next}/>:undefined}/>
           :rows.length?<MeasurementTable rows={rows} selected={shown} onSelect={select} first={requested&&!requested.nucleus?requested.first:null}/>:<p className={styles.tableEmpty}>{unreadRows(value,field.error)??(value?"この染色の測定値はありません。":"未測定")}</p>}</>}</div>}

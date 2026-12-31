@@ -78,3 +78,6 @@
 /* A correction that waits to be measured. */
 .pending{fill:none;stroke:#ffe16c;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
 .frame .outline[data-pending],.frame .selected[data-pending]{stroke-dasharray:5 4;stroke-width:2}
+/* A correction that is being saved: what was drawn, apart from the outlines that are adopted, and what it takes away. */
+.sent{fill:#ffda4218;stroke:#ffe16c;stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+.frame .outline[data-leaving],.frame .selected[data-leaving]{opacity:.35}

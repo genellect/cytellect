@@ -5,13 +5,14 @@
 
 Opens http://localhost:8970: the screens and the entry (services/app-worker), the relay (services/proposal-worker) on a local
 D1, and the API with the runtime `cloud` on SQLite. It needs no account and nothing beyond this computer. Every start begins
-with new keys and empty data in a temporary folder, which it removes at the end: two laboratories with the three people below.
+with new keys and empty data in a temporary folder, which it removes at the end: three laboratories with the people below.
 
 http://127.0.0.1:8972 stands in for Google, on another site as the real one is: a page on which one chooses who to be, the exchange of the code, and the keys. All the
 rest of the sign-in is the real thing. The API is on 8971. With another --port, the two follow it.
 
 The chosen images go from the browser to an object store of this computer (tests/fake_s3.py), on a port of its own, and are read as by a
-container of the Web service (cytellect_worker/cloud), which comes in through the entry. The analyses wait, unless --analyses says how
+container of the Web service (cytellect_worker/cloud), which comes in through the entry. So is an image measured whose outlines are drawn by
+hand. A correction of outlines is one request (CYTELLECT_FAST_PATHS). The other analyses wait, unless --analyses says how
 many containers of this computer do them; the detection of nuclei needs CYTELLECT_FIJI_EXECUTABLE. --session-file signs in the first person
 of the first laboratory and keeps that session there, for the tools that take varied images through the service (scripts/variety.py).
 """
@@ -48,7 +49,7 @@ from cytellect_api.cloud import tickets
 from cytellect_api.cloud.cli import prepare_database
 from cytellect_api.cloud.spawner import LocalSpawner
 from cytellect_api.config import Settings
-from cytellect_api.db import Store, jobs, uid
+from cytellect_api.db import Store, jobs, revisions, uid
 from cytellect_worker.cloud.runner import Runner
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +61,7 @@ ENTRY, RELAY, SCREENS = ROOT / "services/app-worker", ROOT / "services/proposal-
 LABS = {
     "11111111-1111-4111-8111-111111111111": ("山田研究室", {"yamada@example.ac.jp": "owner", "sato@example.ac.jp": "member"}),
     "22222222-2222-4222-8222-222222222222": ("鈴木研究室", {"suzuki@example.ac.jp": "owner"}),
+    "44444444-4444-4444-8444-444444444444": ("高橋研究室", {"takahashi@example.ac.jp": "owner"}),
 }
 # Wrangler asks nobody on the network and signs in nowhere: no metrics, no look for updates, no data about this computer's place.
 QUIET = {"WRANGLER_SEND_METRICS": "false", "WRANGLER_HIDE_BANNER": "true", "CLOUDFLARE_CF_FETCH_ENABLED": "false"}
@@ -89,7 +91,7 @@ class Container:
 
 
 class ReadsImages(LocalSpawner):
-    """Starts what reads images, and nothing else unless `analyses` containers are asked for."""
+    """Starts what reads images or measures one with outlines drawn by hand, and nothing else unless `analyses` containers are asked for."""
 
     def __init__(self, store: Store, key: str, address: str, folder: Path, analyses: int = 0):
         super().__init__(address, Container if analyses else lambda own: Runner(own, warm=False), folder, containers=max(1, analyses), idle=60.0)
@@ -97,7 +99,9 @@ class ReadsImages(LocalSpawner):
 
     def spawn(self, pool: str, ticket: str) -> str:
         job = self.store.one(jobs, id=tickets.read(self.key, ticket, use="start", environment="staging", now=0)["job"])
-        return super().spawn(pool, ticket) if self.analyses or job is not None and job["kind"] == "import" else uid()
+        made = self.store.one(revisions, id=job["revision_id"]) if job is not None and job["revision_id"] else None
+        by_hand = made is not None and made["config"].get("recipe", {}).get("source") == "manual"
+        return super().spawn(pool, ticket) if self.analyses or by_hand or job is not None and job["kind"] == "import" else uid()
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -234,6 +238,7 @@ def main() -> None:
         storage.origin = address
         configure(folder, port, storage.endpoint)
         (folder / "seed.sql").write_text(seed(), encoding="utf-8")
+        os.environ.setdefault("CYTELLECT_FAST_PATHS", "corrections")
         environment = {key: value for key, value in os.environ.items() if not key.startswith(("CLOUDFLARE_", "CF_"))}
         environment |= {**QUIET, "WRANGLER_LOG_PATH": str(folder / "logs"), "WRANGLER_REGISTRY_PATH": str(folder / "registry")}
         wrangler = ["node", str(ENTRY / "node_modules/wrangler/bin/wrangler.js")]

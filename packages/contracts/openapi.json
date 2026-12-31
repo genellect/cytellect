@@ -26426,6 +26426,11 @@
               }
             ],
             "title": "Mode"
+          },
+          "corrections": {
+            "type": "boolean",
+            "title": "Corrections",
+            "description": "Whether the screen sends a correction as one request (region-corrections)"
           }
         },
         "type": "object",

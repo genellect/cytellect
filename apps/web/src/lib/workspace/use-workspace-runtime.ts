@@ -5,7 +5,8 @@ import type {Job, Point} from "../types";
 import type {PrimaryOutcome} from "./primary-outcome";
 import {canonicalRequest,proposalRequest,sameRequest,type RequestedMetric} from "./requested-metric";
 import {mergedPresentation,type FigurePresentationDraft} from "./figure-presentation";
-import {recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
+import {contentChanged, drawnChange, said, stillAdopted, type CorrectionChange} from "./corrections";
+import {EXCLUDED_BY_HAND, recorded, automaticBackground, createApiAdapter, heldBack, nuclearRecipe, recordsNuclei, SELECTION_CHANGED, rawMeasurement, type ChannelAssignment,type Decided, type ChannelAssignments, type AssistantMessage, type ImportedField, type SelectionEntry, type MaskOperation, type Recipe, type SavedResult, type ValidatedProposal, type WaitingEdit, type WorkspaceRun} from "./api-adapter";
 import type {Suggestion} from "./assignment-suggestions";
 import {decidedBy,effectiveChannelAssignments,standsBehind} from "./channel-assignments";
 import type {ChannelDefinition} from "./grouping";
@@ -43,6 +44,8 @@ export interface RuntimeSnapshot {
   /** True while fields and saved results load (nothing to stop; analyses wait). */
   loading: boolean;
   activeTarget: ReviewTarget; settings: RuntimeSettings; proposal: ValidatedProposal | null; processing: ProposalProcessing | null;
+  /** The field whose outlines are being changed in one request: its numbers are of the outlines before. */
+  correcting: string;
   /** Images that an import has registered are being read, to be shown. */
   arriving: boolean;
   /** The detection after registration was asked for, and the service has not taken it yet: from then on it goes on by itself. */
@@ -209,7 +212,7 @@ export function runtimeProposalProcessing(channel:ChannelDefinition,settings:Run
 export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   // A screen that is closed follows its run no longer: the service goes on with it.
   const adapter=dependencies.adapter ?? createApiAdapter({wait:(ms=1200)=>new Promise(resolve=>setTimeout(()=>{if(!closed)resolve();},ms))}), loadPreview=dependencies.loadPreview ?? loadReviewPreview, releasePreview=dependencies.releasePreview ?? releaseReviewPreview;
-  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
+  let state:RuntimeSnapshot={data:dependencies.begun?emptyData():null,busy:false,loading:false,operation:"",waiting:"",error:"",assignments:{version:0,assignments:[]},activeTarget:"nuclei",settings:defaultRuntimeSettings(),proposal:null,processing:null,correcting:"",arriving:false,startingDetection:false,unread:[],messages:[],progress:{},stages:{},assignmentSuggestions:[],edits:[],looked:null};
   const readSpecification=dependencies.readSpecification ?? ((id:string)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`));
   // Only the version and the spec are written: read-only fields of the response (e.g. experiment_sha256) are never sent back.
   const writeSpecification=dependencies.writeSpecification ?? ((id:string,value:RuntimeSpecification)=>request<RuntimeSpecification>(`/v1/workspaces/${id}/analysis-spec`,{method:"PUT",body:JSON.stringify({version:value.version,spec:value.spec})}));
@@ -482,15 +485,16 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   /** What was asked for and has not come to its end, from the call on: also while it waits for its turn. The detection behind the work is none. */
   let going=0;
   async function counted<T>(task:()=>Promise<T>):Promise<T>{going++;publish({});try{return await task();}finally{going--;publish({});}}
-  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way));
-  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way):Promise<T>{
+  /** `correcting`: the image whose correction it is, when it is one request. */
+  const exclusive=<T,>(operation:string,task:()=>Promise<T>,way?:Way,correcting=""):Promise<T>=>operation===BACKGROUND_DETECTION?oneAtATime(operation,task,way):counted(()=>oneAtATime(operation,task,way,correcting));
+  async function oneAtATime<T>(operation:string,task:()=>Promise<T>,way?:Way,correcting=""):Promise<T>{
     // What the page itself is saving is waited for by all that are pressed meanwhile, one after the other: without a turn of its own the
     // second one would find the first one running, and be lost.
-    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
+    if((settingUp||savingMeasure||arranging)&&!way)return afterSetUp(()=>oneAtATime(operation,task,"turn",correcting),analyses(operation));
     // So it is with several that wait for the detection: the second one would be refused while the first one runs.
     if(detectionRunning&&operation!==BACKGROUND_DETECTION&&!way){
-      if(state.waiting)return afterSetUp(()=>oneAtATime(operation,task,"turn"),analyses(operation));
-      const before=line,own=oneAtATime(operation,task,"turn");line=Promise.all([before,own.catch(()=>undefined)]);return own;
+      if(state.waiting)return afterSetUp(()=>oneAtATime(operation,task,"turn",correcting),analyses(operation));
+      const before=line,own=oneAtATime(operation,task,"turn",correcting);line=Promise.all([before,own.catch(()=>undefined)]);return own;
     }
     const place=state.data?.workspaceId,pressed=stops;
     const detects=operation===BACKGROUND_DETECTION;
@@ -509,10 +513,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     if(stops!==pressed&&analyses(operation)){saveDeferredRequest();throw new Error(RUN_STOPPED);}
     if(state.busy)throw new Error(BUSY);
     if(detects){detectionRunning=true;detectionStart=new Promise(resolve=>{detectionStarted=resolve;});}
-    pressedBefore=stops;publish({busy:true,error:errorAt(way),operation});
+    pressedBefore=stops;publish({busy:true,error:errorAt(way),operation,correcting});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
-    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
+    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:"",correcting:""});saveDeferredRequest();}
   }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
   const arrange=(operation:string,task:()=>Promise<void>,way?:Way)=>counted(()=>besideDetection(operation,task,way));
@@ -755,11 +759,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   const resultCache=new Map<string,Promise<SavedResult>>();
   function resultOf(revision:string,field:string,recipe?:Recipe){
     const key=`${revision}\u0000${field}`;let value=resultCache.get(key);
-    if(!value){value=adapter.readResult(revision,field,recipe);resultCache.set(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});
-      // The oldest results leave first; one read again is read from the API.
-      while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
+    if(!value){value=adapter.readResult(revision,field,recipe);keep(key,value);value.catch(()=>{if(resultCache.get(key)===value)resultCache.delete(key);});}
     return value;
   }
+  /** The oldest results leave first; one read again is read from the API. */
+  function keep(key:string,value:Promise<SavedResult>){resultCache.set(key,value);while(resultCache.size>RESULT_CACHE_LIMIT)resultCache.delete(resultCache.keys().next().value!);}
   // The fields on screen: their results are read first while a run goes on (#317 A2), and with their regions; the cards
   // in view, whose images are read; the fields that hold either, in the order they were seen.
   let displayed:ReadonlySet<string>=new Set(),cards:ReadonlySet<string>=new Set(),seen:string[]=[];
@@ -1168,7 +1172,38 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return entries.filter(entry=>!entry.field_id&&!entry.exclusion_reason).map(entry=>({entry:entry.id,names:entry.intake?.names??[]}));
   }
   async function reloadSaved(){await refresh(workspace(),true);void followEdits();await recoverRun();}
-  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());});}
+  /** Whether a correction is one request that is answered with all that it changes (K13-3); else it is a job, as before. */
+  const oneRequest=()=>state.data?.corrections===true&&!recorded(),oneOf=(field:string)=>oneRequest()?field:"";
+  /** Shows what the service has just adopted for a field, from its answer: only this field changes, and nothing is read again. */
+  async function showAdopted(field:string,made:RuntimeTargets,complete=true){
+    const targets:RuntimeTargets=stillAdopted({...currentTargets.get(field),...made},adapter.selection(),field),used=targets.nuclei?.recipe.defining_channel_id;
+    for(const {result} of Object.values(made))keep(`${result.revision}\u0000${field}`,Promise.resolve(result));
+    currentTargets.set(field,targets);
+    changeFields(new Set([field]),value=>({...value,nuclearChannelId:value.channels.some(channel=>channel.id===used)?used:undefined,results:Object.fromEntries(Object.entries(targets).map(([key,value])=>[key,value!.result]))}));
+    // A result that the screen did not have whole.
+    if(!complete)await refresh(workspace()).catch(error=>publish({error:message(error)}));
+  }
+  /** Sends what names the saved state on screen. Where that changed by nothing but corrections that waited and that the service has adopted
+   * since, it is read again and the change is sent for it; any other change is said, whoever made it. */
+  async function overSaved<T>(send:()=>Promise<T>):Promise<T>{
+    try{return await send();}catch(error){if(!known.size||!contentChanged(error))throw said(error);}
+    await checkCurrent();try{return await send();}catch(error){throw said(error);}
+  }
+  async function correctNow(field:string,target:ReviewTarget,expectedRevision:string,change:()=>CorrectionChange){
+    const sent=change();let source=bound(field,target,expectedRevision);
+    const {made,complete}=await overSaved(()=>{source=bound(field,target,expectedRevision);
+      return adapter.correctRegions(source.result,source.recipe,sent,state.assignments.version,Object.fromEntries(Object.entries(currentTargets.get(field)!).map(([key,value])=>[key,value!.result])));});
+    const past=history(field,target);past.undo.push(source);past.redo=[];
+    await showAdopted(field,Object.fromEntries(made.map(({target,result,recipe})=>[target,{result,recipe}])),complete);
+  }
+  /** The earlier or later result is at hand: adopting it is the one request. */
+  async function travelNow(field:string,target:ReviewTarget,direction:"undo"|"redo"){
+    const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;
+    const previous=bound(field,target);const result=await resultOf(destination.result.revision,field,destination.recipe);
+    await overSaved(()=>{bound(field,target,previous.result.revision);return adapter.adoptHeld(workspace(),result);});
+    stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);await showAdopted(field,{[target]:{result,recipe:destination.recipe}});
+  }
+  async function travel(field:string,target:ReviewTarget,direction:"undo"|"redo"){return exclusive(direction==="undo"?"前の版に戻しています":"次の版を採用しています",async()=>{assertNoEditWaits(field,target);if(oneRequest())return travelNow(field,target,direction);await checkCurrent();const stack=history(field,target),destination=stack[direction].at(-1);if(!destination)return;const previous=bound(field,target),result=await adapter.selectRevision(workspace(),destination.result.revision,field);stack[direction].pop();stack[direction==="undo"?"redo":"undo"].push(previous);adopted(field,target,result,destination.recipe);await refresh(workspace());},undefined,oneOf(field));}
   const runtime={
     adapter,subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},getSnapshot:()=>state,
     async load(id?:string){closed=false;opened=id;warmedAt=0;
@@ -1419,8 +1454,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(unread)await refresh(workspace());}));},
     /** 「もう一度実行」 (#326 D4): new candidates on the run's fields that are still included, for a run that cannot be adopted. */
     rerun(target:ReviewTarget){return exclusive(`${labels[target]}を解析中`,async()=>{const value=adoptionOf(target);if(!value)throw new Error("採用できる候補がありません。");await runInternal(target,[...value.fields,...value.blocking],true);});},
-    editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));});},
-    correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));});},
+    editMask(field:string,target:ReviewTarget,expectedRevision:string,operation:MaskOperation,polygon:Point[],region?:number,merged:number[]=[]){return exclusive("領域を保存・再測定中",async()=>{if(target==="nucleoplasm")throw new Error("核質は核と核小体から計算するため、直接編集できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>drawnChange(operation,polygon,region,merged));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.editMask(workspace(),source.result,source.recipe,operation,polygon,region,merged,onJob));},undefined,oneOf(field));},
+    correct(field:string,target:ReviewTarget,expectedRevision:string,kind:"delete"|"exclude",region:number){return exclusive("領域を更新中",async()=>{if(target==="nucleoplasm"&&kind==="delete")throw new Error("核質のマスクは直接変更できません。");assertNoEditWaits(field,target);if(oneRequest())return correctNow(field,target,expectedRevision,()=>({operation:kind,ids:[region],polygon:[],...(kind==="exclude"?{reason:EXCLUDED_BY_HAND}:{})}));await checkCurrent();const source=bound(field,target,expectedRevision);await edited(field,target,source,onJob=>adapter.correct(workspace(),source.result,kind,region,source.recipe,onJob));},undefined,oneOf(field));},
     waitingEdit,
     /** The correction that was measured and kept, while what it corrects is still adopted: that of these outlines, else of those that are
      * made from one another with them. A correction of nuclei is kept because nucleoli were adopted, and nucleoli are then on screen. */

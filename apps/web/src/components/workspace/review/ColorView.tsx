@@ -22,8 +22,8 @@ export interface ColorView {
 
 /** A table's heading, naming per what, which stain and which values (MV-06), with the next step on its right (MV-09).
  * Controls of the table itself (its views) sit on the same row, so the rows keep their readable height (V-04). */
-export function TableHeading({heading,next,short,children}:{heading:string;next?:NextAction|null;short?:boolean;children?:ReactNode}){
-  return <div className={styles.tableHeading}><h3>{heading}</h3>{children}{next&&<NextStep next={next} short={short}/>}</div>;
+export function TableHeading({heading,updating,next,short,children}:{heading:string;/** The values are of the outlines before the correction that is being saved. */updating?:boolean;next?:NextAction|null;short?:boolean;children?:ReactNode}){
+  return <div className={styles.tableHeading}><h3>{heading}</h3>{updating&&<small>更新中</small>}{children}{next&&<NextStep next={next} short={short}/>}</div>;
 }
 /** The next step (MV-09). Before judging the compared fields again it says so, beside the button. `short`: where the
  * rows need the height, one line beside the heading; the measure stays in its name and title. */

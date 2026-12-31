@@ -95,7 +95,10 @@ describe("the Web service's texts for a failure", () => {
     for (const edition of [local, web]) await expect(gone(edition)).rejects.toThrow("処理が見つかりません。作業の保存期限を確認してください。");
   });
   it("stay the Web service's own: the other editions hold none and show none", () => {
-    const own = new Set(Object.values(cloud.own.CLOUD_MESSAGES).flatMap(text => [text, text.replace("{日付}", "来月 1 日"), text.replace("{日付}", "1月1日")]));
+    // This one is said in every edition; the sign-in reads it from here, without the analysis client (web-account.ts).
+    const {busy_try_again: everywhere, ...others} = cloud.own.CLOUD_MESSAGES;
+    expect(everywhere).toBe(local.api.messages.busy_try_again);
+    const own = new Set(Object.values(others).flatMap(text => [text, text.replace("{日付}", "来月 1 日"), text.replace("{日付}", "1月1日")]));
     for (const edition of [local, web]) {
       expect([edition.own.CLOUD_MESSAGES, edition.own.WAITING_MESSAGES]).toEqual([{}, {}]);
       for (const code of everyCode()) for (const text of texts(edition, code)) expect(own.has(text), `${code}: ${text}`).toBe(false);

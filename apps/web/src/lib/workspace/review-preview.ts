@@ -65,6 +65,8 @@ export interface ReviewData {
   fields: ReviewField[];
   channels: ReviewChannel[];
   warnings?: string[];
+  /** Whether the service takes a correction of the outlines as one request. */
+  corrections?: boolean;
   /** What the fields were read from, so that the runtime does not read it again. */
   source?: {saved: SavedWorkspace; assignments: ChannelAssignments};
   /** The roles of the colours could not be read: the fields show those of their files. That is no word of a person having said nothing. */
@@ -82,14 +84,16 @@ function biologicalTarget(recipe: Recipe): ReviewTarget | null {
   return null;
 }
 
-async function ensureSession() {
+/** The session, as `/v1/session` describes it. `corrections`: whether a correction of the outlines is sent as one request. */
+async function ensureSession(): Promise<{corrections?: boolean}> {
   try {
-    const session = await request<{authenticated: boolean}>("/v1/session");
+    const session = await request<{authenticated: boolean; corrections?: boolean}>("/v1/session");
     if (!session.authenticated) throw new Error("session_required");
+    return session;
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401 && process.env.NEXT_PUBLIC_CYTELLECT_DESKTOP_OWNER === "true")) throw error;
     // The existing Desktop owner bootstrap is the sole permitted mutation.
-    await post("/v1/desktop/session");
+    return post<{corrections?: boolean}>("/v1/desktop/session");
   }
 }
 
@@ -195,7 +199,7 @@ export async function readListImage(field: string, channel: string): Promise<{ur
  * again. */
 export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
   shown?: ReadonlySet<string>; design?: ExperimentDesign | null; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
-  await ensureSession();
+  const {corrections} = await ensureSession();
   if (!workspaceId) {
     workspaceId = await newestWorkspaceId();
     if (!workspaceId) throw new Error("no_saved_workspace");
@@ -203,7 +207,7 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   const reused = options.reuse?.workspaceId === workspaceId ? new Map(options.reuse.fields.map(field => [field.id, field])) : new Map<string, ReviewField>();
   const adapter = options.adapter ?? createApiAdapter(), read = options.read ?? adapter.readResult;
   const saved = await adapter.restore(workspaceId);
-  const data: ReviewData = {workspaceId, title: saved.record.title, fields: [], channels: [], warnings: []};
+  const data: ReviewData = {workspaceId, title: saved.record.title, fields: [], channels: [], warnings: [], ...(corrections ? {corrections} : {})};
   let assignments: ChannelAssignments = {version: 0, assignments: []};
   try {assignments = await adapter.getChannelAssignments(workspaceId); data.source = {saved, assignments};}
   catch {data.rolesUnread = true;data.warnings!.push(ROLES_UNREAD);}

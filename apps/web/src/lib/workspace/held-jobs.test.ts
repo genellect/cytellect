@@ -11,8 +11,9 @@ const result = (revision: string) => ({revision, field: "f1", rows: [], masks: {
 const square = [[1, 1], [3, 1], [3, 3]] as [number, number][];
 
 /** A small service with the images f1 to f3. `readings`: what each reading of a job finds, in turn; the last one stays. `set`
- * says what became of a correction that waits: once it is measured it is adopted, unless something else was chosen. */
-async function service(mode: "cloud" | "local", readings: Array<object | Error | {fails: number}>) {
+ * says what became of a correction that waits: once it is measured it is adopted, unless something else was chosen. `corrections`: a new
+ * correction is one request, which nothing holds back; those that wait were asked for before that. */
+async function service(mode: "cloud" | "local", readings: Array<object | Error | {fails: number}>, corrections = false) {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_CYTELLECT_WEB_MODE", mode);
   const [{createApiAdapter, nuclearRecipe}, {createComparisonAdapter}, runtimes, {ApiError}, {editsLine}] = await Promise.all([import("./api-adapter"), import("./comparison-adapter"), import("./use-workspace-runtime"), import("../api"), import("./waiting-edits")]);
@@ -51,6 +52,10 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
   const post = vi.fn(async (path: string, body: unknown) => {
     posts.push(path);
     if (path.endsWith("/selection")) {selection = {...body as WorkspaceSelection, version: selection.version + 1};return structuredClone(selection);}
+    if (path.endsWith("/region-corrections")) {const sent = body as {field_id: string; selection_version: number}, from = path.split("/")[3];
+      if (sent.selection_version !== selection.version || adoptedOf(sent.field_id) !== from) throw new ApiError("workspace_selection_changed", 409);
+      const revision = `now${++made}`;change(sent.field_id, {revision_id: revision});
+      return {results: [{target: "nuclei", revision_id: revision, report: {revision_id: revision, field_failures: [], field_tables: {[sent.field_id]: {rows: []}}, exclusions: []}, config: {recipe}, masks: {changed: [], removed_ids: [], metadata: {mask_revision_id: revision}}}], selection: structuredClone(selection), dropped: []};}
     if (/region-(edits|reconfigure)/.test(path)) {const sent = body as {field_id?: string; field_ids?: string[]}, job = `edit${++made}`;wait_for(job, sent.field_id ?? sent.field_ids![0]);return {job_id: job, revision_id: `r${made}`};}
     if (path.endsWith("/region-cohorts")) return {job_id: "cohort", revision_id: "together"};
     if (path.endsWith("/cancel")) {const job = path.split("/").at(-2)!;if (waiting.some(edit => edit.job_id === job && edit.state === "kept")) {waiting = waiting.filter(edit => edit.job_id !== job);return {cancelled: true};}if (ended.has(job)) return {cancelled: false};set(job, "cancelled");return {cancelled: true};}
@@ -58,7 +63,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
   });
   const wait = async (ms?: number) => {waits.push(ms);await new Promise(resolve => setTimeout(resolve, 2));};
   const transport = {request, post, wait} as never, adapter = createApiAdapter(transport), channels = [{id: "c1", label: "DAPI", stain: "DAPI", role: "nuclear" as const}];
-  const loadPreview = async () => ({workspaceId: "w", title: "", channels, fields: ids.map((id, index) => ({id, label: `A0${index + 1}`, width: 10, height: 10, channels, previews: {}, nuclearChannelId: "c1", exclusionReason: selection.entries[index].exclusion_reason, results: adoptedOf(id) ? {nuclei: {...result(adoptedOf(id)), field: id}} : {}}))}) as unknown as ReviewData;
+  const loadPreview = async () => ({workspaceId: "w", corrections, title: "", channels, fields: ids.map((id, index) => ({id, label: `A0${index + 1}`, width: 10, height: 10, channels, previews: {}, nuclearChannelId: "c1", exclusionReason: selection.entries[index].exclusion_reason, results: adoptedOf(id) ? {nuclei: {...result(adoptedOf(id)), field: id}} : {}}))}) as unknown as ReviewData;
   const runtime = runtimes.createWorkspaceRuntime({adapter, loadPreview, releasePreview: () => undefined, readSpecification: async () => ({version: 0, spec: null}), writeSpecification: async (_id, value) => ({...value, version: value.version + 1})});
   const now = () => runtime.getSnapshot(), adopted = (id = "f1") => runtime.currentResult(id, "nuclei")?.revision;
   return {adapter, comparison: createComparisonAdapter(transport), runtime, recipe, posts, waits, change, wait_for, set, now, adopted, selection: () => selection,
@@ -138,6 +143,17 @@ describe("the workspace while corrections wait", () => {
     // Withdrawn in the moment in which it was adopted: what is adopted is shown.
     const late = runtime.waitingEdit("f1", "nuclei")!;set("edit3", "succeeded");expect(await runtime.withdrawEdit(late)).toBe(false);
     await vi.waitFor(() => expect(adopted()).toBe("r3"));await idle();
+  });
+  it("lets a correction that is one request go on over one that waited and was just adopted, and over nothing else", async () => {
+    const {runtime, now, edit, set, adopted, change, wait_for, posts, idle} = await service("cloud", [HELD], true);
+    wait_for("edit9");await runtime.load("w");await vi.waitFor(() => expect(now().edits).toHaveLength(1));
+    // The image that has one waits for it; the others do not.
+    await expect(edit("f1")).rejects.toThrow("この視野の前の直しが待機中です");expect(posts).toEqual([]);
+    set("edit9", "succeeded");await edit("f2");
+    expect([adopted("f1"), adopted("f2"), now().error, posts]).toEqual(["r9", "now2", "", Array(2).fill("/v1/revisions/r1-f2/region-corrections")]);
+    await idle();await runtime.undo("f2", "nuclei");expect([adopted("f2"), now().error]).toEqual(["r1-f2", ""]);
+    wait_for("edit10");await runtime.reload();await vi.waitFor(() => expect(now().edits).toHaveLength(1));set("edit10", "succeeded");
+    change("f3", {exclusion_reason: "blurred"});await expect(edit("f2")).rejects.toThrow("再読み込みしてください");expect(adopted("f2")).toBe("r1-f2");
   });
   it("shows one that was adopted while something else was under way, and lets the next action go on", async () => {
     const {runtime, adapter, now, edit, set, idle, adopted, change} = await service("cloud", [HELD]);
