@@ -307,6 +307,31 @@ test("images dropped while a screen still waits, or on the analyses, begin the a
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("画像解析");
 });
 
+test("「戻る」 in the moment in which the analysis behind the list is closed leads to it", async ({ page }) => {
+  await signIn(page, SUZUKI);
+  // The analysis stays behind the list until the service has answered that it detects the nuclei.
+  const go = await hold(page, /\/v1\/workspaces\/[^/]+\/runs$/);
+  await dropFolder(page);
+  await expect(added(page)).toHaveCount(1);
+  // The browser says 「戻る」 between the change on the screen and all that React does after it, which a slow computer leaves time for.
+  await page.evaluate(() => {
+    const address = location.href, state = history.state as unknown;
+    const watch = new MutationObserver(changes => {
+      if (location.pathname !== "/" || !changes.some(({ removedNodes }) => [...removedNodes].some(node => node instanceof HTMLElement && node.hidden && node.querySelector("aside")))) return;
+      watch.disconnect(); history.pushState(state, "", address); dispatchEvent(new PopStateEvent("popstate", { state }));
+      document.documentElement.dataset.back = "pressed";
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.getByRole("link", { name: "cytellect" }).click();
+  await expect(start(page)).toBeVisible();
+  go();
+  await expect(page.locator("html[data-back=pressed]")).toHaveCount(1);
+  await expect(added(page)).toHaveCount(1);
+  await expect(start(page)).toHaveCount(0);
+  await expect(page).toHaveTitle("EdU_inhibitor | Cytellect");
+});
+
 test("「戻る」 after a drop shows the list while the images go on, and nothing of them is lost on the way through the list", async ({ page, context }) => {
   await signIn(page, SUZUKI);
   await expect(start(page)).toBeVisible();
