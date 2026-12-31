@@ -991,7 +991,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   const nuclearColours=()=>new Map((r.getSnapshot().data?.fields??[]).map(value=>[value.id,value.channels.find(({role})=>role==="nuclear")?.id]));
   const recoloured=(before:ReturnType<typeof nuclearColours>)=>[...nuclearColours()].flatMap(([id,now])=>now&&before.has(id)&&before.get(id)!==now&&!r.currentResult(id,"nuclei")?[id]:[]);
   const recolouredIds=useRef(new Set<string>());
-  /** An answer that is applied, or taken back, can name another colour too. `only`: nothing is run with it, so that the nuclei are looked
+  /** An answer that is confirmed, applied or taken back can name another colour too. `only`: nothing is run with it, so that the nuclei are looked
    * for also where the answer is about another region. After a run they would take the place of what it found. */
   async function recolouring<T>(run:()=>Promise<T>,only=false){const before=nuclearColours();
     try{return await run();}finally{const others=recoloured(before);if(only)for(const id of others)recolouredIds.current.add(id);queueDetection(others);}}
@@ -1180,9 +1180,9 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
             <button onClick={()=>{setRetryPending(null);returnFocus();}}>キャンセル</button></div></section>}
         {demoReply&&<p>{demoReply}</p>}
         <AssistantPanel field={field} messages={r.messages} busy={actionBusy} demo={demo} canApply={id=>r.canApply(id,field?.id)} canTry={id=>r.canTry(id,field?.id)}
-          confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>recolouring(()=>r.confirmNuclear(id,channel,field?.id)))}
+          confirmationOf={id=>r.confirmationOf(id,field?.id)} onConfirm={(id,channel)=>void act(()=>recolouring(()=>r.confirmNuclear(id,channel,field?.id),true))}
           undoable={r.canUndoProposal()?appliedMessage:null} onApply={applyAnswer} onShowSettings={showSettings} onPlace={placeOf}
-          onUndo={()=>void act(()=>recolouring(()=>r.undoProposal()))} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
+          onUndo={()=>void act(()=>recolouring(()=>r.undoProposal(),true))} onResend={message=>setRetryPending({value:message.text,message:message.id,retry:message.state!=="answered"||message.applicable===false,answered:message.state==="answered"})}
           onPropose={fields.length&&aiAccess.available?()=>void sendInstruction(""):undefined}
           answerOf={id=>r.answerOf(id)} runTargets={id=>r.runTargets(id,field?.id)} canRun={id=>r.canRun(id,field?.id)} figureOnly={id=>!demo&&r.figureOnly(id,compared,field?.id)} onRun={runAnswer}
           onChoose={option=>void sendInstruction(option)} sending={sending} adoption={demo?null:adoptionActions(r.activeTarget)}/>
