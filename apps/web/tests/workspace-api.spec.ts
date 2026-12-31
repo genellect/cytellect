@@ -120,6 +120,9 @@ test("failed saved entries remain visible until explicitly excluded from compari
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
+    // The keyboard stays on the button, which now takes it back; the line says what became of the image and nothing of outlines.
+    await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeFocused();
+    await expect(page.locator("[class*=measureEnd]")).toHaveText("除外");
   }
   expect(fixture.cohort()).toBeNull();
   await page.reload();await expect(navigation).toBeVisible();await navigation.getByRole("button",{name:"統計",exact:true}).click();
@@ -151,12 +154,16 @@ test("without a design, the typed groups and runs are compared at once, and one 
   await left.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();
   await expect.poll(reasons).toEqual([null,null,why,why]);
   await expect(opens).toBeFocused();await page.keyboard.press("Enter");
-  // Where there is no room for two columns, the panel has its whole height and scrolls with the result.
+  // Where there is no room for two columns the result comes first, on the screen and for the keyboard, and the settings follow in full.
   for(const size of [{width:390,height:844},{width:720,height:450}]){
-    await page.setViewportSize(size);const whole=await panel.evaluate(root=>{const own=root.querySelector<HTMLElement>("[class*=settings]")!;return own.clientHeight>=own.scrollHeight;});expect(whole).toBe(true);
+    await page.setViewportSize(size);const card=panel.getByRole("region",{name:/^(選択中の条件|結果のまとめ)$/}).or(panel.locator("figure,img")).first();
+    await expect(card).toBeInViewport();
+    expect(await panel.evaluate(root=>{const [result,settings]=["output","settings"].map(name=>root.querySelector<HTMLElement>(`[class*=${name}]`)!);
+      return [!!(result.compareDocumentPosition(settings)&Node.DOCUMENT_POSITION_FOLLOWING),settings.clientHeight>=settings.scrollHeight];})).toEqual([true,true]);
+    if(!await away.isVisible())await opens.click();
     await away.getByRole("button").scrollIntoViewIfNeeded();await expect(away.getByRole("button")).toBeInViewport({ratio:1});
   }
-  await page.setViewportSize({width:1440,height:1000});
+  await page.setViewportSize({width:1440,height:1000});await expect(panel.locator("[class*=settings]").getByText("除外 2",{exact:true})).toBeVisible();await opens.click();
   await expect(away.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
   await away.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
   await expect.poll(reasons).toEqual([null,null,null,null]);
@@ -261,4 +268,17 @@ test("an image that only helps to look at another one is not among those that we
   await expect(panel.getByRole("group",{name:/^除外した視野：/})).toHaveCount(1);
   await panel.getByRole("button",{name:"この 1 視野を戻す",exact:true}).click();
   await expect.poll(()=>fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,null,"補助参照画像として対応付け"]);
+});
+
+test("on a small screen the bar of the image has the colour mode beside the region, also for the keyboard, and leaving out beside the values",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page);await page.setViewportSize({width:390,height:844});await page.goto("/workspace?id=w");
+  const bar=page.getByRole("toolbar",{name:"画像の表示"});await expect(bar.getByRole("combobox",{name:"色分け",exact:true})).toBeVisible();
+  const order=()=>bar.locator("select").evaluateAll(all=>all.map(own=>own.closest("label")?.firstChild?.textContent));
+  expect((await order()).slice(0,2)).toEqual(["領域","色分け"]);
+  await expect.poll(()=>page.locator("[class*=measureToggle]").evaluate(line=>{const middle=(text:string)=>{const box=[...line.querySelectorAll("button")].find(own=>own.textContent!.startsWith(text))!.getBoundingClientRect();return box.y+box.height/2;};
+    return Math.abs(middle("測定値")-middle("この視野を除外"))<6;})).toBe(true);
+  await page.setViewportSize({width:1440,height:1000});
+  // Where there is room it stands after the stains.
+  await expect.poll(()=>bar.evaluate(own=>!!(own.querySelector("[aria-label=染色]")!.compareDocumentPosition(own.querySelector("[data-paint]")!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  expect(fixture.unexpected).toEqual([]);
 });

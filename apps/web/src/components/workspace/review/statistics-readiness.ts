@@ -51,3 +51,7 @@ export function remainingWork({demo,unmeasured,candidates=0,unread=0}:Pick<Decla
   if(unmeasured>0)return {kind:"unmeasured",label:`画像：未測定 ${unmeasured} 視野`};
   return null;
 }
+
+/** How many images have no measurement yet. Those whose outlines are being looked for are told apart from the others, which are named
+ * and can be left out: the number agrees with the names. While all of them are being looked for, that is all there is to say. */
+export const unmeasuredText=(rest:number,expected:number)=>`${rest||expected} 視野の測定が未完了です。${rest&&expected?`検出中：${expected} 視野`:""}`;

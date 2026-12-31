@@ -515,8 +515,13 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
    * is saved then. The images are not read again: nothing else of them changes. */
   let leaving:Promise<unknown>=Promise.resolve();
   function leaveOut(chosen:()=>readonly string[],reason:string|null){
-    const before=leaving,place=state.data?.workspaceId,own=(async()=>{await before;if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
-      await arrange("解析対象を更新中",async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
+    const before=leaving,place=state.data?.workspaceId;
+    // Something that began in the moment of the press, such as a calculation of the page's own, is waited for: the press is not lost by it.
+    const inTurn=async(task:()=>Promise<void>)=>{for(;;){while(state.busy&&background===null&&!closed)await pause(60);
+      if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
+      try{return await arrange("解析対象を更新中",task);}catch(error){if(!(error instanceof Error&&error.message===BUSY)||closed)throw error;}}};
+    const own=(async()=>{await before;
+      await inTurn(async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
         if(entries.length<ids.size)throw new Error("保存した視野の登録状態を確認できません。");
         if(!entries.length)return;
         await adapter.excludeField(workspace(),entries.map(value=>value.id),reason);
@@ -1454,7 +1459,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     excludeField(field:string|readonly string[],reason:string|null){return leaveOut(()=>[field].flat(),reason);},
     /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted,
      * and none is being looked for. */
-    withoutMeasurement,
+    withoutMeasurement,expectsOutlines,
     /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
     leaveOutUnmeasured(ids:readonly string[]){return leaveOut(()=>ids.filter(withoutMeasurement),NOT_MEASURED);},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,

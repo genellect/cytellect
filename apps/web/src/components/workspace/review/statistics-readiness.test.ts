@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {emptyDesign,withRunPreparation,type ExperimentDesign} from "../../../lib/workspace/experiment-design";
-import {declarations,remainingWork,requestedRuns} from "./statistics-readiness";
+import {declarations,remainingWork,requestedRuns,unmeasuredText} from "./statistics-readiness";
 
 // genellect/cytellect#337: nothing is confirmed before 統計. The regions come from 画像, the acquisition from the files'
 // records, and how the runs were prepared is the researcher's choice, which only the p value depends on (E-05).
@@ -46,4 +46,8 @@ describe("remaining work",()=>{
   it("never asks the demo's visitor for anything (decision 2)",()=>{
     expect(remainingWork({demo:true,unmeasured:4,candidates:4})).toBeNull();
   });
+});
+
+it("counts the images whose outlines are being looked for apart from those that are named",()=>{
+  expect([[2,0],[1,1],[0,2]].map(([rest,expected])=>unmeasuredText(rest,expected))).toEqual(["2 視野の測定が未完了です。","1 視野の測定が未完了です。検出中：1 視野","2 視野の測定が未完了です。"]);
 });

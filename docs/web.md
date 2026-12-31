@@ -109,7 +109,8 @@ sends nothing later. Every image can be left out of the analysis (「この視�
 統計 and グラフ the images of which no region is measured are named, and one press leaves them out (「測定がないため、利用者が除外」), so that they do not
 hold up the others; an image whose outlines are being looked for, or wait for it, is not among them, nor is one that only lacks the region on screen, because an exclusion holds for all regions, and
 one whose saved result cannot be read is read again. 「除外 5」 opens the names of all that are left out, by their reasons, with the press that
-takes them back. A message does not wait for the nuclear detection after registration
+takes them back. Up to 850 px of width the result comes first in 統計 and グラフ, on the screen and for the keyboard, below those names, and
+the settings follow it in full. A message does not wait for the nuclear detection after registration
 ([#347](https://github.com/genellect/cytellect/issues/347)): it reads the instruction, the saved conditions, the adopted
 results and the registered images, never the candidates being detected. Until the answer arrives, adopting, changing
 stains and applying wait as before, because an answer made for other adopted results could not be applied. An action

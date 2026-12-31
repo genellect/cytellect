@@ -33,6 +33,7 @@ interface Props {
 const MOST = 6;
 /** In the order of their numbers, whatever order they were read in. */
 const names = (given: readonly string[], between = "、") => {const files = [...given].sort((one, other) => one.localeCompare(other, "ja", {numeric: true}));return files.length > MOST ? `${files.slice(0, MOST).join(between)} ほか ${files.length - MOST} 個` : files.join(between);};
+const total = (lines: ReadonlyArray<{pictures: readonly unknown[]}>) => lines.reduce((sum, {pictures}) => sum + pictures.length, 0);
 const wordsOf = (code: string) => {const words = errorCodeMessage(code);return words === code ? errorCodeMessage("import_failed") : words;};
 
 /** Forgets files that gave no image. Those of the researcher stay where they are, so nothing is asked before. The line goes with its button:
@@ -62,7 +63,7 @@ export function reported(state: Props["state"], told: Told, unread: readonly Unr
 export function ImportReport({state, told = {}, stains, onComplete, onResume, onUse, onTakeOut, onForget, onPutAway, unread = [], onForgetUnread, open = false}: Props) {
   const {items, error} = state, {halted, broken, lines, aside, lacks, notSent, noImages, settled} = importsReport(items, told, stains);
   if (!reported(state, told, unread, stains).any) return null;
-  const count = lines.reduce((sum, {files}) => sum + files.length, 0), set = aside.reduce((sum, {pictures}) => sum + pictures.length, 0), none = noImages.reduce((sum, {files}) => sum + files.length, 0), others = notSent.length + none, lacking = lacks.reduce((sum, {images}) => sum + images.length, 0);
+  const count = lines.reduce((sum, {files}) => sum + files.length, 0), usedAside = aside.filter(({pictures}) => pictures.every(({used}) => used)), unusedAside = aside.filter(line => !usedAside.includes(line)), none = noImages.reduce((sum, {files}) => sum + files.length, 0), others = notSent.length + none, lacking = lacks.reduce((sum, {images}) => sum + images.length, 0);
   /** An import that did not come to its end, and all that can be done with it. */
   const goOn = ({key, stage, view, missing}: ImportItem) => stage === "stopping" ? null : <span>
     {stage === "stopped" ? <button type="button" onClick={() => onResume(key)}>続ける</button> : <><Choose onChoose={files => onComplete(key, files)}/>
@@ -77,14 +78,14 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
         <small>{names(files)}</small>
         {(help || onTakeOut && numbers.length > 0) && <span>{help === "file" || help === "folder" ? <Choose folders={help === "folder"} onChoose={chosen => onComplete(key, chosen)}/> : help && <button type="button" onClick={() => onResume(key)}>{help === "send" ? "もう一度送る" : "もう一度読む"}</button>}
           {onTakeOut && numbers.length > 0 && <TakeOut files={files} onPress={() => onTakeOut(key, numbers)}/>}</span>}</li>)}</ul></details>}
-    {set > 0 && <details open={open}><summary>使わなかった画像 {set} 枚</summary><ul>
-      {aside.map(({key, reason, pictures}) => {
+    {[{title: "使わなかった画像", lines: unusedAside}, {title: "一覧から選んで使った画像", lines: usedAside}].map(({title, lines: own}) => own.length > 0 && <details key={title} open={open}><summary>{title} {total(own)} 枚</summary><ul>
+      {own.map(({key, reason, pictures}) => {
         const used = pictures.every(picture => picture.used);
         return <li key={`${key} ${reason}`}><p>{reason}</p><small className={styles.lines}>{names(pictures.map(({path, picture}) => picture ? `${path}（${picture}）` : path), "\n")}</small>
-          <span><button type="button" onClick={() => onUse(key, pictures.map(({id}) => id), !used)}>{label(pictures[0].why === "instead", used, pictures.length)}</button></span></li>;})}</ul></details>}
+          <span><button type="button" onClick={() => onUse(key, pictures.map(({id}) => id), !used)}>{label(pictures[0].why === "instead", used, pictures.length)}</button></span></li>;})}</ul></details>)}
     {lacking > 0 && <details open={open}><summary>ほかの画像にある染色がない画像 {lacking} 枚</summary><ul>
       {lacks.map(({key, stains: missing, images}) => <li key={`${key} ${missing.join()}`}><p>{missing.join("、")} がない</p><small>{names(images)}</small><span><Choose onChoose={chosen => onComplete(key, chosen)}/></span></li>)}</ul></details>}
-    {others > 0 && <details open={open && !count && !set}><summary>画像ではないファイル {others} 個</summary><ul>
+    {others > 0 && <details open={open && !count && !unusedAside.length}><summary>画像ではないファイル {others} 個</summary><ul>
       {notSent.length > 0 && <li><p>画像ではないので送っていない</p><small>{names(notSent)}</small></li>}
       {noImages.map(({key, files, numbers}) => <li key={key}><p>送ったファイルのうち、画像ではなかったもの</p><small>{names(files)}</small>{onTakeOut && <span><TakeOut files={files} onPress={() => onTakeOut(key, numbers)}/></span>}</li>)}</ul></details>}
     {unread.length > 0 && <details open={open}><summary>前の版で読めなかった画像 {unread.length} 枚</summary><ul>

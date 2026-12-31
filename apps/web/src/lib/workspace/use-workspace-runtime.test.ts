@@ -35,6 +35,15 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
 const message=(id="m1")=>({id,field_id:null,created:1,text:"",state:"answered" as const,reply:null,applicable:true,reasons:[],stage:null,effect:"none" as const});
 async function ask(runtime:ReturnType<typeof createWorkspaceRuntime>,goal:string,field?:string,trial=true){const response=await runtime.requestProposal(goal,field);await runtime.applyAnswer(response.message.id,trial,field);return response;}
 describe("functional workspace runtime",()=>{
+  it("loses no image that is left out in the moment in which something else begins",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(false);Object.assign(adapter,{selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
+    await runtime.load("w");let write:()=>void=()=>undefined;const answer=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementationOnce(async(...args:Parameters<typeof answer>)=>{await new Promise<void>(resolve=>{write=resolve;});return answer(...args);});
+    const left=runtime.excludeField("f1","blurred"),saved=runtime.saveResultDraft({} as never);  // as the page saves what it calculates by itself
+    await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalled());expect(adapter.excludeField).not.toHaveBeenCalled();
+    write();await saved;await left;
+    expect(adapter.excludeField).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+  });
   it("does not look for the nuclei of an image that was left out while its detection waited for its turn",async()=>{
     const {runtime,adapter,writeSpecification}=fixture(false),startWorkspaceRun=vi.fn(async()=>{throw new Error("nothing is to be detected");});
     Object.assign(adapter,{startWorkspaceRun,selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
