@@ -324,6 +324,30 @@ test("測定 of the image that is chosen uses that one: the others of the same d
   expect(state.runs).toHaveLength(2);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
+test("an image that is left out is not used with the others, and has its candidate when it is taken back",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),ids=["field-1","field-2","field-3"],used=()=>ids.filter(id=>inUse(state,id)),candidates=()=>cards(page).filter({hasText:"（候補）"});
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(candidates()).toHaveCount(3);
+  await cards(page).nth(2).click();await page.getByRole("button",{name:"この視野を除外",exact:true}).click();await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeVisible();
+  await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(used).toEqual(["field-1","field-2"]);
+  await cards(page).nth(2).click();await page.getByRole("button",{name:"この視野を戻す",exact:true}).click();await expect(candidates()).toHaveCount(1);await expect(cards(page).nth(2)).toContainText("（候補）");
+  expect(used()).toEqual(["field-1","field-2"]);expect(state.runs).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
+test("統計 after 測定 of one image says what is in use beside what waits, which is used or left out with one press",async({page,context})=>{
+  const state=await importWorkspace(page,context,{existing:true,find:()=>stained}),out=()=>state.entries.filter(entry=>entry.exclusion_reason).map(entry=>[entry.field_id,entry.exclusion_reason]);
+  await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles(["a.czi","b.czi","c.czi"].map(name=>chosenFile(name)));await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(3);
+  const statistics=page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}),waiting=page.getByRole("group",{name:"検出した輪郭",exact:true});
+  // Nothing is in use yet: to leave out all of them is no way on.
+  await statistics.click();await expect(waiting).toContainText("検出した輪郭：3 視野");await expect(waiting).not.toContainText("使用中");await expect(waiting.getByRole("button")).toHaveCount(1);
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"画像",exact:true}).click();await cards(page).nth(1).click();await page.getByRole("button",{name:"測定",exact:true}).click();await expect.poll(()=>inUse(state,"field-2")).toBe("c1");
+  await statistics.click();await expect(waiting.getByText("検出した輪郭：2 視野",{exact:true})).toBeVisible();await expect(waiting.getByText("使用中：1 視野",{exact:true})).toBeVisible();await expect(waiting.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true})).toBeVisible();
+  await waiting.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();await expect(waiting).toHaveCount(0);
+  await expect.poll(out).toEqual([["field-1","利用者が解析対象から除外"],["field-3","利用者が解析対象から除外"]]);
+  // The keyboard goes on where it is taken back, and what was found is there again.
+  const left=page.getByText("除外 2",{exact:true});await expect(left).toBeFocused();await left.click();await page.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();await expect(waiting).toContainText("検出した輪郭：2 視野");
+  expect(inUse(state,"field-1")).toBeUndefined();expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+});
+
 test("using the outlines leaves the colours that are shown",async({page,context})=>{
   const state=await importWorkspace(page,context,{existing:true,find:()=>({channels:["c1","c2","c3"].map(id=>({channel_id:id,label:id,stain:null})),likely:"c1"})});
   await open(page,"/workspace?id=w");await page.getByTestId("file-input").setInputFiles([chosenFile("a.czi")]);await expect(cards(page).filter({hasText:"（候補）"})).toHaveCount(1);

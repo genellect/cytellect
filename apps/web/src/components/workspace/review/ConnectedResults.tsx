@@ -96,14 +96,14 @@ export interface ConnectedResultsProps {
   /** 「必要な測定値を計算」: measures and adopts the fields given, those with neither a result nor a candidate (#326 D4). */
   onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
   /** The images without a measurement of any region. Only they can be left out here: an exclusion holds for all regions. */
-  leavable?:readonly string[];/** Those whose outlines are being looked for, or wait for it. */awaited?:readonly string[];onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;onTakeBack?:(fieldIds:string[])=>Promise<unknown>;
+  leavable?:readonly string[];/** Those whose outlines are being looked for, or wait for it. */awaited?:readonly string[];onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;/** Leaves out images whose outlines wait. */onLeaveOutCandidates?:(fieldIds:string[])=>Promise<unknown>;onTakeBack?:(fieldIds:string[])=>Promise<unknown>;
   /** Both wait for a detection that is under way, and are off only while another action runs. */
   leavingOff?:boolean;
   /** Reads the saved results again, where some could not be read. */
   onReadAgain?:()=>Promise<unknown>;
   /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
    * or still running (measuring other fields first would change what the run was made from), and its actions. */
-  candidates?:{fields:readonly string[];adoptable:boolean;actions:ReactNode}|null;
+  candidates?:{fields:readonly string[];/** Those of which nothing is in use, of any region. */leavable?:readonly string[];adoptable:boolean;actions:ReactNode}|null;
   /** The declared experiment design; its derived metadata replaces per-field typing (E-08). */
   experiment?:ExperimentDesign|null;
   /** Hash of the saved stratified design, from the API; a stratum's cohort is bound to it. */
@@ -201,7 +201,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onTakeBack,leavingOff=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onLeaveOutCandidates,onTakeBack,leavingOff=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -840,6 +840,11 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const inOrder=(parts:ReactNode[])=>narrow?parts.toReversed():parts;
   // An image that cannot be measured does not hold up the others: it is left out by name, by the researcher.
   const unmeasuredNames=onLeaveOut&&sources.length>0&&nothing.length>0&&<div>{nothing.length<rest.length&&<p>うち、どの領域の測定もない {nothing.length} 視野</p>}<NamedImages label="測定のない視野" fields={nothing} action={`この ${nothing.length} 視野を除外`} disabled={!!busy||leavingOff} buttonRef={leaveButton} onAction={()=>change("解析対象を更新中…",()=>onLeaveOut(nothing.map(item=>item.fieldId)))}/></div>;
+  // Outlines that wait beside images in use can be used too, or their images left out: with neither, nothing is compared. An exclusion
+  // holds for all regions: it is not offered where something of the images is in use.
+  const inUse=items.filter(item=>!item.excluded&&item.result).length,waitingAlone=inUse>0&&!!candidates?.leavable&&unadopted.every(item=>candidates.leavable!.includes(item.fieldId));
+  const candidateGroup=()=><div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{inUse>0&&<p>使用中：{inUse} 視野</p>}{candidates?.actions}
+    {waitingAlone&&onLeaveOutCandidates&&<button type="button" disabled={!!busy||disabled||leavingOff} onClick={()=>change("解析対象を更新中…",()=>onLeaveOutCandidates(unadopted.map(item=>item.fieldId)))}>この {unadopted.length} 視野を除外</button>}</div>;
   const leftOutNames=!demo&&onTakeBack&&leftOut.length>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {leftOut.length}</summary>
         {[...new Set(leftOut.map(item=>item.reason??""))].map(reason=>{const own=leftOut.filter(item=>(item.reason??"")===reason);
           return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={!!busy||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>;
@@ -925,7 +930,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       </>}
       {savedNote&&<p role="status" className={styles.demoNote}>{savedNote}</p>}
       {!!saved&&!!beside[`zip:${saved.job}`]&&<p role="status" className={styles.figureHint}>{beside[`zip:${saved.job}`]}</p>}
-      {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>}
+      {!demo&&unadopted.length>0&&(remaining?.kind!=="candidates"||!!saved&&!pending)&&candidateGroup()}
       {/* Only the fields with neither a result nor a candidate are measured here; candidates are never adopted by it. */}
       {unmeasured.length>0&&<><p role="status">{unmeasuredText(rest.length,expected.length)}</p>{nucleolarBasis&&onPrepareMissing&&!candidates?.adoptable&&<p>核小体：{nucleolarBasis}から検出します。画像の「設定」で別の染色に変えられます。</p>}{onPrepareMissing&&!candidates?.adoptable&&<button disabled={!!busy||disabled} onClick={()=>{setBusy("必要な測定値を計算中…");void onPrepareMissing(unmeasured.map(item=>item.fieldId)).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));}}>必要な測定値を計算</button>}
         {!narrow&&unmeasuredNames}</>}
@@ -947,7 +952,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
         {/* A condition without a result keeps the result's card and figure frame in place: its name and 計算 (plan 4.1). */}
         <div className={styles.resultGrid} data-columns={busy||demo?2:1}>
           <section className={`${styles.summary} ${styles.pendingCard}`} aria-label="選択中の条件" aria-busy={!!doing}><h3>{choiceLabel}</h3>
-            {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?<div className={styles.candidates} role="group" aria-label="検出した輪郭"><p role="status">検出した輪郭：{unadopted.length} 視野</p>{candidates?.actions}</div>:remaining?<RemainingLine work={remaining} onOpen={()=>remaining.kind==="unread"?onReadAgain&&change("読み込み中…",onReadAgain):onImages?.()}/>:mode==="statistics"||ready?
+            {doing?<p role="status">{doing}{!demo&&!!busy&&<> · <Elapsed/></>}</p>:demo?(unrecorded===choiceKey||(!recordedChoice(condition)&&!positivityMissing))&&<p role="status">{showcaseNotices.showcase_action_not_recorded}</p>:remaining?.kind==="candidates"?candidateGroup():remaining?<RemainingLine work={remaining} onOpen={()=>remaining.kind==="unread"?onReadAgain&&change("読み込み中…",onReadAgain):onImages?.()}/>:mode==="statistics"||ready?
               // 計算 saves the settings itself. Pressing it leaves the settings without the save on leaving them, which
               // would hold the workspace busy (and the button disabled) while the click lands.
               <button className={styles.primary} data-calculate="" disabled={!ready} onMouseDown={event=>event.preventDefault()} onClick={()=>void calculate()}>計算</button>:onStatistics&&<button type="button" onClick={onStatistics}>統計で計算</button>}</section>

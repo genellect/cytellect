@@ -84,7 +84,7 @@ describe("functional workspace runtime",()=>{
     const {runtime,adapter}=fixture(),row=(id:string,more:Partial<SelectionEntry>={}):SelectionEntry=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null,...more});
     let entries=[row("a"),row("nuclei only",{target_revisions:{nuclei:"r1"}}),row("one",{revision_id:"r2"}),row("out",{exclusion_reason:"ピントが合わない"}),row("b")];
     Object.assign(adapter,{selection:()=>({version:1,entries})});await runtime.load("w");
-    const all=entries.map(entry=>entry.field_id!);expect(all.filter(id=>runtime.withoutMeasurement(id))).toEqual(["a","b"]);
+    const all=entries.map(entry=>entry.field_id!);expect(all.filter(id=>runtime.withoutMeasurement(id))).toEqual(["a","b"]);expect(all.filter(id=>runtime.unused(id))).toEqual(["a","b"]);
     entries=[...entries.slice(0,4),row("b",{revision_id:"r3"})];  // measured on another screen meanwhile
     await runtime.leaveOutUnmeasured(["a","b","nuclei only"]);
     expect(adapter.excludeField.mock.calls).toEqual([["w",["e-a"],"測定がないため、利用者が除外"]]);
@@ -1583,7 +1583,9 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     run.adapter.selection.mockImplementation(()=>({version:2,entries:[{id:"f2",field_id:"f2",revision_id:null,exclusion_reason:"ピントが合わない"}]}) as never);
     await run.runtime.excludeField("f2","ピントが合わない");
     expect(run.runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
+    // The images that are counted are named, and no other: nobody approved the outlines of the one that is out.
+    run.acceptWorkspaceRun.mockImplementationOnce(async()=>({id:"part",workspace_id:"w",spec_version:1,target:"nuclei",state:"adopted" as const,created:1,updated:2,steps:[]}));
     await run.runtime.acceptRun("nuclei");
-    expect(run.acceptWorkspaceRun).toHaveBeenCalledExactlyOnceWith("w","preview");
+    expect(run.acceptWorkspaceRun.mock.calls).toEqual([["w","preview",["f1","f3"],undefined]]);
   });
 });

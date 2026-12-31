@@ -566,7 +566,8 @@ review route `/workspace-review` (the workspace without its session gate) redire
   the acquisition is compared from the files' records ([Acquisition records](methods.md#acquisition-records-100)) and its
   differences are said above the result, and nuclei without an established nucleolus are kept as missing under
   `unresolved-as-missing/1.0.0` and counted in the result's n. Outlines not yet adopted are offered in the result's
-  place (「検出した輪郭：3 視野」 with the action that adopts them, or the reason it cannot and the next step), apart from
+  place (「検出した輪郭：3 視野」 with the action that adopts them, or the reason it cannot and the next step; where other images are in use,
+  「使用中：1 視野」 beside it and 「この 3 視野を除外」 as the second way, unless another region of these images is in use), apart from
   fields not yet measured (「画像：未測定 3 視野 →」, requirement U05). For nucleoli not yet measured, the line beside
   「必要な測定値を計算」 says what they will be detected from (「NPM1 の陽性領域」 when the files record NPM1, UBF or FBL,
   else 「Hoechst の暗い部分」; requirement A02); the image says it beside their count. 「必要な測定値を計算」 measures only the fields with

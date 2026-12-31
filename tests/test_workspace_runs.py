@@ -662,9 +662,10 @@ def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing)
     assert earlier() == ["found-nucleoli"]
     assert growing.ask("POST", f"runs/{run}/accept", {"target": "cell"}, status=422) == {"detail": "analysis_run_target_mismatch"}
     growing.exclude(2)
-    taken = growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"})
+    named = {"target": "nuclei", "field_ids": [fid]}
+    taken = growing.ask("POST", f"runs/{run}/accept", named)
     assert row() == {"nuclei": "found-nuclei"} and [step["target"] for step in taken["steps"]] == ["nuclei"] and "kept" not in taken
-    assert growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"}) == taken
+    assert growing.ask("POST", f"runs/{run}/accept", named) == taken
     growing.exclude(2, reason=None)
     assert [step["target"] for step in growing.ask("GET", f"runs/{run}")["steps"]] == ["nucleoli"] and earlier() == ["found-nucleoli"]
     # Of nuclei that are corrected since they say nothing: the screen that opens does not have them, until the nuclei are those again.
@@ -677,7 +678,7 @@ def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing)
         growing.ask("POST", "selection", selection)
         assert [step["target"] for step in growing.ask("GET", "runs/current")["steps"]] == shown
         assert [step["target"] for one in growing.ask("GET", "runs/waiting") for step in one["steps"]] == shown
-    # Nor does it matter that the image was left out when its nuclei were used.
+    # Nor does it matter that the image was left out when its nuclei were used, by its name.
     assert store.one(workspace_analysis_runs, id=run)["selection_snapshot"]["entries"][0]["exclusion_reason"] == "out of focus"
     used = growing.ask("POST", f"runs/{run}/accept")
     assert row() == {"nuclei": "found-nuclei", "nucleoli": "found-nucleoli"} and "kept" not in used
@@ -694,12 +695,10 @@ def test_an_image_that_was_left_out_and_taken_back_has_what_was_found_of_it(grow
     if before == "alone":
         growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[2]]})
         assert growing.waiting() == [(run, {3, 4})]
-    elif before == "with the others":
+    elif before == "with the others":  # nobody approved its own: they wait
         growing.ask("POST", f"runs/{run}/accept")
+        assert growing.adopted() == {2, 3} and growing.waiting() == [(run, {4})]
     growing.exclude(4, reason=None)
-    if before == "with the others":  # its outlines were used with those of the others, while it stayed out
-        assert growing.waiting() == [] and growing.adopted() == {2, 3, 4}
-        return
     assert 4 in growing.waiting()[0][1] and 4 in {width for width, fid in growing.fields.items() if fid in {
         step["field_id"] for step in growing.ask("GET", "runs/current")["steps"]}}
     growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]})
@@ -775,16 +774,22 @@ def test_only_newer_outlines_of_the_same_family_keep_a_field_from_a_run(growing,
     assert row()["target_revisions"] == (before if keeps else {**before, ran: "found"})
 
 
-def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unusable(growing):
-    """Nor its own: it stays out, and has them when it is taken back. A comparison is made of all its images, and refuses it (same_sources)."""
+@pytest.mark.parametrize("named", [False, True])
+def test_an_image_that_was_left_out_does_not_make_the_outlines_of_the_others_unusable(growing, named):
+    """Its own are not used with them, whether the request names the others or no image: they wait for a person who sees them. A comparison
+    is made of all its images, and refuses it (same_sources)."""
     growing.add(3, 4)
     run = growing.start(3, 4)
     growing.finish()
     growing.exclude(4)
-    assert growing.ask("POST", f"runs/{run}/accept")["state"] == "adopted"
+    used = growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[3]]} if named else None)
+    assert used["state"] == "adopted" and [step["field_id"] for step in used["steps"]] == [growing.fields[3]]
     rows = {row["field_id"]: row for row in growing.ask("GET", "selection")["entries"]}
-    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, True]
+    assert [bool(rows[growing.fields[width]]["revision_id"]) for width in (3, 4)] == [True, False]
     assert [rows[growing.fields[width]]["exclusion_reason"] for width in (3, 4)] == [None, "out of focus"]
+    # Only the image that is out is left: without a name nothing is asked for, by its name it is used.
+    assert growing.ask("POST", f"runs/{run}/accept", status=409) == {"detail": "workspace_selection_changed"}
+    assert growing.ask("POST", f"runs/{run}/accept", {"field_ids": [growing.fields[4]]})["state"] == "adopted" and growing.adopted() == {3, 4}
 
 
 @pytest.mark.parametrize("state", ["failed", "succeeded"])

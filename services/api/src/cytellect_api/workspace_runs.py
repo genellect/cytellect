@@ -94,7 +94,7 @@ class WorkspaceRunRequest(RegionModel):
 
 
 class RunAcceptance(RegionModel):
-    """`field_ids`: the images whose results are used; without them, all of the run. `target`: the region that is used, with those it is
+    """`field_ids`: the images whose results are used; without them, all of the run that are not left out. `target`: the region that is used, with those it is
     made from; without it, all that the run found."""
     field_ids: list[Id] | None = Field(default=None, min_length=1)
     target: Target | None = None
@@ -887,12 +887,21 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/accept")
     def accept_run(wid: str, run_id: str, who: Owner, body: Checked[RunAcceptance | None] = None):
-        """Uses what the run found. Of some of its images, or of one region, alone, that leaves it as an adopted run of its own, and the
-        rest waits as before: nothing is computed for it."""
+        """Uses what the run found of the images that are named. Without a name these are the ones that are not left out: nobody approved the
+        outlines of an image that is out. Some of its images, or one region, leave the run as an adopted run of their own, and the rest
+        waits as before: nothing is computed for it."""
         owned_run(wid, run_id, who)
         chosen, region = set(body.field_ids or ()) if body else set(), body.target if body else None
-        part = f"{run_id}/{hashlib.sha256(json.dumps([sorted(chosen), region]).encode()).hexdigest()}" if chosen or region else ""
         with store.transaction() as conn:
+            current = selection_at(conn, wid)
+            if not chosen:
+                there = {step["field_id"] for step in conn.execute(select(workspace_analysis_runs.c.steps).where(
+                    workspace_analysis_runs.c.id == run_id, workspace_analysis_runs.c.state != "adopted")).scalar() or ()}
+                counted = there - {fid for fid, row in rows_by_field(current).items() if row.get("exclusion_reason")}
+                if there and not counted:
+                    raise HTTPException(409, "workspace_selection_changed")
+                chosen = counted if counted != there else chosen
+            part = f"{run_id}/{hashlib.sha256(json.dumps([sorted(chosen), region]).encode()).hexdigest()}" if chosen or region else ""
             taken = conn.execute(select(workspace_analysis_runs).where(
                 workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.request_id == part)).mappings().first() if part else None
             if taken:  # An answer that was lost is asked for again.
@@ -914,10 +923,8 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 return (not chosen or step["field_id"] in chosen) and (not region or step["target"] in regions)
             left = [step for step in run["steps"] if not used(step)]
             run = {**run, "steps": [step for step in run["steps"] if used(step)]}
-            # What became of an image that was left out since holds up none of the others.
-            current = selection_at(conn, wid)
-            out = {fid for fid, row in rows_by_field(current).items() if row.get("exclusion_reason")}
-            asked = [step for step in run["steps"] if step["field_id"] not in out]
+            # Only what is used counts: what became of another image of the run holds up none of these.
+            asked = run["steps"]
             if any(step.get("background_pending") for step in asked):
                 raise HTTPException(409, "analysis_run_background_required")
             if run["state"] != "succeeded" and not (run["state"] == "failed" and asked and all(step["state"] in ("succeeded", "reused") for step in asked)):
@@ -930,15 +937,12 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             ):
                 raise HTTPException(409, "analysis_spec_changed")
             # Outlines that a field was given since the run began (a correction, another window) are newer than the run's: it keeps them,
-            # and the others are adopted. A field that was left out since stays out, and has its outlines when it is taken back.
+            # and the others are adopted.
             assignments, own = assignments_at(conn, wid), {step["field_id"] for step in run["steps"]}
             kept = {fid for fid, present in newer_outlines(conn, run, current, own).items() if present}
-            if changed := same_for_fields(run, current, assignments, own - kept - out, conn):
+            if changed := same_for_fields(run, current, assignments, own - kept, conn):
                 raise HTTPException(409, changed)
-            unusable = {step["field_id"] for step in run["steps"] if step["field_id"] in out and (
-                step["state"] not in ("succeeded", "reused") or step.get("background_pending") or step.get("nuclear_channel"))}
-            unusable |= {fid for fid in own & out - kept - unusable if same_for_fields(run, current, assignments, [fid], conn)}
-            steps = [step for step in run["steps"] if step["field_id"] not in kept | unusable]
+            steps = [step for step in run["steps"] if step["field_id"] not in kept]
             entries = [dict(entry) for entry in current["entries"]]
             of_field = {entry["field_id"]: entry for entry in reversed(entries) if entry.get("field_id")}
             if any(step["field_id"] not in of_field for step in steps):  # read in another way since: the outlines belong to the old image
