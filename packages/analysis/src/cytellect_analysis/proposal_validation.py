@@ -10,6 +10,7 @@ import re
 
 from pydantic import ValidationError
 
+from .colour_identity import marker_of
 from .experiment_design import _clean as _clean_label
 from .proposal_contracts import (
     INTENSITY_METRICS,
@@ -277,7 +278,7 @@ def _marker_chosen_by_researcher(context: ProposalContext, channel: str, stain: 
     if saved is not None and saved.channel == channel and getattr(saved.detector, "source", None) == "marker":
         return True
     said = f"{context.goal}\n{context.previous_goal}".casefold()
-    return any(name in said for name in (*RESEARCHER_MARKER_NAMES, stain.casefold()))
+    return any(name in said for name in (*RESEARCHER_MARKER_NAMES, marker_of(stain)))
 
 
 def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_version: str) -> ValidatedProposal:
@@ -316,7 +317,7 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             # marker identity never blocks generic raw intensity measurements.
             needs_confirmation.append(channel.token)
     nuclear = [token for token, role in roles.items() if role == "nuclear"]
-    ncl = {token for token, channel in known.items() if channel.stain and channel.stain.casefold() in NCL_STAINS}
+    ncl = {token for token, channel in known.items() if marker_of(channel.stain) in NCL_STAINS}
     if draft.recipe in ("nuclear-intensity", "nuclear-ncl") and len(nuclear) != 1:
         codes.append("proposal_one_nuclear_channel_required")
     # Nucleoli the run will use: the draft's own definition, or the current one when the draft keeps processing.
@@ -368,8 +369,8 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
             elif source == "ncl" and candidate.channel not in ncl:
                 codes.append("proposal_processing_ncl_channel_invalid")
             elif source == "marker" and (actual is None or not actual.stain
-                    or actual.stain.casefold() not in NUCLEOLAR_MARKER_STAINS
-                    or (actual.stain.casefold() in RESEARCHER_NAMED_MARKER_STAINS
+                    or marker_of(actual.stain) not in NUCLEOLAR_MARKER_STAINS
+                    or (marker_of(actual.stain) in RESEARCHER_NAMED_MARKER_STAINS
                         and not _marker_chosen_by_researcher(context, candidate.channel, actual.stain))):
                 codes.append("proposal_processing_marker_not_established")
         if processing.signal is not None and roles.get(processing.signal.channel) != "measure":
@@ -383,7 +384,7 @@ def validate_draft(context: ProposalContext, raw: object, *, model: str, prompt_
     gate = draft.gfp_selection
     if gate is not None:
         acquired = known.get(gate.channel)
-        if acquired is None or (acquired.stain or "").casefold() not in {"gfp", "egfp"}:
+        if acquired is None or marker_of(acquired.stain) not in {"gfp", "egfp"}:
             codes.append("proposal_gfp_channel_not_established")
         if gate.unit == "nucleus" and len(nuclear) != 1:
             codes.append("proposal_one_nuclear_channel_required")

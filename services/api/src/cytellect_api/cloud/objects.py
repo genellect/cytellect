@@ -70,9 +70,14 @@ def field_key(lab: str, workspace: str, field: str, attempt: str, name: str) -> 
     return f"{workspace_prefix(lab, workspace)}fields/{_numbers(field, attempt)}/{name}.cyz"
 
 
+def import_prefix(lab: str, workspace: str, import_: str) -> str:
+    """Of the files of an import that are packed."""
+    return f"{workspace_prefix(lab, workspace)}imports/{_numbers(import_)}/"
+
+
 def import_key(lab: str, workspace: str, import_: str, attempt: str, number: int) -> str:
     """A file that a researcher chose, by its place in the list of the files of its import."""
-    return f"{workspace_prefix(lab, workspace)}imports/{_numbers(import_, attempt)}/{_place(number)}.cyz"
+    return f"{import_prefix(lab, workspace, import_)}{_numbers(attempt)}/{_place(number)}.cyz"
 
 
 def table_key(lab: str, workspace: str, table: str, name: str) -> str:

@@ -5,7 +5,7 @@
 .report.report ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
 .report li{border-left:3px solid #cfd6df;padding:0 0 0 12px}
 .report li p:first-child{color:#1c2330}
-.report small{display:block;font-size:13px;overflow-wrap:anywhere}
+.report small{display:block;font-size:13px;overflow-wrap:anywhere}.report .lines{white-space:pre-line}
 .report li>span,.stopped>span{display:inline-flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .stopped{background:#f3f6fb;border:1px solid #d5deea;border-radius:8px;padding:10px 12px;color:#1c2330}
 .report.report button{font:inherit;background:#fff;color:#1c2330;border:1px solid #cfd6df;border-radius:8px;padding:0 12px;min-height:32px;cursor:pointer}

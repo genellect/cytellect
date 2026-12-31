@@ -206,7 +206,7 @@ test("the table of a field whose values are being read, or could not be, does no
   // The field is read again when it is opened again, and nothing is left of the failure.
   lost=false;await open("視野 1");await open("視野 2");
   await expect(side.locator("tbody tr").first()).toContainText("211");
-  await expect(page.getByRole("button",{name:"この視野を除外",exact:true})).toHaveCount(0);
+  await expect(side.getByText("測定値を読み込めません。",{exact:true})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });
 

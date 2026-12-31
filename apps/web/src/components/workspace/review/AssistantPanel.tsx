@@ -105,10 +105,10 @@ function Waiting() {
   return <p className={styles.messageState} aria-live="off">{waitingText(elapsed / 1000)}</p>;
 }
 
-/** The fields a run request covers: 「選択した視野 · A01」 or 「全視野 · 2 視野 · 対象外 1」. */
+/** The fields a run request covers: 「選択した視野 · A01」 or 「全視野 · 2 視野 · 除外 1」. */
 export function targetValue(targets: RunTargets): string {
   if (targets.scope === "selected") return `選択した視野 · ${targets.fields[0]?.label ?? "未選択"}`;
-  return `全視野 · ${targets.fields.length} 視野${targets.excluded ? ` · 対象外 ${targets.excluded}` : ""}`;
+  return `全視野 · ${targets.fields.length} 視野${targets.excluded ? ` · 除外 ${targets.excluded}` : ""}`;
 }
 /** The same as one state: 「対象：全視野 · 2 視野」. */
 export const targetText = (targets: RunTargets) => `対象：${targetValue(targets)}`;

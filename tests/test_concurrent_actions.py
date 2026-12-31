@@ -402,8 +402,9 @@ def test_a_cancelled_run_starts_nothing(tmp_path):
     assert {job["state"] for job in store.rows(jobs, workspace_id=wid)} <= {"cancelled"}
 
 
-def test_an_image_is_either_adopted_or_excluded(tmp_path):
-    """Scene 20: the results of a run are adopted while another tab excludes its image."""
+def test_an_image_that_is_left_out_while_its_results_are_adopted_loses_neither(tmp_path):
+    """Scene 20: the results of a run are adopted while another tab excludes its image. The outlines are its own and are adopted either way. An
+    exclusion that was saved stays; one that was asked for with the selection of before is refused, and says so."""
     client, store, wid = started(tmp_path)
     fids, request = ready_to_run(client, wid, images=4)
     path = f"/v1/workspaces/{wid}/selection"
@@ -420,8 +421,9 @@ def test_an_image_is_either_adopted_or_excluded(tmp_path):
         answers.append(told(responses))
         entry = next(entry for entry in client.get(path).json()["entries"] if entry["field_id"] == fid)
         saved.append([key for key in ("revision_id", "exclusion_reason") if entry[key]])
-        expected.append(["revision_id" if responses[0].is_success else "exclusion_reason"])
-    assert answers == [{(200, None): 1, (409, "workspace_selection_changed"): 1}] * 4
+        expected.append(["revision_id", "exclusion_reason"] if responses[1].is_success else ["revision_id"])
+        assert responses[0].is_success
+    assert all(answer in ({(200, None): 2}, {(200, None): 1, (409, "workspace_selection_changed"): 1}) for answer in answers)
     assert saved == expected
 
 

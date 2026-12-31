@@ -1446,7 +1446,10 @@ It also changes no detection or measurement: a workspace run's candidates are ad
 `primary_outcome`. A difference in any other item of the spec refuses them (`analysis_spec_changed`), as before; content
 decides, not the spec version. (2026-12-25) Of the stains and of what is adopted or excluded, only the run's own fields
 count (`same_for_fields`): an analysis grows over several days, and saving the stains of a new image neither closes the
-candidates of the others nor stops a run that is under way. A change in one of the run's fields refuses the run
+candidates of the others nor stops a run that is under way. (2026-12-31) Nor does it count that one of the run's fields was left out
+since: the outlines of an image do not depend on the others, so those of the rest are adopted, also when that field had failed, and
+the field stays out with its own outlines. A comparison is made of all its images, and is out of date after it (`same_sources`). Any other
+change in one of the run's fields refuses the run
 (`channel_assignments_changed`, `workspace_selection_changed`); a step still waiting fails for that field alone.
 (2026-12-21, plan §13.14 of fast and intuitive analysis) A later run reuses one step of an
 earlier run when that step finished and its own request is the same: the recipe with its parent revisions, the measurement

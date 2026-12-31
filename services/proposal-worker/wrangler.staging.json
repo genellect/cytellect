@@ -32,7 +32,10 @@
     "USER_PROPOSAL_USD_MONTH": "5",
     "LEGACY_INVITATIONS": "true",
     "WEB_ENVIRONMENT": "staging",
-    "WEB_APP_ORIGIN": "${APP_ORIGIN}"
+    "WEB_APP_ORIGIN": "${APP_ORIGIN}",
+    "HOSTED_API_TOKEN_SHA256": "",
+    "LAB_PROPOSAL_USD_MONTH": "0",
+    "LAB_HOURLY_REQUESTS": "0"
   },
   "observability": {"enabled": false}
 }

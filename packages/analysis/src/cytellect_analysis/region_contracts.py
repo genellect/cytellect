@@ -6,7 +6,7 @@ scientific models in ``regions`` remain strict, with explicit tuple conversion.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import (
     AfterValidator,
@@ -415,6 +415,11 @@ def validate_nuclear_role_evidence(recipe: RegionRecipeType, image_info: RegionI
 class RegionBackground(RegionModel):
     polygon: Annotated[list[Point], Field(min_length=3, max_length=1000)]
     confirmed: Literal[True]
+
+
+# The reason of an image that the researcher left out with all others of which no region is measured (api-adapter.ts). Methods and the legend tell them.
+NOT_MEASURED: Final = "測定がないため、利用者が除外"
+NOTHING_MEASURED: Final = "left_out_without_measurement"  # how many of them, in the counts of a comparison
 
 
 class RegionExclusion(RegionModel):

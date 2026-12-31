@@ -255,6 +255,8 @@ def test_a_missing_setting_stops_the_start_and_only_its_name_is_shown(run, tmp_p
     *(("staging", "CYTELLECT_GPU_CONTAINERS", value) for value in ("-1", "4 ", "many")),
     # test_cloud_identity.py has the other key sets that are refused.
     *(("production", "CYTELLECT_IDENTITY_KEYS", value) for value in ("a-secret", "{}", '{"keys": []}')),
+    # Too short to be random enough, or no key at all: what the relay knows of it is a plain setting.
+    *(("staging", "CYTELLECT_PROPOSAL_TOKEN", value) for value in ("a-secret", "k" * 42, "k" * 42 + " ", "k" * 43 + "\n", "k" * 201)),
     *(("production", "CYTELLECT_DESKTOP_OWNER", value) for value in ("true", "True")),
 ])
 def test_a_setting_of_another_form_stops_the_start_and_its_value_is_not_shown(

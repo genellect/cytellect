@@ -35,7 +35,7 @@ from ..db import (
 from ..files import StoredFileDamaged
 from ..import_book import Book, GivenBack, with_facts, written
 from ..stored_arrays import kept_files
-from . import job_queue
+from . import job_queue, originals
 from .arrivals import all_copies, content_in, entries_of, note
 from .objects import UUID, belongs, field_key
 from .outputs import missing
@@ -316,6 +316,8 @@ def read(store: Store, job: Mapping[str, Any], asked: Mapping[str, Any]) -> dict
     what, given = next(iter(asked.items())) if len(asked) == 1 else ("", None)
     if what == "addresses" and isinstance(given, list):
         return {"files": _addresses(store, job, given)}
+    if what == "pack":  # After the end (originals.py).
+        return originals.offered(store, job, given)
     if not isinstance(given, dict):
         raise ValueError("invalid_request_parameters")
     if what == "ask" and given["part"] == "record":
@@ -330,6 +332,8 @@ def read(store: Store, job: Mapping[str, Any], asked: Mapping[str, Any]) -> dict
         with store.read() as conn:  # Asked again since the answer was lost, nothing is looked at anew.
             answer = _answer_of(conn, job, given["number"])
         return {"more": answer if answer is not None else CloudBook(store, job, number=given["number"], seconds=seconds_of(given.get("seconds"))).exchange(given)}
+    if what == "packed":
+        return originals.exchanged(store, job, given.get("files"), seconds_of(given.get("seconds")))
     raise ValueError("invalid_request_parameters")
 
 

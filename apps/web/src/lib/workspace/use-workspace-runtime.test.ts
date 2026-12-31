@@ -23,7 +23,7 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
     editMask:vi.fn(async(_workspace:string,_source:SavedResult,recipe:Recipe)=>{const saved=result(`edit${++serial}`);revisions.set(saved.revision,recipe);adopted.set(target(recipe),saved);return saved;}),
     selectRevision:vi.fn(async(_workspace:string,id:string)=>{const saved=result(id);adopted.set(target(revisions.get(id)!),saved);return saved;}),
     draft:vi.fn(async()=>({proposal:{draft:{recipe:"nuclear-intensity",channels:[],metrics:[],statistics:{kind:"descriptive",test:null,omnibus:null,association:null},figures:[],missing_information:[],reference_ids:[],rationale:"fixture",processing:{version:"1.0.0",nuclei:{channel:"c4",detection_max_side_px:null,detector:{engine:"fiji-stardist-2d",model:"Versatile (fluorescent nuclei)",probability:.65,nms:.3,percentile_low:1,percentile_high:99.8}},nucleoli:null,signal:null}},needs_confirmation:[]} as ValidatedProposal,message:message()})),
-    removeImports:vi.fn<(workspace:string,ids:readonly string[])=>Promise<void>>(async()=>undefined),excludeField:vi.fn<(workspace:string,id:string,reason:string|null)=>Promise<void>>(),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
+    removeImports:vi.fn<(workspace:string,ids:readonly string[])=>Promise<void>>(async()=>undefined),excludeField:vi.fn<(workspace:string,id:string|readonly string[],reason:string|null)=>Promise<void>>(),create:vi.fn(async()=>({id:"w",title:"fixture"})),recordEffect:vi.fn<(workspace:string,id:string,effect:string)=>Promise<null>>(async()=>null),listMessages:vi.fn<(workspace:string)=>Promise<AssistantMessage[]>>(async()=>[]),selection:vi.fn(():{version:number;entries:SelectionEntry[]}|null=>({version:1,entries:[]})),
     warmEngine:vi.fn<(workspace:string)=>Promise<void>>(async()=>undefined),
   };
   let spec=initialSpecification;
@@ -35,6 +35,62 @@ function fixture(withResult=true,initialSpecification:import("./use-workspace-ru
 const message=(id="m1")=>({id,field_id:null,created:1,text:"",state:"answered" as const,reply:null,applicable:true,reasons:[],stage:null,effect:"none" as const});
 async function ask(runtime:ReturnType<typeof createWorkspaceRuntime>,goal:string,field?:string,trial=true){const response=await runtime.requestProposal(goal,field);await runtime.applyAnswer(response.message.id,trial,field);return response;}
 describe("functional workspace runtime",()=>{
+  it("loses no image that is left out in the moment in which something else begins",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(false);Object.assign(adapter,{selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
+    await runtime.load("w");let write:()=>void=()=>undefined;const answer=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementationOnce(async(...args:Parameters<typeof answer>)=>{await new Promise<void>(resolve=>{write=resolve;});return answer(...args);});
+    const left=runtime.excludeField("f1","blurred"),saved=runtime.saveResultDraft({} as never);  // as the page saves what it calculates by itself
+    await vi.waitFor(()=>expect(writeSpecification).toHaveBeenCalled());expect(adapter.excludeField).not.toHaveBeenCalled();
+    write();await saved;await left;
+    expect(adapter.excludeField).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+  });
+  // A press that asked again without a pause stopped the whole tab here: this test then does not fail, it never ends.
+  it("lets go on what it waits for when an image is left out while a detection still waits behind another save",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(false),startWorkspaceRun=vi.fn(async()=>{throw new Error("not reached");});
+    Object.assign(adapter,{startWorkspaceRun,selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
+    await runtime.load("w");const writes:Array<()=>void>=[],answer=writeSpecification.getMockImplementation()!;
+    const held=async(...args:Parameters<typeof answer>)=>{await new Promise<void>(resolve=>{writes.push(resolve);});return answer(...args);};
+    writeSpecification.mockImplementationOnce(held).mockImplementationOnce(held);
+    runtime.requestMetric({metric:"area_px"} as never);await vi.waitFor(()=>expect(writes).toHaveLength(1));
+    const saved=runtime.saveResultDraft({} as never),detected=runtime.detectNuclei(["f1"]).catch(()=>undefined);
+    writes[0]();await vi.waitFor(()=>expect(writes).toHaveLength(2));
+    const left=runtime.excludeField("f1","blurred");await new Promise(resolve=>setTimeout(resolve,20));expect(adapter.excludeField).not.toHaveBeenCalled();
+    writes[1]();await saved;await left;await detected;
+    expect(adapter.excludeField).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,data:{fields:[expect.objectContaining({exclusionReason:"blurred"})]}});
+  });
+  it("does not look for the nuclei of an image that was left out while its detection waited for its turn",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(false),startWorkspaceRun=vi.fn(async()=>{throw new Error("nothing is to be detected");});
+    Object.assign(adapter,{startWorkspaceRun,selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
+    await runtime.load("w");let write:()=>void=()=>undefined;const answer=writeSpecification.getMockImplementation()!;
+    writeSpecification.mockImplementationOnce(async(...args:Parameters<typeof answer>)=>{await new Promise<void>(resolve=>{write=resolve;});return answer(...args);});
+    runtime.requestMetric({metric:"area_px"} as never);await vi.waitFor(()=>expect(runtime.saving).toBe(true));
+    const left=runtime.excludeField("f1","blurred");await new Promise(resolve=>setTimeout(resolve,20));const detected=runtime.detectNuclei(["f1"]);
+    write();await left;await detected;
+    expect(startWorkspaceRun).not.toHaveBeenCalled();expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
+  });
+  it.each([1,3])("leaves out %i images that a stopped detection had not begun, or was at",async count=>{
+    const ids=Array.from({length:count},(_,index)=>`f${index+1}`),{runtime,adapter,recipe,loadPreview}=fixture(false),read=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async()=>{const value=await read();return {...value,fields:ids.map(id=>({...value.fields[0],id}))};});
+    const run=(state:string)=>({id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,steps:ids.map((id,index)=>({field_id:id,target:"nuclei",state:index?"queued":"running",revision_id:null,job_id:null,recipe,error:null}))});
+    let end:()=>void=()=>undefined;const ended=new Promise<void>(resolve=>{end=resolve;});adapter.excludeField.mockResolvedValue(undefined);
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run("running")),waitWorkspaceRun:vi.fn(async()=>{await ended;return run("cancelled");}),cancelWorkspaceRun:vi.fn(async()=>end()),currentRun:vi.fn(async()=>undefined),
+      selection:()=>({version:1,entries:ids.map(id=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null}))})});
+    await runtime.load("w");const detection=runtime.detectNuclei(ids).catch(()=>undefined);await vi.waitFor(()=>expect(runtime.getSnapshot().progress.f1).toBe("検出中"));
+    expect(ids.filter(id=>runtime.withoutMeasurement(id))).toEqual([]);
+    runtime.stop();await detection;expect(ids.filter(id=>runtime.withoutMeasurement(id))).toEqual(ids);
+    await runtime.leaveOutUnmeasured(ids);expect(adapter.excludeField.mock.calls).toEqual([["w",ids.map(id=>`e-${id}`),"測定がないため、利用者が除外"]]);
+  });
+  it("leaves out only images of which no region was measured, by what is saved when it does so",async()=>{
+    const {runtime,adapter}=fixture(),row=(id:string,more:Partial<SelectionEntry>={}):SelectionEntry=>({id:`e-${id}`,field_id:id,revision_id:null,exclusion_reason:null,...more});
+    let entries=[row("a"),row("nuclei only",{target_revisions:{nuclei:"r1"}}),row("one",{revision_id:"r2"}),row("out",{exclusion_reason:"ピントが合わない"}),row("b")];
+    Object.assign(adapter,{selection:()=>({version:1,entries})});await runtime.load("w");
+    const all=entries.map(entry=>entry.field_id!);expect(all.filter(id=>runtime.withoutMeasurement(id))).toEqual(["a","b"]);
+    entries=[...entries.slice(0,4),row("b",{revision_id:"r3"})];  // measured on another screen meanwhile
+    await runtime.leaveOutUnmeasured(["a","b","nuclei only"]);
+    expect(adapter.excludeField.mock.calls).toEqual([["w",["e-a"],"測定がないため、利用者が除外"]]);
+    // A press of which nothing is left says so.
+    entries=[];await expect(runtime.leaveOutUnmeasured(["a"])).rejects.toThrow("除外できる視野がありません");expect(runtime.getSnapshot().error).toContain("除外できる視野がありません");expect(adapter.excludeField).toHaveBeenCalledTimes(1);
+  });
   it("resends a failed proposal only after an explicit retry, with the same instruction",async()=>{
     const {runtime,adapter}=fixture();await runtime.load("w");
     adapter.draft.mockRejectedValueOnce(new ApiError("proposal_explicit_retry_required",409));
@@ -211,11 +267,11 @@ describe("functional workspace runtime",()=>{
   });
   describe("the experiment design while the nuclei are being detected",()=>{
     const design=(label:string)=>({version:"1.0.0",layout:"single",groups:[{id:"g",label}],control_group_id:null,runs:[],fields:{}} as unknown as import("./experiment-design").ExperimentDesign);
-    async function detecting(){
+    async function detecting(begins:"succeeded"|"running"="succeeded"){
       const context=fixture(false),{adapter,recipe,runtime,writeSpecification}=context;
       const run:import("./api-adapter").WorkspaceRun={id:"registration",workspace_id:"w",spec_version:1,target:"nuclei",state:"succeeded",created:1,updated:1,steps:[{field_id:"f1",target:"nuclei",state:"succeeded",revision_id:"candidate",job_id:"job1",recipe,error:null}]};
       let begin:()=>void=()=>undefined,finish:()=>void=()=>undefined;const begun=new Promise<void>(resolve=>{begin=resolve;}),finished=new Promise<void>(resolve=>{finish=resolve;});
-      const startWorkspaceRun=vi.fn(async()=>{await begun;return run;}),acceptWorkspaceRun=vi.fn();
+      const startWorkspaceRun=vi.fn(async()=>{await begun;return {...run,state:begins,steps:run.steps.map(value=>({...value,state:begins}))};}),acceptWorkspaceRun=vi.fn();
       Object.assign(adapter,{startWorkspaceRun,waitWorkspaceRun:vi.fn(async()=>{await finished;return run;}),acceptWorkspaceRun,currentRun:vi.fn(async()=>undefined),readResult:vi.fn(async()=>result("candidate"))});
       await runtime.load("w");const detection=runtime.detectNuclei(["f1"]);await vi.waitFor(()=>expect(runtime.detecting).toBe(true));
       await vi.waitFor(()=>expect(startWorkspaceRun).toHaveBeenCalled());
@@ -230,6 +286,34 @@ describe("functional workspace runtime",()=>{
       finish();await detection;
       expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
       await runtime.acceptRun("nuclei");expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);
+    });
+    it("does not hold up leaving images out: every press is saved at once, one after the other",async()=>{
+      const {runtime,adapter,detection,begin,finish}=await detecting();
+      let saved=[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null as string|null},{id:"e2",field_id:"f2",revision_id:null,exclusion_reason:null as string|null}],under=0,most=0;const answers:Array<()=>void>=[];
+      Object.assign(adapter,{selection:()=>({version:1,entries:saved})});
+      adapter.excludeField.mockImplementation(async(_workspace:string,ids:string|readonly string[],reason:string|null)=>{most=Math.max(most,++under);await new Promise<void>(resolve=>{answers.push(resolve);});under--;
+        saved=saved.map(entry=>[ids].flat().includes(entry.id)?{...entry,exclusion_reason:reason}:entry);});
+      const presses=[runtime.excludeField("f1","blurred"),runtime.leaveOutUnmeasured(["f2"]),runtime.excludeField("f1",null)];begin();
+      for(let turn=1;turn<=3;turn++){await vi.waitFor(()=>expect(answers).toHaveLength(turn));answers[turn-1]();await presses[turn-1];}
+      expect([most,runtime.detecting,runtime.getSnapshot().error,runtime.getSnapshot().waiting]).toEqual([1,true,"",""]);
+      expect(saved.map(entry=>entry.exclusion_reason)).toEqual([null,"測定がないため、利用者が除外"]);
+      expect(runtime.getSnapshot().data?.fields[0].exclusionReason).toBeUndefined();
+      finish();await detection;expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+      await runtime.acceptRun("nuclei");
+    });
+    it("does not forget an image that is left out while added images are read, and calls no image that is being looked at unmeasured",async()=>{
+      const {runtime,adapter,loadPreview,detection,begin,finish}=await detecting("running");
+      let left:string|null=null,answer:()=>void=()=>undefined;const read=loadPreview.getMockImplementation()!;
+      loadPreview.mockImplementation(async()=>{const now=left,value=await read();return {...value,fields:value.fields.map(field=>({...field,...(now?{exclusionReason:now}:{})}))};});
+      Object.assign(adapter,{selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:left}]})});
+      adapter.excludeField.mockImplementation(async(_workspace:string,_ids:string|readonly string[],reason:string|null)=>{await new Promise<void>(resolve=>{answer=resolve;});left=reason;});
+      expect(runtime.withoutMeasurement("f1")).toBe(false);begin();await vi.waitFor(()=>expect(runtime.getSnapshot().progress.f1).toBe("検出中"));
+      expect(runtime.withoutMeasurement("f1")).toBe(false);await expect(runtime.leaveOutUnmeasured(["f1"])).rejects.toThrow("除外できる視野がありません");expect(adapter.excludeField).not.toHaveBeenCalled();
+      const reads=loadPreview.mock.calls.length,press=runtime.excludeField("f1","blurred");await vi.waitFor(()=>expect(adapter.excludeField).toHaveBeenCalled());
+      const taken=runtime.takeFields();await new Promise(resolve=>setTimeout(resolve,150));expect(loadPreview).toHaveBeenCalledTimes(reads);
+      answer();await press;await taken;
+      expect(loadPreview.mock.calls.length).toBeGreaterThan(reads);expect(runtime.getSnapshot().data?.fields[0].exclusionReason).toBe("blurred");
+      finish();await detection;
     });
     it("実行を中止 ends an analysis that was chosen while a design is saved beside the detection",async()=>{
       const {runtime,adapter,detection,begin,finish,startWorkspaceRun,writeSpecification,written}=await detecting();begin();
@@ -1416,6 +1500,18 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     changed.adapter.selection.mockImplementation(()=>({version:3,entries:[row("f2","adopted since"),row("f3","adopted since")]}) as never);
     expect(changed.runtime.adoption("nuclei")).toEqual({fields:["f1","f2"],state:"changed",blocking:[]});
     await expect(changed.runtime.acceptRun("nuclei")).rejects.toThrow("採用できる候補がありません。");
+  });
+  it.each([["succeeded",[]],["failed",["f2"]]] as const)("keeps the outlines of the others usable when an image is left out, of a run that %s",async(state,failed)=>{
+    const run=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id,failed.includes(id as never)?"failed":"succeeded")),state);
+    await run.runtime.load("w");await run.runtime.preview("f1","nuclei").catch(()=>undefined);
+    expect(run.runtime.adoption("nuclei")?.state).toBe(state==="failed"?"failed":"ready");
+    const read=run.loadPreview.getMockImplementation()!;
+    run.loadPreview.mockImplementation(async(...args:Parameters<typeof read>)=>{const value=await read(...args);return {...value,fields:value.fields.map(field=>field.id==="f2"?{...field,exclusionReason:"ピントが合わない"}:field)};});
+    run.adapter.selection.mockImplementation(()=>({version:2,entries:[{id:"f2",field_id:"f2",revision_id:null,exclusion_reason:"ピントが合わない"}]}) as never);
+    await run.runtime.excludeField("f2","ピントが合わない");
+    expect(run.runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
+    await run.runtime.acceptRun("nuclei");
+    expect(run.acceptWorkspaceRun).toHaveBeenCalledExactlyOnceWith("w","preview");
   });
 });
 describe("an analysis that is left for a new one",()=>{

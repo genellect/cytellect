@@ -19,6 +19,9 @@ export const nucleolarSourceText: Record<NucleolarSource, {label: string; descri
   ncl: {label: "NCL陽性領域", description: "NCL画像から核内の核小体候補を検出します。"},
 };
 
+/** What a stain shows, without the dye that a record writes behind it: "CD8 (Opal 520)" is CD8. As marker_of in colour_identity.py. */
+export const markerOf = (stain: string | null | undefined): string => (stain ?? "").replace(/\s*\([^()]*\)\s*$/, "").trim().toLowerCase();
+
 /** The recorded stains nucleoli can be defined by (NUCLEOLAR_MARKER_STAINS of the analysis package), NPM1 first. NCL is
  * not one of them: its own method runs on a paid GPU and stays the researcher's choice. */
 const MARKER_STAINS: ReadonlyArray<ReadonlySet<string>> = [new Set(["npm1", "nucleophosmin"]), new Set(["ubf", "fbl", "fibrillarin"])];
@@ -30,7 +33,7 @@ export function defaultNucleolarMarker(fields: readonly MarkerField[]): string {
   if (!fields.length) return "";
   for (const stains of MARKER_STAINS) {
     const named = fields.map(field => field.channels.filter(channel => channel.role !== "nuclear" && channel.role !== "unused"
-      && channel.stainSource !== "unresolved" && stains.has(channel.stain?.trim().toLowerCase() ?? "")).map(channel => channel.id));
+      && channel.stainSource !== "unresolved" && stains.has(markerOf(channel.stain))).map(channel => channel.id));
     if (named.every(ids => ids.length === 1 && ids[0] === named[0][0])) return named[0][0];
   }
   return "";

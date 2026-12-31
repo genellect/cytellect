@@ -172,6 +172,16 @@ describe("stains that the researcher changes", () => {
     await runtime.saveAssignments(stains("Hoechst"), ["f2", "f4"]);
     expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2", "f4"]]);
   });
+  it("are not those of an image that was left out, which is not counted either", async () => {
+    const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});await come("f4", {name: "FBL"});
+    Object.assign(adapter, {excludeField: async () => undefined});await runtime.excludeField("f4", "ピントが合わない");adapter.saveChannelAssignments.mockClear();
+    expect([runtime.stainedAlike("f2"), runtime.stainedAlike("f3")]).toEqual([2, 2]);
+    await runtime.saveAssignments(stains("Hoechst"), "f2");
+    expect(adapter.saveChannelAssignments.mock.calls.map(([, body]) => body.field_ids)).toEqual([["f2", "f3"]]);
+    // Its own stains can be named all the same, for when it is taken back.
+    await runtime.saveAssignments(stains("DRAQ5"), "f4");
+    expect(adapter.saveChannelAssignments.mock.calls.at(-1)![1].field_ids).toEqual(["f4"]);
+  });
   it("can be those of one image alone", async () => {
     const {runtime, adapter, come} = workspace(true);await runtime.load("w");await come("f2", {name: "FBL"});await come("f3", {name: "FBL"});adapter.saveChannelAssignments.mockClear();
     expect([runtime.stainedAlike("f1"), runtime.stainedAlike("f2")]).toEqual([1, 2]);

@@ -14,7 +14,6 @@ from cytellect_api import outcomes
 from cytellect_api.cloud import job_queue
 from cytellect_api.db import (
     DIRECT_JOBS_WAITING,
-    ORIGINALS_COMPRESS,
     Store,
     attempts,
     direct_jobs_waiting,
@@ -194,16 +193,6 @@ def test_the_order_inside_a_laboratory_is_that_of_a_pc(store, tmp_path):
     assert here == there and len(here) == len(places) + 4
 
 
-def test_the_originals_are_made_smaller_when_no_other_job_can_go(store):
-    wid = workspace(store, "lab")
-    smaller = job(store, wid, 0.5, kind=ORIGINALS_COMPRESS)
-    others = [step(store, wid, 0), job(store, wid, 2.0)]
-    assert taken(claim(store, limit=2)) == others[::-1]
-    cells = step(store, wid, 1, config=CELLS)
-    assert taken(claim(store, containers={"cpu": 3})) == [smaller]  # The cells wait for a GPU: they do not stand in its way.
-    assert row(store, cells, "state") == "queued"
-
-
 @pytest.mark.parametrize(("policy", "values", "found"), [
     ("manual", {"expires": 1.0}, 1), ("manual", {"deleted": True, "expires": NOW + 1}, 0),
     ("ttl", {"expires": NOW + 1}, 1), ("ttl", {"expires": NOW - 1}, 0), ("ttl", {"deleted": True, "expires": NOW + 1}, 0)])
@@ -217,7 +206,7 @@ def test_no_new_analysis_begins_while_they_are_stopped(store):
     wid = workspace(store, "lab")
     analysed = [step(store, wid), step(store, wid, 1, config=CELLS)]
     others = {job(store, wid, kind="analysis", rid=analysis(store, wid, {"field_ids": ["a", "b"], "cohort_sources": {"a": {}, "b": {}}, **MANUAL})),
-              *(job(store, wid, kind=kind) for kind in ("statistics", "table-statistics", "figure-render", "export", ORIGINALS_COMPRESS))}
+              *(job(store, wid, kind=kind) for kind in ("statistics", "table-statistics", "figure-render", "export"))}
     do(store, lambda conn: conn.execute(service_flags.insert().values(key="accept_analysis", value=False, updated=1.0)))
     assert set(taken(claim(store))) == others and claim(store) == []
     do(store, lambda conn: conn.execute(update(service_flags).values(value=True)))
@@ -684,14 +673,12 @@ def test_the_work_of_one_laboratory_refuses_nothing_to_another(store):
         for _ in range(DIRECT_JOBS_WAITING // 2):
             job(store, wid)
     step(store, first)
-    for _ in range(20):
-        job(store, first, kind=ORIGINALS_COMPRESS)
     with store.read() as conn:
         waiting = {wid: direct_jobs_waiting(conn, wid) for wid in (first, second, third)}
     assert waiting == {first: DIRECT_JOBS_WAITING, second: DIRECT_JOBS_WAITING, third: 0}
     # Where a workspace has no laboratory, all jobs count, as they did.
     with store.read() as conn:
-        assert direct_jobs_waiting(conn, nobodys) == direct_jobs_waiting(conn, on_a_pc) == direct_jobs_waiting(conn) == DIRECT_JOBS_WAITING + 20
+        assert direct_jobs_waiting(conn, nobodys) == direct_jobs_waiting(conn, on_a_pc) == direct_jobs_waiting(conn) == DIRECT_JOBS_WAITING
 
 
 # Imports

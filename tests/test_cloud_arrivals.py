@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import pytest
 import statements
 from cytellect_api.cloud import arrivals
-from cytellect_api.cloud.arrivals import note
+from cytellect_api.cloud.arrivals import CloudArrivals, note
 from cytellect_api.cloud.objects import Objects
 from cytellect_api.db import imports, jobs, workspaces
 from fake_s3 import FakeS3, Kept, Refused
@@ -368,6 +368,28 @@ def test_another_copy_of_a_file_has_a_name_of_its_own_and_the_one_before_goes_wh
     entry = lab.saved(iid)["0"]
     assert (entry["key"], entry["copy"]) == (f"{before}-1", 1) and before not in lab.storage.objects
     assert lab.arrived(iid, 0, 1) == [7, 5]
+
+
+def test_a_window_that_notes_a_file_late_changes_nothing_that_is_noted(lab, monkeypatch):
+    """Another window has noted the file since. The first one is of the same copy; then of the copy before the one that is to come."""
+    real, seen = CloudArrivals._note, []
+    iid = lab.choose(b"first", b"other")["id"]
+    lab.send(iid, 0, 1)
+
+    def late(self, *given):
+        monkeypatch.setattr(CloudArrivals, "_note", real)
+        lab.arrived(iid, 0, 1)
+        with lab.store.transaction() as conn:
+            storage = lab.saved(iid)
+            storage["0"]["sha256"] = storage["1"]["sha256"] = "a" * 64  # A container has read them.
+            files = conn.execute(imports.select().where(imports.c.id == iid)).mappings().one()["files"]
+            conn.execute(update(imports).where(imports.c.id == iid).values(storage=storage, files=[files[0], {**files[1], "copy": 1}]))
+        seen.append(storage)
+        return real(self, *given)
+
+    monkeypatch.setattr(CloudArrivals, "_note", late)
+    assert lab.arrived(iid, 0, 1) == [5, 4]  # The other one has to come once more.
+    assert lab.saved(iid) == seen[0] and {entry["key"] for entry in seen[0].values()} == {*lab.storage.objects}
 
 
 def test_what_is_taken_out_or_forgotten_leaves_the_storage_and_only_that(lab):
