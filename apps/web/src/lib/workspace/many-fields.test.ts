@@ -35,6 +35,7 @@ function server({adopted = false, perReading = 90, stain = "DAPI", lost = ""} = 
     if (pathname === "/v1/workspaces/w/analysis-spec") return {version: 1, spec: null};
     if (pathname === "/v1/workspaces/w/messages") return [];
     if (pathname === "/v1/workspaces/w/runs/current") return null;
+    if (pathname === "/v1/workspaces/w/runs/waiting") return [];
     if (pathname === "/v1/workspaces/w/runs/run") {
       const since = searchParams.get("since"), next = run!.steps.filter(step => step.state === "pending").slice(0, perReading);reading++;
       for (const step of next) {Object.assign(step, {state: "succeeded", revision_id: `c-${step.field_id}`, recipe, result: {...summaryOf(step.field_id, `c-${step.field_id}`), ...(step.field_id === lost ? unavailable : {})}});changed.set(step.field_id, reading);}

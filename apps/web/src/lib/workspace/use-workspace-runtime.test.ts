@@ -1339,9 +1339,33 @@ describe("adopting a run's candidates (#326 D4)",()=>{
     await runtime.load("w");await runtime.preview("f1","nuclei");expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
     acceptWorkspaceRun.mockImplementationOnce(async(_w:string,id:string)=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state:"adopted" as const,created:1,updated:2,steps:[]}));
     await press(runtime);
-    expect(acceptWorkspaceRun.mock.calls).toEqual([["w","preview",["f2"]]]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
+    expect(acceptWorkspaceRun.mock.calls).toEqual([["w","preview",["f2"],undefined]]);expect(startWorkspaceRun).toHaveBeenCalledTimes(1);
     expect(["f1","f2","f3"].map(id=>!!runtime.candidateResult(id,"nuclei"))).toEqual([true,false,true]);
     expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f3"],state:"ready",blocking:[]});
+  });
+  /** f1's nucleoli were tried on the nuclei that a run of three images had found. */
+  async function tried(){
+    const base=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id))),{runtime,adapter,recipe,acceptWorkspaceRun}=base;await runtime.load("w");await runtime.preview("f2","nuclei");
+    const child={...recipe,version:"1.4.0",region_set_id:"nucleoli",label:"核小体",source:"fiji_nuclear_compartment",compartment:"nucleoli",nuclear_revision_id:"rev-f1",nuclear_channel_id:recipe.defining_channel_id} as unknown as Recipe;
+    const trial:Run={id:"trial",workspace_id:"w",spec_version:1,target:"nucleoli",state:"succeeded",created:3,updated:3,steps:[step(recipe,"f1","reused"),step(child,"f1","succeeded",{target:"nucleoli",revision_id:"rev-f1-nucleoli"})]};
+    base.startWorkspaceRun.mockImplementationOnce(async()=>trial);const mocked=adapter as unknown as {waitWorkspaceRun:ReturnType<typeof vi.fn<(w:string,id:string)=>Promise<Run>>>},wait=mocked.waitWorkspaceRun.getMockImplementation()!;
+    mocked.waitWorkspaceRun.mockImplementation(async(w:string,id:string)=>id==="trial"?trial:await wait(w,id));await runtime.preview("f1","nucleoli");
+    acceptWorkspaceRun.mockImplementation(async(_w:string,id:string)=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state:"adopted" as const,created:1,updated:2,steps:[]}));return base;}
+  it("uses the nuclei of three images without the nucleoli that were tried on one of them, which wait on",async()=>{
+    const {runtime,acceptWorkspaceRun}=await tried();expect(runtime.adoption("nuclei")).toEqual({fields:["f1","f2","f3"],state:"ready",blocking:[]});
+    await runtime.acceptRun("nuclei");
+    // Each run is asked for what the screen shows of it, and nothing is said of newer outlines.
+    expect(acceptWorkspaceRun.mock.calls.map(call=>[call[1],...(call as unknown[]).slice(2)]).sort()).toEqual([["preview",["f2","f3"],undefined],["trial",undefined,"nuclei"]]);
+    expect(runtime.getSnapshot().error).toBe("");expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei"))).toEqual([undefined,undefined,undefined]);
+    expect(runtime.candidateResult("f1","nucleoli")?.revision).toBe("rev-f1-nucleoli");
+    await runtime.acceptRun("nucleoli");expect(acceptWorkspaceRun.mock.calls.at(-1)?.slice(0,2)).toEqual(["w","trial"]);
+  });
+  it("shows what waits in any run when the workspace is opened, also where the newest is in use",async()=>{
+    const {runtime,adapter,recipe}=three(recipe=>[step(recipe,"f1")]);
+    const run=(id:string,state:Run["state"],created:number,...fields:string[]):Run=>({id,workspace_id:"w",spec_version:1,target:"nuclei",state,created,updated:created,steps:fields.map(field=>step(recipe,field,"succeeded",{revision_id:`${id}-${field}`}))});
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run("used","adopted",9,"f1")),waitingRuns:vi.fn(async()=>[run("newer","succeeded",8,"f3"),run("older","succeeded",7,"f2")])});
+    await runtime.load("w");await vi.waitFor(()=>expect(["f1","f2","f3"].map(id=>runtime.candidateResult(id,"nuclei")?.revision)).toEqual([undefined,"older-f2","newer-f3"]));
+    expect(runtime.adoption("nuclei")).toEqual({fields:["f2","f3"],state:"ready",blocking:[]});expect(runtime.getSnapshot().looked).toEqual(new Set(["f1","f2","f3"]));
   });
   it("keeps what was found of a region while another one is worked on, as its own and no other region's",async()=>{
     const {runtime,adapter,startWorkspaceRun}=three(recipe=>["f1","f2","f3"].map(id=>step(recipe,id)));await runtime.load("w");await runtime.preview("f1","nuclei");

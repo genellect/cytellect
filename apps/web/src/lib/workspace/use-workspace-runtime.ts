@@ -700,21 +700,28 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     return {fields:ids,state:"ready",blocking:[]};
   }
   /** Adopts a run. Its fields that were given newer outlines since it began (a correction, another window) keep those, and the screen says so. */
-  async function acceptOthers(id:string,only?:string):Promise<ReadonlySet<string>>{
-    const {kept=[],steps=[]}=await (only?adapter.acceptWorkspaceRun(workspace(),id,[only]):adapter.acceptWorkspaceRun(workspace(),id))??{},others=new Set(steps.map(step=>step.field_id)).size-kept.length;
+  async function acceptOthers(id:string,fields?:readonly string[],target?:ReviewTarget):Promise<ReadonlySet<string>>{
+    const {kept=[],steps=[]}=await (fields||target?adapter.acceptWorkspaceRun(workspace(),id,fields,target):adapter.acceptWorkspaceRun(workspace(),id))??{},others=new Set(steps.map(step=>step.field_id)).size-kept.length;
     if(kept.length)await refresh(workspace());
     // Made from the nuclei of before, these were not adopted either: what such a field has none of now is to be measured.
     const gone=[...new Set(steps.filter(step=>step.target!=="nuclei"&&kept.includes(step.field_id)&&!currentTargets.get(step.field_id)?.[step.target]).map(step=>targetName(step.target)))];
     if(kept.length)publish({error:[state.error,`${kept.map(shortName).join("、")}：この解析の間に輪郭が新しくなったため、新しい方を残しました。${others>0?`ほかの ${others} 視野には、解析の結果を採用しました。`:""}${gone.length?`${gone.join("と")}は、もう一度「測定」してください。`:""}`].filter(Boolean).join("\n")});
     return new Set(kept);
   }
-  /** Uses the outlines that were found of an image. `alone`: of no other one of its run, whose candidates stay; else those of the whole run. */
+  /** Uses the outlines that were found of an image: those of `target`, with those they are made from. `alone`: of no other image; else also
+   * those of the images whose outlines on the screen come from the same run. What is not used stays a candidate. */
   async function acceptPrepared(field:string,target:ReviewTarget,alone=false){
     if(!candidate(field,target))return false;
-    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;const part=alone&&run.steps.some(step=>step.field_id!==field);const kept=await acceptOthers(serverRun,part?field:undefined);rememberRunAdoption(run,id=>(!part||id===field)&&!kept.has(id)&&Object.values(candidateStore.get(id)??{}).some(value=>value?.runId===serverRun));
-      // None of the fields that are used keeps its candidates on screen (#326 D4).
-      for(const [id,values] of [...candidateStore])if(id===field||!part&&Object.values(values).some(value=>value?.runId===serverRun))dropCandidates(id,target);
-      await refresh(workspace());return true;}
+    const serverRun=candidate(field,target)?.runId;if(serverRun){const run=await adapter.waitWorkspaceRun(workspace(),serverRun);if(run.state!=="succeeded"&&run.state!=="adopted")return false;
+      const own=new Set(run.steps.map(step=>step.field_id).filter(id=>id===field||!alone&&candidateStore.get(id)?.[target]?.runId===serverRun)),later=childTargets[target]??[];
+      const rest=run.steps.some(step=>later.includes(step.target)),part=run.steps.some(step=>!own.has(step.field_id));
+      const kept=await acceptOthers(serverRun,part?[...own]:undefined,rest?target:undefined);
+      rememberRunAdoption({...run,steps:run.steps.filter(step=>!later.includes(step.target))},id=>own.has(id)&&!kept.has(id));
+      const waits=[...own].flatMap(id=>{const left=kept.has(id)?[]:later.flatMap(key=>{const value=candidateStore.get(id)?.[key];return value?.runId===serverRun?[[key,value] as const]:[];});dropCandidates(id,target);return left.map(value=>[id,...value] as const);});
+      await refresh(workspace());
+      // Found with the outlines that are used now: they still belong to them.
+      for(const [id,key,value] of waits)candidateStore.set(id,{...candidateStore.get(id),[key]:{...value,settingsFingerprint:candidateSignature(id),...(value.record===undefined?{}:{record:adoptionRecord(id)})}});
+      if(waits.length)publish({});return true;}
     const ordered:ReviewTarget[]=target==="cell"?["cell"]:target==="nuclei"?["nuclei"]:target==="nucleoli"?["nuclei","nucleoli"]:["nuclei","nucleoli","nucleoplasm"];
     const prepared=ordered.flatMap(key=>{const value=candidate(field,key);return value?[{key,value}]:[];});
     for(const {key,value} of prepared){const previous=currentTargets.get(field)?.[key];const result=await adapter.selectRevision(workspace(),value.result.revision,field);if(previous){history(field,key).undo.push(previous);history(field,key).redo=[];}adopted(field,key,result,value.recipe);}
@@ -891,10 +898,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   async function recoverRun(left=()=>false){
     if(!state.data?.workspaceId||!("currentRun" in adapter))return;
     // The newest run of these settings. When it was adopted (for example the run of the fields that succeeded after
-    // another failed), nothing is recovered: an older, failed run's candidates are not shown over adopted results.
-    const latest=await adapter.currentRun(workspace(),specification.version);
+    // another failed), nothing of it is recovered: an older, failed run's candidates are not shown over adopted results.
+    // What waits in any run is shown whatever became of the newest.
+    const [latest,waiting]=await Promise.all([adapter.currentRun(workspace(),specification.version),"waitingRuns" in adapter?adapter.waitingRuns(workspace()):[]]);
     if(left())return;
-    publish({looked:new Set(latest?.steps.map(step=>step.field_id))});
+    publish({looked:new Set([...latest?.steps??[],...waiting.flatMap(run=>run.steps)].map(step=>step.field_id))});
+    for(const run of [...waiting].reverse())if(run.id!==latest?.id){publish({progress:{...state.progress,...fieldProgress(run)}});await readCandidates(run);if(left())return;}
     if(!latest||!["queued","running","succeeded","failed","cancelled"].includes(latest.state))return;
     activeRunId=latest.id;activeTargets=new Set(latest.steps.map(step=>step.target));
     const reader=resultReader(),underWay=["queued","running"].includes(latest.state);

@@ -61,6 +61,15 @@ export async function lightReads(page: Page) {
       const run = runs.filter(value => value.spec_current ?? value.spec_version === spec?.version).sort((a, b) => b.created - a.created)[0];
       return answer(route, !run ? null : run.state === "adopted" ? run : await withResults(route, run));
     }
+    if (path.endsWith("/runs/waiting")) {
+      // Of each image the newest that nobody uses, where nothing of it is in use (what a run began with is not known here).
+      const [runs, spec, selection] = [await list(route, `/v1/workspaces/${workspace}/runs`), await ask(route, `/v1/workspaces/${workspace}/analysis-spec`), await ask(route, `/v1/workspaces/${workspace}/selection`)];
+      const seen = new Set((selection?.entries ?? []).filter((row: any) => row.revision_id || row.exclusion_reason).map((row: any) => row.field_id)), waiting = [];
+      for (const run of runs.filter(value => value.state === "succeeded" && (value.spec_current ?? value.spec_version === spec?.version)).sort((a, b) => b.created - a.created)) {
+        const steps = (run.steps ?? []).filter((step: any) => !seen.has(step.field_id));for (const step of steps) seen.add(step.field_id);
+        if (steps.length) waiting.push(await withResults(route, {...run, steps}));}
+      return answer(route, waiting);
+    }
     if (path.includes("/runs/")) return answer(route, await withResults(route, await ask(route, path)));
     const job = decodeURIComponent(path.split("/")[3]);
     if (path.endsWith("/observations")) {
@@ -71,5 +80,5 @@ export async function lightReads(page: Page) {
     return answer(route, (await list(route, `/v1/workspaces/${workspace}/jobs`)).find(value => value.id === job));
   }
   // A page that is left or closed meanwhile asks for nothing any more.
-  await page.route(/\/v1\/workspaces\/[^/]+\/(adopted-results|runs\/current|runs\/[^/?]+\?results=true.*)$|\/v1\/jobs\/[^/?]+(\/result\?observations=false|\/observations\?.*)?$/, route => handle(route).catch(() => route.abort().catch(() => undefined)));
+  await page.route(/\/v1\/workspaces\/[^/]+\/(adopted-results|runs\/current|runs\/waiting|runs\/[^/?]+\?results=true.*)$|\/v1\/jobs\/[^/?]+(\/result\?observations=false|\/observations\?.*)?$/, route => handle(route).catch(() => route.abort().catch(() => undefined)));
 }

@@ -135,6 +135,7 @@ CASES: dict[tuple[str, str], Case] = {
     ("GET", "/v1/workspaces/{wid}/runs"): Case(),
     ("POST", "/v1/workspaces/{wid}/runs"): Case({"request_id": "another", "spec_version": 1, "target": "nuclei", "field_ids": ["{field}"]}),
     ("GET", "/v1/workspaces/{wid}/runs/current"): Case(),
+    ("GET", "/v1/workspaces/{wid}/runs/waiting"): Case(),
     ("GET", "/v1/workspaces/{wid}/runs/{run_id}"): Case(),
     ("POST", "/v1/workspaces/{wid}/runs/{run_id}/accept"): Case({"field_ids": ["{field}"]}),
     ("POST", "/v1/workspaces/{wid}/runs/{run_id}/cancel"): Case(),

@@ -44,6 +44,8 @@ from .workspace_selection import (
 
 Target = Literal["nuclei", "nucleoli", "nucleoplasm", "cell"]
 DONE = {"succeeded", "reused", "failed", "blocked"}
+# Each is made from those before it; cells stand alone.
+CHAIN = ["nuclei", "nucleoli", "nucleoplasm"]
 # Queued run steps are bounded per workspace and in all (#317 A1): run steps skip the 10-job cap of direct requests, so
 # that a run is ordered by field rather than by stage, and these bounds keep one user from filling the worker's queue.
 # A step over a bound stays pending and is queued once an earlier step finishes. The per-workspace bound is above the
@@ -53,10 +55,11 @@ RUN_STEPS_IN_ALL = 32
 # The most steps one pass decides, so that a run whose results are all there already does not hold the write lock of the
 # whole service for its thousand fields. Whoever made the pass makes the next one at once.
 RUN_STEPS_PER_PASS = 100
-# The finished runs of which the worker keeps what a later one asks (`_earlier_run`): they never change, and a run of a
-# thousand fields looks for earlier results after each of them. A run of a thousand fields takes about 0.6 MB here.
+# The finished runs of which the worker keeps what a later one asks (`_earlier_run`), with the time of their last change, which
+# only taking a part of one into use is: a run of a thousand fields looks for earlier results after each of them. A run of a thousand
+# fields takes about 0.6 MB here.
 EARLIER_RUNS_KEPT = 50
-_earlier_runs: dict[str, tuple[dict[str, bytes], dict[tuple[str, str], dict]]] = {}
+_earlier_runs: dict[str, tuple[float, dict[str, bytes], dict[tuple[str, str], dict]]] = {}
 
 
 def run_step_limits(settings):
@@ -89,8 +92,10 @@ class WorkspaceRunRequest(RegionModel):
 
 
 class RunAcceptance(RegionModel):
-    """`field_ids`: the images whose results are used; without them, all of the run."""
+    """`field_ids`: the images whose results are used; without them, all of the run. `target`: the region that is used, with those it is
+    made from; without it, all that the run found."""
     field_ids: list[Id] | None = Field(default=None, min_length=1)
+    target: Target | None = None
 
 
 def run_view(row, conn=None, since=None):
@@ -206,6 +211,14 @@ def same_for_fields(run, selection, assignments, field_ids=None, conn=None) -> s
                 or newer_outlines(conn, run, selection, own)):
             return "workspace_selection_changed"
     return None
+
+
+def changed_fields(conn, run, selection, assignments, own) -> set[str]:
+    """Those of these fields that `same_for_fields` would refuse one by one."""
+    now, before = entries_of(assignments), entries_of(run["assignments_snapshot"])
+    rows, snapshot = rows_by_field(selection), rows_by_field(run["selection_snapshot"])
+    return {fid for fid in own if fid not in rows or now(fid) != before(fid)
+            or rows[fid].get("exclusion_reason") != snapshot.get(fid, {}).get("exclusion_reason")} | newer_outlines(conn, run, selection, own).keys()
 
 
 def request_fingerprint(body):
@@ -409,15 +422,15 @@ def _take_finished(conn, waiting, record, left_queue) -> None:
         record(step, state=state, error=error, finished=time.time(), **({"started": attempt["created"]} if attempt else {}))
 
 
-def _earlier_run(conn, rid, near: frozenset[str]) -> tuple[dict[str, bytes], dict[tuple[str, str], dict]]:
+def _earlier_run(conn, rid, updated: float, near: frozenset[str]) -> tuple[float, dict[str, bytes], dict[tuple[str, str], dict]]:
     """What a later run asks of a finished one: what it found adopted of each field (`adoption`, as a hash), and its finished
     steps by field and region. The runs of `near`, the newest, are kept for the next pass."""
     kept = _earlier_runs.get(rid)
-    if kept is None:
+    if kept is None or kept[0] != updated:
         runs = workspace_analysis_runs.c
         recipes: dict[str, dict] = {}  # The fields of a run mostly share one.
         snapshot, steps = conn.execute(select(runs.selection_snapshot, runs.steps).where(runs.id == rid)).one()
-        kept = ({fid: adoption(row) for fid, row in rows_by_field(snapshot).items()},
+        kept = (updated, {fid: adoption(row) for fid, row in rows_by_field(snapshot).items()},
                 {(step["field_id"], step["target"]): {
                     "revision_id": step["revision_id"], "background_pending": bool(step.get("background_pending")),
                     "recipe": recipes.setdefault(json.dumps(step.get("recipe"), sort_keys=True), step.get("recipe"))}
@@ -438,11 +451,11 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     The runs are read as far back as is asked, each once for all fields, because each holds the whole selection; of what was
     read, only the steps that count stay."""
     runs, own = workspace_analysis_runs.c, rows_by_field(run["selection_snapshot"])
-    earlier = conn.execute(select(runs.id).where(
+    earlier = conn.execute(select(runs.id, runs.updated).where(
         runs.workspace_id == run["workspace_id"], runs.state.in_(["succeeded", "failed", "cancelled"]), runs.id != run["id"],
-    ).order_by(runs.created.desc(), runs.id)).scalars().all()
+    ).order_by(runs.created.desc(), runs.id)).all()
 
-    unread, near = iter(earlier), frozenset(earlier[:EARLIER_RUNS_KEPT])
+    unread, near = iter(earlier), frozenset(row.id for row in earlier[:EARLIER_RUNS_KEPT])
     adopted: dict[str, bytes] = {}
     steps: defaultdict[tuple[str, str], list[dict]] = defaultdict(list)
     # The fields that every run read so far names. A run names every field there is: one without a field was made before that
@@ -457,10 +470,10 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
             while place < len(steps[fid, target]):
                 place += 1
                 yield steps[fid, target][place - 1]
-            rid = next(unread, None) if everywhere is None or fid in everywhere else None
-            if rid is None:
+            row = next(unread, None) if everywhere is None or fid in everywhere else None
+            if row is None:
                 return
-            found, made = _earlier_run(conn, rid, near)
+            _, found, made = _earlier_run(conn, row.id, row.updated, near)
             everywhere = set(found) if everywhere is None else everywhere & found.keys()
             for (other, of), step in made.items():
                 if other in everywhere:
@@ -592,16 +605,14 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
     @api.get("/v1/workspaces/{wid}/runs/current")
     def current_run(wid: str, who: Owner):
         """The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
-        the list), with the results of its finished steps; null when there is none. One of the region that is saved goes first."""
+        the list), with the results of its finished steps; null when there is none."""
         workspace(wid, who)
         with store.read() as conn:
             current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
             runs, adopted = workspace_analysis_runs.c, None
             newer: set[str] = set()
-            made = conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot, runs.target)
-                                .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)).all()
-            region = (current["spec"] or {}).get("target")
-            for row in sorted(made, key=lambda row: row.target != region):
+            for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot)
+                                    .where(runs.workspace_id == wid).order_by(runs.created.desc(), runs.id)):
                 if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
                     continue
                 found = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
@@ -618,6 +629,27 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                     # An adopted run's results are the fields' own (`adopted-results`).
                     return view if view["state"] == "adopted" else with_results(view, conn)
         return None
+
+    @api.get("/v1/workspaces/{wid}/runs/waiting")
+    def waiting_runs(wid: str, who: Owner):
+        """What finished runs found and nobody uses yet: of each image the newest that can be used as things are now, in the runs
+        that it lies in, the newest first, with the results. Nuclei and what is made from them are one, cells another."""
+        workspace(wid, who)
+        with store.read() as conn:
+            current, assignments, selection = analysis_spec_at(conn, wid), assignments_at(conn, wid), selection_at(conn, wid)
+            runs, used, seen, waiting = workspace_analysis_runs.c, {fid: outlines_of(row) for fid, row in rows_by_field(selection).items()}, set(), []
+            for row in conn.execute(select(runs.id, runs.spec_version, runs.spec_snapshot).where(
+                    runs.workspace_id == wid, runs.state == "succeeded").order_by(runs.created.desc(), runs.id)).all():
+                if row.spec_version != current["version"] and not same_detection_spec(current["spec"], row.spec_snapshot):
+                    continue
+                run = conn.execute(select(workspace_analysis_runs).where(runs.id == row.id)).mappings().one()
+                own = {step["field_id"] for step in run["steps"] if (step["field_id"], step["target"] == "cell") not in seen}
+                own -= changed_fields(conn, run, selection, assignments, own)
+                steps = [step for step in run["steps"] if step["field_id"] in own and step["revision_id"] not in used.get(step["field_id"], ())]
+                seen |= {(fid, run["target"] == "cell") for fid in own}
+                if steps:
+                    waiting.append(with_results(run_view({**run, "steps": steps}), conn))
+        return waiting
 
     @api.get("/v1/workspaces/{wid}/runs")
     def list_runs(wid: str, who: Owner):
@@ -720,9 +752,7 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             order = (
                 ["cell"]
                 if body.target == "cell"
-                else ["nuclei", "nucleoli", "nucleoplasm"][
-                    : ["nuclei", "nucleoli", "nucleoplasm"].index(body.target) + 1
-                ]
+                else CHAIN[: CHAIN.index(body.target) + 1]
             )
             steps = [
                 {
@@ -762,11 +792,11 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
 
     @api.post("/v1/workspaces/{wid}/runs/{run_id}/accept")
     def accept_run(wid: str, run_id: str, who: Owner, body: Checked[RunAcceptance | None] = None):
-        """Uses what the run found. Of some of its images alone, those leave it as an adopted run of their own, and the others wait
-        as before: nothing is computed for it."""
+        """Uses what the run found. Of some of its images, or of one region, alone, that leaves it as an adopted run of its own, and the
+        rest waits as before: nothing is computed for it."""
         owned_run(wid, run_id, who)
-        asked = set(body.field_ids) if body and body.field_ids else None
-        part = f"{run_id}/{hashlib.sha256(json.dumps(sorted(asked)).encode()).hexdigest()}" if asked else ""
+        asked, region = set(body.field_ids or ()) if body else set(), body.target if body else None
+        part = f"{run_id}/{hashlib.sha256(json.dumps([sorted(asked), region]).encode()).hexdigest()}" if asked or region else ""
         with store.transaction() as conn:
             taken = conn.execute(select(workspace_analysis_runs).where(
                 workspace_analysis_runs.c.workspace_id == wid, workspace_analysis_runs.c.request_id == part)).mappings().first() if part else None
@@ -779,12 +809,16 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
             )
             if run["state"] == "adopted":
                 return run_view(run)
-            left: list[dict[str, Any]] = []
-            if asked:
-                if asked - {step["field_id"] for step in run["steps"]}:
-                    raise HTTPException(422, "analysis_run_unknown_field")
-                left = [step for step in run["steps"] if step["field_id"] not in asked]
-                run = {**run, "steps": [step for step in run["steps"] if step["field_id"] in asked]}
+            if asked - {step["field_id"] for step in run["steps"]}:
+                raise HTTPException(422, "analysis_run_unknown_field")
+            if region and region not in {step["target"] for step in run["steps"]}:
+                raise HTTPException(422, "analysis_run_target_mismatch")
+            regions = {region, *CHAIN[:CHAIN.index(region)]} if region in CHAIN else {region}
+
+            def used(step):
+                return (not asked or step["field_id"] in asked) and (not region or step["target"] in regions)
+            left = [step for step in run["steps"] if not used(step)]
+            run = {**run, "steps": [step for step in run["steps"] if used(step)]}
             if any(step.get("background_pending") for step in run["steps"]):
                 raise HTTPException(409, "analysis_run_background_required")
             if run["state"] != "succeeded":
@@ -826,7 +860,10 @@ def register_workspace_run_routes(api, store, owner, workspace, touch):
                 # Older than the run by as little as there is: the others are what the screen opens with.
                 done |= {"id": uid(), "request_id": part, "created": math.nextafter(run["created"], 0)}
                 conn.execute(workspace_analysis_runs.insert().values(**done))
-                change = {"steps": left}
+                # What is left of an image was found with what it uses now.
+                snapshot = {**run["selection_snapshot"], "entries": [
+                    of_field[row["field_id"]] if row.get("field_id") in {step["field_id"] for step in steps} else row for row in run["selection_snapshot"]["entries"]]}
+                change = {"steps": left, "selection_snapshot": snapshot, "updated": done["updated"]}
             else:
                 change = {key: done[key] for key in ("state", "steps", "updated")}
             conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run_id).values(**change))

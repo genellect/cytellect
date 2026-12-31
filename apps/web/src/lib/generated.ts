@@ -1359,9 +1359,30 @@ export interface paths {
         /**
          * Current Run
          * @description The newest run that answers the saved specification and the stains of its fields as they are now (`spec_current` of
-         *     the list), with the results of its finished steps; null when there is none. One of the region that is saved goes first.
+         *     the list), with the results of its finished steps; null when there is none.
          */
         get: operations["current_run_v1_workspaces__wid__runs_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{wid}/runs/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waiting Runs
+         * @description What finished runs found and nobody uses yet: of each image the newest that can be used as things are now, in the runs
+         *     that it lies in, the newest first, with the results. Nuclei and what is made from them are one, cells another.
+         */
+        get: operations["waiting_runs_v1_workspaces__wid__runs_waiting_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1420,8 +1441,8 @@ export interface paths {
         put?: never;
         /**
          * Accept Run
-         * @description Uses what the run found. Of some of its images alone, those leave it as an adopted run of their own, and the others wait
-         *     as before: nothing is computed for it.
+         * @description Uses what the run found. Of some of its images, or of one region, alone, that leaves it as an adopted run of its own, and the
+         *     rest waits as before: nothing is computed for it.
          */
         post: operations["accept_run_v1_workspaces__wid__runs__run_id__accept_post"];
         delete?: never;
@@ -8895,11 +8916,14 @@ export interface components {
         };
         /**
          * RunAcceptance
-         * @description `field_ids`: the images whose results are used; without them, all of the run.
+         * @description `field_ids`: the images whose results are used; without them, all of the run. `target`: the region that is used, with those it is
+         *     made from; without it, all that the run found.
          */
         RunAcceptance: {
             /** Field Ids */
             field_ids?: string[] | null;
+            /** Target */
+            target?: ("nuclei" | "nucleoli" | "nucleoplasm" | "cell") | null;
         };
         /**
          * RunEstimate
@@ -13054,6 +13078,37 @@ export interface operations {
         };
     };
     current_run_v1_workspaces__wid__runs_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    waiting_runs_v1_workspaces__wid__runs_waiting_get: {
         parameters: {
             query?: never;
             header?: never;

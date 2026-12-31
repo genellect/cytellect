@@ -303,9 +303,12 @@ test("測定 of the image that is chosen uses that one: the others of the same d
   await cards(page).nth(1).click();await expect(page.getByRole("combobox",{name:"測定する視野",exact:true}).locator("option:checked")).toHaveText("選択視野");await page.getByRole("button",{name:"測定",exact:true}).click();
   await expect.poll(used).toEqual(["field-2"]);await expect(candidates()).toHaveCount(2);await expect(cards(page).nth(1)).toHaveText(/核 0$/);
   await page.reload();await expect(candidates()).toHaveCount(2);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);
+  // Also when a later image was found and used meanwhile.
+  await page.getByTestId("file-input").setInputFiles([chosenFile("d.czi")]);await expect(candidates()).toHaveCount(3);await cards(page).nth(3).click();await page.getByRole("button",{name:"測定",exact:true}).click();
+  await expect.poll(()=>inUse(state,"field-4")).toBe("c1");await page.reload();await expect(candidates()).toHaveCount(2);await expect(cards(page).filter({hasText:"未測定"})).toHaveCount(0);
   // Nothing was looked for again, and one press uses the others.
   await cards(page).nth(0).click();await page.getByRole("button",{name:"この輪郭を使う · 2 視野",exact:true}).click();await expect.poll(used).toEqual(ids);await expect(candidates()).toHaveCount(0);
-  expect(state.runs).toHaveLength(1);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
+  expect(state.runs).toHaveLength(2);expect(state.unexpected).toEqual([]);expect(state.pageErrors).toEqual([]);
 });
 
 test("using the outlines leaves the colours that are shown",async({page,context})=>{

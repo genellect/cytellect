@@ -32,6 +32,7 @@ async function service(mode: "cloud" | "local", readings: Array<object | Error |
     if (path.endsWith("/waiting-edits")) return structuredClone(waiting);
     if (path.endsWith("/channel-assignments")) return {version: 1, assignments: [{channel_id: "c1", stain: "DAPI", role: "nuclear"}]};
     if (path.endsWith("/runs/current")) return null;
+    if (path.endsWith("/runs/waiting")) return [];
     if (path.endsWith("/assistant-messages")) return {messages: []};
     if (path.endsWith("/region-fields")) return ids.map(id => ({id, workspace_id: "w", metadata: {}, image_info: {shape: [10, 10], channels: [{channel_id: "c1", label: "DAPI", stain: "DAPI"}]}}));
     if (path.endsWith("/adopted-results")) return ids.filter(adoptedOf).map(id => ({revision_id: adoptedOf(id), field_id: id, recipe, stains: {c1: "DAPI"}}));

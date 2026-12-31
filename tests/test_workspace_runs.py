@@ -562,21 +562,80 @@ def test_one_image_of_a_run_is_taken_into_use_and_the_others_keep_their_candidat
 
 
 def test_what_was_found_stays_usable_when_another_region_is_worked_on(growing):
-    """The region is how a run was asked for, and says nothing of the outlines. A run of the region that is saved is what the screen opens with."""
+    """The region is how a run was asked for, and says nothing of the outlines."""
     growing.add(2, 3)
     first, second = growing.start(2), growing.start(3)
     growing.finish()
     growing.save_conditions(target="nucleoli")
     assert growing.current() == ({first, second}, second)
-    with growing.app.state.store.transaction() as conn:
-        spec = growing.ask("GET", "analysis-spec")["spec"]
-        conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == first).values(spec_snapshot=spec, target="nucleoli"))
-    assert growing.current() == ({first, second}, first)
+    assert growing.waiting() == [(second, {3}), (first, {2})]
     growing.ask("POST", f"runs/{second}/accept")
     assert growing.adopted() == {3} and growing.detected == [2, 3]
     # Other conditions still refuse what was found under these.
     growing.save_conditions(probability=.7, target="nucleoli")
     assert growing.ask("POST", f"runs/{first}/accept", status=409) == {"detail": "analysis_spec_changed"}
+
+
+def test_what_waits_is_read_whatever_run_it_lies_in(growing):
+    """For each image the newest that can still be used: not what is in use already, nor what was found under other conditions."""
+    growing.add(2, 3, 4)
+    first = growing.start(2, 3, 4)
+    growing.finish()
+    growing.ask("POST", f"runs/{first}/accept", {"field_ids": [growing.fields[3]]})
+    assert growing.waiting() == [(first, {2, 4})]
+    # A later image is found and used: the run that the screen opens with is in use, and the others wait as before.
+    growing.add(5)
+    later = growing.start(5)
+    growing.finish()
+    growing.ask("POST", f"runs/{later}/accept")
+    assert growing.current()[1] == later and growing.waiting() == [(first, {2, 4})]
+    # Tried once more, one is read from the newer run alone.
+    again = growing.start(4)
+    growing.finish()
+    assert growing.waiting() == [(again, {4}), (first, {2})]
+    # Another stain, or an image that is left out, takes its own result away and no other one.
+    growing.name(4, dapi="Hoechst")
+    assert growing.waiting() == [(first, {2})]
+    growing.name(4)
+    growing.exclude(2)
+    assert growing.waiting() == [(again, {4})]
+    growing.save_conditions(probability=.7)
+    assert growing.waiting() == []
+
+
+def test_nuclei_are_used_without_the_nucleoli_that_were_tried_with_them(growing):
+    """These wait on, are used later without a run, and are found again by a later run."""
+    growing.add(2)
+    fid, store = growing.fields[2], growing.app.state.store
+    recipes = {"nuclei": {"source": "stardist_nuclear", "region_set_id": "nuclei", "defining_channel_id": "c0"},
+               "nucleoli": {"source": "fiji_nuclear_compartment", "compartment": "nucleoli", "region_set_id": "nucleoli",
+                            "nuclear_revision_id": "found-nuclei", "nuclear_channel_id": "c0"}}
+    version = growing.save_conditions()
+    run = growing.ask("POST", "runs", {"request_id": "run", "spec_version": version, "target": "nuclei", "field_ids": [fid]}, status=202)["id"]
+    with store.transaction() as conn:
+        for target, recipe in recipes.items():
+            conn.execute(revisions.insert().values(id=f"found-{target}", workspace_id=growing.wid, state="succeeded", reviewed=False, created=1.0,
+                                                   config={"field_ids": [fid], "recipe": recipe}))
+        steps = [{"field_id": fid, "target": target, "state": "succeeded", "revision_id": f"found-{target}", "job_id": None, "error": None, "recipe": recipe}
+                 for target, recipe in recipes.items()]
+        conn.execute(update(workspace_analysis_runs).where(workspace_analysis_runs.c.id == run).values(state="succeeded", target="nucleoli", steps=steps))
+
+    def row():
+        return next(entry for entry in growing.ask("GET", "selection")["entries"] if entry["field_id"] == fid)["target_revisions"]
+
+    def earlier():
+        with store.read() as conn:
+            now = {"id": "now", "workspace_id": growing.wid, "selection_snapshot": growing.ask("GET", "selection")}
+            return [step["revision_id"] for step in _earlier_steps(conn, now)(fid, "nucleoli")]
+
+    assert earlier() == ["found-nucleoli"]
+    assert growing.ask("POST", f"runs/{run}/accept", {"target": "cell"}, status=422) == {"detail": "analysis_run_target_mismatch"}
+    taken = growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"})
+    assert row() == {"nuclei": "found-nuclei"} and [step["target"] for step in taken["steps"]] == ["nuclei"] and "kept" not in taken
+    assert growing.ask("POST", f"runs/{run}/accept", {"target": "nuclei"}) == taken
+    assert [step["target"] for step in growing.ask("GET", f"runs/{run}")["steps"]] == ["nucleoli"] and earlier() == ["found-nucleoli"]
+    used = growing.ask("POST", f"runs/{run}/accept")
+    assert row() == {"nuclei": "found-nuclei", "nucleoli": "found-nucleoli"} and "kept" not in used
 
 
 def test_an_image_is_taken_from_a_run_whatever_became_of_the_others(growing):
@@ -973,7 +1032,7 @@ def test_earlier_runs_are_read_as_far_back_as_a_step_asks_and_as_its_field_goes(
     with store.read() as conn:
         assert len(list(_earlier_steps(conn, run)("a", "nuclei"))) == 4 and asked() == []
         # More runs than are kept: a pass still reads each once for all fields, and the newest stay for the next one.
-        kept = {"of another workspace": ({}, {})}
+        kept = {"of another workspace": (0.0, {}, {})}
         monkeypatch.setattr("cytellect_api.workspace_runs._earlier_runs", kept)
         monkeypatch.setattr("cytellect_api.workspace_runs.EARLIER_RUNS_KEPT", 2)
         for reads in (["newest", "cancelled", "adopted", "first", "oldest"], ["adopted", "first", "oldest"]):
@@ -1072,6 +1131,13 @@ class Growing:
         """The runs that the list calls current, and the one the screen reads after it is opened."""
         found = self.ask("GET", "runs/current")
         return {run["id"] for run in self.ask("GET", "runs") if run["spec_current"]}, found and found["id"]
+
+    def waiting(self):
+        """What was found and is not in use, by run, as the screen reads it when it is opened."""
+        names = {fid: width for width, fid in self.fields.items()}
+        found = self.ask("GET", "runs/waiting")
+        assert all(step["result"] and not step["result"].get("failure") for run in found for step in run["steps"])
+        return [(run["id"], {names[step["field_id"]] for step in run["steps"]}) for run in found]
 
     def adopted(self):
         names = {fid: width for width, fid in self.fields.items()}

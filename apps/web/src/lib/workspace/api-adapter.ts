@@ -379,6 +379,9 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       if(!recorded())return await client.request<WorkspaceRun|null>(`/v1/workspaces/${workspace}/runs/current`)??undefined;
       return (await client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs`)).filter(run=>run.spec_current??run.spec_version===version).sort((a,b)=>b.created-a.created)[0];
     },
+    /** What finished runs found and nobody uses yet, in the runs that it lies in, the newest first. A service of an earlier version does not say. */
+    async waitingRuns(workspace:string):Promise<WorkspaceRun[]>{if(recorded())return [];
+      try{return await client.request<WorkspaceRun[]>(`/v1/workspaces/${workspace}/runs/waiting`);}catch(error){if((error as {status?:number}|null)?.status===404)return [];throw error;}},
     /** Follows a run. The run continues in the API, so a lost connection while reading it is retried with a growing
      * wait (up to about two minutes) before it is reported; the same run is never started again (#284 W8). */
     async waitWorkspaceRun(workspace:string,id:string,onState?:(run:WorkspaceRun)=>void,onRetry?:(attempt:number)=>void){
@@ -391,8 +394,9 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
         onState?.(run);if(run.state!=="queued"&&run.state!=="running")return run;await client.wait(RUN_POLL_MS);
       }
     },
-    /** `fields`: the images of the run whose results are used; without them, all. The others wait in the run. */
-    async acceptWorkspaceRun(workspace:string,id:string,fields?:readonly string[]){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,fields?{field_ids:fields}:{});await loadSelection(workspace);return run;},
+    /** `fields`: the images of the run whose results are used; without them, all. `target`: the region, with those it is made from; without
+     * it, all regions. The rest waits in the run. */
+    async acceptWorkspaceRun(workspace:string,id:string,fields?:readonly string[],target?:RunTarget){const run=await client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/accept`,{...(fields?{field_ids:fields}:{}),...(target?{target}:{})});await loadSelection(workspace);return run;},
     cancelWorkspaceRun(workspace:string,id:string){return client.post<WorkspaceRun>(`/v1/workspaces/${workspace}/runs/${id}/cancel`,{});},
     readResult,
     /** What is saved of a workspace. `results`: the summary of every result its fields use; the recorded demo has the
