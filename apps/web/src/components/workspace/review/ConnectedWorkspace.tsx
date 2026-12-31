@@ -576,7 +576,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // In 統計 and グラフ the settings are part of the page. Where there is no room beside the result they stand far below it: the button goes there.
   const resultsNarrow=useNarrow(850),settingsBelow=resultsNarrow&&!ai&&(mode==="statistics"||mode==="figure");
   function showSettings(){
-    const own=settingsBelow?[...document.querySelectorAll<HTMLElement>("[data-result-settings]")].find(value=>value.checkVisibility()):undefined;
+    const own=settingsBelow?[...document.querySelectorAll<HTMLElement>("[data-result-settings]")].find(value=>value.checkVisibility?.()??value.offsetParent!==null):undefined;
     if(own){own.focus({preventScroll:true});own.scrollIntoView({block:"start"});return;}
     if(ai)setMode("image");dispatchPanel("settings");}
   async function send(){if(!instruction.trim())return;setHeld(null);await sendInstruction(instruction);}
