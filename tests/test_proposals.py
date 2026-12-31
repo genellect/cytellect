@@ -17,7 +17,7 @@ from cytellect_analysis.proposal_validation import ProposalRejected, validate_dr
 from cytellect_api import discussions, proposals
 from cytellect_api.app import create_app
 from cytellect_api.config import Settings
-from cytellect_api.db import digest, jobs, sessions, uid
+from cytellect_api.db import digest, fields, jobs, sessions, uid
 from fastapi.testclient import TestClient
 from test_api_worker import HEADERS, authenticated
 from test_cloud_app import NUMBER, service, signed_in
@@ -606,12 +606,16 @@ SERVICE = {"proposal_url": "https://proposal.example", "proposal_token": "k" * 4
 def test_the_web_service_says_for_which_laboratory_it_asks(tmp_path, monkeypatch):
     """That of the owner of the analysis, whatever a browser sends; in a header alone, and on every route of the service."""
     app = service(tmp_path, app_origin="http://test", **SERVICE)
+    # An image of a PC: the Web service takes its images in another way (imports), which matters to none of this.
+    pc, there, _ = authenticated(tmp_path / "pc")
+    image = there.state.store.one(fields, id=make_field(pc, pc.post("/v1/workspaces", json={"title": "w"}, headers=HEADERS).json()["id"]).json()["id"])
     sent = sent_requests(monkeypatch, lambda request: Answered(ANSWER))
     for user, lab in ((statements.PERSON, statements.LAB), (statements.COLLEAGUE, statements.LAB), (statements.STRANGER, statements.OTHER_LAB)):
         client = signed_in(app, user=user, lab=lab)
         browser = {**HEADERS, "X-Cytellect-Lab": NUMBER}
         wid = client.post("/v1/workspaces", json={"title": "w"}, headers=browser).json()["id"]
-        assert make_field(client, wid).status_code == 201
+        with app.state.store.transaction() as conn:
+            conn.execute(fields.insert().values(**{**image, "id": uid(), "workspace_id": wid}))
         assert client.post(f"/v1/workspaces/{wid}/proposal-drafts", json=QUESTION, headers=browser).status_code == 200
         assert client.post("/v1/ai/check", headers=browser).status_code == 200
         with monkeypatch.context() as patch:
