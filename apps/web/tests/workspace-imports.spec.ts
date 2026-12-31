@@ -938,6 +938,17 @@ test("「戻る」 brings back the newest analysis, whose ID was not in the addr
   await page.reload();await expect(cards(page)).toHaveCount(1);await page.goForward();await expect(start).toBeVisible();await expect(page).not.toHaveURL(/[?&]id=/);await choose("new.czi");await expect(page).toHaveURL(/[?&]id=next(?:&|$)/);none();
 });
 
+test("新しいワークスペース is pressed during a save that does not answer: a second press takes it back",async({page,context})=>{
+  const {button,start,choose,none}=await beside(page,context,()=>unnamedColours("c1")),said=page.locator("main p[role=status]").first();
+  await open(page,"/workspace?id=w");await choose("A.czi");await expect(cards(page).first()).toContainText("（候補）");
+  const stains=await heldStains(page);await colourOf(page).selectOption({label:"c2"});await expect.poll(()=>stains.asked).toBe(1);
+  // (A double click is one press.)
+  await button.dblclick();await expect(said).toHaveText("終わりしだい新しいワークスペースを開きます");await expect(button).toHaveAccessibleDescription("新しいワークスペースを開くのをやめる");
+  await page.waitForTimeout(600);await button.click();await expect(said).toHaveText("");await expect(page.getByTestId("file-input")).toBeEnabled();
+  stains.save();await expect(colourOf(page).locator("option:checked")).toHaveText("c2");await page.waitForTimeout(800);await expect(start).toHaveCount(0);await expect(cards(page)).toHaveCount(1);
+  await button.click();await expect(start).toBeVisible();none();
+});
+
 test("「戻る」 brings back the analysis that was left, and 「進む」 the new one, each with its own images",async({page,context})=>{
   const {next,button,start,choose,none,state}=await beside(page,context);
   await open(page,"/workspace?id=w");await choose("A.czi","B.czi");await expect(cards(page).first()).toContainText("（候補）");
