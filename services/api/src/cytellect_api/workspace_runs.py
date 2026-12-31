@@ -650,8 +650,9 @@ def usable_steps(conn, run, selection, assignments, seen=frozenset()) -> tuple[s
 
 
 def current_run_at(conn, wid):
-    """The newest run that answers the saved specification and the stains of its fields as they are now, or None. Of one that has ended
-    well, with what can still be used of it (`usable_steps`): what was found of an image that was corrected since is not shown again."""
+    """The newest run that answers the saved specification and the stains of its fields as they are now, or None. Of one that has ended,
+    with what can still be used of it (`usable_steps`): what was found of an image that was corrected since is not shown again. One that
+    failed or was cancelled keeps the steps that found nothing, and with them their reasons."""
     current, assignments = analysis_spec_at(conn, wid), assignments_at(conn, wid)
     runs, adopted = workspace_analysis_runs.c, None
     newer: set[str] = set()
@@ -670,11 +671,13 @@ def current_run_at(conn, wid):
                 continue
             adopted = adopted or selection_at(conn, wid)
         if same_for_fields(found, adopted if older else None, assignments, conn=conn) is None:
-            if found["state"] == "succeeded":
+            if found["state"] in ("succeeded", "failed", "cancelled"):
                 # A row is saved with the first change: an image without one uses nothing.
                 rows = {fid: {"field_id": fid} for fid in fields_of_run} | rows_by_field({"entries": found["used"] or ()})
                 _, steps = usable_steps(conn, found, adopted or {"entries": [*rows.values()]}, assignments)
-                return run_view({**found, "steps": steps})
+                if found["state"] != "succeeded":
+                    steps = [step for step in found["steps"] if step["state"] not in ("succeeded", "reused") or step in steps]
+                return run_view({**found, "steps": steps}, conn)
             return run_view(found, conn)
     return None
 

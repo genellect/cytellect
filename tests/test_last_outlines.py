@@ -5,8 +5,10 @@ import pytest
 from cytellect_analysis.compartment_engine import derive_compartment_masks
 from cytellect_api.db import jobs, revisions, workspace_analysis_runs
 from cytellect_api.workspace_runs import advance_workspace_runs
+from cytellect_worker import regions
 from sqlalchemy import event, update
 from test_api_worker import HEADERS
+from test_region_cohorts import finish_analysis
 from test_workspace_runs import Growing
 
 ADDED = [[9, 2], [12, 2], [12, 6], [9, 6]], [[9, 8], [12, 8], [12, 11], [9, 11]]
@@ -255,3 +257,39 @@ def test_a_result_that_was_deleted_since_is_found_anew(growing):
         conn.execute(update(revisions).where(revisions.c.id == one).values(state="failed"))
     [(_, found, corrections)] = growing.found(6)
     assert found != one and corrections is None
+
+
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_what_a_run_without_success_found_does_not_stand_over_a_correction_made_since(growing, monkeypatch, end):
+    growing.add(4, 5, 6)
+    growing.found(4, 5, 6, use=True)
+    detect = regions.detect_nuclei
+
+    def once(image, *args, **kwargs):
+        if end == "failed" and int(image[0, 0]) == 6:
+            raise ValueError("nuclear_detection_failed")
+        return detect(image, *args, **kwargs)
+
+    monkeypatch.setattr(regions, "detect_nuclei", once)
+    run = growing.start(4, 5, 6, probability=.7)
+    if end == "failed":
+        growing.finish()
+    else:
+        for _ in range(2):  # Two images are found, and then it is stopped.
+            advance_workspace_runs(growing.app.state.store, growing.settings)
+            finish_analysis(growing.app, growing.settings)
+            advance_workspace_runs(growing.app.state.store, growing.settings)
+        growing.ask("POST", f"runs/{run}/cancel")
+    names = {fid: width for width, fid in growing.fields.items()}
+
+    def shown():
+        view = growing.ask("GET", "runs/current")
+        assert (view["id"], view["state"]) == (run, end)
+        return {names[step["field_id"]]: step["state"] in ("succeeded", "reused") for step in view["steps"]}
+
+    before = shown()
+    assert before == {4: True, 5: True, 6: False}
+    corrected = growing.correct(4)
+    # The image that was corrected keeps what is in use of it; the others say what was found of them, and that the last one was not.
+    assert shown() == {5: True, 6: False}
+    assert growing.used(4) == corrected
