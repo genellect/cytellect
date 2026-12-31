@@ -3,7 +3,9 @@ import hashlib
 import json
 import time
 from collections import Counter
+from collections.abc import Iterator
 from copy import deepcopy
+from itertools import batched
 from typing import Annotated, Literal
 
 from cytellect_analysis.compartment_review import (
@@ -57,6 +59,8 @@ from .run_recipes import nuclear_recipe_of_way
 from .storage import read_json
 from .workspace_selection import WorkspaceSelection, assert_selection
 
+SOURCES_AT_ONCE = 16  # whose files are fetched together
+
 
 class CohortSource(RegionModel):
     field_id: Id
@@ -107,6 +111,17 @@ def one_definition(images: list[Image], defining: dict[str, str | None]) -> bool
     if len({image.mode for image in images}) > 1:
         return False
     return sum(any(own == defining.get(fid) for fid, own in colour.ids.items()) for colour in colours_of(images) if colour.name is not None) < 2
+
+
+def read_ahead(store, wid: str, sources: list[CohortSource], known: dict[str, dict]) -> Iterator[CohortSource]:
+    """The sources in their order, with the reports of some of them fetched together before the first of these is looked at."""
+    place = {source: row["result_dir"] for source in (item.revision_id for item in sources)
+             if (row := known.get(source)) and row["workspace_id"] == wid and row["result_dir"]}
+    store.files.ask_ahead(place.values())
+    for some in batched(sources, SOURCES_AT_ONCE):
+        store.files.bring((place[source.revision_id], name) for source in some if source.revision_id in place
+                          for name in ("measurements.json", "provenance.json"))
+        yield from some
 
 
 def images_of(order: list[str], snapshot: dict, nuclei: dict[str, str | None]) -> list[Image]:
@@ -182,60 +197,61 @@ def register_region_cohort_routes(api, store, owner, workspace, revision, queue)
         recipe = policy = None
         with store.read() as conn:
             known = rows_by_id(conn, revisions, [source.revision_id for source in body.sources])
-        for source in sorted(body.sources, key=lambda item: item.field_id):
-            saved = known.get(source.revision_id)
-            if not saved or saved["workspace_id"] != wid or not is_region(saved):
-                raise HTTPException(404, "revision_not_found")
-            require_result(store, saved)
-            config = saved["config"]
-            fid = source.field_id
-            if fid not in config.get("field_snapshot", {}):
-                raise HTTPException(409, "cohort_source_field_missing")
-            if recipe is not None and (comparable_region_recipe(config["recipe"]) != comparable_region_recipe(recipe) or config.get("measurement") != policy):
-                raise HTTPException(409, "cohort_recipe_mismatch")
-            # A source can be such a set itself: then its recipe names the way of most of its fields, and this one's stands beside it.
-            way = (config.get("nuclear_scales") or {}).get(fid)
-            recipes[fid] = nuclear_recipe_of_way(config["recipe"], way) if way else config["recipe"]
-            shown = nuclei_shown(config, fid)
-            nuclei[fid], recipes[fid] = shown, recipe_of_field(recipes[fid], shown)
-            recipe, policy = recipes[fid], config.get("measurement")
-            try:
-                report_file = result_file(store, saved, "measurements.json")
-                report = read_json(report_file)
-                validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
-                provenance_file = (result_file(store, saved, "provenance.json")
-                                   if config["recipe"].get("source") == "fiji_nuclear_compartment" else None)
-                provenance = read_json(provenance_file) if provenance_file is not None else None
-            except STORAGE_FAULTS:
-                raise
-            except (ValueError, OSError):
-                raise HTTPException(409, "cohort_source_invalid") from None
-            if provenance is not None:
-                # A nucleus whose nucleolus was not found (or not resolved) leaves the compartment
-                # incomplete; the researcher has to see which condition blocks the statistics.
+        with store.files.known():
+            for source in read_ahead(store, wid, sorted(body.sources, key=lambda item: item.field_id), known):
+                saved = known.get(source.revision_id)
+                if not saved or saved["workspace_id"] != wid or not is_region(saved):
+                    raise HTTPException(404, "revision_not_found")
+                require_result(store, saved)
+                config = saved["config"]
+                fid = source.field_id
+                if fid not in config.get("field_snapshot", {}):
+                    raise HTTPException(409, "cohort_source_field_missing")
+                if recipe is not None and (comparable_region_recipe(config["recipe"]) != comparable_region_recipe(recipe) or config.get("measurement") != policy):
+                    raise HTTPException(409, "cohort_recipe_mismatch")
+                # A source can be such a set itself: then its recipe names the way of most of its fields, and this one's stands beside it.
+                way = (config.get("nuclear_scales") or {}).get(fid)
+                recipes[fid] = nuclear_recipe_of_way(config["recipe"], way) if way else config["recipe"]
+                shown = nuclei_shown(config, fid)
+                nuclei[fid], recipes[fid] = shown, recipe_of_field(recipes[fid], shown)
+                recipe, policy = recipes[fid], config.get("measurement")
                 try:
-                    assert_complete_compartments(config, report, provenance, [fid], policy=body.compartment_missing)
-                except ValueError as exc:
-                    # Under the policy a state that cannot be kept as missing keeps its own reason.
-                    raise HTTPException(409, str(exc) if body.compartment_missing else "cohort_compartments_unresolved") from None
-            if fid not in report["field_tables"] or fid not in report["field_masks"]:
-                raise HTTPException(409, "cohort_source_field_not_measured")
-            original = config["field_snapshot"][fid]
-            registered_source = apply_channel_assignments(store, wid, [registered[fid]],
-                assignment_snapshot=config.get("channel_assignments", {"version": 0, "assignments": []}))[0]
-            if image_identity(original["image_info"]) != image_identity(registered_source["image_info"]):
-                raise HTTPException(409, "cohort_source_image_changed")
-            mask = report["field_masks"][fid]
-            pins[fid] = {"revision_id": saved["id"], "mask_revision_id": mask["mask_revision_id"],
-                         "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(report_file),
-                         "provenance_sha256": sha256(provenance_file or result_file(store, saved, "provenance.json"))}
-            source_records[saved["id"]] = saved
-            # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
-            snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
-                             "metadata": metadata[fid].model_dump(mode="json")}
-            exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
-            if fid in config.get("backgrounds", {}):
-                backgrounds[fid] = deepcopy(config["backgrounds"][fid])
+                    report_file = result_file(store, saved, "measurements.json")
+                    report = read_json(report_file)
+                    validate_region_report_policy(region_report_from_json(json.dumps(report)), config)
+                    provenance_file = (result_file(store, saved, "provenance.json")
+                                       if config["recipe"].get("source") == "fiji_nuclear_compartment" else None)
+                    provenance = read_json(provenance_file) if provenance_file is not None else None
+                except STORAGE_FAULTS:
+                    raise
+                except (ValueError, OSError):
+                    raise HTTPException(409, "cohort_source_invalid") from None
+                if provenance is not None:
+                    # A nucleus whose nucleolus was not found (or not resolved) leaves the compartment
+                    # incomplete; the researcher has to see which condition blocks the statistics.
+                    try:
+                        assert_complete_compartments(config, report, provenance, [fid], policy=body.compartment_missing)
+                    except ValueError as exc:
+                        # Under the policy a state that cannot be kept as missing keeps its own reason.
+                        raise HTTPException(409, str(exc) if body.compartment_missing else "cohort_compartments_unresolved") from None
+                if fid not in report["field_tables"] or fid not in report["field_masks"]:
+                    raise HTTPException(409, "cohort_source_field_not_measured")
+                original = config["field_snapshot"][fid]
+                registered_source = apply_channel_assignments(store, wid, [registered[fid]],
+                    assignment_snapshot=config.get("channel_assignments", {"version": 0, "assignments": []}))[0]
+                if image_identity(original["image_info"]) != image_identity(registered_source["image_info"]):
+                    raise HTTPException(409, "cohort_source_image_changed")
+                mask = report["field_masks"][fid]
+                pins[fid] = {"revision_id": saved["id"], "mask_revision_id": mask["mask_revision_id"],
+                             "mask_sha256": mask["mask_sha256"], "report_sha256": sha256(report_file),
+                             "provenance_sha256": sha256(provenance_file or result_file(store, saved, "provenance.json"))}
+                source_records[saved["id"]] = saved
+                # The statistics use the field's current pixel size and acquisition record (genellect/cytellect#337).
+                snapshot[fid] = {**deepcopy(original), "image_info": current_annotations(original["image_info"], registered[fid]["image_info"]),
+                                 "metadata": metadata[fid].model_dump(mode="json")}
+                exclusions.extend(item for item in config.get("exclusions", []) if item["field_id"] == fid)
+                if fid in config.get("backgrounds", {}):
+                    backgrounds[fid] = deepcopy(config["backgrounds"][fid])
         order = [fid for fid in registered if fid in snapshot]
         images = images_of(order, snapshot, nuclei)
         defining = {fid: None if (by := value.get("defining_channel_id")) == nuclear_channel(value) else by for fid, value in recipes.items()}

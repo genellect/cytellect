@@ -84,6 +84,14 @@ it("says of a figure that did not come that it is unread, and of one that there 
   }
 });
 
+it("does not ask for a figure that there is not", async () => {
+  const drawn = [job("a", "statistics", "succeeded", 1)];
+  answers({jobs: drawn, figure: false});
+  expect(await readFacts("w")).toMatchObject({figure: null, state: "図：なし", unread: false});expect(api.fetchBlob).not.toHaveBeenCalled();
+  // Nobody knows, as with a service of the version before.
+  for (const figure of [true, null, undefined]) {answers({jobs: drawn, figure});expect((await readFacts("w")).figure?.id).toBe("a");}
+});
+
 it("says how far the stage is that a run is at, in the words of the analysis screen", async () => {
   const step = (field_id: string, target: string, state: string) => ({field_id, target, state}), running = [job("a", "analysis", "running", 1)];
   answers({jobs: running, run: {state: "running", steps: [step("f", "nuclei", "succeeded"), step("g", "nuclei", "running"), step("h", "nuclei", "queued")]}});

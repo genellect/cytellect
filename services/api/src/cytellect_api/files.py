@@ -74,6 +74,9 @@ class Files(Protocol):
 
     on_disk: bool  # Whether they lie on a disk of the researcher, where deleting something makes room.
 
+    def known(self) -> AbstractContextManager[None]: ...
+    def ask_ahead(self, results: Iterable[str] = (), images: Iterable[tuple[str, str]] = ()) -> None: ...
+    def bring(self, files: Iterable[tuple[str, str]]) -> None: ...
     def get(self, *parts: str) -> Path: ...
     def has(self, *parts: str) -> bool: ...
     def record(self, *parts: str) -> dict[str, int | str]: ...
@@ -151,6 +154,17 @@ class LocalFiles:
                 raise StoredLinkError("stored_link")
             place = place.parent
         return self._store.safe_path(*parts)
+
+    def known(self) -> AbstractContextManager[None]:
+        """What the Web service needs for many files (cloud/files.py), with the next two: here no database is asked for a file, and each
+        is there."""
+        return nullcontext()
+
+    def ask_ahead(self, results: Iterable[str] = (), images: Iterable[tuple[str, str]] = ()) -> None:
+        pass
+
+    def bring(self, files: Iterable[tuple[str, str]]) -> None:
+        pass
 
     def get(self, *parts: str) -> Path:
         """The saved file: the place the database recorded and the names below it. FileNotFoundError when there is no file

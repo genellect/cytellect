@@ -188,8 +188,9 @@ def connect_worker_routes(api: FastAPI, settings: Settings, store: Store) -> Non
         attempt = job["lease"]
         seconds = job_queue.seconds_of(job)
         try:
-            bundle = job_bundle(store, job)
-            files = store.files.sources(bundle.files)  # type: ignore[attr-defined]
+            with store.files.known():
+                bundle = job_bundle(store, job)
+                files = store.files.sources(bundle.files)  # type: ignore[attr-defined]
         except (HTTPException, SQLAlchemyError):
             raise  # The database is busy or gone, which says nothing of the job. The container asks again.
         except Exception as error:  # After a fault of the storage the job waits for it (job_queue.finish).

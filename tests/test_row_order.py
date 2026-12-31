@@ -247,7 +247,8 @@ ANY_ORDER = {
     "db.py claim_import": ["whether there is one"],
     "db.py direct_jobs_waiting": ["their number"],
     "db.py last_used": ["found by their id"],
-    "workspace_cards.py cards": ["a number of each analysis", "one of each analysis", "a set"],
+    "workspace_cards.py cards": ["a number of each analysis", "one of each analysis", "one of each analysis", "a set"],
+    "files.py ask": ["looked up by their numbers"],
     "db.py rows_by_id": ["put in the order they were asked for"],
     "field_links.py save_link": ["a set"],
     "0008_channel_groups.py upgrade": ["each is written by itself", "asked only whether an image is among them"],
@@ -374,7 +375,8 @@ def test_no_statement_looks_inside_a_document_with_a_researchers_text():
              if isinstance(node, ast.Attribute) and node.attr in (
                  "as_string", "as_integer", "as_float", "as_numeric", "as_boolean", "as_json", "op", "json_extract", "json_extract_path_text")]
     # An outcome holds IDs, codes and numbers alone, and what is noted of the files that arrived holds numbers and hash values.
-    assert looks == ["arrivals.py", "outcomes.py"]
+    # The files of a finished job have names and places of our own (cloud/outputs.py).
+    assert looks == ["arrivals.py", "outcomes.py", "workspace_cards.py"]
 
 
 def test_the_check_finds_a_read_without_an_order(tmp_path):

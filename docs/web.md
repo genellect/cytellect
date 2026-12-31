@@ -903,7 +903,8 @@ analysis screen: `entry/dropped.ts` keeps them until the analysis screen takes t
 one. When the analysis screen cannot be fetched, they stay, and 「再接続」 fetches it again.
 
 A card (`entry/AnalysisCard.tsx`, `lib/analyses.ts`) shows the newest figure, or an empty axis with the names of the groups and, while
-something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come: cards that come near at the same moment are one request (`GET /v1/workspace-cards?ids=…`, at most 24), and each figure one of its own. The order is
+something runs, how far it is, else why there is no figure (「核の検出：未実行」, 「図：未作成」). It asks for its contents when it comes near the window, and again when they did not come: cards that come near at the same moment are one request (`GET /v1/workspace-cards?ids=…`, at most 24), and each figure one of its own,
+where the card says that there is one (`figure`): a drawing on several pages has no single one. The order is
 that of `updated` in `GET /v1/workspaces`, which the API works out from the newest image, job, result, run and AI answer, and from the
 end of a workspace that expires; a setting saved alone in a workspace that is kept leaves no time yet. A dot marks a figure
 that is newer than the one this person has seen: `lib/seen-figures.ts` remembers the newest finished figure that the analysis had while

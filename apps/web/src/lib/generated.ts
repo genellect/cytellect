@@ -9777,6 +9777,8 @@ export interface components {
             run: components["schemas"]["CardRun"] | null;
             /** Receiving */
             receiving: boolean;
+            /** Figure */
+            figure: boolean | null;
         };
         /**
          * WorkspaceColour

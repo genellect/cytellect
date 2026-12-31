@@ -11,10 +11,9 @@ from sqlalchemy import event
 from test_api_worker import HEADERS, authenticated
 from test_region_api import make_field
 
-# The table of K15, and the run that is under way ("current"). Queueing takes three for each step that enters the queue: a
-# job, a revision and the deadline of the workspace.
+# The table of K15, and the run that is under way ("current"). The steps that enter the queue are saved together.
 LIMITS = {"fields": 6, "run": 6, "runs": 6, "current": 8, "start": 16, "accept": 20, "selection": 20, "cohort": 25,
-          "unchanged": 8, "one finished": 15, "queueing": 15 + 3 * RUN_STEPS_PER_WORKSPACE}
+          "unchanged": 8, "one finished": 15, "queueing": 15}
 
 
 def finish_next(store, settings):

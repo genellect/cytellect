@@ -2,9 +2,17 @@
 import re
 
 import pytest
-from cytellect_api.db import fields, imports, jobs, uid, workspace_analysis_runs, workspace_analysis_specs
+from cytellect_api.db import (
+    attempts,
+    fields,
+    imports,
+    jobs,
+    uid,
+    workspace_analysis_runs,
+    workspace_analysis_specs,
+)
 from cytellect_api.workspace_cards import arrangement
-from sqlalchemy import event
+from sqlalchemy import event, update
 from test_last_used import HEADERS, HOUR, joined, made, place, service
 
 
@@ -47,7 +55,7 @@ def test_the_last_used_come_first_and_hold_the_newest_job_of_each_kind_and_state
     drawn, empty = cards(client, newest=2)
     assert (drawn["id"], drawn["images"], drawn["run"], drawn["receiving"]) == (ids["drawn"], 3, None, False)
     assert [(job["kind"], job["state"], job["created"]) for job in drawn["jobs"]] == [("analysis", "succeeded", 6.0), ("statistics", "succeeded", 7.0), ("statistics", "failed", 8.0)]
-    assert empty == {"id": ids["empty"], "groups": [], "runs": 0, "animals": False, "images": 0, "jobs": [], "run": None, "receiving": True}
+    assert empty == {"id": ids["empty"], "groups": [], "runs": 0, "animals": False, "images": 0, "jobs": [], "run": None, "receiving": True, "figure": None}
     assert [card["images"] for card in cards(client, ids=ids["old"])] == [0]
     assert [card["id"] for card in cards(client)] == [ids["drawn"], ids["empty"], ids["old"]]
 
@@ -65,6 +73,21 @@ def test_the_run_is_that_of_the_analysis_screen_where_the_jobs_do_not_say_enough
         assert current["state"] == "running" and len(current["steps"]) == 2
         assert card["run"] == (None if name in ("drawn", "failed before", "stopped since") else {
             "state": "running", "steps": [{"field_id": step["field_id"], "target": "nuclei", "state": "running", "waiting": None} for step in current["steps"]]}), name
+
+
+def test_a_card_says_whether_its_newest_drawing_has_a_figure(tmp_path):
+    client, app = service(tmp_path)
+    store, one = app.state.store, {"figure.svg": {"key": "k", "bytes": 1}}
+    for name, (before, last, said) in {"one page": ({}, one, True), "several pages": (one, {"figure-001.svg": {"key": "k"}}, False),
+                                       "nobody knows": (one, None, None)}.items():
+        wid = made(client, name)
+        filled(store, wid, made_jobs=[("statistics", "succeeded", 1.0), ("figure-render", "succeeded", 2.0)])
+        with store.transaction() as conn:
+            for kind, created, outputs in (("statistics", 1.0, before), ("figure-render", 2.0, last)):
+                jid, attempt = f"{wid} {kind} succeeded {created}", uid()
+                conn.execute(attempts.insert().values(row(attempts, id=attempt, workspace_id=wid, job_id=jid, outputs=outputs)))
+                conn.execute(update(jobs).where(jobs.c.id == jid).values(lease=attempt))
+        assert [card["figure"] for card in cards(client, ids=wid)] == [said], name
 
 
 def test_what_is_gone_or_anothers_is_left_out_and_alone_is_not_found(tmp_path):

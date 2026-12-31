@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 
-from .db import fields, imports, jobs, workspace_analysis_specs, workspaces
+from .db import attempts, fields, imports, jobs, workspace_analysis_specs, workspaces
 from .imports import TAKEN_BACK
 from .workspace_runs import current_run_at
 
@@ -50,6 +50,8 @@ class WorkspaceCard(BaseModel):
     run: CardRun | None
     # Files are still to come.
     receiving: bool
+    # Whether the newest finished drawing has a figure.svg, which one on several pages has not. None where the database does not know its files.
+    figure: bool | None
 
 
 def arrangement(spec: Mapping[str, Any] | None) -> tuple[list[str], int, bool]:
@@ -81,18 +83,26 @@ def cards(conn, wids: Collection[str]) -> list[dict[str, Any]]:
         newest[row["workspace_id"]].append({name: row[name] for name in ("id", "kind", "state", "created")})
     asked = select(jobs.c.id).where(jobs.c.revision_id == imports.c.id, jobs.c.kind == "import", func.coalesce(jobs.c.error, "") != TAKEN_BACK).exists()
     receiving = set(conn.execute(select(imports.c.workspace_id).where(imports.c.workspace_id.in_(wids), or_(imports.c.receiving, ~asked))).scalars())
+    drawings = [job["id"] for own in newest.values() if (job := _newest_drawing(own))]
+    there = attempts.c.outputs[("figure.svg", "key")].as_string().is_not(None)
+    figures = dict(conn.execute(select(jobs.c.workspace_id, there).join(attempts, attempts.c.id == jobs.c.lease).where(
+        jobs.c.id.in_(drawings), attempts.c.outputs.is_not(None))).all()) if drawings else {}
     found = []
     for wid in wids:
         groups, runs, animals = arrangement(specs.get(wid))
         run = current_run_at(conn, wid) if images.get(wid) and _tells(newest[wid]) else None
         found.append({"id": wid, "groups": groups, "runs": runs, "animals": animals, "images": images.get(wid, 0), "jobs": newest[wid],
-                      "run": run, "receiving": wid in receiving})
+                      "run": run, "receiving": wid in receiving, "figure": figures.get(wid)})
     return found
+
+
+def _newest_drawing(own: Collection[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    return max((job for job in own if job["kind"] in DRAWS and job["state"] == "succeeded"), key=lambda job: (job["created"], job["id"]), default=None)
 
 
 def _tells(own: Collection[Mapping[str, Any]]) -> bool:
     """Whether the run says more than the jobs."""
-    drawn = max((job["created"] for job in own if job["kind"] in DRAWS and job["state"] == "succeeded"), default=None)
+    drawn = last["created"] if (last := _newest_drawing(own)) else None
     return drawn is None or any(job["kind"] == "analysis" and (job["state"] in ACTIVE or job["state"] == "failed" and job["created"] > drawn) for job in own)
 
 

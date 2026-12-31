@@ -17,7 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from typing import Protocol
 
-from sqlalchemy import select, update
+from sqlalchemy import bindparam, select, update
 from sqlalchemy.exc import OperationalError
 
 from ..config import Settings
@@ -133,9 +133,8 @@ def dispatch(store: Store, settings: Settings, spawner: Spawner | None, workspac
     with ThreadPoolExecutor(AT_ONCE) as threads:
         calls = list(threads.map(spawn, handed))
     with store.transaction() as conn:
-        for one, call in zip(handed, calls):
-            if call is not None:
-                conn.execute(update(jobs).where(jobs.c.id == one.job, jobs.c.lease == one.attempt).values(call_id=call))
+        if begun := [{"of": one.job, "attempt": one.attempt, "call": call} for one, call in zip(handed, calls) if call is not None]:
+            conn.execute(update(jobs).where(jobs.c.id == bindparam("of"), jobs.c.lease == bindparam("attempt")).values(call_id=bindparam("call")), begun)
         failed = [one for one, call in zip(handed, calls) if call is None]
         job_queue.give_back(conn, failed)
     return len(handed) - len(failed)

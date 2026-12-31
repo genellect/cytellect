@@ -363,6 +363,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
             _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, raw_version, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
+        context.save(conn, settings)
     terminal = all(step["state"] in DONE for step in steps)
     state = (
         ("failed" if any(step["state"] in ("failed", "blocked") for step in steps) else "succeeded")

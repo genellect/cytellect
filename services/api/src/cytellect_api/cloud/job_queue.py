@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, and_, exists, or_, select, update
+from sqlalchemy import Connection, and_, bindparam, exists, or_, select, update
 
 from ..db import (
     ORIGINALS_COMPRESS,
@@ -73,9 +73,9 @@ class Handed:
 
 
 def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, Any], config: Mapping[str, Any] | None,
-          revision_id: str) -> dict[str, Any]:
+          revision_id: str, workspace: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """What the queue has to know of a new job, for the columns of its row (db.add_job). An analysis has the `config` of its revision, and
-    an import its own number in the place of one."""
+    an import its own number in the place of one. `workspace`: its row, where it is known."""
     step = run_step(payload) or {}
     stage, images = "main", None
     if kind == "analysis":
@@ -83,7 +83,7 @@ def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, 
         if not config.get("cohort_sources"):  # What puts saved results together for a comparison is a part of the statistics.
             images = len(config["field_ids"])
             stage = "gpu" if _detects_on_gpu(conn, config) else "main"
-    return {"lab_id": conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar(),
+    return {"lab_id": workspace["lab_id"] if workspace is not None else conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar(),
             "stage": stage, "pool": "gpu" if stage == "gpu" else "cpu", "images": images,
             "run_seconds": import_seconds(conn, revision_id) if kind == "import" else None,
             "run_created": step.get("created"), "run_field": step.get("field"), "run_step": step.get("step")}
@@ -127,16 +127,19 @@ def claim(conn: Connection, now: float, *, containers: Mapping[str, int], limit:
           budget: float | None = None) -> list[Handed]:
     """Hands over the jobs whose turn it is, one for each free container of their pool, and `limit` at most. `containers` says how
     many of each pool run at once, `budget` how many US dollars this month may cost (None: as many as it takes)."""
-    handed = []
-    for job in _next(conn, now, containers, limit, probe, budget):
-        one = Handed(job["id"], uid(), job["stage"], job["pool"], seconds_of(job), now + ACCEPT_SECONDS)
-        ledger.reserve(conn, job, one.attempt, now, longest_seconds(job))
-        conn.execute(update(jobs).where(jobs.c.id == one.job).values(
-            state="running", lease=one.attempt, lease_until=one.expires, attempts=job["attempts"] + 1,
-            dispatches=(job["dispatches"] or 0) + 1, handed=now, waiting=None))
-        if job["kind"] == "analysis":
-            conn.execute(update(revisions).where(revisions.c.id == job["revision_id"]).values(state="running"))
-        handed.append(one)
+    chosen = _next(conn, now, containers, limit, probe, budget)
+    handed = [Handed(job["id"], uid(), job["stage"], job["pool"], seconds_of(job), now + ACCEPT_SECONDS) for job in chosen]
+    if not chosen:
+        return handed
+    # Together, however many there are: the whole service waits for this transaction.
+    ledger.reserve(conn, [(job, one.attempt, longest_seconds(job)) for job, one in zip(chosen, handed, strict=True)], now)
+    conn.execute(update(jobs).where(jobs.c.id == bindparam("of")).values(
+        state="running", lease=bindparam("attempt"), lease_until=bindparam("until"), attempts=bindparam("tries"),
+        dispatches=bindparam("times"), handed=now, waiting=None),
+        [{"of": one.job, "attempt": one.attempt, "until": one.expires, "tries": job["attempts"] + 1, "times": (job["dispatches"] or 0) + 1}
+         for job, one in zip(chosen, handed, strict=True)])
+    for some in in_pieces([job["revision_id"] for job in chosen if job["kind"] == "analysis"]):
+        conn.execute(update(revisions).where(revisions.c.id.in_(some)).values(state="running"))
     return handed
 
 

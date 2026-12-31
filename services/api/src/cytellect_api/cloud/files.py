@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import AbstractContextManager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import batched, chain
@@ -24,7 +25,7 @@ from sqlalchemy import Column, Table, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import Settings
-from ..db import Store, attempts, fields, jobs, meta, replaced_fields, tables, uid, workspaces
+from ..db import Store, attempts, fields, in_pieces, jobs, meta, replaced_fields, tables, uid, workspaces
 from ..files import (
     Draft,
     LocalFiles,
@@ -66,6 +67,7 @@ IMAGES = (fields, replaced_fields)  # The tables that hold images.
 # The tables whose rows name the objects of a workspace, those included that lie where the browser sent them (incoming/).
 STORED = tuple(table for table in meta.sorted_tables if "storage" in table.c)
 SENT_AT_ONCE = 8  # files
+BROUGHT_AT_ONCE = 8  # files
 LARGEST_ANSWER = 30 * 1024**2  # bytes with which an answer may say how long it is: Cloud Run ends one that says more than 32 MiB
 
 
@@ -76,6 +78,10 @@ class Row:
     lab: str | None
     files: Mapping[str, Mapping[str, Any]]
     info: Mapping[str, Any] = field(default_factory=dict)
+
+
+# What the database has said within `known()`: the rows by table, number and workspace.
+_known: ContextVar[dict[tuple[str, str, str], Row | None] | None] = ContextVar("known_rows", default=None)
 
 
 class CloudFiles:
@@ -92,6 +98,52 @@ class CloudFiles:
     @property
     def objects(self) -> Objects:
         return self._objects
+
+    # --- many files for one answer ---
+
+    @contextlib.contextmanager
+    def known(self) -> Iterator[None]:
+        """Within it the database is asked once for each image and each result, however many of their files are asked for."""
+        if _known.get() is not None:
+            yield
+            return
+        before = _known.set({})
+        try:
+            yield
+        finally:
+            _known.reset(before)
+
+    def ask_ahead(self, results: Iterable[str] = (), images: Iterable[tuple[str, str]] = ()) -> None:
+        """Within `known()`: what the database says of these results (by their places) and images (workspace and number), asked together."""
+        kept = _known.get()
+        assert kept is not None
+        with self._store.read() as conn:
+            def ask(table: Table, wanted: Iterable[tuple[str, str]], column: Column, *info: Column) -> list[tuple[str, str]]:
+                """Gives back those that are not there."""
+                new = dict.fromkeys(one for one in wanted if (table.name, one[1], one[0]) not in kept)
+                kept.update({(table.name, item, wid): None for wid, item in new})
+                for some in in_pieces([item for _, item in new]):
+                    for found in conn.execute(select(table.c.id, table.c.workspace_id, workspaces.c.lab_id, column, *info).join(
+                            workspaces, workspaces.c.id == table.c.workspace_id).where(table.c.id.in_(some))):
+                        if (found[1], found[0]) in new:
+                            kept[table.name, found[0], found[1]] = Row(found[1], found[2], found[3] or {}, *found[4:])
+                return [(wid, item) for wid, item in new if kept[table.name, item, wid] is None]
+
+            places = [match for place in results if (match := RESULT.fullmatch(place)) is not None]
+            ask(attempts, [(match["workspace"], match["attempt"]) for match in places], attempts.c.outputs)
+            left: Iterable[tuple[str, str]] = images
+            for table in IMAGES:
+                left = ask(table, left, table.c.storage, table.c.image_info)
+
+    def bring(self, files: Iterable[tuple[str, str]]) -> None:
+        """Files of results that are asked for next, several at a time. One that does not come is no fault yet: whoever asks for it hears why."""
+        def one(place: str, name: str) -> None:
+            with contextlib.suppress(OSError, ValueError, SQLAlchemyError):
+                self.get(place, name)
+
+        with ThreadPoolExecutor(BROUGHT_AT_ONCE) as threads:
+            for done in [threads.submit(copy_context().run, partial(one, *file)) for file in files]:
+                done.result()
 
     # --- what is asked for. A path that is given out keeps its file here (cache.py, Held): whoever turns it into a text keeps the path. ---
 
@@ -366,10 +418,22 @@ class CloudFiles:
         return next(filter(None, (self._row(table, table.c.storage, fid, wid, table.c.image_info) for table in IMAGES)), None)
 
     def _row(self, table: Table, column: Column, item: str, wid: str, *info: Column) -> Row | None:
+        kept, key = _known.get(), (table.name, item, wid)
+        if kept is not None and key in kept:
+            return kept[key]
         with self._store.read() as conn:
             found = conn.execute(select(workspaces.c.lab_id, column, *info).join(workspaces, workspaces.c.id == table.c.workspace_id)
                                  .where(table.c.id == item, table.c.workspace_id == wid)).one_or_none()
-        return None if found is None else Row(wid, found[0], found[1] or {}, *found[2:])
+        row = None if found is None else Row(wid, found[0], found[1] or {}, *found[2:])
+        if kept is not None:
+            kept[key] = row
+        return row
+
+    @staticmethod
+    def _anew(read: Callable[[], Row | None]) -> Row | None:
+        """What the database says now, whatever it said within `known()`."""
+        _known.set(None)
+        return read()
 
     def _refuse(self, row: Row) -> None:
         self.on_lab_mismatch(row.workspace, row.lab)
@@ -409,7 +473,7 @@ class CloudFiles:
         except FileNotFoundError:
             # An original that is packed gets another object, and the first one is deleted (K5-3): perhaps since the row was read, by
             # this request or by another one that asked for the same file and has told that there is none.
-            row = read()
+            row = copy_context().run(self._anew, read)
             works = self._works(row, place, name)
             try:
                 return self._cache.get(path, *works)

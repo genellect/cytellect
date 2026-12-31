@@ -25,6 +25,7 @@ from ..db import (
     jobs,
     replaced_fields,
     revisions,
+    rows_by_id,
     tables,
     workspace_analysis_specs,
     workspace_selections,
@@ -72,6 +73,7 @@ class _Collected:
     def __init__(self, store: Store, job: Mapping[str, Any]):
         self.store, self.workspace = store, job["workspace_id"]
         self._rows: dict[tuple[str, str], dict[str, Any]] = {}
+        self._ahead: dict[tuple[str, str], dict[str, Any]] = {}
         self._gone: dict[tuple[str, str], None] = {}
         self._files: dict[tuple[str, str], bool] = {}
         self._reports: dict[tuple[str, str], Any] = {}
@@ -88,13 +90,28 @@ class _Collected:
     def add(self, table: Table, row: Mapping[str, Any], key: str = "id") -> dict[str, Any]:
         return self._rows.setdefault((table.name, row[key]), dict(row))
 
+    def ask_ahead(self, images: Iterable[str], results: Iterable[Any]) -> None:
+        """What is asked for one by one below, asked for together: a job can be about a thousand images. A result brings those that its regions
+        were found with. What the database does not have is asked for again, and then is `absent`."""
+        images = [*images]
+        wanted = {number for number in results if isinstance(number, str)}
+        places = []
+        with self.store.read() as conn:
+            self._ahead.update({(fields.name, number): row for number, row in rows_by_id(conn, fields, images).items()})
+            while wanted := {number for number in wanted if (revisions.name, number) not in self._ahead}:
+                found = rows_by_id(conn, revisions, wanted)
+                self._ahead.update({(revisions.name, number): row for number, row in found.items()})
+                places += [row["result_dir"] for row in found.values() if row["result_dir"]]
+                wanted = {number for row in found.values() for name in SOURCES if isinstance(number := (row["config"].get("recipe") or {}).get(name), str)}
+        self.store.files.ask_ahead(places, [(self.workspace, image) for image in images])
+
     def row(self, table: Table, number: Any) -> dict[str, Any] | None:
         """A row of this workspace by its number. None, and `absent`, for one of another workspace or of none."""
         if not isinstance(number, str):
             return None
         if (known := self._rows.get((table.name, number))) is not None:
             return known
-        found = self.store.one(table, id=number)
+        found = self._ahead.pop((table.name, number), None) or self.store.one(table, id=number)
         if found is None or found["workspace_id"] != self.workspace:
             self._gone[table.name, number] = None
             return None
@@ -261,6 +278,8 @@ def _analysis(found: _Collected, job: Mapping[str, Any]) -> None:
         return
     config = revision["config"]
     images, recipe = config["field_ids"], config.get("recipe") or {}
+    found.ask_ahead(images, [config.get("reuse_revision"), *(recipe.get(name) for name in SOURCES),
+                             *(pin.get("revision_id") for pin in (config.get("cohort_sources") or {}).values())])
     # What the stage before has left (cloud/outputs.py, ANSWERS). An analysis that is tried again begins with the GPU, which makes them anew.
     if job.get("stage") != "gpu" and (answers := (job["payload"] or {}).get("gpu_result_dir")):
         attempt = found.store.one(attempts, id=answers.rpartition("/")[2])
@@ -396,5 +415,6 @@ def job_bundle(store: Store, job: Mapping[str, Any]) -> Bundle:
         found.add(jobs, {**job, "payload": {}})
         return found.bundle()
     found.add(jobs, job)
-    KINDS[job["kind"]](found, job)
+    with store.files.known():
+        KINDS[job["kind"]](found, job)
     return found.bundle()

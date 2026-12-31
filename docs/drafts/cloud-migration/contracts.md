@@ -419,7 +419,7 @@ API は、AI の依頼、完了のメール、1 日のまとめのために、�
 | 窓口 | 作業 | 呼ぶ人 |
 |---|---|---|
 | `GET /v1/ready` | K7 | 公開の手順、監視、入口（画面を開いた人のために、止まった API を起こす） |
-| `GET /v1/workspace-cards?newest=`、`?ids=&ids=` | W09-1 | 画面（解析のカードに出すものを、24 件まで 1 回で受け取る。自分の研究室のものだけを返し、1 つもなければ 404） |
+| `GET /v1/workspace-cards?newest=`、`?ids=&ids=` | W09-1 | 画面（解析のカードに出すものを、24 件まで 1 回で受け取る。自分の研究室のものだけを返し、1 つもなければ 404。`figure` は、いちばん新しい図に `figure.svg` があるか） |
 | `POST /v1/internal/maintenance/tick` | K23 | 定期処理（Cloud Scheduler） |
 | `POST /v1/internal/worker/{start,claim,heartbeat,outputs,reading,finish}` | K12、W13-3 | 解析の台 |
 | `POST /v1/workspaces/{wid}/imports/{iid}/addresses`、`POST /v1/workspaces/{wid}/imports/{iid}/arrived` | W13-2 | 画面（選んだファイルを保管先へ送る。`local` では登録しない） |

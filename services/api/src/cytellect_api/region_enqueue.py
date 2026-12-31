@@ -3,6 +3,7 @@ import time
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
+from dataclasses import field as made_by
 from typing import Literal
 
 from cytellect_analysis.engine import nuclear_detection_shape
@@ -35,6 +36,7 @@ from .db import (
     fields,
     revisions,
     rows_by_id,
+    save_jobs,
     uid,
     workspaces,
 )
@@ -49,16 +51,17 @@ WAYS_KEPT = 50_000
 _ways: dict[str, tuple[str | None, str | None, tuple[str, ...]]] = {}
 
 
-def enqueue_region_job(conn, settings, wid, rid, run_step=None, config=None):
+def enqueue_region_job(conn, settings, wid, rid, run_step=None, config=None, *, context=None):
     """Queue an analysis job. A direct request is refused while ten other direct jobs wait (`direct_refusal`); a
     step of a workspace run is not refused and does not count (#317 A1): the cap would otherwise order a run by stage
     instead of by field, and refuse the researcher's own requests while a run is under way. `advance_workspace_runs`
     bounds the queued run steps (`run_step_limits`). `run_step` records the step's position for the claim order, `config` is
-    that of the revision."""
+    that of the revision. `context`: that of the run, which saves the jobs of its steps together (RunContext)."""
     if run_step is None and (refused := direct_refusal(conn, wid)):
         raise HTTPException(429, refused)
-    jid = add_job(conn, settings, wid, rid, "analysis", {"run_step": run_step} if run_step is not None else {}, config)
-    if settings.workspace_retention_mode == "ttl":
+    jid = add_job(conn, settings, wid, rid, "analysis", {"run_step": run_step} if run_step is not None else {}, config,
+                  **({"workspace": context.workspace, "together": context.jobs} if context else {}))
+    if context is None and settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
 
@@ -163,10 +166,21 @@ def validate_region_request(store, body, selected, reused_masks=()):
 
 @dataclass(frozen=True)
 class RunContext:
-    """What the steps of a run have in common, read once for all that are queued in one transaction."""
+    """What the steps of a run have in common, read once for all that are queued in one transaction, and what is saved of them at its
+    end (`save`), in one go for all."""
     workspace: dict
     assignments: dict
     fields: dict[str, dict]
+    jobs: list[dict] = made_by(default_factory=list)
+    revisions: list[dict] = made_by(default_factory=list)
+
+    def save(self, conn, settings):
+        if not self.jobs:
+            return
+        save_jobs(conn, self.jobs)
+        conn.execute(revisions.insert(), self.revisions)
+        if settings.workspace_retention_mode == "ttl":
+            conn.execute(update(workspaces).where(workspaces.c.id == self.workspace["id"]).values(expires=time.time() + settings.retention_seconds))
 
 
 def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_step=None, proposed_nuclear=None, context=None):
@@ -290,9 +304,13 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         w = context.workspace if context else conn.execute(select(workspaces).where(workspaces.c.id == wid)).mappings().one()
         if activate and parent is not None and w["active_revision"] != parent["id"]:
             raise HTTPException(409, "stale_revision")
-        jid = enqueue_region_job(conn, settings, wid, rid, run_step, config)
-        conn.execute(revisions.insert().values(id=rid, workspace_id=wid, parent_id=w["active_revision"],
-                     config=config, state="queued", reviewed=False, created=time.time()))
+        jid = enqueue_region_job(conn, settings, wid, rid, run_step, config, context=context)
+        row = {"id": rid, "workspace_id": wid, "parent_id": w["active_revision"], "config": config, "state": "queued", "reviewed": False,
+               "created": time.time()}
+        if context:
+            context.revisions.append(row)
+        else:
+            conn.execute(revisions.insert().values(**row))
         if activate:
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(active_revision=rid))
     return {"revision_id": rid, "job_id": jid}

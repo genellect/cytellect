@@ -6,7 +6,7 @@ that it had to, and where no container was started no row stays. Every function 
 takes its end (job_queue.py), so no two callers spend the same rest of the budget.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,11 +40,11 @@ def spent_usd(conn: Connection, now: float) -> float:
                         .where(row.month == month_of(now))).scalar() or 0.0
 
 
-def reserve(conn: Connection, job: Mapping[Any, Any], attempt: str, now: float, seconds: float) -> None:
-    """`seconds`: the longest that a container can work for this hand-over."""
-    conn.execute(usage_ledger.insert().values(
-        id=f"{attempt}:{job['stage']}", month=month_of(now), lab_id=job["lab_id"], workspace_id=job["workspace_id"], job_id=job["id"],
-        pool=job["pool"], state="reserved", reserved_usd=worst_usd(job["pool"], seconds), created=now))
+def reserve(conn: Connection, handed: Sequence[tuple[Mapping[Any, Any], str, float]], now: float) -> None:
+    """For each job its attempt, and the longest that a container can work for this hand-over, in seconds."""
+    conn.execute(usage_ledger.insert(), [{
+        "id": f"{attempt}:{job['stage']}", "month": month_of(now), "lab_id": job["lab_id"], "workspace_id": job["workspace_id"], "job_id": job["id"],
+        "pool": job["pool"], "state": "reserved", "reserved_usd": worst_usd(job["pool"], seconds), "created": now} for job, attempt, seconds in handed])
 
 
 def settle(conn: Connection, attempt: str, stage: str, now: float, seconds: float | None) -> None:

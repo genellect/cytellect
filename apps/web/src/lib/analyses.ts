@@ -125,9 +125,11 @@ export async function readFacts(id: string, before: AnalysisFacts["figure"] = nu
   const facts = {groups, runs, animals, images, running, state, figure: null, unread: false};
   if (!drawn) return facts;
   if (before?.id === drawn.id) return {...facts, figure: before};
+  const none = {...facts, state: running ? state : "図：なし"};
+  if (card.figure === false) return none; // It is on several pages, for example.
   onFacts?.({...facts, figure: before, unread: true});
   try {return {...facts, figure: {url: URL.createObjectURL(await fetchBlob(`/v1/jobs/${drawn.id}/files/figure.svg`)), id: drawn.id, created: drawn.created}};}
-  catch (failure) {return gone(failure) ? {...facts, state: running ? state : "図：なし"} : {...facts, unread: true};}
+  catch (failure) {return gone(failure) ? none : {...facts, unread: true};}
 }
 export const factsText = ({groups, runs, animals, images}: Pick<AnalysisFacts, "groups" | "runs" | "animals" | "images">) =>
   !images ? "" : [...(groups.length ? [`${groups.length} 群`] : []), ...(runs > 1 ? [animals ? `${runs} 匹` : `実験 ${runs} 回`] : []), `画像 ${images} 枚`].join("・");

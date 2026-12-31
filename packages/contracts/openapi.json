@@ -28153,6 +28153,17 @@
           "receiving": {
             "type": "boolean",
             "title": "Receiving"
+          },
+          "figure": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Figure"
           }
         },
         "type": "object",
@@ -28164,7 +28175,8 @@
           "images",
           "jobs",
           "run",
-          "receiving"
+          "receiving",
+          "figure"
         ],
         "title": "WorkspaceCard"
       },
