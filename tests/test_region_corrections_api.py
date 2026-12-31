@@ -345,6 +345,23 @@ def test_every_refusal_leaves_nothing_behind(page, image):
     page.shows(page.send("nuclei", good).json())  # All that was wrong is told above.
 
 
+def test_an_image_that_is_left_out_can_be_corrected_and_stays_out(nuclei):
+    def leave(reason):
+        selection = nuclei.selection()
+        next(entry for entry in selection["entries"] if entry["field_id"] == nuclei.fid)["exclusion_reason"] = reason
+        nuclei.space.post(f"workspaces/{nuclei.space.id}/selection", 200, json=selection)
+        return nuclei.selection()["version"]
+
+    behind, now = nuclei.request("nuclei", *replacing(nuclei)), leave("blurred")
+    refused(nuclei, "nuclei", behind, 409, "workspace_selection_changed")
+    nuclei.version = now
+    nuclei.correct("nuclei", *replacing(nuclei))
+    assert (nuclei.entry()["exclusion_reason"], nuclei.entry()["revision_id"]) == ("blurred", nuclei.at["nuclei"])
+    nuclei.version = leave(None)
+    assert (nuclei.entry()["exclusion_reason"], nuclei.entry()["revision_id"]) == (None, nuclei.at["nuclei"])
+    nuclei.correct("nuclei", *replacing(nuclei, number=1))
+
+
 def test_a_result_that_is_no_longer_adopted_is_not_corrected(nuclei):
     first = dict(nuclei.at)
     body = nuclei.request("nuclei", *replacing(nuclei))
