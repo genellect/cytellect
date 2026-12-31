@@ -380,6 +380,9 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   });
   const refusedId = refused?.id, idle = !draft;
   useEffect(() => {comesBack();}, [refusedId, idle, away]);
+  // The image can go away under a drawing, as when it is not in the analysis any more: the page waits for it no longer.
+  const goesAway = useEffectEvent(() => {if (draft) onEditingChange?.(false);});
+  useEffect(() => () => goesAway(), []);
   // The button that starts a drawing gives way to the drawing's own, so the image takes the focus: Escape, Enter and
   // Backspace work from the start (#347). When the drawing ends, its buttons are gone too: the focus goes back to 領域を描画 once that can be pressed (saving
   // measures the regions again first), unless the researcher has moved on to something else.

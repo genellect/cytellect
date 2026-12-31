@@ -94,6 +94,15 @@ describe("a correction that is being saved", () => {
     expect(tool("描画を保存").disabled).toBe(true);await press("描画の取り消し");await press("選択領域を削除");expect(onSave).toHaveBeenCalledTimes(1);
     draw({...own, drawings: []});expect(alert()).toBeUndefined();expect(tool("輪郭を再描画").getAttribute("aria-disabled")).toBeNull();
   });
+  it("holds nothing up any more when its image goes away while it is open", async () => {
+    const onEditingChange = vi.fn(), own = {onEdit: vi.fn(), onEditingChange};
+    for (const props of [own, {...own, onSave: vi.fn(), drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]}]) {
+      draw(props);if (props === own) await press("領域を描画");expect(onEditingChange.mock.calls).toEqual([[true]]);
+      act(() => root.render(null));expect(onEditingChange.mock.calls).toEqual([[true], [false]]);onEditingChange.mockClear();
+    }
+    // With nothing open there is nothing to be said.
+    draw(own);act(() => root.render(null));expect(onEditingChange).not.toHaveBeenCalled();
+  });
   it("is not bound to the picture under it: that of another image can still stand there, and another one comes", () => {
     const own = {onEdit: vi.fn(), onSave: vi.fn(), drawings: [waitingFor({polygon: triangle, state: "refused", reason: "ほかの領域と重なっています。"})]};
     draw({...own, src: "blob:before"});draw({...own, src: "blob:own"});expect(polygon()).toBe(TRIANGLE);expect(alert()).toBe("保存できませんでした。ほかの領域と重なっています。");
