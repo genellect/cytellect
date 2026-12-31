@@ -56,7 +56,9 @@ def run_figure_render(store, job, output):
     result["spec"]["plot"] = validated_plot(result, job["payload"]["plot"])
     renderer: Callable[[Any, Path], Any]
     if common:
-        renderer = partial(render_common_statistics, figure_version=version, images=figure_images(store, job, result))
+        revision = store.one(revisions, id=source["revision_id"])
+        renderer = partial(render_common_statistics, figure_version=version, images=figure_images(store, job, result),
+                           list_order=((revision or {}).get("config") or {}).get("list_order") or ())
     elif result.get("analysis_kind") == "region-comparison":
         # Edited figures keep the recorded Methods document version, as export and replay do.
         renderer = partial(render_region_comparison, methods_template=saved_methods_template(recorded))

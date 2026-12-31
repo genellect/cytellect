@@ -9,6 +9,7 @@ here but the median (or mean) a field already reports and the positions of the m
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from .figure_layout import beeswarm
 from .figure_sources import attach_svg_sources, bind_points
 from .figure_style import INK, MM, MUTED, PNG_DPI, fit_axis_title, rc, run_colors, value_formatter, wrap_label
 from .figures import _validate_text_layout, plt
+from .list_order import rows_listed
 
 FILES = ("fields.svg", "fields.pdf", "fields.png")
 # A field number takes about this much width; with more fields than fit, numbers are left off (the marks stay bound
@@ -29,15 +31,15 @@ FIELD_STEP, RUN_GAP, GROUP_GAP = 1.0, .5, 1.2
 HEIGHT_MM = 62.0
 
 
-def columns(canonical: dict[str, Any], order: list[str]) -> list[dict[str, Any]]:
+def columns(canonical: dict[str, Any], order: list[str], list_order: Sequence[str] = ()) -> list[dict[str, Any]]:
     """One column per field that has an observation in the comparison, in group → run → field order.
 
-    Fields are numbered as the result lists them (the numbers of the descriptive field pages)."""
+    Fields are numbered as they are listed: on the screen, or in a result of an earlier version by their own numbers."""
     from .publication_figure import _observations, natural_order
 
     rows = _observations(canonical, order)
     paired = canonical["spec"]["design"]["kind"] == "paired"
-    numbers = {field["field_id"]: index + 1 for index, field in enumerate(canonical.get("source_fields") or [])}
+    numbers = {field["field_id"]: index + 1 for index, field in enumerate(rows_listed(canonical.get("source_fields") or [], list_order))}
     result = []
     for group in order:
         in_group = [row for row in rows if row["condition"] == group]
@@ -53,13 +55,13 @@ def columns(canonical: dict[str, Any], order: list[str]) -> list[dict[str, Any]]
 
 def render_field_check(canonical: dict[str, Any], order: list[str], output: Path, *, font_size: float = 7.0,
                        series_colors: dict[str, str] | None = None,
-                       formats: tuple[str, ...] = ("svg", "pdf", "png")) -> dict[str, Any] | None:
+                       formats: tuple[str, ...] = ("svg", "pdf", "png"), list_order: Sequence[str] = ()) -> dict[str, Any] | None:
     """Write ``fields.svg``/``.pdf``/``.png`` (``formats``: the SVG alone for the screen's first drawing); None when the
     comparison has no field to show."""
     from .common_statistics_figures import _write_svg_font_stack
     from .publication_figure import _full_title, _scale, axis_title, bind_fonts, natural_order, run_names
 
-    placed = columns(canonical, order)
+    placed = columns(canonical, order, list_order)
     if not placed:
         return None
     paired = canonical["spec"]["design"]["kind"] == "paired"
