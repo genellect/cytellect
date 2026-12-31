@@ -1414,13 +1414,12 @@ def evidence_of(colour: Taken) -> tuple[Colour, str]:
 def specification(name: str, said: Colour, source: str, number: int) -> dict[str, Any]:
     """The colour as the rest of the product knows it. It is called only what is recorded for it: one without a name has its number
     in the field, whatever its id is. And only what names a stain is one: not "CH1", and not "Green"."""
-    marker = said.name if said.marker and said.dye else None  # "CD8", with its dye behind it: two of them may have one dye
-    text = marker or said.dye or said.name
+    text = said.dye or said.name
     stain = None if said.transmitted or said.stain is None or source == "filename" and not said.dye else text
     word = NUCLEAR.get(stain_of(stain) or "")
     if stain and word and not re.fullmatch(r"(?:dapi|hoechst|draq)\W*\d*", stain, re.I):
         stain = word  # "SD DAPI", "DAPI (dsDNA bound)": the label keeps the whole of it
-    label = f"{marker} ({said.dye})" if marker else text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
+    label = text if text and not (said.transmitted and said.shade) else "透過光" if said.transmitted else f"c{number + 1}"
     return {"channel_id": name, "label": label[:120], "stain": stain and stain[:120], "identity_source": source if text else "unresolved"}
 
 

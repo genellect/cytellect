@@ -249,3 +249,16 @@ test("an image whose saved measurement could not be read is read again, and cann
   await expect(left.getByRole("listitem")).toHaveText([/視野 3/,/視野 4/]);
   expect(fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,null,null]);
 });
+
+test("an image that only helps to look at another one is not among those that were left out",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page,"unmeasured"),[,,third,fourth]=fixture.selection().entries;
+  third.exclusion_reason="ピントが合わない";fourth.exclusion_reason="補助参照画像として対応付け";
+  await page.route("**/field-links",route=>route.fulfill({contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},
+    body:JSON.stringify({version:1,entries:[{field_id:"failed2",kind:"reference",reference_for_field_id:"f1",reason:"補助参照画像"}]})}));
+  await page.goto("/workspace?id=w&step=statistics");
+  const panel=page.getByRole("region",{name:"測定結果の統計解析"});
+  await panel.getByText("除外 1",{exact:true}).click();
+  await expect(panel.getByRole("group",{name:/^除外した視野：/})).toHaveCount(1);
+  await panel.getByRole("button",{name:"この 1 視野を戻す",exact:true}).click();
+  await expect.poll(()=>fixture.selection().entries.map(entry=>entry.exclusion_reason)).toEqual([null,null,null,"補助参照画像として対応付け"]);
+});

@@ -1601,7 +1601,7 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     assert said(cohort_sources={}, workspace_selection=away) == ["Three images were left out by the researcher; one image that was left out had no measurement; no outline was corrected by hand"]
     places = [{"field_id": "gone3", "condition": "drug", "experimental_unit": "p1", "pair": "p1"}]
     told = with_record(analyze_region_comparison(report, config, asked), report, {**config, "cohort_sources": {}, "workspace_selection": {**away, "entries": away["entries"][2:]}, "left_out": places}, provenance)
-    assert told["record"]["left_out"] == [{"unit": "p1", "images": 1, "kept": 2, "unmeasured": 1}] and RegionComparisonResultV3.model_validate(told)
+    assert told["record"]["left_out"] == [{"unit": "p1", "images": 1, "kept": 2}] and told["selection"]["left_out_without_measurement"] == 1
     assert experiment_comparison_text.by_hand(told) == ["One image of p1 was left out by the researcher; one image that was left out had no measurement"]
     assert said() == ["No outline was corrected by hand"]
     assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]

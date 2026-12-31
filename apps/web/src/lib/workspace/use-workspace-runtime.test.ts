@@ -241,6 +241,20 @@ describe("functional workspace runtime",()=>{
       expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
       await runtime.acceptRun("nuclei");expect(acceptWorkspaceRun).toHaveBeenCalledTimes(1);
     });
+    it("does not hold up leaving images out: every press is saved at once, one after the other",async()=>{
+      const {runtime,adapter,detection,begin,finish}=await detecting();
+      let saved=[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null as string|null},{id:"e2",field_id:"f2",revision_id:null,exclusion_reason:null as string|null}],under=0,most=0;const answers:Array<()=>void>=[];
+      Object.assign(adapter,{selection:()=>({version:1,entries:saved})});
+      adapter.excludeField.mockImplementation(async(_workspace:string,ids:string|readonly string[],reason:string|null)=>{most=Math.max(most,++under);await new Promise<void>(resolve=>{answers.push(resolve);});under--;
+        saved=saved.map(entry=>[ids].flat().includes(entry.id)?{...entry,exclusion_reason:reason}:entry);});
+      const presses=[runtime.excludeField("f1","blurred"),runtime.leaveOutUnmeasured(["f2"]),runtime.excludeField("f1",null)];begin();
+      for(let turn=1;turn<=3;turn++){await vi.waitFor(()=>expect(answers).toHaveLength(turn));answers[turn-1]();await presses[turn-1];}
+      expect([most,runtime.detecting,runtime.getSnapshot().error,runtime.getSnapshot().waiting]).toEqual([1,true,"",""]);
+      expect(saved.map(entry=>entry.exclusion_reason)).toEqual([null,"測定がないため、利用者が除外"]);
+      expect(runtime.getSnapshot().data?.fields[0].exclusionReason).toBeUndefined();
+      finish();await detection;expect(runtime.candidateResult("f1","nuclei")?.revision).toBe("candidate");
+      await runtime.acceptRun("nuclei");
+    });
     it("実行を中止 ends an analysis that was chosen while a design is saved beside the detection",async()=>{
       const {runtime,adapter,detection,begin,finish,startWorkspaceRun,writeSpecification,written}=await detecting();begin();
       Object.assign(adapter,{cancelWorkspaceRun:vi.fn(async()=>undefined)});

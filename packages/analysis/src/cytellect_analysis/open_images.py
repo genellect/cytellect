@@ -121,7 +121,7 @@ class Channel:
     scanned: bool | None = None
     # The exposure and the gain that were read here before 2026-12-25, where that is something else.
     before: tuple[float | None, float | None] | None = None
-    marker: bool = False  # the file says what the colour shows (``name``) apart from its dye
+    marker: bool = False  # the file says what the colour shows (``name``) apart from its dye (import_planes.said_of)
 
 
 @dataclass(frozen=True)

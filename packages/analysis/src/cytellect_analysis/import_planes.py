@@ -10,12 +10,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
-from .colour_identity import Colour, KnownColours, stain_of
+from .colour_identity import DNA, Colour, KnownColours, stain_of, words_of
 from .import_seen import JOINED, MADE_OF, in_words
 from .import_sets import of_the_moment
 from .open_images import RED_GREEN_BLUE, TRANSMITTED, Channel, Picture, storable
@@ -357,10 +357,14 @@ class Left:
 
 def said_of(channel: Channel) -> Colour:
     """What the file says about a colour, light through the sample also by its name. A stain in the same name counts more: "TD" is the
-    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set."""
+    detector behind the sample, "pH3" a stain. ZEN writes "Dye1" where no dye was set. A marker and its dye are one name, "CD8 (Opal 520)":
+    several markers of a slide have one dye, and one marker with two dyes is not equally bright. A dye that stains only DNA says all."""
+    if channel.marker and channel.name and channel.dye:
+        only_dna = (dyes := words_of(channel.dye).dyes) and dyes <= DNA
+        channel = replace(channel, name=channel.dye if only_dna else f"{channel.name} ({channel.dye})", dye=None)
     text, dye = channel.name or "", None if re.fullmatch(r"dye ?\d*", channel.dye or "", re.I) else channel.dye
     transmitted = channel.transmitted or stain_of(dye) is None and stain_of(text) is None and bool(TRANSMITTED.search(text))
-    return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted, marker=channel.marker)
+    return Colour(channel.name or None, dye, channel.excitation_nm, channel.emission_nm, transmitted)
 
 
 def _alike(one: Picture, other: Picture, share: float = 1e-3) -> bool:

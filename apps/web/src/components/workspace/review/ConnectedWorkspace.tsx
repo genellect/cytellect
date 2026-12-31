@@ -402,7 +402,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
     return()=>{cancelled=true;};
   },[busy,classificationCurrent,filterKey,nuclearSignature]);
   const sourceTarget=metricTarget(metric,target),checkedTarget=metricStructure(metric,target);
-  const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,reason:value.exclusionReason,unread:!!value.error?.includes(RESULTS_FAILED),
+  const sources=useMemo(()=>fields.map(value=>({fieldId:value.id,label:value.label,result:value.results[sourceTarget],metadata:{...emptyMetadata,...Object.fromEntries(Object.keys(emptyMetadata).map(key=>[key,value.metadata?.[key]??null]))},excluded:!!value.exclusionReason,reason:value.exclusionReason,reference:value.kind==="reference",unread:!!value.error?.includes(RESULTS_FAILED),
     pixelSize:value.pixelSizeUm??null,acquiredOn:value.acquiredOn??null})),[fields,sourceTarget]);
   const editedField=(id:string)=>{const known=fields.find(value=>value.id===id);return known?shortName(known):"視野";};
   // An action chosen while the nuclei are still being detected says that it follows (#347).

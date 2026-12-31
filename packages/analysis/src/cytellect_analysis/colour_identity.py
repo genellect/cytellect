@@ -106,7 +106,6 @@ class Colour:
     # it: "GFP", "DAPI Red". Before 2026-12-30 such colours were called so.
     called: str | None = None
     among: int = 0  # how many colours its file has (together)
-    marker: bool = False  # its file says what it shows (``name``) apart from the dye
 
     def _named(self, text: str | None) -> tuple[frozenset[str], str]:
         words = words_of(text)

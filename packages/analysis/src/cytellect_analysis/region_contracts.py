@@ -401,6 +401,7 @@ class RegionBackground(RegionModel):
 
 # The reason of an image that the researcher left out with all others of which no region is measured (api-adapter.ts). Methods and the legend tell them.
 NOT_MEASURED: Final = "測定がないため、利用者が除外"
+NOTHING_MEASURED: Final = "left_out_without_measurement"  # how many of them, in the counts of a comparison
 
 
 class RegionExclusion(RegionModel):

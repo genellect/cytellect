@@ -105,7 +105,7 @@ called. Pressed while the workspace is still opening, Enter keeps the text and s
 (「読み込みが終わりしだい送ります」), and pressed while images are being added it sends it once they are all in
 (「画像の追加が終わりしだい送ります」, [#317](https://github.com/genellect/cytellect/issues/317)); writing on takes it back.
 When the adding is stopped or breaks off, nothing is sent and the text stays; a file that gave no image holds no request. While anything else holds the sending, it says what it waits for and
-sends nothing later. Every image can be left out of the analysis (「この視野を除外」), also while it asks which stain shows the nuclei. In
+sends nothing later. Every image can be left out of the analysis (「この視野を除外」), also while it asks which stain shows the nuclei; that is saved at once, also while nuclei are detected. In
 統計 and グラフ the images of which no region is measured are named, and one press leaves them out (「測定がないため、利用者が除外」), so that they do not
 hold up the others; an image without the region on screen alone is not among them, because an exclusion holds for all regions, and
 one whose saved result cannot be read is read again. 「除外 5」 opens the names of all that are left out, by their reasons, with the press that

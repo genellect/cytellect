@@ -2,6 +2,7 @@
 is said. The planes made here are synthetic (合成), numbers drawn at random: they check the arithmetic and the arrangement, not a
 biological image. The files of the makers are real ones (fixtures/public/formats)."""
 import hashlib
+import importlib.util
 import io
 import json
 import shutil
@@ -27,6 +28,8 @@ from cytellect_analysis.import_planes import (
 from cytellect_analysis.import_sets import File, arranged, look, settled, stem
 from cytellect_analysis.import_words import axis_note, methods_lines, methods_sentence, reading_lines
 from cytellect_analysis.importing import Reading, common_name, main, named, specification, with_gaps
+from cytellect_analysis.one_colour import Image as OneImage
+from cytellect_analysis.one_colour import colours_of
 from cytellect_analysis.open_images import Channel, OutOfRoom, Picture
 from cytellect_analysis.reading_contracts import ImportPlan
 from cytellect_analysis.region_contracts import RegionImageInfo
@@ -1044,8 +1047,25 @@ def test_a_word_in_the_name_of_a_picture_or_its_folder_sets_nothing_aside(root, 
     assert len(Import(root).fields) == 1
 
 
-def test_a_marker_is_the_name_of_its_colour_and_its_dye_is_told_with_it():
-    """Of a slide on which several markers have one dye."""
-    colours = [specification("x", said_of(Channel(name=name, dye=dye, marker=True)), "ome_metadata", 0) for name, dye in (("CD8", "Opal 520"), ("PanCK", "Opal 520"), ("DAPI", None))]
-    assert [(one["label"], one["stain"]) for one in colours] == [("CD8 (Opal 520)", "CD8"), ("PanCK (Opal 520)", "PanCK"), ("DAPI", "DAPI")]
-    assert specification("x", said_of(Channel(name="CD8", dye="Opal 520")), "ome_metadata", 0)["label"] == "Opal 520"  # the name of a detector or a track says less
+def test_a_marker_and_its_dye_are_the_name_of_a_colour_together(root):
+    """Of slides on which several markers have one dye, and one marker has another dye on each: these are not equally bright."""
+    place = importlib.util.spec_from_file_location("flow_files", Path(__file__).parents[1] / "scripts/flow_files.py")
+    files = importlib.util.module_from_spec(place)
+    place.loader.exec_module(files)
+
+    def slide(name, *colours):
+        planes = [numbers(300, 320) for _ in colours]
+        files.write_qptiff(root / name, planes, {"channels": [{"name": marker, "ms": 5, **({"dye": dye} if dye else {})} for marker, dye in colours], "um": 0.5})
+    slide("1.qptiff", ("Nuclei", "DAPI"), ("PanCK", "Opal 690"), ("CD8", "Opal 520"))
+    slide("2.qptiff", ("DAPI", None), ("CD68", "Opal 690"), ("CD8", "Opal 570"), ("PanCK", "Opal 690"))
+    read = Import(root)
+    said = {name: {channel.stain: channel.channel_id for channel in read.info(name).channels} for name in ("1", "2")}
+    assert [[*said[name]] for name in ("1", "2")] == [["DAPI", "PanCK (Opal 690)", "CD8 (Opal 520)"], ["DAPI", "CD68 (Opal 690)", "CD8 (Opal 570)", "PanCK (Opal 690)"]]
+    assert [channel.label for channel in read.info("1").channels] == [*said["1"]]
+    assert said["1"]["DAPI"] == said["2"]["DAPI"] and said["1"]["PanCK (Opal 690)"] == said["2"]["PanCK (Opal 690)"]
+    assert said["2"]["CD68 (Opal 690)"] not in said["1"].values()
+    # In a comparison a marker with two dyes is two colours.
+    images = [OneImage(name, [channel.model_dump(mode="json") for channel in read.info(name).channels], said[name]["DAPI"]) for name in ("1", "2")]
+    assert sorted(sorted(colour.ids) for colour in colours_of(images)) == [["1"], ["1", "2"], ["1", "2"], ["2"], ["2"]]
+    # A name beside a dye that no record calls a marker is that of a detector or a track, and says less.
+    assert specification("x", said_of(Channel(name="Track 1", dye="Opal 520")), "ome_metadata", 0)["label"] == "Opal 520"

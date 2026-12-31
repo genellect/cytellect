@@ -53,6 +53,8 @@ export interface ConnectedResultItem {fieldId:string;label:string;result?:SavedR
   unread?:boolean;
   /** Why it is left out. */
   reason?:string;
+  /** It only helps to look at another image, and is never analysed: nobody left it out. */
+  reference?:boolean;
   /** The field's pixel size, and the date its file records. */
   pixelSize?:{x:number;y:number}|null;acquiredOn?:string|null}
 export interface ConnectedResultsProps {
@@ -440,6 +442,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const inputsKey=`${identity}\n${requestIdentity}\n${testable&&design.inference!==false?"tested":"described"}`,error=said||(stopped?.of===inputsKey?stopped.text:"");
   const stale=!!saved&&!saved.historical&&(saved.identity!==identity||saved.requestIdentity!==requestIdentity||(design.inference===false&&tested(saved))||described(saved));
   const excludedCount=items.filter(item=>item.excluded).length;
+  const leftOut=items.filter(item=>item.excluded&&!item.reference);
   // What is asked for these images and choices waits for the Web service: it is not asked again, and all else is free.
   const waitingHere=beside[inputsKey]??"",doing=busy||waitingHere;
   const ready=(!stratifiedDesign||!!stratumRequest&&!unstratified)&&!!sources.length&&!missing&&!disabled&&!busy&&!waitingHere&&stated.regions&&!remaining&&ledgerReady&&!unsupportedAxes&&!positivityMissing&&(!channelGate||!!currentGate);
@@ -835,8 +838,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     <div className={styles.settings} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       {sideSwitch}
       <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount&&(demo||!onTakeBack)?` · 除外 ${excludedCount}`:""}</span></header>
-      {!demo&&onTakeBack&&excludedCount>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {excludedCount}</summary>
-        {[...new Set(items.flatMap(item=>item.excluded?[item.reason??""]:[]))].map(reason=>{const own=items.filter(item=>item.excluded&&(item.reason??"")===reason);
+      {!demo&&onTakeBack&&leftOut.length>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {leftOut.length}</summary>
+        {[...new Set(leftOut.map(item=>item.reason??""))].map(reason=>{const own=leftOut.filter(item=>(item.reason??"")===reason);
           return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={!!busy||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>}
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>

@@ -467,6 +467,18 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
     finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:""});saveDeferredRequest();}
   }
+  /** Leaves images out, or takes them back (`null`), one press after the other. `chosen`: asked when its turn has come, of the selection as it
+   * is saved then. The images are not read again: nothing else of them changes. */
+  let leaving:Promise<unknown>=Promise.resolve();
+  function leaveOut(chosen:()=>readonly string[],reason:string|null){
+    const before=leaving,place=state.data?.workspaceId,own=(async()=>{await before;if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
+      await arrange("解析対象を更新中",async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
+        if(entries.length<ids.size)throw new Error("保存した視野の登録状態を確認できません。");
+        if(!entries.length)return;
+        await adapter.excludeField(workspace(),entries.map(value=>value.id),reason);
+        changeFields(ids,value=>({...value,exclusionReason:reason??undefined}));});})();
+    leaving=own.catch(()=>undefined);return own;
+  }
   /** Saves the experiment design beside the detection after registration, one save after the other; without one, as any other action. */
   async function arrange(operation:string,task:()=>Promise<void>,way?:Way):Promise<void>{
     if(settingUp&&!way)return afterSetUp(()=>arrange(operation,task,"turn"));
@@ -1376,12 +1388,12 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     adoptEdit(edit:WaitingEdit){return exclusive("直した輪郭を採用中",async()=>{await checkCurrent();const target=edit.target as ReviewTarget,source=bound(edit.field_id,target,edit.corrected_revision_id),result=await adapter.selectRevision(workspace(),edit.revision_id,edit.field_id);
       history(edit.field_id,target).undo.push(source);history(edit.field_id,target).redo=[];adopted(edit.field_id,target,result,source.recipe);await refresh(workspace());void followEdits();});},
     undo(field:string,target:ReviewTarget){return travel(field,target,"undo");},redo(field:string,target:ReviewTarget){return travel(field,target,"redo");},
-    excludeField(field:string|readonly string[],reason:string|null){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const ids=[field].flat(),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.includes(value.field_id))??[];if(entries.length<ids.length)throw new Error("保存した視野の登録状態を確認できません。");await adapter.excludeField(workspace(),entries.length===1?entries[0].id:entries.map(value=>value.id),reason);await refresh(workspace());});},
+/** Saved at once, also while nuclei are detected: no outline depends on which images are left out (workspace_runs.same_for_fields). */
+    excludeField(field:string|readonly string[],reason:string|null){return leaveOut(()=>[field].flat(),reason);},
     /** Whether nothing is known of an image but that it is there: no region of it is adopted, none could not be read, none waits to be adopted. */
     withoutMeasurement,
     /** Leaves those of these images out that still have no measurement of any region, whatever another screen did meanwhile. */
-    leaveOutUnmeasured(ids:readonly string[]){return exclusive("解析対象を更新中",async()=>{await checkCurrent();const entries=adapter.selection()?.entries.filter(entry=>!!entry.field_id&&ids.includes(entry.field_id)&&withoutMeasurement(entry.field_id))??[];
-      if(entries.length)await adapter.excludeField(workspace(),entries.map(entry=>entry.id),NOT_MEASURED);await refresh(workspace());});},
+    leaveOutUnmeasured(ids:readonly string[]){return leaveOut(()=>ids.filter(withoutMeasurement),NOT_MEASURED);},
     applyProposal,canUndoProposal:()=>beforeProposal!==null||beforeFigure!==null,
     undoProposal(){return exclusive("AI適用前の条件に戻しています",async()=>{await checkCurrent();
       // An answer that changed the figure alone takes back that alone: what was saved since stays.
