@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import test_import_worker as on_a_pc
 import uvicorn
-from cytellect_api.cloud import job_queue, tickets, worker_routes
+from cytellect_api.cloud import arrivals, job_queue, tickets, worker_routes
 from cytellect_api.cloud import reading as asked
 from cytellect_api.cloud.dispatch import dispatch
 from cytellect_api.db import (
@@ -332,6 +332,28 @@ def test_a_hash_is_noted_once_and_only_for_the_copy_that_was_read(web):
         return web.store.one(imports, id=view["id"])["storage"]["0"]["sha256"]
 
     assert [noted(0, "a"), noted(1, "b"), noted(1, "b"), noted(1, "c")] == [None, "b" * 64, "b" * 64, "b" * 64]
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_what_the_browser_said_wrongly_of_a_file_is_forgotten_once_the_file_is_read(web, monkeypatch, large):
+    monkeypatch.setattr(arrivals, "CONTENT_BLOCK", 8 if large else 1024)
+    view = web.choose([("a.tif", b"II*\0" + bytes(40)), ("b.tif", b"II*\0" + bytes(41))])
+    path = f"/v1/workspaces/{web.wid}/imports/{view['id']}"
+    with web.store.transaction() as conn:
+        storage = conn.execute(select(imports.c.storage).where(imports.c.id == view["id"])).scalar_one()
+        conn.execute(update(imports).where(imports.c.id == view["id"]).values(storage={number: {**entry, "content": digit * 64} for (number, entry), digit in zip(storage.items(), "ab", strict=True)}))
+
+    def known(size, digit):
+        return web.client.post(f"{path}/files/known", json={"files": [{"bytes": size, "content": digit * 64}]}).json()[0]
+
+    assert [known(44, "a"), known(45, "b")] == [[0], [1]]
+    service = runner.Service(web.base, web.tickets.asked.pop(), QUICK)
+    service.ticket = service.ask("start", {"worker": {"nonce": "n", "reading": asked.VERSION}})["session"]
+    service.ask("reading", {"news": {"hashes": [{"number": 0, "copy": 0, "sha256": "c" * 64}, {"number": 1, "copy": 0, "sha256": "b" * 64}]}})
+    entries = web.store.one(imports, id=view["id"])["storage"]
+    # Of a large file the two are not the same value, and nobody can compare them.
+    assert [entry.get("content") for entry in entries.values()] == (["a" * 64, "b" * 64] if large else [None, "b" * 64])
+    assert [known(44, "a"), known(44, "c"), known(45, "b")] == ([[0], [], [1]] if large else [[], [0], [1]])
 
 
 def test_a_storage_that_does_not_answer_leaves_the_import_waiting(web, monkeypatch):

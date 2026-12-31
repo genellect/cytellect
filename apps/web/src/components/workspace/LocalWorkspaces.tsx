@@ -38,7 +38,7 @@ function Opened() {
   const [opened, setOpened] = useState<Open[]>(() => [asked()]), [{key: shown, last, steps}, setShown] = useState<Shown>({key: opened[0].key, last: "", steps: 0});
   const stays = ({key, works}: Open) => works || key === shown || key === last;
   if (!opened.every(stays)) setOpened(opened.filter(stays));
-  const show = (key: string, steps: number) => setShown(now => now.key === key ? now : {key, last: now.key, steps});
+  const show = (key: string, steps: number) => setShown(now => ({key, last: now.key === key ? now.last : now.key, steps}));
   /** The numbers of all that were here, also after they were closed. */
   const numbers = useRef(new Map<string, string>());
   useEffect(() => {if (!entryKey()) write({[ENTRY]: opened[0].key}, () => {});}, []); // eslint-disable-line react-hooks/exhaustive-deps -- the first one
@@ -63,24 +63,26 @@ function Opened() {
     show(item.key, Date.now());
   });
   useEffect(() => {const moved = () => follow();window.addEventListener("popstate", moved);return () => window.removeEventListener("popstate", moved);}, []);
-  /** While something works, the name of the product leads to the newest analysis without another start of the page, which would end it. */
+  /** The name of the product leads to the newest analysis without another start of the page: what is under way goes on, and an analysis that
+   * the page still holds is there as it was left. */
   const home = useEffectEvent((id: string | undefined) => {
-    if (!id || opened.some(item => item.key === shown && item.id === id)) return;
+    if (!id) return;
     const item = opened.find(value => value.id === id) ?? {key: crypto.randomUUID(), id, begun: false, works: false};
     if (!opened.includes(item)) setOpened([...opened, item]);
+    if (item.key !== shown) write({[ENTRY]: item.key, [BEGUN]: undefined}, url => {url.search = "";url.searchParams.set("id", id);}, "pushState");
     show(item.key, Date.now());
-    write({[ENTRY]: item.key, [BEGUN]: undefined}, url => {url.search = "";url.searchParams.set("id", id);}, "pushState");
   });
-  const [asks, setAsks] = useState(0);
+  const [asks, setAsks] = useState(0), works = useEffectEvent(() => opened.some(item => item.works));
   useEffect(() => {
     if (!asks) return;
     let current = true;
-    void newestWorkspaceId().then(id => {if (current) home(id);}, () => {/* The screen says it when the service does not answer. */});
+    // Where the service does not answer, the page is asked for, which says it; not while something would end with it.
+    void newestWorkspaceId().then(id => {if (current) home(id);}, () => {if (current && !works()) window.location.assign("/workspace");});
     return () => {current = false;};
   }, [asks]);
   function stay(event: MouseEvent) {
     const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
-    if (!opened.some(({works}) => works) || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
+    if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target) return;
     const {origin, pathname, search} = new URL(link.href);
     if (origin !== window.location.origin || !/^\/workspace\/?$/.test(pathname) || search) return;
     event.preventDefault();

@@ -1673,6 +1673,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{wid}/imports/{iid}/files/known": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find Known Files
+         * @description Which of the files that were chosen again have arrived already: for each, the numbers of those in the import that hold the same,
+         *     whatever they are called (at most 1,000). Of one that is there as it was chosen before (`number`), that number alone.
+         */
+        post: operations["find_known_files_v1_workspaces__wid__imports__iid__files_known_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{wid}/imports/{iid}/files/{number}": {
         parameters: {
             query?: never;
@@ -5204,6 +5225,29 @@ export interface components {
             source_job_id?: string | null;
             /** Waiting */
             waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
+        };
+        /** KnownFile */
+        KnownFile: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Content
+             * @description What a file holds, whatever it is called: its SHA-256, and of one of more than 16 MiB the SHA-256 of the SHA-256s (32 bytes each) of its blocks of 16 MiB
+             */
+            content: string;
+            /**
+             * Number
+             * @description The file of the import with its path, size and time of change: it is taken for this one where nobody has noted what that holds
+             */
+            number?: number | null;
+        };
+        /**
+         * KnownFiles
+         * @description Files that were chosen again.
+         */
+        KnownFiles: {
+            /** Files */
+            files: components["schemas"]["KnownFile"][];
         };
         /**
          * LabelSource
@@ -10377,6 +10421,12 @@ export interface components {
              * @description Files of an import, by their places in its list
              */
             numbers: number[];
+            /**
+             * Contents
+             * @description What the browser has sent of each, in the order of `numbers`: by it the file is known when it is chosen again
+             * @default []
+             */
+            contents: (string | null)[];
         };
     };
     responses: never;
@@ -13837,6 +13887,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportFileView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    find_known_files_v1_workspaces__wid__imports__iid__files_known_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                iid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnownFiles"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[][];
                 };
             };
             /** @description Validation Error */

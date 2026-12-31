@@ -37,7 +37,11 @@ stays behind with its reason, and the others are read. Files of one colour, heig
 which of them are [one image](#which-files-are-one-field); it covers the files of one choice, so colours that are chosen one
 after the other stay images of their own. Files that an earlier import still lacks go on there when they are chosen again, and
 what was chosen with them is an import of its own: new names never change what was read from the names of images that are
-there. Only a file that is given to an import from its line in the list can complete one of its images
+there. That is so only where every chosen file that has the folder name and the file name of one of the import is the same: one that
+has arrived holds the same (`lib/workspace/file-content.ts`), and one that is missing was changed at the same time. A file
+chosen without its folder is the one of its name, size and time, where there is only one. Else the
+whole choice is an import of its own, as the next day's experiment often has the same names. Only a file that is given to an import
+from its line in the list can complete one of its images
 (`lib/workspace/later-plan.ts`). The service finds the images inside
 ([imports](generic-regions.md#imports)), and each is shown as soon as it is read. The image on screen stays, a detection goes on
 beside it, and any other operation under way ends first. The line beside the input counts the files that are sent (from 200 MB on
@@ -217,12 +221,13 @@ nothing: it shows a new, empty analysis at once, whatever is under way (in the W
 for that one. Each open analysis has a screen of its own (`LocalWorkspaces.tsx`, `CloudWorkspace.tsx`), so nothing of one can come into
 another. The one that was left goes on behind until its work is done: files are sent, saves are made, a measurement is used as if the
 researcher had stayed, an action that waits for the detection begins after it. An answer of the assistant waits there to be applied;
-nothing is applied or started without the researcher. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
+nothing is applied or started without the researcher. The page holds an answer that can be applied until somebody has seen it, and
+calculates no statistics for an analysis that is not on the screen. In the local edition 「戻る」 and 「進む」 of the browser lead from one analysis to the
 other. The page holds the analysis on the screen, the one that was left last, with its image, its zoom and its open settings, and every one
 that still works, has an outline that is being drawn or an error that nobody has read; the others are closed and read anew. The keyboard goes
 to the heading of the images then. While an analysis is read, neither a number of images nor 未測定 is said before they are known. An empty
-new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product, and
-while something works it does so without another start of the page. Saving another nuclear stain or stain
+new one stays empty, also when its page is loaded again. `/workspace` without a number opens the newest saved one; so does the name of the product,
+without another start of the page. Saving another nuclear stain or stain
 names in 染色対応 or 設定 detects the fields without a result again, in one run: where only the stains changed, the same outlines
 are measured again. No table takes the image's place while a field has no result.
 

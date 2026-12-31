@@ -1,5 +1,6 @@
 """The files that were chosen for an import are packed by the container that has read it, after its end (cytellect_api/cloud/originals.py,
 cytellect_worker/cloud/originals.py). The files are the registered public ones of the makers, and synthetic (合成) planes."""
+import hashlib
 import threading
 import time
 
@@ -26,6 +27,7 @@ from cytellect_worker.cloud.originals import Original
 from sqlalchemy import select, update
 from test_cloud_reading import added, put, web  # noqa: F401
 from test_import_worker import FORMATS, stack, tiff
+from test_imports import content_of
 
 
 @pytest.fixture
@@ -92,6 +94,27 @@ def test_the_chosen_files_are_packed_once_the_images_are_there(lab, monkeypatch)
         restore(lab.store.files._objects.stream(entries[str(number)]["key"]), entries[str(number)], target)
         assert target.read_bytes() == content
     assert not any((lab.folder / one / part).exists() for one in lab.folder.iterdir() if one.is_dir() for part in ("import", "originals"))
+
+
+def test_a_packed_file_is_known_when_it_is_chosen_again(lab):
+    """Of a file of more than 16 MiB only the browser has said what it holds in the way that it says it again."""
+    files = [("large.tif", tiff(3000, 3000)[0]), ("small.tif", tiff(16, 16)[0])]
+    [large, small] = contents = [content_of(content) for _, content in files]
+    assert len(files[0][1]) > 16 * 1024**2 and large != hashlib.sha256(files[0][1]).hexdigest()
+    view = lab.choose(files, start=False)
+    path = f"/v1/workspaces/{lab.wid}/imports/{view['id']}"
+
+    def known():
+        asked = [{"bytes": len(content), "content": name} for (_, content), name in zip(files, contents, strict=True)]
+        return lab.client.post(f"{path}/files/known", json={"files": [*asked, {"bytes": len(files[0][1]), "content": small}]}).json()
+
+    assert [one["received"] for one in lab.client.post(f"{path}/arrived", json={"numbers": [0, 1], "contents": contents}).json()] == [len(content) for _, content in files]
+    assert known() == [[0], [1], []]
+    lab.start(view["id"])
+    lab.read(view["id"])
+    entries = saved(lab, view["id"])
+    assert [entries[number]["codec"] for number in "01"] == ["cyz", "cyz"] and entries["0"]["content"] == large
+    assert known() == [[0], [1], []]
 
 
 def test_a_later_reading_opens_the_packed_files_and_packs_only_what_is_new(lab):

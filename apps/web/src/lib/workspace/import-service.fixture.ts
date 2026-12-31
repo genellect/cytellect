@@ -4,6 +4,7 @@
  * down (import-answers.json, import-service.test.ts). What is found in a file is said by the test; the reading goes one step at
  * each call of `work`.
  */
+import {createHash} from "node:crypto";
 import type {ImportPlan, ImportView} from "./imports";
 
 type Why = ImportView["without_picture"][number]["why"];
@@ -116,6 +117,10 @@ export function createImportService<T>({find, named = count => `field-${count}`,
   const refusing = new Set<string>();
   /** Files that it does not take at all. */
   const refused = new Set<string>();
+  /** What the browser said that the files hold which it sent to the storage. */
+  const told = new Map<StoredFile, string>();
+  /** Undefined where nobody has said it: the service does not read what lies in the storage. */
+  const contentOf = (file: StoredFile) => parts.has(file) ? told.get(file) : createHash("sha256").update(file.content).digest("hex");
   const come = (file: StoredFile) => sumOf([...parts.get(file)?.values() ?? []].map(({length}) => length)), received = (file: StoredFile) => file.content.length || (file.bytes > pieceBytes ? Math.min(come(file), file.bytes - 1) : 0);
   const ofStorage = (own: Stored, numbers: number[]) => numbers.map(number => {const file = own.files[number];if (!file || file.out) throw new Refused("import_file_not_found", 404);return {number, file};});
   function toStorage(url: string, content: Uint8Array): number | null {
@@ -185,9 +190,14 @@ export function createImportService<T>({find, named = count => `field-${count}`,
         const url = `https://objects.example.com/${id}/files/${number}?offset=${offset}&address=${addresses.size}`;addresses.set(url, {file, offset});
         return {offset, bytes: Math.min(pieceBytes, file.bytes - offset), url, headers: {}};})};
     });
-    if (rest === "/arrived") return ofStorage(own, (body as {numbers: number[]}).numbers).map(({number, file}) => {
+    if (rest === "/arrived") return ofStorage(own, (body as {numbers: number[]}).numbers).map(({number, file}, at) => {
+      const said = (body as {contents?: Array<string | null>}).contents?.[at];if (said) told.set(file, said);
       if (come(file) === file.bytes && !(refusing.has(file.path) && file.bytes > pieceBytes)) file.content = [...parts.get(file) ?? []].sort(([one], [other]) => one - other).reduce((all, [, part]) => joined(all, part), new Uint8Array());
       return {number, received: received(file), bytes: file.bytes};
+    });
+    if (rest === "/files/known") return (body as {files: Array<{bytes: number; content: string; number: number | null}>}).files.map(({bytes, content, number}) => {
+      const held = own.files.map(file => !file.out && file.bytes === bytes && file.content.length === bytes ? contentOf(file) : null);
+      return number !== null && (held[number] === undefined || held[number] === content) ? [number] : held.flatMap((one, at) => one === content ? [at] : []);
     });
     if (rest === "/files" && method === "GET") return own.files.flatMap(({out}, number) => out ? [] : [listed(own, number)]);
     if (rest === "/files") {

@@ -15,6 +15,8 @@ async function opened(world = createWorld()) {
     asked: (of = "") => world.log.filter(line => line.startsWith(`${window.number}: request `)).map(line => line.slice(11)).filter(line => line.startsWith(of)),
     choose: (...files: Array<[string, string, number?]>) => files.map(([path, content, modified]) => world.file(path, content, modified))};
 }
+/** The same numbers for the same seed. */
+const random = (seed: number) => () => {seed = seed + 0x6d2b79f5 | 0;let t = Math.imul(seed ^ seed >>> 15, 1 | seed);t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;return ((t ^ t >>> 14) >>> 0) / 4294967296;};
 /** Lets things happen until this holds. */
 async function until(world: ReturnType<typeof createWorld>, now: () => boolean) {
   for (let turn = 0; !now(); turn++) {
@@ -223,12 +225,12 @@ describe("files that are chosen again", () => {
     void imports.complete(item().key, choose(["A06_GFP.tif", "image 2"], ["A07_DAPI.tif", "image 3"], ["A07_GFP.tif", "image 4"]));await world.rest();
     expect(there()).toEqual([["A06", 2], ["A07", 2]]);
   });
-  it("and called like a file that is there are read by themselves: the plan would mean that one", async () => {
+  it("and called like a file that is there, and not the same, are an import of their own: the plan would mean that one", async () => {
     const {world, window, imports, item, choose} = await opened(), there = () => world.service.fields().map(({id, name, files}) => [id, name, files.length]);
     void imports.add(choose(["A06_c1.tif", "image 1", 1], ["a.tif", "image 2", 1]));await world.rest();
     const before = there();expect(before.map(([, ...said]) => said)).toEqual([["A06_c1", 1], ["a", 1]]);
     void imports.complete(item().key, choose(["A06_c1.tif", "image 3", 2], ["A06_c2.tif", "image 4", 2]));await world.rest();
-    expect(there().slice(0, 2)).toEqual(before);expect(paths(window)).toEqual(["A06_c1.tif", "a.tif", "A06_c1.tif", "A06_c2.tif"]);
+    expect(there().slice(0, 2)).toEqual(before);expect(there().slice(2).map(([, ...said]) => said)).toEqual([["A06", 2]]);expect(window.state().items).toHaveLength(2);
   });
   it("go on in all imports that lack one of them, also when they are chosen together", async () => {
     const world = createWorld(), first = await opened(world), sets: Array<[string, string]> = ["a.tif", "b.tif"].map((name, at) => [name, `image ${at} ${"x".repeat(40)}`]);
@@ -270,6 +272,106 @@ describe("files that are chosen again", () => {
     const {window, imports, choose} = await opened(world);
     void imports.add(choose(["a.tif", "image 2", 8]));await world.rest();
     expect(window.state().items.map(({stage}) => stage)).toEqual(["waiting", "done"]);expect(world.service.imports()).toHaveLength(2);
+  });
+  /** A folder of which the page had sent some files when it was closed, those of `there`. */
+  async function broken(files: Array<[string, string, number]>, there: string[]) {
+    const world = createWorld(), first = await opened(world), arrived = () => world.service.imports()[0]?.files.filter(({content, bytes}) => content.length === bytes).map(({path}) => path) ?? [];
+    for (const [path] of files) if (!there.includes(path)) world.faults.set(path, {code: "internal_error", status: 500});
+    void first.imports.add(first.choose(...files));await until(world, () => there.every(path => arrived().includes(path)));
+    world.close(first.window);world.faults.clear();
+    expect(arrived().sort()).toEqual([...there].sort());
+    return {...await opened(world), content: () => world.service.imports().map(({files}) => files.map(({path, content}) => [path, new TextDecoder().decode(content)]))};
+  }
+  type Chosen = Array<[path: string, content: string, time: number]>;
+  const WAYS = ["add", "complete"] as const, EMPTY = "image none";
+  /** Chooses `files` once more after all but `lacks` had come, for a new import or for the one that lacks some. What the service holds then
+   * in the places of the first choice, and all that came beside them. */
+  async function again(all: Chosen, lacks: string[], files: Chosen, way: typeof WAYS[number]) {
+    const own = await broken(all, all.map(([path]) => path).filter(path => !lacks.includes(path))), sent = own.asked("PUT").length;
+    void (way === "add" ? own.imports.add(own.choose(...files)) : own.imports.complete(own.item().key, own.choose(...files)));await own.world.rest();
+    const [first, ...more] = own.content();
+    return {places: Object.fromEntries(first.slice(0, all.length)), beside: [...first.slice(all.length), ...more.flat()], sent: own.asked("PUT").slice(sent).filter(line => line.endsWith("offset=0")).length};
+  }
+  /** Two folders with the same names, all of one size, and in each the same empty channel. */
+  const folders = (one: string, two: string): Chosen => [one, two].flatMap((folder, of): Chosen => [[`${folder}/1.tif`, `image ${of}-one`, 10 * of + 1], [`${folder}/2.tif`, `image ${of}-two`, 10 * of + 2], [`${folder}/3.tif`, EMPTY, 10 * of + 3]]);
+  const changed = (files: Chosen, path: (path: string) => string, time = (time: number) => time, own = (own: string) => own): Chosen => files.map(([at, content, when]) => [path(at), own(content), time(when)]), later = (time: number) => time + 1000;
+  const FIRST = folders("WT", "KO"), LOST = ["KO/2.tif", "KO/3.tif"];
+  const twoDays = (day: string, of: Chosen) => changed(of, path => `${day}/${path}`);
+  it.each(WAYS.flatMap(way => ([
+    ["chosen again", FIRST, FIRST],
+    ["chosen with the folder above", FIRST, changed(FIRST, path => `exp/${path}`)],
+    ["chosen one folder lower", twoDays("day 1", FIRST), FIRST],
+    ["only the folder that lacks some", FIRST, FIRST.slice(3)],
+    ["with one-letter folders", folders("A", "B"), folders("A", "B")],
+    ["with numbered folders", folders("1", "10"), changed(folders("1", "10"), path => `11/${path}`)],
+  ] as Array<[string, Chosen, Chosen]>).map(([what, all, files]) => [way, what, all, files] as const)))("go on where they stopped (%s, %s)", async (way, _what, all, files) => {
+    const lost = all.slice(4).map(([path]) => path);
+    expect(await again(all, lost, files, way)).toEqual({places: Object.fromEntries(all.map(([path, own]) => [path, own])), beside: [], sent: 2});
+  });
+  it.each(WAYS)("go on by their time where they are chosen without their folder: each is that of its own folder (%s)", async way => {
+    const whole = Object.fromEntries(FIRST.map(([path, own]) => [path, own])), without = (...paths: string[]) => ({...whole, ...Object.fromEntries(paths.map(path => [path, ""]))});
+    expect(await again(FIRST, LOST, [["2.tif", "image 1-two", 12]], way)).toEqual({places: without("KO/3.tif"), beside: [], sent: 1});
+    expect(await again(FIRST, LOST, [["2.tif", "image 1-two", 12], ["3.tif", EMPTY, 13]], way)).toEqual({places: whole, beside: [], sent: 2});
+    // That of WT is there, and never that of KO; of the import that lacks others nothing is left to do for it.
+    for (const file of [FIRST[1], FIRST[2]]) {
+      const [name, own, time] = [file[0].slice(3), file[1], file[2]];
+      expect(await again(FIRST, LOST, [[name, own, time]], way)).toEqual({places: without(...LOST), beside: way === "add" ? [[name, own]] : [], sent: way === "add" ? 1 : 0});
+    }
+  });
+  it("go on where they stopped also beside another day with the same names", async () => {
+    const first = twoDays("day 1", FIRST), next = changed(twoDays("day 2", FIRST), path => path, later, own => own.replace("-", "+"));
+    expect(await again(first, LOST.map(path => `day 1/${path}`), [...first, ...next], "add")).toEqual({places: Object.fromEntries(first.map(([path, own]) => [path, own])), beside: next.map(([path, own]) => [path, own]), sent: 8});
+  });
+  it.each(WAYS.flatMap(way => ([
+    ["a copy with new times", FIRST, changed(FIRST, path => path, later)],
+    ["folders with other names", FIRST, changed(FIRST, path => path.replace("/", " copy/"))],
+    ["one file without its folder, with a new time", FIRST, [["2.tif", "image 1-two", 1012]]],
+    ["one without its folder, when the files of both have one time", changed(FIRST, path => path, () => 7), [["2.tif", "image 1-two", 7]]],
+    ["that of the other folder, when both have one time", changed(FIRST, path => path, () => 7), [["2.tif", "image 0-two", 7]]],
+    ["one without its folder that is not what has come with its time", FIRST, [["2.tif", "image 0-Two", 2]]],
+    ["two without their folder, one of which is not what has come", FIRST, [["1.tif", "image 1-One", 11], ["2.tif", "image 1-two", 12]]],
+    ["one with another name", FIRST, [["x.tif", "image 0-one", 1]]],
+    ["images gathered in one folder", FIRST, [["selected/1.tif", "image 1-one", 11], ["selected/2.tif", "image 0-two", 2]]],
+    ["images gathered in a folder that is called nearly like one", folders("A", "B"), [["DATA/1.tif", "image 1-one", 11], ["DATA/2.tif", "image 0-two", 12], ["DATA/3.tif", EMPTY, 13]]],
+    ["folders 1 and 10", folders("1", "2"), changed(folders("1", "2"), path => path.replace("/", "0/"))],
+    ["the next day with the same names and one shared file", FIRST, changed(FIRST, path => path, later, own => own === "image 0-one" ? own : own.replace("-", "+"))],
+    ["the next day with files of other sizes", FIRST, changed(FIRST, path => path, time => time, own => own === "image 0-one" ? own : `${own} and more`)],
+    ["folders that were exchanged", changed(FIRST, path => path, () => 7), changed(FIRST, path => path.startsWith("WT") ? path.replace("WT", "KO") : path.replace("KO", "WT"), () => 7)],
+    ["one other byte", FIRST, changed(FIRST, path => path, time => time, own => own === "image 0-one" ? "image 0-One" : own)],
+  ] as Array<[string, Chosen, Chosen]>).map(([what, all, files]) => [way, what, all, files] as const)))("are new as a whole, and what is missing stays so (%s, %s)", async (way, _what, all, files) => {
+    const lost = all.slice(4).map(([path]) => path);
+    expect(await again(all, lost, files, way)).toEqual({places: Object.fromEntries(all.map(([path, own]) => [path, lost.includes(path) ? "" : own])), beside: files.map(([path, own]) => [path, own]), sent: files.length});
+  });
+  it.each(WAYS)("are never shown in the place of another one, and never lost without a word, whatever is chosen (%s)", async way => {
+    for (let seed = 1; seed <= Number(process.env.CHOICES ?? 150); seed++) {
+      const next = random(seed), one = <T,>(all: readonly T[]) => all[Math.floor(next() * all.length)], chance = (share: number) => next() < share, some = <T,>(all: readonly T[], share: number) => all.filter(() => chance(share));
+      // Folders with the same names; some channels are empty, and one file may be the same in all folders. Unpacked from an archive, all have one time.
+      const names = ["1_c1.tif", "1_c2.tif", "2_c1.tif", "2_c2.tif"].slice(0, one([2, 4])), called = one([["WT", "KO", "HET"], ["A", "B", "C"], ["1", "10", "2"]]).slice(0, one([2, 3])), empty = chance(0.7), shared = chance(0.4), together = chance(0.3);
+      let time = 0;
+      const experiment = (of: string, start: number): Chosen => called.flatMap((folder, at) => [...names.map((name, n): Chosen[number] => [`${folder}/${name}`, empty && name.endsWith("c2.tif") && chance(0.7) ? EMPTY : `image ${of}${at}-${n + 1}`, start + (together ? 0 : ++time)]), ...(shared ? [[`${folder}/settings.xml`, "text 12345", start + (together ? 0 : ++time)] as Chosen[number]] : [])]);
+      const all = experiment("a", 1), lost = some(all.map(([path]) => path), 0.4);
+      if (!lost.length || lost.length === all.length) continue;
+      const kind = one(["same", "above", "new times", "renamed", "gathered", "alone", "exchanged", "next day"]), here = kind === "next day" ? experiment("b", 1000).map(([path, own, time]): Chosen[number] => [path, chance(0.2) ? all.find(([at]) => at === path)![1] : own, time]) : all;
+      const last = called[called.length - 1], end = one([" copy/", "0/"]), move = {same: (path: string) => path, above: (path: string) => `exp/${path}`, "new times": (path: string) => path, renamed: (path: string) => path.replace("/", end), gathered: (path: string) => path.replace(/^.*\//, `${seed % 2 ? "DATA" : last}/`), alone: (path: string) => path.replace(/^.*\//, ""),
+        exchanged: (path: string) => path.replace(/^[^/]+/, folder => called[(called.indexOf(folder) + 1) % called.length]), "next day": (path: string) => path}[kind]!;
+      const chosen: Chosen = [], missing: boolean[] = [];
+      for (const [path, own, when] of some(here, kind === "gathered" || kind === "alone" ? 0.4 : 0.8)) {
+        const to = move(path);
+        if (!chosen.some(([at]) => at === to)) {chosen.push([to, own, kind === "new times" ? later(when) : when]);missing.push((kind === "next day" || lost.includes(path)) && !all.some(([at, there]) => at === to && there === own && !lost.includes(at)));}
+      }
+      // (Where the path, the size and the time are those of a missing file, and nothing speaks against it, nobody could tell.)
+      if (!chosen.length || together && ["exchanged", "gathered", "renamed"].includes(kind) && !chosen.some(([path, own]) => all.some(([at, there]) => at === path && !lost.includes(at) && there !== own))) continue;
+      const {places, beside} = await again(all, lost, chosen, way), about = JSON.stringify({seed, kind, lost, chosen, places, beside});
+      for (const [path, own] of all) expect([about, path, places[path] || own]).toEqual([about, path, own]);
+      // Of the chosen ones that had not come, each came: to its place, or as a new one. (One whose place holds the same is there.)
+      for (const own of new Set(chosen.map(([, own]) => own))) {
+        const wanted = chosen.filter((file, at) => file[1] === own && missing[at]).length, came = lost.filter(path => places[path] === own).length + beside.filter(([, one]) => one === own).length;
+        expect([about, own, came >= wanted]).toEqual([about, own, true]);
+      }
+    }
+  });
+  it("say how far they are compared where that takes a while", async () => {
+    expect(underWay({under: {phase: "comparing", done: 3, of: 36, now: null}})).toBe("届いたファイルと照合中：3 / 36");
   });
   it("are read when all of them had arrived already", async () => {
     const world = createWorld(), first = await opened(world);

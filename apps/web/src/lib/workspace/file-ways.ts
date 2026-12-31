@@ -4,6 +4,7 @@
  */
 import {ApiError, UNREACHABLE_CODE} from "../api";
 import type {components} from "../generated";
+import {blocksOf} from "./file-content";
 
 type Schemas = components["schemas"];
 type Addresses = Schemas["FileAddresses"];
@@ -41,7 +42,7 @@ export type Carry = (number: number, file: File, at: number) => Promise<number>;
 /** `files`: how many are under way at once. */
 export interface FileWay {readonly files: number; readonly open: (transfer: Transfer) => Carry}
 
-async function read(file: File, from: number, to: number, signal: AbortSignal): Promise<ArrayBuffer> {
+export async function read(file: File, from: number, to: number, signal: AbortSignal): Promise<ArrayBuffer> {
   const part = file.slice(from, Math.min(file.size, to));
   let content: ArrayBuffer;
   try {content = await within(part.arrayBuffer(), signal);} catch (error) {throw signal.aborted ? error : new Unreadable();}
@@ -96,13 +97,19 @@ const GOOD_MS = 14 * 60_000;
 /** `files`: more than send at once, so that the line is not idle while addresses are asked for and arrivals are told. */
 export const toStorage = (send: Put = put, now = () => performance.now()): FileWay => ({files: 4 * AT_ONCE, open: ({place, signal, ask, wait}) => {
   const json = (numbers: number[]): RequestInit => ({method: "POST", body: JSON.stringify({numbers})}), turn = gate(AT_ONCE), given = new Map<number, Addresses & {came: number}>();
-  const addresses = gathered<Addresses>(numbers => ask(`${place}/addresses`, json(numbers))), arrived = gathered<Received>(numbers => ask(`${place}/arrived`, json(numbers)));
+  const addresses = gathered<Addresses>(numbers => ask(`${place}/addresses`, json(numbers))), arrived = gathered<Received>(numbers => ask(`${place}/arrived`, {method: "POST", body: JSON.stringify({numbers, contents: numbers.map(number => contents.get(number) ?? null)})}));
+  /** The hashes of what was read of each file, and what those hold that are sent: the service keeps it, and knows them by it later. */
+  const hashes = new Map<number, ReturnType<typeof blocksOf>>(), contents = new Map<number, string | null>();
+  const hashesOf = (number: number) => {const known = hashes.get(number) ?? blocksOf();hashes.set(number, known);return known;};
   const asked = async (number: number) => ({...await addresses(number), came: now()}), short = new Map<number, number>();
   /** How many pieces the storage has taken, of all files. */
   let taken = 0;
   /** Only what the service has noted is there. It says less when the storage did not put the parts together just now, or has lost one:
    * then the file goes on after a moment, with what is missing. */
   async function told(number: number, file: File): Promise<number> {
+    // It has come. Where it cannot be read once more only for this, nothing is said of what it holds.
+    if (!contents.get(number)) contents.set(number, await within(hashesOf(number).content(file.size, (from, to) => read(file, from, to, signal)), signal).catch(error => {if (signal.aborted) throw error;return null;}));
+    hashes.delete(number);
     const {received} = await arrived(number), times = short.get(number) ?? 0;
     if (received < file.size) {short.set(number, times + 1);await within(wait(1000 * 2 ** Math.min(times, TRIES - 1)), signal);}
     return received;
@@ -115,7 +122,10 @@ export const toStorage = (send: Put = put, now = () => performance.now()): FileW
         // On a slow line the turn, or the next part of a large file, comes after minutes.
         if (now() - known.came > GOOD_MS) known = await asked(number);
         const [part] = known.parts;
-        if (part) status = await within(send(part.url, await read(file, part.offset, part.offset + part.bytes, signal), part.headers, signal), signal);
+        if (!part) return;
+        const content = await read(file, part.offset, part.offset + part.bytes, signal);
+        await hashesOf(number).take(content, part.offset, file.size);
+        status = await within(send(part.url, content, part.headers, signal), signal);
       });
       const [part, ...parts] = known.parts;
       if (!part) {given.delete(number);return told(number, file);}

@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, Protocol
 
@@ -39,7 +40,7 @@ from .db import (
 )
 from .registration import holds_other_workflow
 from .request_body import Checked
-from .views import Waiting
+from .views import CONTENT_BLOCK, Content, Waiting
 
 # The most that one request carries of a file. A larger file is sent in several, one after the other: a connection that
 # breaks then costs little, and every way to the server lets it pass.
@@ -67,6 +68,20 @@ class MoreFiles(BaseModel):
     """Files that are added to an import, such as the folder that belongs to one of its files."""
     model_config = ConfigDict(extra="forbid")
     files: Annotated[list[ImportFile], Field(min_length=1)]
+
+
+class KnownFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bytes: Annotated[int, Field(ge=0)]
+    content: Content
+    number: Annotated[int, Field(ge=0)] | None = Field(default=None, description="The file of the import with its path, size and time of change: it is taken "
+                                                       "for this one where nobody has noted what that holds")
+
+
+class KnownFiles(BaseModel):
+    """Files that were chosen again."""
+    model_config = ConfigDict(extra="forbid")
+    files: Annotated[list[KnownFile], Field(min_length=1, max_length=1000)]
 
 
 class ImportFileView(BaseModel):
@@ -224,6 +239,14 @@ def received(store, record, number: int) -> int:
     return 0
 
 
+@lru_cache(maxsize=65536)
+def content_of(path: Path, _size: int, _changed: int) -> str:
+    """What a file holds (views.py, Content). Each is read once, as long as it is as it was."""
+    with open(path, "rb") as file:
+        blocks = [hashlib.sha256(block) for block in iter(lambda: file.read(CONTENT_BLOCK), b"")] or [hashlib.sha256()]
+    return blocks[0].hexdigest() if len(blocks) == 1 else hashlib.sha256(b"".join(block.digest() for block in blocks)).hexdigest()
+
+
 def moved(source: Path, target: Path) -> None:
     """Move a file or a folder. On Windows somebody may look into it at that moment, such as a virus scanner: then once more."""
     for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
@@ -274,6 +297,10 @@ class Arrivals(Protocol):
         """How much is there of each file, and whether it lies at its place."""
         ...
 
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
+        """What these files hold (views.py, Content), of those that are there whole and of which that is known."""
+        ...
+
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
         """Another copy of these files comes. The one before stays at its place until then."""
         ...
@@ -301,6 +328,14 @@ class LocalArrivals:
 
     def there(self, record: Mapping[str, Any]) -> dict[int, tuple[int, bool]]:
         return arrived_files(self._store, record)
+
+    def contents(self, record: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
+        found = dict[int, str]()
+        for number in numbers:
+            with contextlib.suppress(FileNotFoundError):  # it does not lie at its place, or was taken out at this moment
+                state = (path := import_file(self._store, record, number)).stat()
+                found[number] = content_of(path, state.st_size, state.st_mtime_ns)
+        return found
 
     def expect(self, record: Mapping[str, Any], numbers: Iterable[int]) -> None:
         for number in numbers:
@@ -582,6 +617,23 @@ def register_import_routes(api, store, settings, owner, workspace, touch):
         # Another copy lies at its place until this one is there whole.
         arrivals().expect(changed, [number for number in sorted({*again, *range(len(files) - len(new), len(files))}) if files[number].get("copy") and files[number]["bytes"]])
         return file_views(changed, asked)
+
+    @api.post("/v1/workspaces/{wid}/imports/{iid}/files/known", response_model=list[list[int]])
+    def find_known_files(wid: str, iid: str, body: Checked[KnownFiles], who: Owner):
+        """Which of the files that were chosen again have arrived already: for each, the numbers of those in the import that hold the same,
+        whatever they are called (at most 1,000). Of one that is there as it was chosen before (`number`), that number alone."""
+        workspace(wid, who)
+        record, sizes = listed(wid, iid), {file.bytes for file in body.files}
+        numbers = {number for number, file in enumerate(record["files"]) if file["bytes"] in sizes and number not in record["out"]}
+        signs = numbers & {file.number for file in body.files if file.number is not None}
+        contents, alike = arrivals().contents(record, sorted(signs)), dict[tuple[int, str], list[int]]()
+        as_before = [file.number in signs and contents.get(file.number, file.content) == file.content for file in body.files]
+        if not all(as_before):
+            contents |= arrivals().contents(record, sorted(numbers - signs))
+        for number, content in sorted(contents.items()):
+            if len(same := alike.setdefault((record["files"][number]["bytes"], content), [])) < 1000:
+                same.append(number)
+        return [[file.number] if there else alike.get((file.bytes, file.content), []) for file, there in zip(body.files, as_before, strict=True)]
 
     @api.delete("/v1/workspaces/{wid}/imports/{iid}/files/{number}", response_model=ImportView)
     def take_out_file(wid: str, iid: str, number: int, who: Owner):

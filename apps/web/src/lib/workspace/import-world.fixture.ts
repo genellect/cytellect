@@ -2,12 +2,15 @@
  * Windows of the workspace, the service and all that lies between them, for tests of the sending (imports.ts): every request, every
  * answer, every reading of a file and every wait stands still until the test lets it happen, in the order that it likes.
  */
+import {createHash} from "node:crypto";
 import {ApiError, UNREACHABLE_CODE} from "../api";
 import {toApi, toStorage, type Put} from "./file-ways";
 import type {Claims} from "./import-claims";
 import {createImportService, Refused, type StoredFile} from "./import-service.fixture";
 import {createImports, type ImportPlan, type ImportsState} from "./imports";
 
+// The browser hashes beside all this, and would be done at another moment each time.
+Object.defineProperty(globalThis.crypto.subtle, "digest", {configurable: true, value: async (_: string, content: BufferSource) => Uint8Array.from(createHash("sha256").update(new Uint8Array(ArrayBuffer.isView(content) ? content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength) : content)).digest()).buffer});
 const text = (file: StoredFile) => new TextDecoder().decode(file.content);
 /** What a file of these tests holds is said by its first word: "image …", "stack …", "text …", "label …", "held". */
 function find(files: StoredFile[], held: boolean) {
