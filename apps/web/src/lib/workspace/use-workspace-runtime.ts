@@ -517,9 +517,11 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
   function leaveOut(chosen:()=>readonly string[],reason:string|null){
     const before=leaving,place=state.data?.workspaceId;
     // Something that began in the moment of the press, such as a calculation of the page's own, is waited for: the press is not lost by it.
-    const inTurn=async(task:()=>Promise<void>)=>{for(;;){while(state.busy&&background===null&&!closed)await pause(60);
+    // A detection that is asked for but still waits behind another save lets nothing be saved beside it yet. Every new try comes after a pause:
+    // without one, what is waited for would never get its turn.
+    const inTurn=async(task:()=>Promise<void>)=>{for(;;){while(state.busy&&!detectionRunning&&!closed)await pause(60);
       if(state.data?.workspaceId!==place)throw new Error(SWITCHED);
-      try{return await arrange("解析対象を更新中",task);}catch(error){if(!(error instanceof Error&&error.message===BUSY)||closed)throw error;}}};
+      try{return await arrange("解析対象を更新中",task);}catch(error){if(!(error instanceof Error&&error.message===BUSY)||closed)throw error;await pause(60);}}};
     const own=(async()=>{await before;
       await inTurn(async()=>{await checkCurrent();const ids=new Set(chosen()),entries=adapter.selection()?.entries.filter(value=>!!value.field_id&&ids.has(value.field_id))??[];
         if(entries.length<ids.size)throw new Error("保存した視野の登録状態を確認できません。");

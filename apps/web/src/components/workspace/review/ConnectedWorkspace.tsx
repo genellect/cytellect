@@ -1095,8 +1095,9 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   /** Beside the region where there is little room: two short choices share a line, and both the eye and the keyboard meet them there. */
   const slim=useNarrow(620);
   const paint=<label className={styles.inline}>色分け<select data-paint disabled={editing} value={colorShown} onChange={e=>chooseColorBy(e.target.value as ColorBy)}>{colorChoices.map(choice=><option key={choice.id} value={choice.id} disabled={choice.reason!==null} title={choice.reason??undefined}>{choice.label}{choice.reason?`（${choice.reason}）`:""}</option>)}</select></label>;
-  /** One button that leaves the image out or takes it back. It is not disabled while that is saved, so that the keyboard stays on it. */
-  const leaveOut=field&&field.kind!=="reference"&&(!demo||field.exclusionReason)&&<button aria-disabled={actionBusy||undefined} onClick={()=>{if(!actionBusy)void act(()=>r.excludeField(field.id,field.exclusionReason?null:LEFT_OUT));}}>{field.exclusionReason?"この視野を戻す":"この視野を除外"}</button>;
+  /** One button that leaves the image out or takes it back. It is not disabled while that is saved, so that the keyboard stays on it. The second
+   * click of a double click is ignored: by then the button can already say the opposite. */
+  const leaveOut=field&&field.kind!=="reference"&&(!demo||field.exclusionReason)&&<button aria-disabled={actionBusy||undefined} onClick={event=>{if(!actionBusy&&event.detail<2)void act(()=>r.excludeField(field.id,field.exclusionReason?null:LEFT_OUT));}}>{field.exclusionReason?"この視野を戻す":"この視野を除外"}</button>;
   const failure=[localError,r.error].find(text=>text&&!(CLOUD_MODE&&text===SESSION_ENDED))||"";
   // Images stay with all that was said of their files; an import without any is forgotten with what was sent.
   function putListAway(){const next=putAway(imports.items,told,stains);setTold(next.told);saveTold(next.told);for(const key of next.forget)void act(()=>imports.forget(key));}

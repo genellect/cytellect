@@ -44,6 +44,20 @@ describe("functional workspace runtime",()=>{
     write();await saved;await left;
     expect(adapter.excludeField).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,error:""});
   });
+  // A press that asked again without a pause stopped the whole tab here: this test then does not fail, it never ends.
+  it("lets go on what it waits for when an image is left out while a detection still waits behind another save",async()=>{
+    const {runtime,adapter,writeSpecification}=fixture(false),startWorkspaceRun=vi.fn(async()=>{throw new Error("not reached");});
+    Object.assign(adapter,{startWorkspaceRun,selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);
+    await runtime.load("w");const writes:Array<()=>void>=[],answer=writeSpecification.getMockImplementation()!;
+    const held=async(...args:Parameters<typeof answer>)=>{await new Promise<void>(resolve=>{writes.push(resolve);});return answer(...args);};
+    writeSpecification.mockImplementationOnce(held).mockImplementationOnce(held);
+    runtime.requestMetric({metric:"area_px"} as never);await vi.waitFor(()=>expect(writes).toHaveLength(1));
+    const saved=runtime.saveResultDraft({} as never),detected=runtime.detectNuclei(["f1"]).catch(()=>undefined);
+    writes[0]();await vi.waitFor(()=>expect(writes).toHaveLength(2));
+    const left=runtime.excludeField("f1","blurred");await new Promise(resolve=>setTimeout(resolve,20));expect(adapter.excludeField).not.toHaveBeenCalled();
+    writes[1]();await saved;await left;await detected;
+    expect(adapter.excludeField).toHaveBeenCalledTimes(1);expect(runtime.getSnapshot()).toMatchObject({busy:false,data:{fields:[expect.objectContaining({exclusionReason:"blurred"})]}});
+  });
   it("does not look for the nuclei of an image that was left out while its detection waited for its turn",async()=>{
     const {runtime,adapter,writeSpecification}=fixture(false),startWorkspaceRun=vi.fn(async()=>{throw new Error("nothing is to be detected");});
     Object.assign(adapter,{startWorkspaceRun,selection:()=>({version:1,entries:[{id:"e1",field_id:"f1",revision_id:null,exclusion_reason:null}]})});adapter.excludeField.mockResolvedValue(undefined);

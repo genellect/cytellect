@@ -118,7 +118,8 @@ test("failed saved entries remain visible until explicitly excluded from compari
   for(const number of [3,4]){
     const listed=page.getByRole("complementary",{name:"視野一覧"}).getByRole("button").filter({hasText:`視野 ${number}`});
     await listed.click();await expect(listed).toHaveAttribute("aria-pressed","true");
-    await page.getByRole("button",{name:"この視野を除外",exact:true}).click();
+    // The second click of a double click does not take the image back.
+    await page.getByRole("button",{name:"この視野を除外",exact:true}).dblclick({delay:150});
     await expect.poll(()=>fixture.selection().entries[number-1].exclusion_reason).toBe("利用者が解析対象から除外");
     // The keyboard stays on the button, which now takes it back; the line says what became of the image and nothing of outlines.
     await expect(page.getByRole("button",{name:"この視野を戻す",exact:true})).toBeFocused();
