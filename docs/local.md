@@ -175,6 +175,17 @@ The local launcher uses the same pinned Fiji/Java/model and Python lockfiles. It
 
 The Windows launcher does not install a firewall rule or inherit Compose's `network_mode: none`. Its worker is not isolated from the network at the operating-system level. The application accepts only registered recipes, verifies installed plugin/model hashes and invokes fixed local Java/Python entry points; it does not accept submitted code, model URLs or remote image URLs. Browser same-origin checks and a no-external-request browser test are separate evidence from OS-level egress denial. The offline Linux container remains the verified egress-isolated deployment option.
 
+### Faster calculation
+
+Since 2027-01-01 the PC edition uses the [faster ways to calculate](methods.md#faster-ways-to-calculate-the-same-2027-01-01):
+the automatic background, the start of Fiji, and the numbers after a corrected outline. The results are the same as before.
+
+- The first start of Fiji prepares its parts in `engine-cache/` in the data folder (79 MB on Windows, 189 MB on Linux). If that is not
+  possible, Fiji starts as before, and the engine record of the result says `"prepared_engine": "not-used"`.
+- If a difference is suspected, one installed EXE edition can go back to the earlier ways: set the environment variable
+  `CYTELLECT_FAST_PATHS` to `,` (a comma; Windows treats an empty value as unset) and start Cytellect again. The Store edition
+  ignores such variables and keeps the faster ways until a new version.
+
 ## Local security and retention
 
 This is a single-OS-user application, not isolation between multiple people who share one operating-system account. Other processes with local loopback access are inside its trust boundary. Protect the OS account and data directory accordingly. It is not a LAN or public server.

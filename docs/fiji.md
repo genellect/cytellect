@@ -64,8 +64,8 @@ Equality with one-shot runs is a real-Fiji test on registered public images
 (`test_real_bridge_session_matches_one_shot_runs_on_public_images`). Installation
 checks (`install_check`) keep one-shot runs.
 
-**Prepared engine (`CYTELLECT_FAST_PATHS=engine-start`).** No distributed edition sets
-this switch yet. Without it, every start of the JVM reads the 141 MB JAR of TensorFlow to
+**Prepared engine (`engine-start`, [in use since 2027-01-01](methods.md#faster-ways-to-calculate-the-same-2027-01-01)).**
+Without it (`CYTELLECT_FAST_PATHS=,`), every start of the JVM reads the 141 MB JAR of TensorFlow to
 check its hash, unpacks 189 MB of libraries from it into the scratch, and opens the 658
 JARs of the distribution. With it, a start uses a directory that holds the compiled bridge
 (`classes/`), TensorFlow's library (`natives/`; 189 MB on Linux, 79 MB on Windows) and

@@ -69,7 +69,7 @@ def test_local_bootstrap_cookie_only_and_owner_survives_relaunch(tmp_path):
     assert "default-src 'none'" in api_policy and "script-src" not in api_policy
 
 
-@pytest.mark.parametrize(("paths", "one_request"), [("", False), (",", False), ("measurement", False), ("corrections", True)])
+@pytest.mark.parametrize(("paths", "one_request"), [("", True), (",", False), ("measurement", False), ("corrections", True)])
 def test_the_session_says_whether_a_correction_is_one_request(paths, one_request, tmp_path, monkeypatch):
     """The screen sends corrections as before unless it is told so (K13-3)."""
     monkeypatch.setenv("CYTELLECT_FAST_PATHS", paths)

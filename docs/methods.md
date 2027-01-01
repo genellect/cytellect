@@ -49,6 +49,20 @@ References:
 - [SuperPlots](https://pubmed.ncbi.nlm.nih.gov/32346721/)
 - [CellProfiler examples](https://cellprofiler.org/examples)
 
+## Faster ways to calculate the same (2027-01-01)
+
+Three parts of a calculation take a shorter way since this date, in every edition. Nothing that is saved depends on it: outlines,
+areas, measured values, statistics, protocol numbers and recipes are the same, and no earlier result has to be calculated again.
+
+| Name | What is done in another way | What shows that the result is the same |
+|---|---|---|
+| `measurement` | The automatic background: the median of 8- and 16-bit pixels is counted instead of sorted, and the pixels around the outlines are found without the distance of every pixel, once for all stains | `tests/test_background_candidate.py`, and the [baseline](validation.md#baseline-of-a-release) from saved outlines |
+| `engine-start` | Fiji starts from parts that were prepared and checked once ([Fiji](fiji.md#cpuheadless-compatibility-and-privacy)) | `tests/test_fiji_engine.py`, and the nuclei of the baseline detected again |
+| `corrections` | After an outline is corrected, only the regions that it touches are measured again; the other rows are those saved before, if the same software made them | `tests/test_region_corrections.py`: the files are the same byte for byte |
+
+The earlier ways stay in the source for one release. `CYTELLECT_FAST_PATHS=,` takes them back into use
+([local delivery](local.md#faster-calculation)).
+
 ## Values of any type, any number of channels, any size (2026-12-25)
 
 Every measurement protocol takes a plane as its file has it: 8 to 64-bit integers with or without a sign, and 16, 32 or
