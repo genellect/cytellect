@@ -244,6 +244,11 @@
     "source": "https://github.com/genellect/cytellect",
     "license": "AGPL-3.0 (Cytellect diagram); third-party logos are trademarks of their owners, used to identify the software (simple-icons CC0, devicon MIT, project logos)"
   },
+  "docs/images/cloud-architecture.png": {
+    "sha256": "f363a9726e4229a1ba978bc7315138780fbeab141601cf105bc9a081797f394d",
+    "source": "https://github.com/genellect/cytellect",
+    "license": "AGPL-3.0 (Cytellect diagram, drawn from docs/images/cloud-architecture.svg); OFL-1.1 (Noto Sans CJK JP)"
+  },
   "docs/images/pipeline.webp": {
     "sha256": "3191ba84e5d2bd4cc1b51e6f096d32fcd85f7cbda54ed6d13df7e0177fc774ce",
     "source": "https://github.com/genellect/cytellect",
