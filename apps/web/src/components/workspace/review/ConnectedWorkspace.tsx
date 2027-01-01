@@ -73,7 +73,7 @@ import type {IntakeTarget} from "@/lib/workspace/api-adapter";
 import type {ReasonPlace} from "@/lib/workspace/assistant-reasons";
 import {ConnectionNotice,useLocalConnection} from "./ConnectionNotice";
 import {PairStage,pairDisplayText,pairRuns,type Historical,type PairDisplay} from "./PairStage";
-import {followingLine,progressText} from "@/lib/workspace/run-progress";
+import {followingLine,longWait,progressText} from "@/lib/workspace/run-progress";
 import {assignFields,fieldsIn,orderedFields,withRunPreparation,type ExperimentDesign} from "@/lib/workspace/experiment-design";
 import {centre,densestPoint,imageStageLayout} from "./image-stage-layout";
 import {emptyMetadata} from "./connected-results-model";
@@ -420,7 +420,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
   // An action chosen while the nuclei are still being detected says that it follows (#347).
   const operationText=r.waiting&&r.operation!=="AIに送信中"?followingLine(r.operation,r.waiting==="AIの解析案を実行中"?"実行":"続行"):r.operation||editsLine(r.edits,editedField);
   // The Web service holds something back: said in full on every screen, and not counted in seconds.
-  const heldRun=r.busy&&waitingInFull(operationText)!==operationText,heldLine=heldRun||!r.operation&&!!operationText,heldEdits=editsLine(r.edits,editedField,true);
+  const heldRun=r.busy&&waitingInFull(operationText)!==operationText,long=r.busy&&!heldRun?longWait(r.operation,!!r.waiting):"",heldLine=heldRun||!!long||!r.operation&&!!operationText,heldEdits=editsLine(r.edits,editedField,true);
   const sideSwitch=<div className={styles.sideSwitch} role="group" aria-label="右の列の切替" data-side-switch>
     <button type="button" aria-pressed={!ai} onClick={()=>dispatchPanel("work")}>設定</button><button type="button" aria-pressed={ai} onClick={()=>dispatchPanel("open-ai")}>AI</button></div>;
   const canSend=!actionBusy&&aiAccess.available&&!!instruction.trim();
@@ -1160,7 +1160,7 @@ function Workspace({runtime:r,initialMode,first,place}:{runtime:Runtime;initialM
     <div className={styles.body}>
       {/* The header has no room for it on a narrow screen, where this stands in its place, unless the image says it already.
           A run has no other place for the whole of the reason, and neither have two images side by side. */}
-      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>!!field&&(r.waitingEdit(field.id,target)===edit||r.keptEdit(field.id,target)===edit)))&&<p className={styles.heldLine} data-run={heldRun||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):heldEdits}</p>}
+      {heldLine&&!(mode==="image"&&!pairActive&&!r.operation&&r.edits.every(edit=>!!field&&(r.waitingEdit(field.id,target)===edit||r.keptEdit(field.id,target)===edit)))&&<p className={styles.heldLine} data-run={heldRun||!!long||mode==="image"&&pairActive&&heldEdits!==operationText||undefined}>{heldRun?waitingInFull(operationText):long||heldEdits}</p>}
       {/* The start has a place of its own for it. */}
       {!starting&&heldReading&&<p className={styles.heldLine} data-run>{heldReading}</p>}
       {/* The empty workspace has a heading of its own (EmptyStart). */}

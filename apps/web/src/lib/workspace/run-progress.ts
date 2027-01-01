@@ -35,8 +35,10 @@ function heldBack(steps: readonly Step[]): string | undefined {
 /** The parts of the header line with that reason: it opens the line while nothing runs, and closes it beside a step that does. */
 const withReason = (parts: string[], held: string | undefined, running: boolean) => !held ? parts : running ? [...parts, held] : [held, ...parts];
 
-/** How long a step has run, as parts of the line: nothing before 3 seconds, minutes from the first one on, and then what to expect. */
-const spent = (seconds: number): string[] => seconds < 3 ? [] : seconds < 60 ? [`${seconds} 秒`] : [`${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`, ...(LONG_WAIT ? [LONG_WAIT + GOES_ON] : [])];
+/** How long a step has run, as a part of the line: nothing before 3 seconds, and minutes from the first one on. */
+const spent = (seconds: number): string[] => seconds < 3 ? [] : [seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`];
+/** What to expect once the line counts in minutes; "" before. `follows`: something that the page has to do waits for the end. */
+export const longWait = (line: string, follows: boolean) => / · \d+ 分 \d+ 秒/.test(line) ? `${LONG_WAIT}${follows ? "" : GOES_ON}` : "";
 
 /** The state of each field in the run (fields outside the run are absent). */
 export function fieldProgress(run: Pick<WorkspaceRun, "state" | "steps">): Record<string, FieldProgress> {
@@ -105,9 +107,9 @@ function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string,
 }
 
 /** The header line while an action chosen during the detection of the nuclei waits for it (#347): that it follows and how
- * many fields are done, after the reason when the Web service holds the detection back, and that it can take long. */
+ * many fields are done, after the reason when the Web service holds the detection back. */
 export function followingLine(line: string, action: "実行" | "続行"): string {
-  return `${line.match(/待機中：[^·]+ · /)?.[0] ?? ""}核の検出が終わりしだい${action}します${line.match(/ · \d+\/\d+ 視野/)?.[0] ?? ""}${LONG_WAIT && line.includes(LONG_WAIT) ? ` · ${LONG_WAIT}` : ""}`;
+  return `${line.match(/待機中：[^·]+ · /)?.[0] ?? ""}核の検出が終わりしだい${action}します${line.match(/ · \d+\/\d+ 視野/)?.[0] ?? ""}`;
 }
 
 /** The fields whose steps all succeeded or were reused (they can be adopted although another field failed). */

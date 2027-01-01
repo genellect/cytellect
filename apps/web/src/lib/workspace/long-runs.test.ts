@@ -11,19 +11,21 @@ beforeEach(() => {vi.resetModules(); vi.unstubAllEnvs();});
 
 describe("a detection that takes many minutes", () => {
   it("counts in minutes, and the Web service says that this can be so and goes on without the page", async () => {
-    const {progressLine, followingLine} = await screens("cloud");
+    const {progressLine, longWait} = await screens("cloud");
     const line = (now: number) => progressLine(run, () => "A01", () => "核", now);
     expect(line(159)).toBe("核を検出中 · 0/1 視野 · 59 秒");
-    expect(line(412)).toBe("核を検出中 · 0/1 視野 · 5 分 12 秒 · 大きい画像では、数十分かかることがあります。画面を閉じても続きます");
+    expect(line(412)).toBe("核を検出中 · 0/1 視野 · 5 分 12 秒");
     const both = {...run, steps: [...run.steps, {...run.steps[0], target: "nucleoli", state: "pending"}]} as WorkspaceRun;
-    expect(progressLine(both, () => "A01", value => value === "nuclei" ? "核" : "核小体", 412)).toBe("核 0/1 · 核小体 0/1 · A01：核 · 5 分 12 秒 · 大きい画像では、数十分かかることがあります。画面を閉じても続きます");
+    expect(progressLine(both, () => "A01", value => value === "nuclei" ? "核" : "核小体", 412)).toBe("核 0/1 · 核小体 0/1 · A01：核 · 5 分 12 秒");
+    expect(longWait(line(159), false)).toBe("");
+    expect(longWait(`保存した処理を再開中 · ${line(412)}`, false)).toBe("大きい画像では、数十分かかることがあります。画面を閉じても続きます。");
     // What was chosen meanwhile is done by the open page.
-    expect(followingLine(line(412), "続行")).toBe("核の検出が終わりしだい続行します · 0/1 視野 · 大きい画像では、数十分かかることがあります");
+    expect(longWait(line(412), true)).toBe("大きい画像では、数十分かかることがあります。");
   });
   it("says the time alone in the other editions", async () => {
-    const {progressLine, followingLine} = await screens("");
+    const {progressLine, longWait} = await screens("");
     const line = progressLine(run, () => "A01", () => "核", 412);
-    expect([line, followingLine(line, "続行")]).toEqual(["核を検出中 · 0/1 視野 · 5 分 12 秒", "核の検出が終わりしだい続行します · 0/1 視野"]);
+    expect([line, longWait(line, false)]).toEqual(["核を検出中 · 0/1 視野 · 5 分 12 秒", ""]);
   });
   it("names what helps when the time was not enough, which another try does not", async () => {
     const {cloudMessage} = await screens("cloud");
