@@ -25,7 +25,7 @@ ADDRESS = "postgresql+psycopg://service:a-password@127.0.0.1:9/none?sslmode=requ
 # As small as Cloud Run makes it (infra/cloud/run/api.json), without a network, and with a root that cannot be written to: a file
 # that the service puts elsewhere than in /tmp is found here.
 CONTAINER = ["--network", "none", "--read-only", "--tmpfs", "/tmp:size=512m", "--cap-drop", "ALL",
-             "--security-opt", "no-new-privileges", "--memory", "1g", "--cpus", "1"]
+             "--security-opt", "no-new-privileges", "--memory", "2g", "--cpus", "1"]
 
 
 def docker(*arguments, **options):

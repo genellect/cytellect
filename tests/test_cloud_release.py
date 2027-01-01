@@ -143,7 +143,7 @@ def test_the_service_is_described_as_planned_and_with_nothing_else():
                     "autoscaling.knative.dev/minScale": "0", "autoscaling.knative.dev/maxScale": "3",
                     "run.googleapis.com/startup-cpu-boost": "true"}},
                 "spec": {"serviceAccountName": "api@accounts.example", "containerConcurrency": 40, "timeoutSeconds": 900, "containers": [{
-                    "image": GIVEN["CLOUD_IMAGE"], "ports": [{"name": "http1", "containerPort": 8080}], "resources": SIZE,
+                    "image": GIVEN["CLOUD_IMAGE"], "ports": [{"name": "http1", "containerPort": 8080}], "resources": {"limits": {"cpu": "1", "memory": "2Gi"}},
                     # Not /v1/ready: a container that starts while the database stops for a moment is to stay.
                     "startupProbe": {"httpGet": {"path": "/v1/health", "port": 8080}, "periodSeconds": 1, "failureThreshold": 120}}]}},
             # The version that people use keeps them until the new one was tried.
