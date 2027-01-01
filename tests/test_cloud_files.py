@@ -723,18 +723,18 @@ def test_the_outlines_of_one_image_are_made_at_a_time(web, monkeypatch):
     """How much memory they take depends on how long they are."""
     together, most = set(), []
 
-    def contours(labels, every=1, only=None):  # as cytellect_analysis.masks.contours
+    def outline_corners(labels, every=1, only=None):  # as cytellect_analysis.masks.outline_corners: each is made in its turn
         assert every == 1 and only is None  # a small image is drawn with every pixel
         together.add(threading.get_ident())
         most.append(len(together))
         time.sleep(0.01)
+        yield from ((label, np.array([[label, .5]])) for label in labels.tolist())
         together.discard(threading.get_ident())
-        return labels.tolist()
 
-    monkeypatch.setattr(regions, "contours", contours)
+    monkeypatch.setattr(regions, "outline_corners", outline_corners)
     np.save(web.root / "labels.npy", np.arange(3))
     with ThreadPoolExecutor(8) as threads:
-        assert list(threads.map(lambda _: regions.outlines(web, web.root / "labels.npy"), range(8))) == [[0, 1, 2]] * 8
+        assert list(threads.map(lambda _: regions.outlines(web, web.root / "labels.npy"), range(8))) == [[{"id": label, "points": [[label, .5]]} for label in range(3)]] * 8
     assert most == [1] * 8
 
 

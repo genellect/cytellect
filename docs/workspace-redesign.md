@@ -233,6 +233,10 @@ request never runs twice. A run's step reads `running` while a worker executes i
 finished step keeps when it started and ended ([#317](https://github.com/genellect/cytellect/issues/317) A3).
 `GET /v1/revisions/{rid}/region-result?field_id=` returns one field's report, contours and measurement settings in
 one request (A4): the workspace shows each step's candidates as the step finishes, reading the fields on screen first.
+The screen asks for it, for the answer to a correction and for the nucleus table, with `Accept: application/vnd.cytellect.columns+json`: the same
+values, digit for digit, by columns, and the outlines as steps from corner to corner
+([`columns.py`](../services/api/src/cytellect_api/columns.py)). A mouse section of 7,577 × 5,734 px with 36,521 nuclei is then
+10 MiB in place of 90, and its nucleus table 3.3 in place of 59. Without the header the answer is as before.
 
 Design target (an assumption, not a measured result): 1,000 fields with paged
 lists, virtual scrolling, streamed or chunked upload, worker concurrency set by

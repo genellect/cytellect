@@ -1,5 +1,5 @@
 """Raster labels are canonical; polygons are edit inputs/display derivatives."""
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -104,11 +104,15 @@ def label_pairs(labels: np.ndarray, under: np.ndarray) -> dict[int, dict[int, in
 
 
 def contours(labels, every: int = 1, only: Collection[int] | None = None):
-    """The outline of every region, or of those of ``only``. Of its corners, about one for each pixel along the line, every second,
+    """The outlines of ``outline_corners``, as they are in JSON."""
+    return [{"id": label, "points": corners.tolist()} for label, corners in outline_corners(labels, every, only)]
+
+
+def outline_corners(labels, every: int = 1, only: Collection[int] | None = None) -> Iterator[tuple[int, np.ndarray]]:
+    """The outline of every region, or of those of ``only``, one after the other. Of its corners, about one for each pixel along the line, every second,
     third ... can be kept, but not fewer than eight: the outline then stays within half as many pixels."""
     from skimage import measure
 
-    result = []
     validate_label_array(labels)
     for label, box in region_boxes(labels, only).items():
         inside = labels[box] == label
@@ -118,9 +122,7 @@ def contours(labels, every: int = 1, only: Collection[int] | None = None):
             step = min(every, max(1, (len(contour) - 1) // 8))
             if step > 1:
                 contour = np.concatenate([contour[:-1:step], contour[-1:]])
-            corners = contour[:, ::-1] + np.array([box[1].start, box[0].start]) - .5
-            result.append({"id": label, "points": corners.tolist()})
-    return result
+            yield label, contour[:, ::-1] + np.array([box[1].start, box[0].start]) - .5
 
 def without_labels(labels, ids, file: Path | None = None):
     """A new plane in which these labels are gone; that of a large field is written to ``file`` if there is one."""

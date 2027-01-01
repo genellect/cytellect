@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {ApiError} from "../api";
 import {comparisonPollDelay, assertWorkspaceConnection, automaticBackground, createApiAdapter, figureIdentity, nuclearRecipe, type SavedResult, type Transport} from "./api-adapter";
+import {IN_COLUMNS} from "./columns";
 import {setIncludePreviews} from "./ai-settings";
 import type {ChannelDefinition} from "./grouping";
 
@@ -53,7 +54,7 @@ describe("real workspace transport boundaries", () => {
     expect(await adapter.readResult("r1", "f1")).toEqual({regionSet: "nucleoli", revision: "r1", field: "f1", rows: report.field_tables.f1.rows, masks: result.masks,
       exclusions: [], protocol: "3.0.0", measurement: config.measurement, backgrounds: {}, confirmedChannelIds: []});
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/v1/revisions/r1/region-result?field_id=f1", undefined);
+    expect(request).toHaveBeenCalledWith("/v1/revisions/r1/region-result?field_id=f1", {headers: IN_COLUMNS});
     await expect(adapter.readResult("r1", "f2")).rejects.toThrow("この視野の解析に失敗しました（no_nuclei）");
     await expect(adapter.readResult("r1", "f3")).rejects.toThrow("この視野の測定値がありません");
     await expect(adapter.readResult("r2", "f1")).rejects.toThrow("解析版");

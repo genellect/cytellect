@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import math
+from itertools import chain
 from typing import Annotated, Literal
 
 import numpy as np
@@ -31,7 +32,7 @@ from cytellect_analysis.images import (
     sha256,
 )
 from cytellect_analysis.import_words import axis_note, reading_lines
-from cytellect_analysis.masks import contours
+from cytellect_analysis.masks import outline_corners
 from cytellect_analysis.one_colour import known_id
 from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
@@ -47,8 +48,9 @@ from cytellect_analysis.region_contracts import (
     region_request_config,
     validate_region_report_policy,
 )
+from cytellect_analysis.region_measurement_v2 import region_table_from_json
 from cytellect_analysis.region_metadata import region_metadata_child_config
-from cytellect_analysis.saved_report import read_report
+from cytellect_analysis.saved_report import read_report, table_parts
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
 from PIL import Image
@@ -56,6 +58,7 @@ from pydantic import BaseModel, Field, FiniteFloat, ValidationError, computed_fi
 from sqlalchemy import Text, and_, cast, or_, select
 
 from .acquisition import current_report, read_missing_records
+from .columns import VARY, Columns, InColumns, in_pieces, steps
 from .db import (
     fields,
     jobs,
@@ -215,14 +218,14 @@ def drawing_original(series):
 
 
 @closing_files()
-def outlines(store, path, only=None):
+def outlines(store, path, only=None, read=lambda corners: [{"id": label, "points": points.tolist()} for label, points in corners]):
     """The outlines of a saved label image for the screen, or of the regions `only`. Where the picture of a large field shows several pixels as one,
     they have about as many corners as can be seen there; the regions themselves are the label image. How much memory they take
-    depends on how long they are, which nobody knows before."""
+    depends on how long they are, which nobody knows before. `read`: what is made of each one in its turn."""
     with store.files.taking(None):
         labels = np.load(path, allow_pickle=False, mmap_mode="r")
         by = reduction(labels.shape)
-        return contours(labels, int(1.4 * by) if by > 1 else 1, only)
+        return read(outline_corners(labels, int(1.4 * by) if by > 1 else 1, only))
 
 
 def field_result(store, rev, field_id):
@@ -232,10 +235,58 @@ def field_result(store, rev, field_id):
     typed = region_report_from_json(json.dumps(report))
     config = rev["config"]
     validate_region_report_policy(typed, config)
-    return {"report": json.loads(typed.model_dump_json()),
-            "config": {"recipe": config.get("recipe"), "measurement": config.get("measurement"),
-                       "backgrounds": config.get("backgrounds", {}),
-                       "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}}
+    return {"report": json.loads(typed.model_dump_json()), "config": _shown_config(config)}
+
+
+def _shown_config(config):
+    return {"recipe": config.get("recipe"), "measurement": config.get("measurement"), "backgrounds": config.get("backgrounds", {}),
+            "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
+
+
+LISTS = ("field_failures", "excluded_failed_fields", "exclusions")  # of a report, each item with its field
+
+
+def current_parts(store, rev, field_id, table):
+    """A saved table, read strictly and a few rows at a time (`table_parts`), with the field's current pixel size."""
+    for part in table_parts(table):
+        said = part.model_dump(mode="json", exclude={"rows"})
+        now = current_report(store, rev, {"field_tables": {field_id: {**said, "rows": []}}}, field_id)["field_tables"][field_id]
+        if now["calibration"] != said["calibration"]:
+            part = region_table_from_json(json.dumps(current_report(
+                store, rev, {"field_tables": {field_id: part.model_dump(mode="json")}}, field_id)["field_tables"][field_id]))
+        yield part
+
+
+def report_of_field(store, rev, field_id):
+    """The saved report as far as it is about the field that was asked for, and its table in `current_parts` (None where there is none).
+    That much is checked as strictly as ever; damage in the table of another field does not stop this one. The report holds the rows of the first region alone: the others were not looked at yet."""
+    report = read_report(store.files.get(rev["result_dir"], "measurements.json"))
+    own = {name: {field_id: report[name][field_id]} if field_id in report[name] else {} for name in ("field_tables", "field_masks", "field_outcomes")}
+    parts = None
+    if field_id in own["field_tables"]:
+        parts = current_parts(store, rev, field_id, own["field_tables"][field_id])
+        first = next(parts)
+        parts = chain([first], parts)
+        own["field_tables"] = {field_id: first.model_dump(mode="json", exclude={"rows"}) | {"rows": [
+            row.model_dump(mode="json") for row in first.rows if row.region_id == first.rows[0].region_id]}}
+    typed = region_report_from_json(json.dumps({**report, **own, **{
+        name: [item for item in report[name] if item["field_id"] == field_id] for name in LISTS}}))
+    validate_region_report_policy(typed, rev["config"])
+    return report, typed, parts
+
+
+def field_columns(store, rev, field_id):
+    """`field_result` in the form of columns.py, with the table and the mask of this field alone. All rows of a large field at once take a
+    gigabyte of memory."""
+    report, typed, parts = report_of_field(store, rev, field_id)
+    answer = typed.model_dump(mode="json")
+    if parts is not None:
+        columns, table = Columns(), answer["field_tables"][field_id]
+        for part in parts:
+            columns.add(part.rows)
+        del table["rows"]
+        table["columns"] = columns.answer()
+    return {"report": {**answer, **{name: report[name] for name in (*LISTS, "field_outcomes")}}, "config": _shown_config(rev["config"])}
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -450,21 +501,24 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                 "metadata": report.get("field_masks", {}).get(field_id)}
 
     @api.get("/v1/revisions/{rid}/region-result")
-    def region_result(rid: str, field_id: str, who: Owner):
+    def region_result(rid: str, field_id: str, who: Owner, compact: InColumns):
         """One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
         returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
-        revision recorded. A failed field has its failure in the report and no contours."""
+        revision recorded. A failed field has its failure in the report and no contours. The screen asks for it in
+        columns (columns.py), with the table and the mask of this field alone."""
         rev = region_revision(rid, who)
         if field_id not in rev["config"]["field_ids"]:
             raise HTTPException(404, "field_not_found")
         require_result(store, rev)
-        result = field_result(store, rev, field_id)
+        result = (field_columns if compact else field_result)(store, rev, field_id)
         masks = None
         if store.files.has(rev["result_dir"], field_id, "labels.npy"):
-            masks = {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy")),
+            masks = {"regions": outlines(store, result_file(store, rev, field_id, "labels.npy"), **({"read": steps} if compact else {})),
                      "metadata": result["report"].get("field_masks", {}).get(field_id)}
+        if compact:
+            return in_pieces({**result, "masks": masks})
         # Plain JSON already: FastAPI's own walk over every row and outline takes longer than all of the above.
-        return JSONResponse({**result, "masks": masks})
+        return JSONResponse({**result, "masks": masks}, headers=VARY)
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
     def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner, adopt: bool = False):

@@ -106,7 +106,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
  if (result.status === 204) return undefined as T; // No content (e.g. the engine warm-up hint).
  return result.json() as Promise<T>;
 }
-export const post = <T,>(path: string, body?: unknown) => request<T>(path, {method:"POST",body:body === undefined ? undefined : JSON.stringify(body)});
+export const post = <T,>(path: string, body?: unknown, headers?: Record<string, string>) => request<T>(path, {method:"POST",headers,body:body === undefined ? undefined : JSON.stringify(body)});
 export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
  return (await fetchPrivateResponse(path,signal)).blob();
 }
