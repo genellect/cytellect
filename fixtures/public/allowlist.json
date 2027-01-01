@@ -25,7 +25,7 @@
     "license": "OFL-1.1"
   },
   "apps/web/public/fonts/subset-manifest.json": {
-    "sha256": "039d8e343f413969bfef63e472fe27688c2c7aa8df01549f7f8e37c2d04abf86",
+    "sha256": "47450d8df0c7df52e3f1c33dcc3251b615f2e2c18953e7cbe5c05cf936ad4ca4",
     "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp",
     "license": "OFL-1.1"
   },
@@ -1957,17 +1957,17 @@
     "license": "CC-BY-4.0"
   },
   "apps/web/public/samples/try/nucleoli.zip": {
-    "sha256": "e60c45e00976f0e284fc3908b7cc74fe0ffcb59d15a2f76b9f1859ffd39edd76",
+    "sha256": "b6cbeba22c81e0c699b6899d1c08a0f3769db510e8d601a3bc2648d9da016187",
     "source": "https://zenodo.org/records/6643470",
     "license": "CC-BY-4.0"
   },
   "apps/web/public/samples/try/fkhr.zip": {
-    "sha256": "3ffbd9540532f1278b9287f48e5e1cfe86fdceffa6f9a8e6efc3d95c2a39f3bb",
+    "sha256": "cedbd48b3251a18cf8b4b16fe8334afefbd777a762a4ef7c1f39dda981dc6594",
     "source": "https://bbbc.broadinstitute.org/BBBC013",
     "license": "CC-BY-3.0"
   },
   "apps/web/public/samples/try/edu.zip": {
-    "sha256": "2f12871a4682b781aedaa650f24c1cc705e15be2699a6713222ce741da6c822a",
+    "sha256": "d4aa798b7939814ecd373e5dc55cbc2c4a65cbe9817bf10f93be5465fb47b8c6",
     "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
     "license": "CC0-1.0"
   }

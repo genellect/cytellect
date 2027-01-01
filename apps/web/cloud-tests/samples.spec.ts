@@ -1,9 +1,19 @@
 /** 「見本の画像で試す」 (docs/drafts/cloud-migration/units-images.md, W14-4): public images for whoever has none at hand. */
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { storageOf } from "./imports";
 import { expectAccessible, signIn, YAMADA } from "./screens";
 
 const { sets } = JSON.parse(readFileSync("public/samples/try/sets.json", "utf8")) as { sets: Array<{ id: string; folder: string; page: string; licence: string; files: Array<{ file: string }> }> };
+/** The laboratory is left as it was found: other tests begin with an empty one. */
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  const states = await page.evaluate(async () => {
+    const all = await (await fetch("/v1/workspaces")).json() as Array<{ id: string; title: string }>;
+    return Promise.all(all.filter(({ title }) => title.startsWith("見本：")).map(async ({ id }) => (await fetch(`/v1/workspaces/${id}`, { method: "DELETE", headers: { "X-Cytellect-Request": "1" } })).status));
+  });
+  expect(states.every(state => state === 200), `${states}`).toBe(true);
+});
 const link = (page: Page) => page.getByRole("button", { name: "見本の画像で試す" });
 /** The first screen, whatever analyses the other tests have left in the laboratory. */
 async function first(page: Page) {
@@ -42,6 +52,7 @@ for (const [at, set] of sets.entries()) test(`${set.folder}: two presses bring t
   const list = page.getByRole("complementary", { name: "視野一覧" });
   await expect(list.getByRole("img")).toHaveCount(6, { timeout: 60_000 });
   await expect(page).toHaveTitle(`${set.folder} | Cytellect`);
+  await expect(list.getByText(/^見本の画像：.+/)).toBeVisible();
   await expect(list.getByRole("link", { name: set.licence })).toBeVisible();
   await expect(list.locator(`a[href="${set.page}"]`)).toBeVisible();
   await expect(page.getByText("群と実験回：ファイル名")).toBeVisible();
@@ -55,13 +66,38 @@ test("a ZIP that is missing or damaged says what to do, and the next try goes on
   const zip = /\/samples\/try\/.+\.zip$/, take = async () => { await link(page).click(); await page.getByRole("menuitem").first().click(); };
   await page.route(zip, route => route.fulfill({ status: 404 }));
   await take();
-  await expect(page.getByRole("alert").filter({ hasText: "見本の画像を取得できません。もう一度選んでください。" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "見本の画像を取得できません。もう一度押してください。" })).toBeVisible();
   await expect(link(page)).toBeFocused();
   await page.unroute(zip);
   await page.route(zip, route => route.fulfill({ body: readFileSync(`public/samples/try/${sets[0].id}.zip`).subarray(0, 100_000) }));
   await take();
-  await expect(page.getByRole("alert").filter({ hasText: "見本の画像が壊れています。ページを再読み込みして、もう一度選んでください。" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "見本の画像が壊れています。ページを再読み込みして、もう一度押してください。" })).toBeVisible();
   await page.unroute(zip);
   await take();
   await expect(page.getByRole("complementary", { name: "視野一覧" })).toBeVisible();
+});
+
+test("images that were cut off on their way are fetched again with one press, and only what is missing is sent", async ({ page, context }) => {
+  const storage = storageOf(context), set = sets[1];
+  await first(page);
+  let on = 0;
+  await storage.meanwhile(route => ++on <= 3 ? route.continue() : route.abort("connectionreset"));
+  await link(page).click();
+  await page.getByRole("menuitem").nth(1).click();
+  await expect.poll(() => storage.puts.length, { timeout: 60_000 }).toBe(3);
+  await expect.poll(() => on).toBeGreaterThan(3);
+  await expect(page).toHaveURL(/\?id=/);
+  await page.reload();
+  const again = page.getByRole("button", { name: "見本の画像をもう一度取る" });
+  await expect(again).toBeVisible({ timeout: 60_000 });
+  // Nobody has these files: none are asked for.
+  await expect(page.getByText("見本の画像をもう一度取ると、続きから始まる。")).toBeVisible();
+  await storage.free();
+  await page.route(/\/samples\/try\/.+\.zip$/, route => route.fulfill({ status: 404 }), { times: 1 });
+  await again.click();
+  await expect(page.getByRole("alert").filter({ hasText: "見本の画像を取得できません。" })).toBeVisible();
+  await again.click();
+  await expect(page.getByRole("complementary", { name: "視野一覧" }).getByRole("img")).toHaveCount(6, { timeout: 60_000 });
+  expect([...storage.puts].sort()).toEqual(set.files.map(({ file }) => `${set.folder}/${file}`).sort());
+  await expect(again).toHaveCount(0);
 });

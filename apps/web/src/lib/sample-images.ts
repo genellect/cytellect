@@ -11,13 +11,13 @@ export interface SampleSet {
 }
 const CC_BY = {licence: "CC BY 4.0", licencePage: "https://creativecommons.org/licenses/by/4.0/"}, CC0 = {licence: "CC0", licencePage: "https://creativecommons.org/publicdomain/zero/1.0/"};
 export const SAMPLES: readonly SampleSet[] = [
-  {id: "nucleoli", title: "核小体と、転写を止める薬", line: "U2OS 細胞、2 群・3 反復、6 枚", folder: "見本：核小体と ActD", sha256: "e60c45e00976f0e284fc3908b7cc74fe0ffcb59d15a2f76b9f1859ffd39edd76",
+  {id: "nucleoli", title: "核小体と、転写を止める薬", line: "U2OS 細胞、2 群・3 反復、6 枚", folder: "見本：核小体と ActD", sha256: "b6cbeba22c81e0c699b6899d1c08a0f3769db510e8d601a3bc2648d9da016187",
     authors: "Schmidt HB, Rohatgi R, Brandman O", ...CC_BY, source: "Zenodo 6643470", page: "https://zenodo.org/records/6643470",
     replicates: "Rep1〜3 は配布元の呼び方で、独立した実験かは書かれていません。"},
-  {id: "fkhr", title: "FKHR の核への移動と、Wortmannin", line: "U2OS 細胞、2 群・3 ウェル、6 枚", folder: "見本：FKHR と Wortmannin", sha256: "3ffbd9540532f1278b9287f48e5e1cfe86fdceffa6f9a8e6efc3d95c2a39f3bb",
+  {id: "fkhr", title: "FKHR の核への移動と、Wortmannin", line: "U2OS 細胞、2 群・3 ウェル、6 枚", folder: "見本：FKHR と Wortmannin", sha256: "cedbd48b3251a18cf8b4b16fe8334afefbd777a762a4ef7c1f39dda981dc6594",
     authors: "Ravkin I", licence: "CC BY 3.0", licencePage: "https://creativecommons.org/licenses/by/3.0/", source: "BBBC013", page: "https://bbbc.broadinstitute.org/BBBC013",
     replicates: "1 枚のプレートの 3 ウェルずつで、実験は 1 回です。"},
-  {id: "edu", title: "増えている細胞（EdU）と、CDK4/6 阻害剤", line: "乳腺の上皮細胞、2 群・3 プレート、6 枚", folder: "見本：EdU と Palbociclib", sha256: "2f12871a4682b781aedaa650f24c1cc705e15be2699a6713222ce741da6c822a",
+  {id: "edu", title: "増えている細胞（EdU）と、CDK4/6 阻害剤", line: "乳腺の上皮細胞、2 群・3 プレート、6 枚", folder: "見本：EdU と Palbociclib", sha256: "d4aa798b7939814ecd373e5dc55cbc2c4a65cbe9817bf10f93be5465fb47b8c6",
     authors: "Barr AR, Weston WA, Holt JA ほか", ...CC0, source: "S-BIAD1013", page: "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
     replicates: "Rep1〜3 は別々のプレートです。独立した実験かは、配布元に書かれていません。"},
 ];
@@ -26,8 +26,8 @@ export const sampleOf = (paths: Iterable<string>): SampleSet | undefined => {
   for (const path of paths) {const set = SAMPLES.find(({folder}) => path.startsWith(`${folder}/`)); if (set) return set;}
 };
 
-export const NOT_FETCHED = "見本の画像を取得できません。もう一度選んでください。";
-export const DAMAGED = "見本の画像が壊れています。ページを再読み込みして、もう一度選んでください。";
+export const NOT_FETCHED = "見本の画像を取得できません。もう一度押してください。";
+export const DAMAGED = "見本の画像が壊れています。ページを再読み込みして、もう一度押してください。";
 
 /** The files of a ZIP that holds them as they are, without packing them again. */
 export function unzipped(data: ArrayBuffer): File[] {

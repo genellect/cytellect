@@ -3,6 +3,8 @@
  "script": "scripts/sample_images.py",
  "side": 640,
  "step": 64,
+ "rule": "Of each field the window of 640 x 640 px, moved by 64 px, in which the nuclear stain covers most. Stained is what lies above Otsu's threshold of the field, for which values above its 99th percentile count as that percentile.",
+ "rule_changed": "2027-01-01: the percentile was added for every set, before its windows and detections were seen. A saturated blob in Palbociclib_Rep3 had raised the threshold so far that the nuclei hardly counted. The 99.9th was tried first and changed no window: the blob covers 0.14 % of the field. With the 99th, ActD 1uM_Rep3, PBS_Rep1 and Palbociclib_Rep3 changed.",
  "changes": "A window of each public image, its colours in one OME-TIFF with a new name. Pixel values are those of the public file.",
  "sets": [
   {
@@ -11,6 +13,7 @@
    "title": "DS6a_5EU_Pulse_RawData",
    "page": "https://zenodo.org/records/6643470",
    "licence": "CC BY 4.0",
+   "licence_page": "https://creativecommons.org/licenses/by/4.0/",
    "citation": "Schmidt HB, Rohatgi R, Brandman O (2022). DS6a_5EU_Pulse_RawData. Zenodo. https://doi.org/10.5281/zenodo.6643470",
    "colours": [
     "Hoechst",
@@ -62,7 +65,7 @@
        ]
       ]
      ],
-     "stained": 0.0757,
+     "stained": 0.1116,
      "pixels": "871106bdf2e183c0"
     },
     {
@@ -108,7 +111,7 @@
        ]
       ]
      ],
-     "stained": 0.1094,
+     "stained": 0.1131,
      "pixels": "ac2492f69093bf3e"
     },
     {
@@ -154,7 +157,7 @@
        ]
       ]
      ],
-     "stained": 0.0866,
+     "stained": 0.0884,
      "pixels": "61016428209e4cda"
     },
     {
@@ -200,7 +203,7 @@
        ]
       ]
      ],
-     "stained": 0.0762,
+     "stained": 0.0794,
      "pixels": "a762d4e8044ccfaa"
     },
     {
@@ -214,7 +217,7 @@
        },
        [
         768,
-        832,
+        960,
         640,
         640
        ]
@@ -227,7 +230,7 @@
        },
        [
         768,
-        832,
+        960,
         640,
         640
        ]
@@ -240,14 +243,14 @@
        },
        [
         768,
-        832,
+        960,
         640,
         640
        ]
       ]
      ],
-     "stained": 0.0932,
-     "pixels": "e9fe4ada74528fd4"
+     "stained": 0.1012,
+     "pixels": "8a6c1e1423779c1d"
     },
     {
      "file": "Untreated_Rep3.ome.tif",
@@ -292,11 +295,11 @@
        ]
       ]
      ],
-     "stained": 0.0659,
+     "stained": 0.073,
      "pixels": "a23bc46b8dbc2907"
     }
    ],
-   "sha256": "e60c45e00976f0e284fc3908b7cc74fe0ffcb59d15a2f76b9f1859ffd39edd76"
+   "sha256": "b6cbeba22c81e0c699b6899d1c08a0f3769db510e8d601a3bc2648d9da016187"
   },
   {
    "id": "fkhr",
@@ -304,6 +307,7 @@
    "title": "Human U2OS cells cytoplasm–nucleus translocation",
    "page": "https://bbbc.broadinstitute.org/BBBC013",
    "licence": "CC BY 3.0",
+   "licence_page": "https://creativecommons.org/licenses/by/3.0/",
    "citation": "Image set BBBC013v1 provided by Ilya Ravkin, available from the Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012).",
    "colours": [
     "DRAQ",
@@ -345,7 +349,7 @@
        ]
       ]
      ],
-     "stained": 0.1317,
+     "stained": 0.134,
      "pixels": "b900fe92c8825f55"
     },
     {
@@ -382,7 +386,7 @@
        ]
       ]
      ],
-     "stained": 0.0687,
+     "stained": 0.0711,
      "pixels": "7e8bb8fdcaa8caa5"
     },
     {
@@ -419,7 +423,7 @@
        ]
       ]
      ],
-     "stained": 0.0678,
+     "stained": 0.07,
      "pixels": "95b4afed8737d13b"
     },
     {
@@ -456,7 +460,7 @@
        ]
       ]
      ],
-     "stained": 0.071,
+     "stained": 0.0752,
      "pixels": "0514fd2bd3154dc0"
     },
     {
@@ -493,7 +497,7 @@
        ]
       ]
      ],
-     "stained": 0.0544,
+     "stained": 0.063,
      "pixels": "44f2a3a5051c1148"
     },
     {
@@ -530,11 +534,11 @@
        ]
       ]
      ],
-     "stained": 0.0763,
+     "stained": 0.0798,
      "pixels": "39fad236093235a9"
     }
    ],
-   "sha256": "3ffbd9540532f1278b9287f48e5e1cfe86fdceffa6f9a8e6efc3d95c2a39f3bb"
+   "sha256": "cedbd48b3251a18cf8b4b16fe8334afefbd777a762a4ef7c1f39dda981dc6594"
   },
   {
    "id": "edu",
@@ -542,6 +546,7 @@
    "title": "An image-based screen for secreted proteins involved in breast cancer G0 cell cycle arrest",
    "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
    "licence": "CC0",
+   "licence_page": "https://creativecommons.org/publicdomain/zero/1.0/",
    "citation": "Alexis R. Barr, William A. Weston, Jordan A. Holt, et al. (2024). An image-based screen for secreted proteins involved in breast cancer G0 cell cycle arrest. BioImage Archive S-BIAD1013. https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
    "colours": [
     "Hoechst",
@@ -561,8 +566,8 @@
         "colour": "A01Z01C01"
        },
        [
-        256,
-        512,
+        0,
+        576,
         640,
         640
        ]
@@ -576,15 +581,15 @@
         "colour": "A02Z01C04"
        },
        [
-        256,
-        512,
+        0,
+        576,
         640,
         640
        ]
       ]
      ],
-     "stained": 0.1012,
-     "pixels": "de9528229b1f7715"
+     "stained": 0.1074,
+     "pixels": "01c9349ea09aeb03"
     },
     {
      "file": "Palbociclib_Rep1.ome.tif",
@@ -620,7 +625,7 @@
        ]
       ]
      ],
-     "stained": 0.0206,
+     "stained": 0.0239,
      "pixels": "3bd181207dc17203"
     },
     {
@@ -657,7 +662,7 @@
        ]
       ]
      ],
-     "stained": 0.1627,
+     "stained": 0.1718,
      "pixels": "cac699b091ac19c5"
     },
     {
@@ -694,7 +699,7 @@
        ]
       ]
      ],
-     "stained": 0.0127,
+     "stained": 0.0204,
      "pixels": "a2f8228bd0e0a799"
     },
     {
@@ -731,7 +736,7 @@
        ]
       ]
      ],
-     "stained": 0.0595,
+     "stained": 0.0635,
      "pixels": "d1bdabee450f41b7"
     },
     {
@@ -746,8 +751,8 @@
         "colour": "A01Z01C01"
        },
        [
+        0,
         128,
-        576,
         640,
         640
        ]
@@ -761,18 +766,18 @@
         "colour": "A02Z01C04"
        },
        [
+        0,
         128,
-        576,
         640,
         640
        ]
       ]
      ],
-     "stained": 0.001,
-     "pixels": "35ae633008f0c523"
+     "stained": 0.028,
+     "pixels": "74e416c8bbe5e9b0"
     }
    ],
-   "sha256": "2f12871a4682b781aedaa650f24c1cc705e15be2699a6713222ce741da6c822a"
+   "sha256": "d4aa798b7939814ecd373e5dc55cbc2c4a65cbe9817bf10f93be5465fb47b8c6"
   }
  ]
 }

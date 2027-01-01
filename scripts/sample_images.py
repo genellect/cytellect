@@ -3,10 +3,14 @@
     python scripts/sample_images.py make      # fetches the public files, chooses the windows, writes the ZIPs and sets.json
     python scripts/sample_images.py check     # compares the ZIPs with the public files
 
-The rule by which a window is chosen was fixed before any of these windows was analysed, and is the same for every set:
+The rule by which a window is chosen is the same for every set, and was fixed before its windows were analysed. The percentile of 2. came
+later (2027-01-01): in one field of S-BIAD1013 a saturated blob had set the threshold so high that the nuclei hardly counted, and the window
+showed the blob. The 99.9th percentile was tried first and changed no window, as the blob covers 0.14 % of the field. The 99th was taken from
+the brightness of that field alone (the nuclei cover about 2 %), before anybody saw which windows it gives or what is detected in them.
 
-1. Two groups and the first three replicates of the study (wells or plates where it has no others); of each, the first field by name.
-2. What is brighter than the threshold of Otsu over all of the nuclear stain of the field counts as stained.
+1. Two groups and the first three replicates of the study (wells or plates where it has no others); of each, the first field that is there, by name.
+2. What is brighter than the threshold of Otsu over all of the nuclear stain of the field counts as stained. Values above the 99th
+   percentile of the field count as that percentile for it: a bright blob that covers less than 1 % does not move the threshold.
 3. The window of 640 × 640 px, moved by 64 px, in which most is stained; of two alike, the first row and column.
 
 Pixel values are those of the public file. Nothing is looked at in the outlines or the values that the product finds in them: when a set
@@ -41,8 +45,15 @@ LISTED["studies"]["BBBC013"] = {
     "citation": "Image set BBBC013v1 provided by Ilya Ravkin, available from the Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012)."}
 LISTED["sources"]["fkhr"] = {"study": "BBBC013", "url": "https://data.broadinstitute.org/bbbc/BBBC013/BBBC013_v1_images_bmp.zip",
                              "member": "BBBC013_v1_images_bmp/Channel{colour}-{number}-{row}-{column}.BMP"}
+LICENCES = {"CC0": "https://creativecommons.org/publicdomain/zero/1.0/", "CC BY 3.0": "https://creativecommons.org/licenses/by/3.0/",
+            "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"}
 SPDX = {"CC0": "CC0-1.0", "CC BY 3.0": "CC-BY-3.0", "CC BY 4.0": "CC-BY-4.0"}
 SIDE, STEP = 640, 64
+RULE = ("Of each field the window of 640 x 640 px, moved by 64 px, in which the nuclear stain covers most. Stained is what lies above Otsu's "
+        "threshold of the field, for which values above its 99th percentile count as that percentile.")
+CHANGED = ("2027-01-01: the percentile was added for every set, before its windows and detections were seen. A saturated blob in Palbociclib_Rep3 "
+           "had raised the threshold so far that the nuclei hardly counted. The 99.9th was tried first and changed no window: the blob covers "
+           "0.14 % of the field. With the 99th, ActD 1uM_Rep3, PBS_Rep1 and Palbociclib_Rep3 changed.")
 
 
 def first_fields(experiment: str, names: dict[str, str]) -> list[dict]:
@@ -66,7 +77,8 @@ def fkhr() -> list[dict]:
 
 def edu() -> list[dict]:
     """Groups as the study's own table of wells names them (Primary_analysis.xlsx): 「PBS Control」 and 「CDK4/6 Inhibitor Control」, which
-    is 1 µM palbociclib for 72 hours. A plate is a replicate; of each, the first well of the group and the first field that is there."""
+    is 1 µM palbociclib for 72 hours. A plate is a replicate; of each, the first well of the group and the first field that is
+    there. Well B04 of plate 1093684368 has no field 1, neither in the folder nor in the study's list of files."""
     return [{"name": f"{group}_Rep{number}", "of": [["edu", {"plate": plate, "well": well, "field": field, "colour": colour}]
                                                      for colour in ("A01Z01C01", "A02Z01C04")]}
             for number, plate, pbs in ((1, "1093684368", "2"), (2, "1093684382", "1"), (3, "1093684412", "1"))
@@ -90,7 +102,8 @@ SETS = {
 
 def most_stained(plane: np.ndarray) -> tuple[list[int], float]:
     """The window of the rule, and how much of it is stained."""
-    best, sums = (-1.0, 0, 0), np.pad(np.cumsum(np.cumsum(plane > threshold_otsu(plane), 0), 1), ((1, 0), (1, 0)))
+    threshold = threshold_otsu(np.minimum(plane, np.percentile(plane, 99).astype(plane.dtype)))
+    best, sums = (-1.0, 0, 0), np.pad(np.cumsum(np.cumsum(plane > threshold, 0), 1), ((1, 0), (1, 0)))
     for top in range(0, plane.shape[0] - SIDE + 1, STEP):
         for left in range(0, plane.shape[1] - SIDE + 1, STEP):
             part = (sums[top + SIDE, left + SIDE] - sums[top, left + SIDE] - sums[top + SIDE, left] + sums[top, left]) / SIDE ** 2
@@ -139,7 +152,7 @@ def ome(listed: dict, file: dict, planes: list[np.ndarray]) -> bytes:
     size = "".join(f' PhysicalSize{axis}="{listed["um"]}" PhysicalSize{axis}Unit="µm"' for axis in "XY") if listed["um"] else ""
     colours = "".join(f'<Channel ID="Channel:0:{number}" Name="{escape(name)}" SamplesPerPixel="1"/>' for number, name in enumerate(listed["colours"]))
     return ('<?xml version="1.0" encoding="UTF-8"?><OME xmlns="http://www.openmicroscopy.org/Schemas/OME/2016-06">'
-            f'<Image ID="Image:0" Name="{escape(Path(file["file"]).name.split(".")[0])}"><Description>{escape(listed["citation"])} {listed["licence"]}</Description>'
+            f'<Image ID="Image:0" Name="{escape(Path(file["file"]).name.split(".")[0])}"><Description>{escape(listed["citation"])} {listed["licence"]}, {listed["licence_page"]}</Description>'
             f'<Pixels ID="Pixels:0" DimensionOrder="XYCZT" Type="{planes[0].dtype.name}" SizeX="{width}" SizeY="{height}" SizeC="{len(listed["colours"])}" SizeZ="1" SizeT="1"{size}>'
             f'{colours}<TiffData/></Pixels></Image></OME>').encode()
 
@@ -160,11 +173,11 @@ def make(folder: Path, kept: Path | None) -> None:
         for field in what["fields"]():
             files.append(made(name, field, kept))
             print(name, json.dumps(files[-1][0], ensure_ascii=False), flush=True)
-        listed = {"id": name, "folder": what["folder"], "title": study["title"], "page": study["page"], "licence": study["licence"],
+        listed = {"id": name, "folder": what["folder"], "title": study["title"], "page": study["page"], "licence": study["licence"], "licence_page": LICENCES[study["licence"]],
                   "citation": study["citation"], "colours": what["colours"], "um": what["um"], "files": [entry for entry, _ in files]}
         packed(listed, files, folder / f"{name}.zip")
         sets.append({**listed, "sha256": hashlib.sha256((folder / f"{name}.zip").read_bytes()).hexdigest()})
-    record = {"schema": "cytellect-sample-images/1", "script": "scripts/sample_images.py", "side": SIDE, "step": STEP,
+    record = {"schema": "cytellect-sample-images/1", "script": "scripts/sample_images.py", "side": SIDE, "step": STEP, "rule": RULE, "rule_changed": CHANGED,
               "changes": "A window of each public image, its colours in one OME-TIFF with a new name. Pixel values are those of the public file.", "sets": sets}
     (folder / "sets.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if folder == FOLDER:  # scripts/check_public_tree.py lets no other image data into the repository.

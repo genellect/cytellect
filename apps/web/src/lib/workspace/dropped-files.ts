@@ -14,9 +14,10 @@ export interface DropSource {
 export const FOLDER_UNREADABLE = "フォルダーを読み込めません。もう一度入れてください。", NO_IMAGES = "画像が見つかりません。";
 
 const relativePaths = new WeakMap<File, string>();
-/** A file that this page makes itself, at a place in a folder, as if the folder had been chosen. */
+/** A file that this page makes itself, at a place in a folder, as if the folder had been chosen. Made again it is the same, also in its time:
+ * an import that was cut off goes on with it. */
 export function fileAt(path: string, content: BlobPart): File {
-  const file = new File([content], path.slice(path.lastIndexOf("/") + 1));
+  const file = new File([content], path.slice(path.lastIndexOf("/") + 1), {lastModified: Date.UTC(2026, 0, 1)});
   relativePaths.set(file, path);
   return file;
 }

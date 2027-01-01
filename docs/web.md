@@ -204,7 +204,7 @@ Without an analysis, the home of the Web service has one more line, 「見本の
 lists three sets of public images. Choosing one fetches its ZIP from `/samples/try`, checks its SHA-256, and hands the files over as
 a chosen folder, so the same import, reading of names and detection follow. Nothing is fetched before. `scripts/sample_images.py` makes the ZIPs;
 after that the hashes in `lib/sample-images.ts` have to follow. Cloudflare serves no file above 25 MiB. The credit beside the images goes by the
-folder that the files came in. The local release leaves the ZIPs out (`scripts/build_local_bundle.py`).
+folder that the files came in, and so do the words of 「統計」 and the button that fetches the ZIP again when an import was cut off. The local release leaves the ZIPs out (`scripts/build_local_bundle.py`).
 
 Once all images of a choice are there, their nuclei are detected as candidates in one run (requirement U03, 2026-12-21), on the
 colour that shows them. Which one that is, is decided for each image, by the first of these that says it:

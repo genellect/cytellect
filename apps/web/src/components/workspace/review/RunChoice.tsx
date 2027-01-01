@@ -16,8 +16,8 @@ export function runsName(labels:readonly string[]):string {
 /** How the cells of the runs were prepared: the one fact the p value needs and only the researcher knows (E-05,
  * genellect/cytellect#337). It is a choice among the settings, not a confirmation: nothing is chosen at first, every
  * other result shows without it, and the recorded dates stand beside it without ever answering it. */
-export function RunChoice({name,value,dates,outcome,disabled,onChange}:{name:string;value:RunPreparation|null;dates:string;outcome:string;disabled:boolean;onChange:(value:RunPreparation)=>void}){
-  return <div className={styles.runChoice} role="group" aria-label={`${name} の細胞`}><span>{name} の細胞</span>
+export function RunChoice({name,note,value,dates,outcome,disabled,onChange}:{name:string;/** What the source of 「見本の画像で試す」 says of them. */note?:string;value:RunPreparation|null;dates:string;outcome:string;disabled:boolean;onChange:(value:RunPreparation)=>void}){
+  return <div className={styles.runChoice} role="group" aria-label={`${name} の細胞`}><span>{name} の細胞</span>{note&&<small>{note}</small>}
     {/* Kept focusable while the answer is saved and calculated: a disabled button would lose the keyboard's place. */}
     {OPTIONS.map(([key,label])=><button key={key} type="button" aria-pressed={value===key} aria-disabled={disabled||undefined} onClick={()=>{if(!disabled)onChange(key);}}>{label}</button>)}
     <small>撮影日：{dates}</small><small role="status">{outcome}</small></div>;

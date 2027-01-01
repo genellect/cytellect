@@ -1,7 +1,8 @@
 "use client";
-import {useRef, type ReactNode} from "react";
+import {useRef, useState, type ReactNode} from "react";
 import {importsReport, type Stains, type Told} from "@/lib/workspace/import-report";
 import {errorCodeMessage} from "@/lib/api";
+import {sampleFiles, sampleOf, type SampleSet} from "@/lib/sample-images";
 import type {ImportItem, ImportsState} from "@/lib/workspace/imports";
 import type {UnreadImage} from "@/lib/workspace/use-workspace-runtime";
 import styles from "./import-report.module.css";
@@ -13,7 +14,7 @@ interface Props {
   /** The stains of the images, to tell which lack one. */
   stains?: Stains;
   /** Files that belong to an import and did not come with it. */
-  onComplete: (key: string, files: FileList) => void;
+  onComplete: (key: string, files: ArrayLike<File>) => void;
   /** Goes on with an import that stopped, sends what it lacks, or reads it once more. */
   onResume: (key: string) => void;
   /** Uses pictures of an import that were set aside, or sets them aside again. */
@@ -53,6 +54,16 @@ function ChooseOne({folder, onChoose, children}: {folder: boolean; onChoose: (fi
     <input ref={own => {input.current = own;if (folder) own?.setAttribute("webkitdirectory", "");}} type="file" multiple hidden onChange={event => {if (event.target.files?.length) onChoose(event.target.files);event.target.value = "";}}/></>;
 }
 
+/** The same for the images of 「見本の画像で試す」, which nobody has as files of their own. */
+function FetchSample({set, onFiles}: {set: SampleSet; onFiles: (files: File[]) => void}) {
+  const [fetches, setFetches] = useState(false), [problem, setProblem] = useState("");
+  return <><button type="button" aria-disabled={fetches || undefined} onClick={() => {
+    if (fetches) return;
+    setFetches(true); setProblem("");
+    void sampleFiles(set).then(onFiles, (error: Error) => setProblem(error.message)).finally(() => setFetches(false));
+  }}>{fetches ? "見本の画像を取得中…" : "見本の画像をもう一度取る"}</button>{problem && <small role="alert">{problem}</small>}</>;
+}
+
 /** What beside 「取込」 is told of: how many files and pictures, and whether there is anything to look at. */
 export function reported(state: Props["state"], told: Told, unread: readonly UnreadImage[] = [], stains?: Stains): {count: number; any: boolean} {
   const {count, notSent, noImages, lacks} = importsReport(state.items, told, stains), all = count + unread.length + (state.error && !state.items.some(({error}) => error) ? 1 : 0);
@@ -65,10 +76,10 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
   if (!reported(state, told, unread, stains).any) return null;
   const count = lines.reduce((sum, {files}) => sum + files.length, 0), usedAside = aside.filter(({pictures}) => pictures.every(({used}) => used)), unusedAside = aside.filter(line => !usedAside.includes(line)), none = noImages.reduce((sum, {files}) => sum + files.length, 0), others = notSent.length + none, lacking = lacks.reduce((sum, {images}) => sum + images.length, 0);
   /** An import that did not come to its end, and all that can be done with it. */
-  const goOn = ({key, stage, view, missing}: ImportItem) => stage === "stopping" ? null : <span>
-    {stage === "stopped" ? <button type="button" onClick={() => onResume(key)}>続ける</button> : <><Choose onChoose={files => onComplete(key, files)}/>
+  const goOn = ({key, stage, view, missing}: ImportItem) => {const sample = sampleOf(missing);return stage === "stopping" ? null : <span>
+    {stage === "stopped" ? <button type="button" onClick={() => onResume(key)}>続ける</button> : <>{sample ? <FetchSample set={sample} onFiles={files => onComplete(key, files)}/> : <Choose onChoose={files => onComplete(key, files)}/>}
       {view && missing.length < view.progress.files && <button type="button" onClick={() => onResume(key)}>届いた分だけ読む</button>}</>}
-    {onForget && !view?.fields.length && <button type="button" onClick={() => onForget(key)}>やめる</button>}</span>;
+    {onForget && !view?.fields.length && <button type="button" onClick={() => onForget(key)}>やめる</button>}</span>;};
   return <section className={styles.report} aria-label="取り込んだファイル" tabIndex={-1}>
     {error && !items.some(item => item.error) && <p role="alert">{wordsOf(error)}</p>}
     {halted.map(({item, says}) => <div key={item.key} role="status" className={styles.stopped}><p>{says}</p>{item.missing.length > 0 && <small>届いていないファイル：{names(item.missing)}</small>}{goOn(item)}</div>)}
