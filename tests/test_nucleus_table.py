@@ -377,6 +377,11 @@ def test_api_excludes_a_field_the_workspace_excluded_with_its_reason(tmp_path, m
                           params={"field_id": "f1", "nucleolar_revision_id": "nucleoli"})
     rows = list(csv.DictReader(io.StringIO(zipfile.ZipFile(io.BytesIO(download.content)).read("nucleus-table.csv").decode("utf-8-sig"))))
     assert {(row["excluded"], row["exclusion_reason"]) for row in rows} == {("True", "焦点が合っていない")}
+    # A large one does not say how long it is, as Cloud Run would end it.
+    assert download.headers["content-length"] == str(len(download.content))
+    monkeypatch.setattr("cytellect_api.nucleus_tables.LARGEST_ANSWER", 1000)
+    large = client.get(download.request.url, headers=HEADERS)
+    assert "content-length" not in large.headers and large.content == download.content
 
 
 @pytest.mark.parametrize("length", [200, 201, 300])

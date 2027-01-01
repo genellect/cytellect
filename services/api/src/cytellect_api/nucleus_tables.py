@@ -4,19 +4,17 @@ The API joins what the worker already measured and saved (rows and label images)
 the browser never computes these values. The CSV download is the same table.
 """
 import io
-import json
 import zipfile
-from typing import Annotated
+from typing import Annotated, Any
 
 import numpy as np
 from cytellect_analysis.field_bands import closing_files
-from cytellect_analysis.nucleus_table import NucleusTable, nucleus_table, nucleus_table_files
-from cytellect_analysis.region_contracts import region_report_from_json, validate_region_report_policy
+from cytellect_analysis.nucleus_table import NucleusRow, NucleusTable, nucleus_table, nucleus_table_files
 from cytellect_analysis.regions import _array_hash
 from fastapi import Depends, HTTPException, Query, Response
 
-from .acquisition import current_report
-from .regions import is_region
+from .columns import LARGEST_ANSWER, VARY, Columns, InColumns, in_pieces
+from .regions import is_region, report_of_field
 from .results import result_file
 from .storage import read_json
 from .workspace_runs import adopted_for
@@ -36,16 +34,14 @@ def joining(*paths):
 
 
 def _saved_field(store, rev, field_id):
-    """The strictly parsed saved table (areas in µm² for the field's current pixel size), mask record, label image (its file) and
-    exclusions of one field."""
-    report = region_report_from_json(json.dumps(
-        current_report(store, rev, read_json(result_file(store, rev, "measurements.json")), field_id)))
-    validate_region_report_policy(report, rev["config"])
+    """Of one field: its saved table with the rows of one region alone, the same table in parts with all rows, read strictly (areas in
+    µm² for the field's current pixel size), mask record, label image (its file) and exclusions."""
+    _, report, parts = report_of_field(store, rev, field_id)
     table, mask = report.field_tables.get(field_id), report.field_masks.get(field_id)
     if table is None or mask is None or not store.files.has(rev["result_dir"], field_id, "labels.npy"):
         raise HTTPException(409, "field_not_measured")
-    exclusions = [item.model_dump(mode="json") for item in report.exclusions if item.field_id == field_id]
-    return table, mask, store.files.get(rev["result_dir"], field_id, "labels.npy"), exclusions
+    exclusions = [item.model_dump(mode="json") for item in report.exclusions]
+    return table, parts, mask, store.files.get(rev["result_dir"], field_id, "labels.npy"), exclusions
 
 
 def _labels(path, mask):
@@ -54,6 +50,32 @@ def _labels(path, mask):
     if not isinstance(labels, np.ndarray) or labels.ndim != 2 or _array_hash(labels, "<u4") != mask.mask_sha256:
         raise HTTPException(409, "nucleus_table_mask_mismatch")
     return labels
+
+
+def _in_parts(parts):
+    """A row that cannot be read is told as it is everywhere, not as a fault of the join."""
+    try:
+        yield from parts
+    except ValueError:
+        raise HTTPException(422, "invalid_analysis_input") from None
+
+
+class _Rows:
+    """The rows of the table as they come, in columns (columns.py)."""
+
+    def __init__(self) -> None:
+        self._own, self._channels, self._nucleoli = Columns("channels", "nucleoli"), list[Columns](), Columns()
+
+    def add(self, rows: list[NucleusRow]) -> None:
+        self._own.add(rows)
+        self._nucleoli.add([row.nucleoli for row in rows])
+        for index in range(len(rows[0].channels) if rows else 0):
+            if index == len(self._channels):
+                self._channels.append(Columns())
+            self._channels[index].add([row.channels[index] for row in rows])
+
+    def answer(self) -> dict[str, Any]:
+        return {**self._own.answer(), "channels": [one.answer() for one in self._channels], "nucleoli": self._nucleoli.answer()}
 
 
 def _outcome(ask):
@@ -77,7 +99,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
         return rev
 
     @closing_files()
-    def build(rid, field_id, who, nucleolar_revision_id):
+    def build(rid, field_id, who, nucleolar_revision_id, take=None):
         rev = measured(rid, who)
         recipe = rev["config"].get("recipe", {})
         # Only detected nuclei with a confirmed nuclear stain are nuclei; another region set
@@ -86,7 +108,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
             raise HTTPException(422, "nucleus_table_nuclear_source_required")
         if field_id not in rev["config"].get("field_ids", []):
             raise HTTPException(404, "field_not_found")
-        table, mask, path, exclusions = _saved_field(store, rev, field_id)
+        table, parts, mask, path, exclusions = _saved_field(store, rev, field_id)
         with store.read() as conn:
             selection = selection_at(conn, rev["workspace_id"])
             adopted = adopted_for(conn, rev["workspace_id"], field_id, selection)
@@ -109,20 +131,23 @@ def register_nucleus_table_routes(api, store, owner, revision):
                     or field_id not in child["config"].get("field_ids", [])):
                 raise HTTPException(422, "nucleus_table_nucleolar_source_invalid")
             try:
-                return child, _saved_field(store, child, field_id)
+                saved = _saved_field(store, child, field_id)
             except HTTPException as exc:
                 if exc.detail != "field_not_measured":
                     raise
                 return child, None
+            for _ in saved[1]:
+                pass  # Its rows are not used, but all of them have to be right.
+            return child, saved
 
-        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is
-        # wrong with the nuclei is told first all the same, then what is wrong with the nucleoli, and at last with their record.
+        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is wrong
+        # with the first rows of the nuclei is told first all the same, then with the nucleoli and with their record, then with later rows.
         if nucleolar_revision_id is not None:
             found, failed = _outcome(nucleolar)
             if found and found[1]:
                 record, unrecorded = _outcome(lambda: read_json(result_file(store, found[0], "provenance.json"))
                                               .get("fields", {}).get(field_id, {}))
-        with store.files.taking(joining(path, *([found[1][2]] if found and found[1] else []))):
+        with store.files.taking(joining(path, *([found[1][3]] if found and found[1] else []))):
             labels = _labels(path, mask)
             if failed is not None:
                 raise failed
@@ -132,7 +157,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
                 missing_reason = "nucleolar_revision_unavailable"
                 child, saved = found
                 if saved is not None:
-                    child_table, child_mask, child_path, of_the_child = saved
+                    child_table, _, child_mask, child_path, of_the_child = saved
                     try:
                         nucleoli = _labels(child_path, child_mask)
                     except HTTPException:
@@ -159,7 +184,7 @@ def register_nucleus_table_routes(api, store, owner, revision):
                     nuclear_adopted=adopted.get("nuclei", {}).get("id") == rid,
                     nucleoli=nucleoli, nucleolar_states=states, nucleolar_exclusions=child_exclusions,
                     nucleolar_source=source, nucleolar_calibration_matches=calibration_matches,
-                    nucleolar_missing_reason=missing_reason)
+                    nucleolar_missing_reason=missing_reason, parts=_in_parts(parts), take=take)
             except ValueError as exc:
                 code = str(exc)
                 raise HTTPException(409, code if code.startswith(("nucleus_table_", "nucleolus_", "nucleolar_"))
@@ -167,10 +192,15 @@ def register_nucleus_table_routes(api, store, owner, revision):
 
     @api.get("/v1/revisions/{rid}/nucleus-table", response_model=NucleusTable)
     def get_nucleus_table(rid: str, field_id: str, who: Owner,
-                          nucleolar_revision_id: Annotated[str | None, Query()] = None):
+                          response: Response, compact: InColumns, nucleolar_revision_id: Annotated[str | None, Query()] = None):
         """One row per nucleus of a nuclear revision; with `nucleolar_revision_id`, the
-        nucleolar revision built on it adds each nucleus's confirmed nucleoli."""
-        return build(rid, field_id, who, nucleolar_revision_id)
+        nucleolar revision built on it adds each nucleus's confirmed nucleoli. The screen asks for it in columns (columns.py)."""
+        if not compact:
+            response.headers.update(VARY)
+            return build(rid, field_id, who, nucleolar_revision_id)
+        rows = _Rows()
+        table = build(rid, field_id, who, nucleolar_revision_id, rows.add)
+        return in_pieces({**table.model_dump(mode="json", exclude={"rows"}), "columns": rows.answer()})
 
     @api.get("/v1/revisions/{rid}/nucleus-table.zip", response_class=Response,
              responses={200: {"content": {"application/zip": {}}}})
@@ -183,5 +213,8 @@ def register_nucleus_table_routes(api, store, owner, revision):
             for name, data in nucleus_table_files(table).items():
                 archive.writestr(zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), data)
         filename = f"nucleus-table-{field_id}.zip"
-        return Response(buffer.getvalue(), media_type="application/zip",
-                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+        answer = Response(buffer.getvalue(), media_type="application/zip",
+                          headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+        if len(answer.body) > LARGEST_ANSWER:
+            del answer.headers["content-length"]
+        return answer

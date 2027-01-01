@@ -992,7 +992,7 @@ export interface paths {
         /**
          * Get Nucleus Table
          * @description One row per nucleus of a nuclear revision; with `nucleolar_revision_id`, the
-         *     nucleolar revision built on it adds each nucleus's confirmed nucleoli.
+         *     nucleolar revision built on it adds each nucleus's confirmed nucleoli. The screen asks for it in columns (columns.py).
          */
         get: operations["get_nucleus_table_v1_revisions__rid__nucleus_table_get"];
         put?: never;

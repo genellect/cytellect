@@ -6,7 +6,7 @@ import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-vi
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
 import {WAITING_MESSAGES} from "../cloud-messages";
-import {IN_COLUMNS, withOutlines, withRows} from "./columns";
+import {IN_COLUMNS, withNuclei, withOutlines, withRows} from "./columns";
 import {correctedMasks, type CorrectionAnswer, type CorrectionChange} from "./corrections";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
@@ -526,7 +526,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
      * `nucleolarRevision` when given (computed by the API from saved rows and labels). */
     async nucleusTable(revision: string, field: string, nucleolarRevision?: string) {
       const query = `field_id=${encodeURIComponent(field)}${nucleolarRevision ? `&nucleolar_revision_id=${encodeURIComponent(nucleolarRevision)}` : ""}`;
-      return client.request<NucleusTableData>(`/v1/revisions/${revision}/nucleus-table?${query}`);
+      return withNuclei<NucleusTableData>(await client.request(`/v1/revisions/${revision}/nucleus-table?${query}`, {headers: IN_COLUMNS}));
     },
     /** Saves the same nucleus table as a ZIP: the CSV, each column's unit and definition, and the JSON. */
     async saveNucleusTable(revision: string, field: string, nucleolarRevision?: string) {

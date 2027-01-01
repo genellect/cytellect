@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import math
+from itertools import chain
 from typing import Annotated, Literal
 
 import numpy as np
@@ -242,33 +243,50 @@ def _shown_config(config):
             "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}
 
 
-def field_columns(store, rev, field_id):
-    """`field_result` in the form of columns.py, with the table and the outlines of this field alone. The rows are read from the file as
-    strictly, a few at a time: all of a large field at once take a gigabyte of memory."""
-    config, report = rev["config"], read_report(store.files.get(rev["result_dir"], "measurements.json"))
+LISTS = ("field_failures", "excluded_failed_fields", "exclusions")  # of a report, each item with its field
+
+
+def current_parts(store, rev, field_id, table):
+    """A saved table, read strictly and a few rows at a time (`table_parts`), with the field's current pixel size."""
+    for part in table_parts(table):
+        said = part.model_dump(mode="json", exclude={"rows"})
+        now = current_report(store, rev, {"field_tables": {field_id: {**said, "rows": []}}}, field_id)["field_tables"][field_id]
+        if now["calibration"] != said["calibration"]:
+            part = region_table_from_json(json.dumps(current_report(
+                store, rev, {"field_tables": {field_id: part.model_dump(mode="json")}}, field_id)["field_tables"][field_id]))
+        yield part
+
+
+def report_of_field(store, rev, field_id):
+    """The saved report as far as it is about the field that was asked for, and its table in `current_parts` (None where there is none).
+    That much is checked as strictly as ever; damage in the table of another field does not stop this one. The report holds the rows of the first region alone: the others were not looked at yet."""
+    report = read_report(store.files.get(rev["result_dir"], "measurements.json"))
     own = {name: {field_id: report[name][field_id]} if field_id in report[name] else {} for name in ("field_tables", "field_masks", "field_outcomes")}
-    head, columns = None, Columns()
+    parts = None
     if field_id in own["field_tables"]:
-        for part in table_parts(own["field_tables"][field_id]):
-            said = part.model_dump(mode="json", exclude={"rows"})
-            now = current_report(store, rev, {"field_tables": {field_id: {**said, "rows": []}}}, field_id)["field_tables"][field_id]
-            if now["calibration"] != said["calibration"]:
-                part = region_table_from_json(json.dumps(current_report(
-                    store, rev, {"field_tables": {field_id: part.model_dump(mode="json")}}, field_id)["field_tables"][field_id]))
+        parts = current_parts(store, rev, field_id, own["field_tables"][field_id])
+        first = next(parts)
+        parts = chain([first], parts)
+        own["field_tables"] = {field_id: first.model_dump(mode="json", exclude={"rows"}) | {"rows": [
+            row.model_dump(mode="json") for row in first.rows if row.region_id == first.rows[0].region_id]}}
+    typed = region_report_from_json(json.dumps({**report, **own, **{
+        name: [item for item in report[name] if item["field_id"] == field_id] for name in LISTS}}))
+    validate_region_report_policy(typed, rev["config"])
+    return report, typed, parts
+
+
+def field_columns(store, rev, field_id):
+    """`field_result` in the form of columns.py, with the table and the mask of this field alone. All rows of a large field at once take a
+    gigabyte of memory."""
+    report, typed, parts = report_of_field(store, rev, field_id)
+    answer = typed.model_dump(mode="json")
+    if parts is not None:
+        columns, table = Columns(), answer["field_tables"][field_id]
+        for part in parts:
             columns.add(part.rows)
-            head = head or part.model_dump(mode="json", exclude={"rows"}) | {"rows": [
-                row.model_dump(mode="json") for row in part.rows if row.region_id == part.rows[0].region_id]}
-    lists = ("field_failures", "excluded_failed_fields", "exclusions")
-    typed = region_report_from_json(json.dumps({
-        **report, **own, **({"field_tables": {field_id: head}} if head else {}),
-        **{name: [item for item in report[name] if item["field_id"] == field_id] for name in lists}}))
-    validate_region_report_policy(typed, config)
-    checked = typed.model_dump(mode="json")
-    if head:
-        table = checked["field_tables"][field_id]
         del table["rows"]
         table["columns"] = columns.answer()
-    return {"report": {**checked, **{name: report[name] for name in (*lists, "field_outcomes")}}, "config": _shown_config(config)}
+    return {"report": {**answer, **{name: report[name] for name in (*LISTS, "field_outcomes")}}, "config": _shown_config(rev["config"])}
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,

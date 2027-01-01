@@ -4,6 +4,7 @@ They say the same as the plain JSON of the same address, digit for digit, in a t
 
 - `rows` of a table become `columns`: `same` holds what is the same in all `count` rows, and `each` a list with one value for each
   row. A null in a column of `optional` stands for a row that does not have the value at all.
+- The nucleus table has such `columns` of its own, and in them those of its `channels`, in their order, and of its `nucleoli`.
 - Outlines become `steps`: of each, twice the place of its first corner (x, y), and from there on the steps from corner to corner.
   Every corner lies on half a pixel, so none is moved.
 
@@ -19,6 +20,7 @@ from fastapi.responses import StreamingResponse
 
 COLUMNS = "application/vnd.cytellect.columns+json"
 PIECE = 2**20  # bytes
+LARGEST_ANSWER = 30 * 1024**2  # bytes with which an answer may say how long it is: Cloud Run ends one that says more than 32 MiB
 VARY = {"Vary": "Accept"}  # of both forms: what is kept of one of them answers no request for the other
 
 
@@ -32,15 +34,16 @@ InColumns = Annotated[bool, Depends(_asked)]
 class Columns:
     """The rows of a table as they come, a few at a time; the models themselves are not kept."""
 
-    def __init__(self) -> None:
-        self._count, self._values, self._optional = 0, dict[str, list[Any]](), list[str]()
+    def __init__(self, *without: str) -> None:
+        """`without`: what of a row is no single value, and is sent in another way."""
+        self._count, self._values, self._optional, self._without = 0, dict[str, list[Any]](), list[str](), without
 
     def add(self, rows: Sequence[Any]) -> None:
         """`rows`: models of one class."""
         if not rows:
             return
         if not self._values:
-            known = type(rows[0]).model_fields
+            known = {name: field for name, field in type(rows[0]).model_fields.items() if name not in self._without}
             self._values, self._optional = {name: [] for name in known}, [name for name, field in known.items() if field.exclude_if]
         for name, values in self._values.items():
             values.extend([getattr(row, name) for row in rows])
@@ -50,7 +53,8 @@ class Columns:
         same, each = {}, {}
         for name, values in self._values.items():
             first = values[0]
-            if any(value is not first and (value != first or type(value) is not type(first)) for value in values):
+            # 1, 1.0 and True are equal, and 0.0 is -0.0: as text they are not.
+            if any(value is not first and (value != first or repr(value) != repr(first)) for value in values):
                 each[name] = values
             elif first is not None or name not in self._optional:
                 same[name] = first

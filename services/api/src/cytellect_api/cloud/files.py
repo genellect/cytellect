@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from sqlalchemy import Column, Table, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..columns import LARGEST_ANSWER
 from ..config import Settings
 from ..db import Store, attempts, fields, jobs, meta, replaced_fields, tables, uid, workspaces
 from ..files import (
@@ -66,7 +67,6 @@ IMAGES = (fields, replaced_fields)  # The tables that hold images.
 # The tables whose rows name the objects of a workspace, those included that lie where the browser sent them (incoming/).
 STORED = tuple(table for table in meta.sorted_tables if "storage" in table.c)
 SENT_AT_ONCE = 8  # files
-LARGEST_ANSWER = 30 * 1024**2  # bytes with which an answer may say how long it is: Cloud Run ends one that says more than 32 MiB
 
 
 @dataclass(frozen=True)

@@ -6,11 +6,13 @@ import json
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
 from cytellect_analysis.masks import region_boxes
 from cytellect_api import region_corrections
+from cytellect_api.columns import Columns
 from cytellect_api.db import (
     CommitUnanswered,
     attempts,
@@ -26,6 +28,7 @@ from cytellect_worker import leftovers, regions
 from cytellect_worker.main import cleanup
 from fake_s3 import FakeS3
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, Field
 from sqlalchemy import update
 from test_api_worker import HEADERS
 from test_region_api import tiff_bytes
@@ -686,12 +689,23 @@ def test_a_storage_that_does_not_answer_costs_nothing_but_time(web, monkeypatch)
 IN_COLUMNS = {"accept": "application/vnd.cytellect.columns+json, application/json"}
 
 
+def damaged(space, rid):
+    """The last row of the last table says a size that is no number of pixels."""
+    path = space.store.files.get(space.store.one(revisions, id=rid)["result_dir"], "measurements.json")
+    text = path.read_text("utf-8")
+    at = text.rindex('"area_px": ')
+    path.write_text(text[:at] + '"area_px": 0.5' + text[at + 11:], "utf-8")
+
+
+def rows_in(said):
+    return [{**said["same"], **{name: values[row] for name, values in said["each"].items()
+                                if values[row] is not None or name not in said["optional"]}} for row in range(said["count"])]
+
+
 def plain(result):
     """What the screen makes of it (apps/web/src/lib/workspace/columns.ts)."""
     for table in result["report"]["field_tables"].values():
-        said = table.pop("columns")
-        table["rows"] = [{**said["same"], **{name: values[row] for name, values in said["each"].items()
-                                             if values[row] is not None or name not in said["optional"]}} for row in range(said["count"])]
+        table["rows"] = rows_in(table.pop("columns"))
     if "steps" in result["masks"].get("regions", ()):
         said = result["masks"]["regions"]
         result["masks"]["regions"] = [{"id": region, "points": (np.cumsum(np.reshape(line, (-1, 2)), axis=0) / 2).tolist()}
@@ -721,6 +735,49 @@ def test_a_result_in_columns_says_the_same_to_the_last_digit(measurement, image,
     assert found["report"]["field_tables"][page.fid]["rows"][0]["area_um2"] is not None
 
 
+@pytest.mark.parametrize("policy", [None, POLICIES["automatic"]], ids=["confirmed backgrounds", "automatic"])
+def test_a_result_of_several_fields_in_columns_is_that_of_the_field_asked_for(policy, image, tmp_path, monkeypatch):
+    """Each table is read in more than one part. What is wrong in the table of another field does not matter here."""
+    monkeypatch.setattr("cytellect_analysis.saved_report.ROWS_AT_ONCE", 14)
+    space = Workspace(tmp_path)
+    pages = [Page(space, image, targets=()) for _ in range(2)]
+    fields, square = [page.fid for page in pages], free_square(image.nuclei)
+    backgrounds = {} if policy else {fid: {cid: {"polygon": square, "confirmed": True} for cid in image.planes} for fid in fields}
+    rid = space.run(f"workspaces/{space.id}/region-analyses", json={
+        "field_ids": fields, "backgrounds": backgrounds, "exclusions": [{"field_id": fields[1], "region_id": None, "reason": "out of focus"}],
+        "recipe": {"version": "1.1.0", "region_set_id": "nuclei", "label": "nuclei", "source": "stardist_nuclear", "defining_channel_id": "dna",
+                   "nuclear_stain_confirmed": True}, **({"measurement": policy} if policy else {})})[0]["revision_id"]
+    for page in pages:
+        page.at["nuclei"] = rid
+        whole, found = read(page, "nuclei", False).json(), plain(read(page, "nuclei", True).json())
+        for name in ("field_tables", "field_masks"):
+            assert set(whole["report"][name]) == set(fields)
+            whole["report"][name] = {page.fid: whole["report"][name][page.fid]}
+        assert found == whole
+        assert found["report"]["protocol_version"] == ("4.0.0" if policy else "1.0.0")
+        assert len(found["report"]["field_tables"][page.fid]["rows"]) == 2 * len(region_boxes(image.nuclei)) > 14
+    damaged(space, rid)
+    last = list(json.loads(space.store.files.get(space.store.one(revisions, id=rid)["result_dir"], "measurements.json").read_bytes())["field_tables"])[-1]
+    for page in pages:
+        answer = space.client.get(f"/v1/revisions/{rid}/region-result", params={"field_id": page.fid}, headers=IN_COLUMNS)
+        assert answer.status_code == (422 if page.fid == last else 200)
+
+
+def test_columns_keep_what_is_equal_and_not_the_same():
+    """-0.0, 1.0 and True are equal to 0.0 and 1."""
+    class Row(BaseModel):
+        value: Any
+        reason: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    for values in ([0.0, -0.0], [-0.0, 0.0, 0.0], [1, 1.0], [1, True], [2.5, 2.5], [None, None]):
+        columns = Columns()
+        for value in values:
+            columns.add([Row(value=value)])
+        said = columns.answer()
+        assert json.dumps(rows_in(said)) == json.dumps([{"value": value} for value in values])
+        assert ("value" in said["same"]) is (len(set(map(repr, values))) == 1)
+
+
 def test_a_correction_in_columns_says_the_same_also_when_it_is_sent_again(page):
     body, at = page.request("nucleoli", *replacing(page, "nucleoli")), dict(page.at)
     answers = [page.space.client.post(f"/v1/revisions/{at['nucleoli']}/region-corrections", json=body, headers={**HEADERS, **head})
@@ -731,10 +788,28 @@ def test_a_correction_in_columns_says_the_same_also_when_it_is_sent_again(page):
 
 
 def test_the_rows_of_a_result_in_columns_are_read_as_strictly(nuclei):
-    path = nuclei.store.files.get(nuclei.store.one(revisions, id=nuclei.at["nuclei"])["result_dir"], "measurements.json")
-    text = path.read_text("utf-8")
-    at = text.rindex('"area_px": ')
-    path.write_text(text[:at] + '"area_px": -' + text[at + 11:], "utf-8")
+    damaged(nuclei.space, nuclei.at["nuclei"])
     for head in ({}, IN_COLUMNS):
         answer = nuclei.space.client.get(f"/v1/revisions/{nuclei.at['nuclei']}/region-result", params={"field_id": nuclei.fid}, headers=head)
         assert (answer.status_code, answer.json()) == (422, {"detail": "invalid_analysis_input"})
+
+
+def test_the_nucleus_table_in_columns_says_the_same_to_the_last_digit(page, monkeypatch):
+    """With and without nucleoli, with nuclei and nucleoli that were left out, and where the table is read in several parts."""
+    page.correct("nuclei", "exclude", (largest(page.labels("nuclei"), 2),))
+    page.measured("nucleoli")
+    page.version = page.selection()["version"]
+    page.correct("nucleoli", "exclude", (largest(page.labels("nucleoli"), 1),))
+    monkeypatch.setattr("cytellect_analysis.saved_report.ROWS_AT_ONCE", 14)
+    for params in ({}, {"nucleolar_revision_id": page.at["nucleoli"]}):
+        whole, small = (page.space.client.get(f"/v1/revisions/{page.at['nuclei']}/nucleus-table", params={"field_id": page.fid, **params}, headers=head)
+                        for head in ({}, IN_COLUMNS))
+        assert whole.status_code == small.status_code == 200, small.text
+        assert all("Accept" in answer.headers["vary"].split(", ") for answer in (whole, small)) and "content-length" not in small.headers
+        found = small.json()
+        columns = found.pop("columns")
+        found["rows"] = [{**row, "channels": list(channels), "nucleoli": nucleoli} for row, nucleoli, *channels in zip(
+            rows_in(columns), rows_in(columns["nucleoli"]), *map(rows_in, columns["channels"]), strict=True)]
+        assert found == whole.json() and len(small.content) < len(whole.content) / 3
+        assert {row["excluded"] for row in found["rows"]} == {True, False}
+    assert found["nucleolar_sizes"] and any(row["nucleoli"]["excluded_objects"] for row in found["rows"])
