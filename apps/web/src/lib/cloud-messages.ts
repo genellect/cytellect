@@ -122,14 +122,14 @@ const WAITING: Readonly<Record<string, {line: string} & Record<Waits, string>>> 
     screen: "（全利用者の合計）を使い切りました。枠が戻ると、この画面で続けます（遅くとも {日付}）。",
     correction: "今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも {日付}）。"},
   paused: {line: "待機中：点検", service: "中です。終わると、自動で始まります。", screen: "中です。終わると、この画面で続けます。", correction: "点検中のため、終わると自動で測定します。"},
+  large: {line: "待機中：ほかの大きい画像の解析", service: "が終わると、自動で始まります。", screen: "が終わると、この画面で続けます。", correction: "ほかの大きい画像の解析が終わると、自動で測定します。"},
   workers: {line: "待機中：解析の計算機に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
     correction: "解析の計算機に接続できないため、つながると自動で測定します。"},
   storage: {line: "待機中：画像の保管先に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
     correction: "画像の保管先に接続できないため、つながると自動で測定します。"},
 };
 export const WAITING_MESSAGES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(WAITING).map(([reason, {line}]) => [reason, line]));
-/** What is said of a step that has run for a minute: only the search for the nuclei of large images goes on for longer than a few. The
- * service does it without the page, which has to be open only for what was chosen meanwhile. "" in the other editions. */
+/** What is said while the nuclei of a large image are searched (`long`, which the service puts beside the step). It does that without the page, which has to be open only for what was chosen meanwhile. "" in the other editions. */
 export const LONG_WAIT = WEB_SERVICE ? "大きい画像では、数十分かかることがあります。" : "";
 export const GOES_ON = WEB_SERVICE ? "画面を閉じても続きます。" : "";
 /** The whole of the reason that a line names; the line itself where it names none. */

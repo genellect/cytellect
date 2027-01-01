@@ -62,6 +62,8 @@ UNSTARTED = 5  # hand-overs without a start, after which the job waits for a sig
 WORKERS, STORAGE = "workers", "storage"
 # Or it could cost more than is left of the month's budget. Each claim finds out again which jobs these are.
 BUDGET = "budget"
+# Or as many containers as may search large images do so (LARGE_SHARE).
+LARGE = "large"
 # A container has a job from the moment it is handed over until its `lease_until` is 0 again, also when somebody cancels it meanwhile.
 HAS_CONTAINER = and_(jobs.c.state.in_(["running", "cancelled"]), jobs.c.lease_until > 0)
 
@@ -117,7 +119,7 @@ def _search_seconds(conn: Connection, config: Mapping[str, Any], usual: int) -> 
     return min(LONGEST_SEARCH, seconds) if seconds > usual else None
 
 
-def _large(job: Any) -> bool:
+def is_large(job: Any) -> bool:
     """Whether a job searches the nuclei of images so large that it can keep its container for longer than any other analysis."""
     return job["kind"] == "analysis" and (job["run_seconds"] or 0) > run_seconds("main", None)
 
@@ -184,7 +186,7 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     free = Counter(containers)
     free.subtract(row.pool for row in used)
     busy = Counter(row.lab_id for row in used)
-    large = max(1, containers.get("cpu", 0) // LARGE_SHARE) - sum(_large(row._mapping) for row in used)
+    large = max(1, containers.get("cpu", 0) // LARGE_SHARE) - sum(is_large(row._mapping) for row in used)
 
     def order(job):
         """What someone asked for by itself comes first, as it was made. Then the runs: the laboratory that uses the fewest containers
@@ -206,7 +208,7 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
         queued += [next(job for job in payable if job["pool"] == pool) for pool in {job["pool"] for job in payable}]
     chosen: list[Mapping[Any, Any]] = []
     while limit is None or len(chosen) < limit:
-        able = [job for job in queued if free[job["pool"]] > 0 and most(job) <= left and (large > 0 or not _large(job))]
+        able = [job for job in queued if free[job["pool"]] > 0 and most(job) <= left and (large > 0 or not is_large(job))]
         if not able:
             break
         job = min(able, key=order)
@@ -216,12 +218,14 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
         left -= most(job)
         chosen.append(job)
         free[job["pool"]] -= 1
-        large -= _large(job)
+        large -= is_large(job)
         busy[job["lab_id"]] += 1
-    # The jobs that the budget keeps back now, and no others, say so. (What else keeps one back stays: only a probe may try that one.)
-    held = {job["id"] for job in queued if job["waiting"] in (None, BUDGET) and free[job["pool"]] > 0 and most(job) > left}
-    _mark(conn, [job["id"] for job in waiting if job["waiting"] == BUDGET and job["pool"] in containers and job["id"] not in held], None)
-    _mark(conn, [job["id"] for job in waiting if job["waiting"] is None and job["id"] in held], BUDGET)
+    # The jobs that the budget or other large images keep back now, and no others, say so. (What else keeps one back stays: only a probe may
+    # try that one.)
+    held = {job["id"]: BUDGET if free[job["pool"]] > 0 and most(job) > left else LARGE if is_large(job) and large <= 0 else None for job in queued}
+    for reason in (None, BUDGET, LARGE):
+        _mark(conn, [job["id"] for job in waiting if job["waiting"] in (None, BUDGET, LARGE) and job["waiting"] != reason
+                     and job["pool"] in containers and held.get(job["id"]) == reason], reason)
     return chosen
 
 

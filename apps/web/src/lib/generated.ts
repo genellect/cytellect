@@ -5103,7 +5103,7 @@ export interface components {
              * Waiting
              * @description In the Web service: why the reading waits for more than its turn, as of a job
              */
-            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
+            waiting?: ("budget" | "paused" | "lab_images" | "large" | "workers" | "storage") | null;
         };
         /** ImportedField */
         ImportedField: {
@@ -5224,7 +5224,7 @@ export interface components {
             /** Source Job Id */
             source_job_id?: string | null;
             /** Waiting */
-            waiting?: ("budget" | "paused" | "lab_images" | "workers" | "storage") | null;
+            waiting?: ("budget" | "paused" | "lab_images" | "large" | "workers" | "storage") | null;
         };
         /** KnownFile */
         KnownFile: {

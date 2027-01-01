@@ -639,7 +639,7 @@ pnpm cf d1 execute DB --remote --config wrangler.generated.json --file /dev/shm/
 | 研究室をまたぐ疑い | `cross_lab_refused` か `lab_mismatch` が 1 件でもある | 数分 |
 | 費用 | その日（日本時間）の台帳の合計（確定した額と、確保した額）が、1 日の予定 `CYTELLECT_DAILY_PLAN_USD` の 2 倍を超えた（`cost_over_plan`） | 次の受け渡しか、10 分以内の `tick` |
 | バックアップ | DB の書き出しと画像のバックアップが最後に成功した時刻（`service_flags` の `nightly_done`。K19-1）から 25 時間が過ぎた（`backup_stale`）。または、段の 1 つが失敗した（`nightly_failed`） | 26 時間以内 |
-| 待ち | 待っている仕事のうち最も古いものが、作られてから 15 分を過ぎた（`queue_wait`）。`waiting` が `budget`、`paused`、`lab_images` のものは数えない。`workers` と `storage`（外の会社の不調）は数える。または、DB の順番待ちが 5 秒以上（`db_lock_wait`。10 秒で依頼が 503 になる） | 15〜25 分、数分 |
+| 待ち | 待っている仕事のうち最も古いものが、作られてから 15 分を過ぎた（`queue_wait`）。`waiting` が `budget`、`paused`、`lab_images`、`large` のものは数えない。`workers` と `storage`（外の会社の不調）は数える。または、DB の順番待ちが 5 秒以上（`db_lock_wait`。10 秒で依頼が 503 になる） | 15〜25 分、数分 |
 
 - 26 時間の条件は、Google Cloud の「記録が来ない時」の条件では書けない（上限は 23.5 時間）。そのため、10 分ごとの `tick` が時刻を比べて `backup_stale` を出す。`tick` 自体が止まった時は、「停止」の 2 つ目の条件で気づく。
 - 死活監視は、[Google Cloud の uptime check](https://docs.cloud.google.com/sdk/gcloud/reference/monitoring/uptime/create) を 2 つ。1 分ごと、アジア、欧州、米国の 3 か所から、証明書も確かめる。`/v1/ready` は、入口がログインなしで通す（[契約 §8.2](contracts.md#82-入口servicesapp-workerの振り分け)）。入口は、答えを 10 秒だけ使い回し（W03-1）、外からの大量の依頼で API の台が増えないようにする。

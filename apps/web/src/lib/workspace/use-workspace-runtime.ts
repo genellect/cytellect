@@ -19,7 +19,7 @@ import {isPartial, regionCount, summarised, withoutRegions} from "./result-regio
 import {validTargetResults, type TargetResult} from "./target-results";
 import {labelProblem,openingPair,orderedFields,type ExperimentDesign} from "./experiment-design";
 import {shortFieldNames} from "./field-names";
-import {completedFields,fieldProgress,fieldStages,progressLine,readableSteps,type FieldProgress} from "./run-progress";
+import {completedFields,fieldProgress,fieldStages,longRun,progressLine,readableSteps,type FieldProgress} from "./run-progress";
 import {measureLabel} from "./metric-catalog";
 const BACKGROUND_DETECTION="核を検出中",ASKING="AIに送信中",SAVING_MEASURE="表示する指標を保存中";
 /** How long an action waits for the measure on screen to be saved. */
@@ -39,6 +39,8 @@ const normalizedRuntimeSettings=(settings:RuntimeSettings):RuntimeSettings=>({..
   nucleolarDefinition:{...defaultRuntimeSettings().nucleolarDefinition,...settings.nucleolarDefinition},cellDefinition:settings.cellDefinition??{source:"manual",channel:""}});
 export interface RuntimeSnapshot {
   data: ReviewData | null; busy: boolean; operation: string;
+  /** The nuclei of a large image are searched, which can take long (the Web service says so). */
+  long?: boolean;
   /** The action chosen while the nuclei are still being detected, which follows it; empty when none waits. */
   waiting: string; error: string; assignments: ChannelAssignments;
   /** True while fields and saved results load (nothing to stop; analyses wait). */
@@ -528,7 +530,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     pressedBefore=stops;publish({busy:true,error:errorAt(way),operation,correcting});
     // New images that are being read are read first: what is saved next is saved over what they were read with.
     try{await fetching;if(unsure)await readAgain();return await task();}catch(error){publish({error:message(error)});throw error;}
-    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:"",correcting:"",changing:null});saveDeferredRequest();}
+    finally{if(detects){detectionRunning=false;detectionStarted();detectionStart=null;}publish({busy:asking!==null,operation:asking?ASKING:"",correcting:"",changing:null,long:false});saveDeferredRequest();}
   }
   /** Leaves images out, or takes them back (`null`), one press after the other. `chosen`: asked when its turn has come, of the selection as it
    * is saved then. The images are not read again: nothing else of them changes. */
@@ -958,7 +960,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     // The workspace is open: a run can take many minutes, and images are chosen and the run is stopped meanwhile.
     if(underWay&&state.loading)publish({loading:false});
     following=underWay;
-    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));following=false;await fetching;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
+    try{const run=!underWay?latest:await adapter.waitWorkspaceRun(workspace(),latest.id,value=>{reader.offer(value);publish({operation:`保存した処理を再開中 · ${progressLine(value,shortName,targetName,Date.now()/1000)}`,progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName),long:longRun(value)});},attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt}`}));following=false;await fetching;publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});await readCandidates(run,undefined,reader);}
     finally{following=false;activeRunId=null;if(Object.keys(state.stages).length)publish({stages:{}});}
   }
   /** The correction of these outlines that is not adopted yet. Nuclei, nucleoli and nucleoplasm are made from one another,
@@ -1037,7 +1039,7 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
     publish({progress:{...state.progress,...fieldProgress(created)},stages:fieldStages(created,targetName)});
     // Each reading of the run shows what it finished since, field by field (#317 A2).
     const reader=resultReader(signatures,new Map(created.steps.map(step=>[step.field_id,adoptionRecord(step.field_id)])));reader.offer(created);
-    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{reader.offer(value);publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName)});},
+    const run=await adapter.waitWorkspaceRun(workspace(),created.id,value=>{reader.offer(value);publish({operation:progressLine(value,shortName,targetName,Date.now()/1000),progress:{...state.progress,...fieldProgress(value)},stages:fieldStages(value,targetName),long:longRun(value)});},
       attempt=>publish({operation:`接続：確認中 · 再試行 ${attempt} · ${Object.values(state.progress).filter(value=>value==="候補を確認"||value==="保存済み").length} 視野 完了`}));
     publish({progress:{...state.progress,...fieldProgress(run)},stages:{}});
     return {run,key,reader};
@@ -1061,7 +1063,10 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       if(run.state==="cancelled"){runRequests.delete(key);throw new Error(RUN_STOPPED);}
       // A field without a nuclear stain fails its nuclear detection for that reason, not for its settings' values.
       const unstained=(field:string)=>{if(target!=="nuclei")return false;try{nuclearChannel(field);return false;}catch{return true;}};
-      const failure=()=>run.steps.filter(step=>step.error).map(step=>`${fieldName(step.field_id)}：${unstained(step.field_id)?NUCLEAR_STAIN_MISSING:errorCodeMessage(step.error!)}`).join("\n");
+      // Images that failed for the same reason share one line.
+      const failure=()=>{const lines=new Map<string,Set<string>>();
+        for(const step of run.steps)if(step.error){const why=unstained(step.field_id)?NUCLEAR_STAIN_MISSING:errorCodeMessage(step.error);lines.set(why,(lines.get(why)??new Set()).add(fieldName(step.field_id)));}
+        return [...lines].map(([why,names])=>`${[...names].join("、")}：${why}`).join("\n");};
       if(run.state==="failed"){runRequests.delete(key);
         // One field's failure does not hold the others back (#284 W8): the same run without the failed fields reuses
         // their finished steps, and its fields are adopted. The failed fields keep 「失敗」 and their reason.

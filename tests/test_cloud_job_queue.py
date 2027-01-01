@@ -26,6 +26,7 @@ from cytellect_api.db import (
     uid,
     workspaces,
 )
+from cytellect_api.workspace_runs import run_view
 from fake_containers import MANUAL, analysis, do, job, step, workspace
 from sqlalchemy import event, func, select, update
 from test_concurrent_actions import JOB_SECONDS, ROUNDS, together
@@ -441,9 +442,28 @@ def test_large_images_take_a_third_of_the_containers_and_leave_the_others(store)
     # The other six containers are there for everything else, also for other work of the same laboratory; an import is no such job.
     usual = [step(store, large, 9, run=2.0), *(step(store, other, field) for field in range(4))]
     assert {*taken(claim(store))} == {*usual}
-    assert {row(store, jid, "state", "waiting") for jid in long[3:]} == {("queued", None)}
+    # They say that they wait for those, and no longer once one of them is through.
+    assert {row(store, jid, "state", "waiting") for jid in long[3:]} == {("queued", "large")}
     start(store, first[0])
     assert finish(store, first[0]) and taken(claim(store)) == [long[3]]
+    assert [row(store, jid, "waiting") for jid in long[3:]] == [None, "large"]
+
+
+def test_a_large_image_that_the_budget_keeps_back_says_so_and_then_what_else_it_waits_for(store):
+    wid = workspace(store, "a")
+    long = [step(store, wid, field, config=nuclei(40)) for field in range(2)]
+    assert claim(store, containers={"cpu": 3}, budget=0) == [] and {row(store, jid, "waiting") for jid in long} == {"budget"}
+    assert taken(claim(store, containers={"cpu": 3})) == long[:1] and row(store, long[1], "waiting") == "large"
+
+
+@pytest.mark.parametrize(("config", "long"), [(nuclei(40), True), (nuclei(8), None), (MANUAL, None)])
+def test_a_running_step_says_that_it_is_the_search_in_a_large_image(store, config, long):
+    jid = step(store, workspace(store, "a"), config=config)
+    run = {**dict.fromkeys(("id", "workspace_id", "spec_version", "target", "state", "created", "updated")), "steps": [{"job_id": jid, "state": "queued"}]}
+    one, = claim(store)
+    start(store, one)
+    [shown] = do(store, lambda conn: run_view(run, conn))["steps"]
+    assert (shown["state"], shown.get("long")) == ("running", long)
 
 
 def test_where_there_are_few_containers_one_large_image_is_still_done(store):

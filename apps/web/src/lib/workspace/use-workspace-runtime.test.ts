@@ -619,6 +619,25 @@ describe("functional workspace runtime",()=>{
     expect(readResult).not.toHaveBeenCalled();
     expect(Object.values(runtime.getSnapshot().progress)).not.toContain("候補を確認");
   });
+  it("names the images that failed for the same reason once, and says while the search in a large image runs",async()=>{
+    const {runtime,adapter,loadPreview}=fixture();
+    const preview=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async(...args:Parameters<typeof preview>)=>{const value=await preview(...args);return {...value,fields:["f1","f2","f3"].map(id=>({...value.fields[0],id,label:`View ${id[1]}`}))};});
+    const restore=adapter.restore.getMockImplementation()!;
+    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:["f1","f2","f3"].map(id=>({...value.fields[0],id}))} as unknown as typeof value;});
+    type Run=import("./api-adapter").WorkspaceRun;
+    const run=(state:Run["state"],step:Partial<Run["steps"][number]>):Run=>({id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,
+      steps:["f1","f2","f3"].map(field_id=>({field_id,target:"nuclei",state:"failed",revision_id:null,job_id:null,recipe:null,error:field_id==="f2"?"field_image_unreadable":"job_time_limit",...step}))});
+    const long:Array<boolean|undefined>=[];
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run("running",{state:"queued",error:null})),currentRun:vi.fn(async()=>undefined),
+      waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState?:(value:Run)=>void)=>{for(const large of [true,undefined]){onState?.(run("running",{state:"running",started:1,error:null,long:large}));long.push(runtime.getSnapshot().long);}onState?.(run("running",{state:"running",started:1,error:null,long:true}));return run("failed",{});})});
+    await runtime.load("w");
+    const said=await runtime.run("nuclei").then(()=>"",(error:Error)=>error.message);
+    expect([...long,runtime.getSnapshot().long]).toEqual([true,false,false]);
+    const lines=said.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^View 1、View 3：解析が時間内に/);expect(lines[1]).toMatch(/^View 2：/);
+  });
   it("shows each field's result as its step finishes, the field on screen first, and reads nothing twice (#317 A2, A4)",async()=>{
     const {runtime,adapter,recipe,loadPreview}=fixture(false);
     const preview=loadPreview.getMockImplementation()!;

@@ -2,7 +2,7 @@
  * fields, so each field has one state, shown the same way in the header, the field list and beside the image. The
  * header counts the finished steps of each stage and names the step a worker is executing. Every value comes from
  * the run's own steps; nothing is estimated. */
-import {GOES_ON,LONG_WAIT,WAITING_MESSAGES} from "../cloud-messages";
+import {WAITING_MESSAGES} from "../cloud-messages";
 import type {WorkspaceRun} from "./api-adapter";
 
 /** 準備中: requested, the run not yet accepted by the API. 待機: accepted, no step of the field running or done.
@@ -37,8 +37,8 @@ const withReason = (parts: string[], held: string | undefined, running: boolean)
 
 /** How long a step has run, as a part of the line: nothing before 3 seconds, and minutes from the first one on. */
 const spent = (seconds: number): string[] => seconds < 3 ? [] : [seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`];
-/** What to expect once the line counts in minutes; "" before. `follows`: something that the page has to do waits for the end. */
-export const longWait = (line: string, follows: boolean) => / · \d+ 分 \d+ 秒/.test(line) ? `${LONG_WAIT}${follows ? "" : GOES_ON}` : "";
+/** Whether a worker searches the nuclei of a large image, which the service says. */
+export const longRun = (run: Pick<WorkspaceRun, "steps">) => run.steps.some(step => step.state === "running" && !!step.long);
 
 /** The state of each field in the run (fields outside the run are absent). */
 export function fieldProgress(run: Pick<WorkspaceRun, "state" | "steps">): Record<string, FieldProgress> {

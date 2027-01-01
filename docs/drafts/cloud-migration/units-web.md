@@ -667,7 +667,7 @@ def make_principal(store, settings) -> Callable[[Request], Principal]: ...  # �
 | `cellpose_remote_failed`、`_output_invalid`、`_unreachable` | 核小体・細胞の検出に失敗しました。もう一度実行してください。 |
 | `cellpose_remote_disabled` | 核小体・細胞の検出：停止中 |
 | `upload_body_limit` | 送る内容が大きいため、受け付けられません。 |
-| 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも {日付}）。」、`paused`「待機中：点検中です。終わると、自動で始まります。」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」。上の行と視野の一覧には始めの部分だけを出す：「待機中：今月の計算枠」「待機中：点検」「待機中：解析の計算機に接続できません」「待機中：画像の保管先に接続できません」 |
+| 待っている工程の理由（`jobs.waiting`） | `budget`「待機中：今月の計算枠（全利用者の合計）を使い切りました。枠が戻ると、自動で始まります（遅くとも {日付}）。」、`paused`「待機中：点検中です。終わると、自動で始まります。」、`large`「待機中：ほかの大きい画像の解析が終わると、自動で始まります。」、`workers`「待機中：解析の計算機に接続できません。つながると、自動で始まります。」、`storage`「待機中：画像の保管先に接続できません。つながると、自動で始まります。」。上の行と視野の一覧には始めの部分だけを出す：「待機中：今月の計算枠」「待機中：点検」「待機中：ほかの大きい画像の解析」「待機中：解析の計算機に接続できません」「待機中：画像の保管先に接続できません」 |
 | `stored_file_damaged` | 保存した画像か結果を読めませんでした。お問い合わせください。 |
 | `image_reader_changed`（K5-1） | この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。 |
 | `cellpose_runtime_missing`、`cellpose_model_missing`、`_identity_mismatch`、`_integrity_failed`、`cellpose_gpu_unavailable`、`cellpose_remote_url_invalid`、`_rejected`、`_version_mismatch`、`_revoked`、`_quota_exceeded`、`_auth_required`、`fiji_not_configured`、`fiji_temporary_path_invalid`、`_too_long` | 検出を実行できませんでした。続く場合は、お問い合わせください。 |

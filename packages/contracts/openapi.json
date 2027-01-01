@@ -14535,6 +14535,7 @@
                   "budget",
                   "paused",
                   "lab_images",
+                  "large",
                   "workers",
                   "storage"
                 ]
@@ -14905,6 +14906,7 @@
                   "budget",
                   "paused",
                   "lab_images",
+                  "large",
                   "workers",
                   "storage"
                 ]
