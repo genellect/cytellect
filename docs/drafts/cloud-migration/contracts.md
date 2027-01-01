@@ -16,7 +16,7 @@
 
 - 形は設定 `CYTELLECT_RUNTIME` で決める。値がなければ `local`。
 - 測定、検出、統計、作図のコードは分けない。差は、DB・ファイル・ジョブの受け渡し・利用者の 4 つの窓口だけに置く。`analysis/` は `CYTELLECT_RUNTIME` を読まない。
-- 計算の道すじを変える変更（K8-1、K8-2、K8-3、K10、K13）は、`CYTELLECT_FAST_PATHS` で切り替える。値は `measurement`、`engine-start`、`corrections` のカンマ区切りで、読むのは `analysis/options.py` の `fast(name)` だけ。既定は空（いまの道すじ）で、クラウドの API と台は 3 つとも有効にする。`main` にマージした変更は PC 版へ自動で配布されるため、PC 版で有効にするのは、テスト環境で基準と一致した後（P1-1）にする。前の道は、その次の公開で消す（P1-2）。
+- 計算の道すじを変える変更（K8-1、K8-2、K8-3、K10、K13）は、`CYTELLECT_FAST_PATHS` で切り替える。値は `measurement`、`engine-start`、`corrections` のカンマ区切りで、読むのは `analysis/options.py` の `fast(name)` だけ。既定は 3 つとも有効（P1-1、2027-01-01）。`,` を入れると、前の道すじに戻る。前の道は、その次の公開で消す（P1-2）。
 - クラウドだけのコードは `api/cloud/` と `worker/cloud/` に置く。`local` の経路は、この 2 つを読み込まない（読み込みの試験で守る。PC 版の起動を遅くしない）。
 
 ### 1.1 テスト環境と本番の違い
@@ -43,7 +43,7 @@
 | 名前 | 使う所 | 既定 | 意味 |
 |---|---|---|---|
 | `CYTELLECT_RUNTIME` | API、台 | `local` | 実行の形 |
-| `CYTELLECT_FAST_PATHS` | API、台 | 空 | 新しい計算の道すじ（§1）。クラウドは `measurement,engine-start,corrections` |
+| `CYTELLECT_FAST_PATHS` | API、台 | `measurement,engine-start,corrections` | 新しい計算の道すじ（§1）。`,` は 1 つも使わない |
 | `CYTELLECT_ENVIRONMENT` | API、台、入口 | — | `staging` か `production`。オブジェクト、票、身元の書類の宛先に含める |
 | `CYTELLECT_APP_ORIGIN` | API | — | 既存。画面の住所。ブラウザーが送る形で書く（`https://` で始まり、小文字で、`:443` を付けない）。送り元の確認に使う |
 | `CYTELLECT_CODE_REVISION` | API、台 | — | 既存。40 桁の Git のコミット。イメージを作る時に入れる。版（§10）に使う |

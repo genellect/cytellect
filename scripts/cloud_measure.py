@@ -1117,6 +1117,7 @@ def inside_command(args) -> int:
         Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
     say = answers()
     try:
+        from cytellect_analysis import options
         from cytellect_api.config import Settings
         from cytellect_api.db import Store
         from cytellect_worker.supervision import AnalysisSession
@@ -1125,7 +1126,7 @@ def inside_command(args) -> int:
                             fiji_executable=os.environ["CYTELLECT_FIJI_EXECUTABLE"], job_timeout_seconds=RUN_SECONDS)
         store, session = Store(settings.data_dir), AnalysisSession()
         say({**started(session, settings, store, args.loaded), "cpu": processor(),
-             "fast_paths": ",".join(sorted(filter(None, os.environ.get("CYTELLECT_FAST_PATHS", "").split(","))))})
+             "fast_paths": ",".join(sorted(options.enabled()))})
     except Exception:
         say({"code": "analysis_not_started"})
         return 1

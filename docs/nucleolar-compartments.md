@@ -116,7 +116,7 @@ failures still stop. The result states, beside its sentence, that it describes t
 nuclei with an established nucleolus, with every group and unit's missing / all
 nuclei and the within-run warning ([methods](methods.md#unresolved-nucleoli-policy-100-2026-10-26)).
 
-Nucleolar edits (`region-edits` on a compartment revision) are restricted to
+Nucleolar edits (`region-edits` or `region-corrections` on a compartment revision) are restricted to
 exactly one saved parent nucleus: an added or redrawn nucleolus that leaves its
 parent or spans two nuclei is rejected (`nucleolus_outside_parent`), and a merge
 across parents is rejected (`nucleoli_span_parents`). Nucleoplasm is never

@@ -175,6 +175,25 @@ The local launcher uses the same pinned Fiji/Java/model and Python lockfiles. It
 
 The Windows launcher does not install a firewall rule or inherit Compose's `network_mode: none`. Its worker is not isolated from the network at the operating-system level. The application accepts only registered recipes, verifies installed plugin/model hashes and invokes fixed local Java/Python entry points; it does not accept submitted code, model URLs or remote image URLs. Browser same-origin checks and a no-external-request browser test are separate evidence from OS-level egress denial. The offline Linux container remains the verified egress-isolated deployment option.
 
+### Faster calculation
+
+Since 2027-01-01 the PC edition uses the [faster ways to calculate](methods.md#faster-ways-to-calculate-the-same-2027-01-01):
+the automatic background, the start of Fiji, and the numbers after a corrected outline. The results are the same as before.
+The start of Fiji changes in the EXE and Docker editions only: the Store package already ships the prepared parts.
+
+- A correction of an outline is one request. The next outline can be drawn while one is saved, and undo and redo can be
+  pressed several times in a row. When a correction is refused, the drawing stays and the reason stands at the foot of
+  the image; nothing of it is saved.
+- The numbers of a correction are calculated in the program that serves the screen, not in a job of the worker. So the memory limit of a
+  job (4 GiB) does not hold for it. What a correction on a large image needs on a PC with 8 GB was not measured.
+- In the EXE edition the first start of Fiji prepares its parts in `engine-cache/` in the data folder (79 MB on Windows). If that is
+  not possible, Fiji starts as before, and the engine record of the result says `"prepared_engine": "not-used"`. The image of the
+  Docker edition ships these parts. If one of them was changed, a detection stops with `fiji_artifact_hash_mismatch`.
+- If a difference is suspected, one installed EXE edition can go back to the earlier ways: set the environment variable
+  `CYTELLECT_FAST_PATHS` to `,` (a comma; Windows treats an empty value as unset) and start Cytellect again. The Store edition
+  ignores such variables and keeps its two faster ways until a new version.
+  For the Docker edition the variable has to stand in `compose.yaml`, under `environment` of both `api` and `worker`.
+
 ## Local security and retention
 
 This is a single-OS-user application, not isolation between multiple people who share one operating-system account. Other processes with local loopback access are inside its trust boundary. Protect the OS account and data directory accordingly. It is not a LAN or public server.

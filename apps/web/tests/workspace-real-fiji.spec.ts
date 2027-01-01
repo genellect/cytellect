@@ -117,11 +117,32 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
   const firstRegion = report.field_tables[field.id].rows[0].region_id;
   await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button", {name: "画像", exact: true}).click();
   await page.locator(`[data-region="${firstRegion}"]`).first().click();
-  const edited = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/region-edits") && response.request().method() === "POST");
+  // One request saves the correction, measures it and adopts it (K13-3): nothing waits for a job.
+  const sent: string[] = [];
+  const noted = (request: {method(): string; url(): string}) => {if (request.method() === "POST") sent.push(new URL(request.url()).pathname);};
+  const outlines = () => page.locator("[data-region]").evaluateAll(paths => [...new Set(paths.map(one => Number(one.getAttribute("data-region"))))].sort((a, b) => a - b));
+  const inUse = async () => {const now = await (await page.request.get(`${api}/v1/workspaces/${workspace}/selection`)).json();
+    return now.entries.find((entry: {field_id: string}) => entry.field_id === field.id).target_revisions.nuclei as string;};
+  const before = await outlines(); expect(before).toHaveLength(initialLabels); expect(await inUse()).toBe(initial.revision_id);
+  page.on("request", noted);
+  const edited = page.waitForResponse(response => new URL(response.url()).pathname === `/v1/revisions/${initial.revision_id}/region-corrections` && response.request().method() === "POST");
   await page.getByRole("button", {name: "選択領域を削除", exact: true}).click();
-  const editedResponse = await edited; expect(editedResponse.status()).toBe(202); const corrected = await editedResponse.json();
-  // The figure from the uncorrected revision is not reused; it is rebuilt from the corrected one.
+  const editedResponse = await edited; expect(editedResponse.status()).toBe(200);
+  const answer = await editedResponse.json(), [corrected] = answer.results;
+  expect(answer.results).toHaveLength(1); expect(corrected).toMatchObject({target: "nuclei", masks: {changed: [], removed_ids: [firstRegion]}});
+  expect(corrected.revision_id).not.toBe(initial.revision_id);
+  const left = before.filter(id => id !== firstRegion);
+  await expect.poll(outlines).toEqual(left);
   await expect(page.getByRole("button", {name: "測定", exact: true})).toBeEnabled({timeout:120000});
+  expect(sent).toEqual([`/v1/revisions/${initial.revision_id}/region-corrections`]); page.off("request", noted);
+  // The corrected revision is the one in use; it lacks the region, and the other numbers are those measured before.
+  expect(await inUse()).toBe(corrected.revision_id);
+  const savedResponse = await page.request.get(`${api}/v1/revisions/${corrected.revision_id}/region-measurements`);
+  expect(savedResponse.ok()).toBeTruthy(); const saved = await savedResponse.json();
+  expect(saved.field_failures).toEqual([]);
+  expect(saved.field_tables[field.id].rows).toEqual(report.field_tables[field.id].rows.filter((row: {region_id: number}) => row.region_id !== firstRegion)
+    .map((row: object) => ({...row, analysis_revision_id: corrected.revision_id, mask_revision_id: corrected.revision_id})));
+  // The figure from the uncorrected revision is not reused; it is rebuilt from the corrected one.
   const figureId=await calculate(corrected.revision_id);
   const allJobs = await (await page.request.get(`${api}/v1/workspaces/${field.workspace_id}/jobs`)).json();
   const figureJob = allJobs.find((job: {id:string;revision_id: string; kind: string; state: string}) => job.id===figureId&&job.revision_id === corrected.revision_id && job.kind === "statistics" && job.state === "succeeded");
@@ -137,5 +158,11 @@ test("registered BBBC007 bytes pass real Fiji, raw measurement, correction and v
     await writeFile(path.join(output!, name), body);
   }
   await page.screenshot({path: path.join(output!, "bbbc007-after.png"), fullPage: true});
+  // Undo takes the detected outlines back into use, and redo the corrected ones, without measuring either again.
+  await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button", {name: "画像", exact: true}).click();
+  await page.getByRole("button", {name: "元に戻す", exact: true}).click();
+  await expect.poll(outlines).toEqual(before); await expect.poll(inUse).toBe(initial.revision_id);
+  await page.getByRole("button", {name: "やり直す", exact: true}).click();
+  await expect.poll(outlines).toEqual(left); await expect.poll(inUse).toBe(corrected.revision_id);
   await writeFile(path.join(output!, "receipt.json"), JSON.stringify({dataset: "BBBC007", input_sha256: original.map(name => manifest.files[name]), workspace: field.workspace_id, initial_revision: initial.revision_id, corrected_revision: corrected.revision_id, reference, exported_bytes: sizes, scope: "actual Fiji and same-mask raw arithmetic/export acceptance; not detector accuracy or biological validation"}, null, 2));
 });

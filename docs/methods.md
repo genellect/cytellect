@@ -49,6 +49,21 @@ References:
 - [SuperPlots](https://pubmed.ncbi.nlm.nih.gov/32346721/)
 - [CellProfiler examples](https://cellprofiler.org/examples)
 
+## Faster ways to calculate the same (2027-01-01)
+
+Three parts of a calculation take a shorter way since this date. The Microsoft Store edition has only `measurement` and
+`corrections` of them: its package already ships the prepared parts of Fiji, and starts from them as before. Nothing that is saved depends on it: outlines,
+areas, measured values, statistics, protocol numbers and recipes are the same, and no earlier result has to be calculated again.
+
+| Name | What is done in another way | What shows that the result is the same |
+|---|---|---|
+| `measurement` | The automatic background: the median of 8- and 16-bit pixels is counted instead of sorted, and the pixels around the outlines are found without the distance of every pixel, once for all stains | `tests/test_background_candidate.py`, and the [baseline](validation.md#baseline-of-a-release) from saved outlines |
+| `engine-start` | Fiji starts from parts that were prepared and checked once ([Fiji](fiji.md#cpuheadless-compatibility-and-privacy)) | `tests/test_fiji_engine.py`, and the nuclei of the baseline detected again |
+| `corrections` | After an outline is corrected, only the regions that it touches are measured again; the other rows are those saved before, if the same software made them | `tests/test_region_corrections.py`: the files are the same byte for byte |
+
+The earlier ways stay in the source for one release. `CYTELLECT_FAST_PATHS=,` takes them back into use
+([local delivery](local.md#faster-calculation)).
+
 ## Values of any type, any number of channels, any size (2026-12-25)
 
 Every measurement protocol takes a plane as its file has it: 8 to 64-bit integers with or without a sign, and 16, 32 or
@@ -191,7 +206,7 @@ have none; in most of them 21 pixels were taken for saturated ones.
 | Pixels of the copy in which nuclei are detected | 4 × 10⁸ | The work grows with it: 5 to 10 processor seconds per 10⁶ pixels | A larger copy is made this large; the record holds both sizes |
 | Enlargement for small nuclei | 3 times | Nine times the work; four times found hardly more | Smaller nuclei are looked at in the copy enlarged three times |
 | Time without progress | 1 hour in which no step of a job is finished: a run of a model, a band of rows, the values of a region | Ends a job that hangs. How long a job takes in all is not limited: it follows the fields, their pixels, nuclei and colours | `job_time_limit`. One run of a model may take 30 minutes; a run that hangs costs only its field |
-| Memory of a job | 4 GB for the worker and its engine (`CYTELLECT_WORKER_MEMORY_MB`) | A computer that runs out of memory loses more than one job | A field with more than about 1.7 million rows (regions × colours, at 2.2 kB for each) is not measured: `region_rows_exceed_memory`, its outlines stay, and the other fields are measured. What was measured can be edited and exported: an edit measures its field again and needs no more, and the other steps read the rows one after the other from the file. Statistics hold their values of all fields together, about 8 kB for each region, which leaves room for about half a million regions. All else ends the job (`job_memory_limit`), as one region of more than about 3.5 × 10⁸ pixels of 16 bits (10 bytes for each) or 1.9 × 10⁸ of 32 bits (19 bytes). Calculated from runs with 655,360 rows and with a region of 7.9 × 10⁷ pixels |
+| Memory of a job | 4 GB for the worker and its engine (`CYTELLECT_WORKER_MEMORY_MB`) | A computer that runs out of memory loses more than one job | A field with more than about 1.7 million rows (regions × colours, at 2.2 kB for each) is not measured: `region_rows_exceed_memory`, its outlines stay, and the other fields are measured. What was measured can be edited and exported: an edit measures its field again and needs no more (a correction of outlines is no job: the program that serves the screen calculates it, without this limit), and the other steps read the rows one after the other from the file. Statistics hold their values of all fields together, about 8 kB for each region, which leaves room for about half a million regions. All else ends the job (`job_memory_limit`), as one region of more than about 3.5 × 10⁸ pixels of 16 bits (10 bytes for each) or 1.9 × 10⁸ of 32 bits (19 bytes). Calculated from runs with 655,360 rows and with a region of 7.9 × 10⁷ pixels |
 | Positive regions of a large field, when touching ones are separated | 3,072 px | Wider than a tile: no tile sees such a region whole | A wider one stays cut along the borders of the tiles |
 | Outlines as an ImageJ ROI set | 10⁶ runs of pixels per field | ImageJ keeps every run as an object | A note takes the place of the file; `labels.tif` holds the same regions |
 | Side of a picture on the screen | 4,096 px | What a screen shows at once and every browser draws | A larger plane is shown smaller by a whole number (`pixels_per_picture_pixel`), its outlines with fewer corners |

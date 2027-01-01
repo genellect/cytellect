@@ -24,9 +24,9 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 
 | ジョブ | 確かめること | PR で実行する条件 |
 |---|---|---|
-| `python-tests` | Linux でのテスト一式。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
-| `fast-path-tests` | 同じテスト一式を、まだ配布していない速い計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS`、`cytellect_analysis/options.py`）を全部有効にして実行する。結果が変わらないことを確かめる | Python に関わる変更 |
-| `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `python-tests` だけ） | Python に関わる変更 |
+| `python-tests` | Linux でのテスト一式を、前の計算の道すじ（環境変数 `CYTELLECT_FAST_PATHS` が `,`）で実行する。2 つのランナーに分けて並列に実行する | Python に関わる変更 |
+| `fast-path-tests` | 同じテスト一式を、配布版の速い計算の道すじ（`cytellect_analysis/options.py` の 3 つ）で実行する。結果が変わらないことを確かめる。`python` が 1 回の実行にまとめ、科学的な検証の記録を作るのは、この結果 | Python に関わる変更 |
+| `postgres-tests` | 同じテスト一式を、Web サービスの DB（PostgreSQL 17。ダイジェストで固定したイメージ）で実行する。SQLite のファイル、PC 版だけの動き、公開デモの試験は飛ばす（[PostgreSQL で試験する](../CONTRIBUTING.md#postgresql-で試験する)）。任意の依存 `cloud` をランナーに入れるのは、このジョブだけ。結果の記録は残さない（`python` が 1 回の実行にまとめるのは `fast-path-tests` だけ） | Python に関わる変更 |
 | `cloud-image` | Web サービスの 2 つのイメージ（[Dockerfile.python](../infra/Dockerfile.python) の `cloud-api` と `cloud-check`）を組み立て、Cloud Run と同じ条件で起動と停止を確かめ、中身を調べる：利用者、設定の名前、エンジンと開発の道具がないこと、ライセンスとソースの一覧、シークレット（`tests/test_cloud_image.py`）。解析の台のイメージ（`cloud-worker`）も組み立て、台と同じ利用者、CPU、メモリーで Fiji が起動することを確かめる | Python に関わる変更。`main` への push では動かさない（PC 版にない部品の失敗で、PC 版の配布を止めないため） |
 | `bundle-tests` | 仕事を最後まで行う試験を、Web サービスの解析の台に渡す行とファイル（束）だけで動かす（[bundle_plugin.py](../tests/bundle_plugin.py)）。仕事が新しい行やファイルを読むようになると、`bundle_incomplete` で落ちる。その時は `api/cloud/bundle.py` に足す | Python に関わる変更（`main` への push では動かさない。`cloud-image` と同じ理由） |
 | `varied-images` | 種類の違う公開の実画像 12 点（合わせて 34 MB）を、選ぶところから図と保存まで通し、別の読み手と `numpy` の答えと比べる（`scripts/variety.py run --ci`、[幅広い実画像](varied-images.md#ci-で動かす-12-点)）。Fiji は使わないので、検出は動かさない。画像は配布元から取り、CI の控えに置く。取れず、控えにもない画像は「動かしていない」と数え、失敗にしない。1 点も動かせなければ失敗にする | Python か Web・API に関わる変更 |
@@ -37,7 +37,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 | `lp` | LP のビルドとブラウザ試験、同じ書体で描くワークスペースの配置の試験（`workspace-layout`） | LP だけの変更 |
 | `local-windows` | Windows のセットアップとランチャー | `main` と手動実行だけ |
 | `windows-tests` → `python-windows-314` | Windows・Python 3.14 でのテスト一式を 4 つに分けて並列に実行し、1 回の完全な実行として照合する | `main` と手動実行だけ |
-| `fiji-browser` | 実際の Fiji と ImageJ との照合。Fiji の試験は、配布版と同じ道と、まだ配布していない道（`fast-path-tests` と同じ切り替え。エンジンは `scripts/prepare_engine.py` で準備した部品から起こす）の 2 回。本番のコンテナ（同じ 2 つの起こし方）、ローカル版の配信 | `main` だけ |
+| `fiji-browser` | 実際の Fiji と ImageJ との照合。Fiji の試験は、前の道と、配布版の道（`fast-path-tests` と同じ切り替え。エンジンは `scripts/prepare_engine.py` で準備した部品から起こす）の 2 回。本番のコンテナ（同じ 2 つの起こし方）、ローカル版の配信 | `main` だけ |
 | `browser-e2e` | 実際の API・worker・Fiji と画面の E2E（`pnpm test:e2e`）。失敗したか、制限時間で打ち切られた時は、失敗したテストの Playwright のトレースと、API・worker のログを、成果物 `browser-e2e-failures` に 7 日残す | 画面・API・解析に関わる変更（`fiji` の区分） |
 | `cellpose-gpu-image` | GPU 推論のイメージが CPU 版と同じラベルを返すこと | `main` だけ |
 | `windows-installed` | 配布 ZIP の新規導入と、前の版からの更新 | `main` と手動実行だけ |
@@ -50,7 +50,7 @@ gh workflow run windows-msix.yml --ref <ブランチ>
 
 ジョブは並行して走り、PR の待ちは最も長いジョブで決まる。Windows のテスト一式は 1 つのジョブで約 34 分かかっていたため、テストのモジュール単位で 4 つに分けた。分けた結果は `scripts/merge_test_shards.py` が、同じ収集のすべての分割がそろい、合わせて全テストになることを確かめてから 1 回の実行にまとめ、科学的な回帰試験のレシートを作る（[独立した確認](scientific-review.md)）。分け方は、モジュールごとの所要時間の記録（`tests/shard_weights.json`）で均す。記録にない新しいモジュールは、1 テストあたりの平均で見積もる。偏りが出たら、`scripts/merge_test_shards.py weights` で記録を作り直す。今の記録は、2026-11-20 に Linux の開発環境で 4 つの分割を同時に実行して測った（196 モジュール）。2026-12-27 に、記録になかったモジュールと、Windows での所要と大きくずれていた 113 モジュールを、Linux で測り直した（ほかの作業で混んでいたので、前からの記録に合わせて 1.3 で割った）。その前は、記録にない `test_live_comparison.py` が 1 テストあたりの平均で見積もられ、1 つの分割が Windows で 40 分の上限に達した。それまでの記録は 166 モジュール分で、Windows の分割のジョブの所要が 7〜18 分に偏っていた。
 
-Linux の `python-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 8 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
+Linux の `python-tests` と `fast-path-tests` は、同じ分割を 8 つにし、2 つのランナーで 4 つずつ並列に実行する（`scripts/run_test_shards.py --part`）。分割ごとに一時ディレクトリと作業データの場所を分け、`python` ジョブが `fast-path-tests` の分割を、同じ `merge` で 1 回の実行にまとめる。以前は 1 つの `python` ジョブが、テスト一式（約 11 分）のあとにシークレット走査（約 4 分）などを順に実行し、約 18 分かかっていた。ブランチ保護は、飛ばしたジョブや取り消したジョブを成功と見なすことがあるため、`python` は必ず実行し、上の 8 つの結果を確かめて成否を決める。`dev.py check python` は、同じスクリプトで CPU の数（最大 4）に分けて実行する。
 
 ## ジョブの選び方
 

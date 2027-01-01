@@ -53,8 +53,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1]
-        # The suite as distributed (a comma: none of the new ways to calculate), and with all of them:
-        # cytellect_analysis/options.py. The python job below counts the first and requires both.
+        # The suite on the earlier ways to calculate (a comma: none of the new ones), and as distributed, with all of them:
+        # cytellect_analysis/options.py. The python job below requires both; its scientific receipt counts the second.
         paths: [",", "measurement,engine-start,corrections"]
     env:
       CYTELLECT_FAST_PATHS: ${{ matrix.paths }}
@@ -347,7 +347,7 @@ jobs:
       - if: ${{ !cancelled() && needs.changes.outputs.python == 'true' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: python-tests-*
+          pattern: fast-path-tests-*  # the suite on the ways that are distributed
           path: /tmp/python-shards
           merge-multiple: true
       - name: Combine the shards into one run
@@ -565,9 +565,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/fiji-downloads
           key: fiji-downloads-linux-x64-${{ hashFiles('engines/fiji/runtime.lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-      - run: uv run pytest -m fiji
-      # Again on the new ways to calculate (cytellect_analysis/options.py), started from the parts of the engine that
-      # an image ships in its Fiji directory.
+      - name: The Fiji tests on the earlier ways to calculate (cytellect_analysis/options.py)
+        env:
+          CYTELLECT_FAST_PATHS: ","
+        run: uv run pytest -m fiji
+      # Again as distributed, started from the parts of the engine that an image ships in its Fiji directory.
       - name: The same Fiji tests with a prepared engine
         env:
           CYTELLECT_FAST_PATHS: measurement,engine-start,corrections
@@ -601,7 +603,7 @@ jobs:
         # The files `Install pinned Fiji` verified above; the build checks each one again.
         run: docker build --target worker -f infra/Dockerfile.python --build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads" -t cytellect-worker-ci .
       - name: Actual Fiji in non-root offline read-only container
-        # As distributed, and started from the prepared engine that the image ships.
+        # On the earlier way, and started from the prepared engine that the image ships.
         run: |
           sudo install -d -m 0700 -o 10001 -g 10001 /tmp/cytellect-container-smoke
           for paths in , engine-start; do
@@ -846,13 +848,13 @@ jobs:
           Write-Host ('Installed footprint: {0:N2} GB' -f ($footprint / 1GB))
           "CYTELLECT_FRESH_ROOT=$install" | Out-File -FilePath $env:GITHUB_ENV -Append
           "CYTELLECT_FRESH_APP=$($state.app)" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Installed Python and real Fiji survive a native DLL lock over thirty seconds
+      - name: Installed Python and real Fiji survive a native DLL lock over thirty seconds, and the prepared engine is used
         shell: pwsh
         run: |
           $state = Get-Content -LiteralPath (Join-Path $env:CYTELLECT_FRESH_APP 'setup-complete.json') -Raw | ConvertFrom-Json
           $python = Join-Path $env:CYTELLECT_FRESH_APP '.venv/Scripts/python.exe'
           & $python -B -E scripts/verify_windows_recovery.py --fiji $state.fiji --scratch (Join-Path $env:RUNNER_TEMP 'recovery-lock') --out (Join-Path $env:RUNNER_TEMP 'windows-cleanup-recovery.json') --source-commit $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { throw 'Installed native DLL cleanup/recovery verification failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Installed native DLL cleanup/recovery or prepared engine verification failed' }
       - name: Retain the scoped native cleanup receipt
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
