@@ -10,17 +10,29 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from .acquisition_record import SCALES_MAY_DIFFER
 from .experiment_comparison_text import (
+    above_background,
     acquisition_sentences,
+    brightness_sentences,
     error_bars,
     headline,
     numbers,
     over_units,
+    positive_sentences,
     unit_value_words,
     words,
 )
 from .experiment_comparison_text import left_out as cut_by_edge
 from .figure_annotations import _grouped
-from .publication_figure import axis_title
+from .group_comparison_contracts import metric_scale
+from .older_results import words_of_now
+from .one_colour import of_all
+from .publication_figure import (
+    axis_title,
+    drawn_interval,
+    observation_noun,
+    pooled_summaries,
+    resolve_presentation,
+)
 from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
@@ -204,17 +216,44 @@ def _selection_sentence(canonical) -> list[str]:
             "threshold was positive and equality was negative. Unclassified objects were not selected."]
 
 
-def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tuple[str, list[str]]:
+def _nuclear_stains(canonical) -> list[str]:
+    """Which stains showed the nuclei, where the images do not all have the same one."""
+    channels = [item["channel"] for field in canonical.get("source_fields") or [] if (field.get("region_set") or {}).get("source") == "stardist_nuclear"
+                for item in field.get("channel_provenance") or [] if item["channel"]["channel_id"] == field["region_set"].get("defining_channel_id")]
+    names = {channel.get("stain") for channel in channels}
+    return [f"Nuclei were outlined on {of_all(channels)['stain']}, whichever the image had."] if len({name.casefold() for name in names if name}) > 1 else []
+
+
+def comparison_legend(canonical, order, drawn, panels=None) -> tuple[str, list[str]]:
     """The legend text and the list of gaps left for the researcher."""
+    lines = _comparison_lines(canonical, order, drawn.description, drawn.summary, drawn.annotations.legend, panels)
+    return f"**{_title(canonical, order)}.**\n\n" + " ".join(lines) + "\n", list(GAPS)
+
+
+def screen_legend(canonical) -> list[str]:
+    """The sentences of the legend for the figure of the screen, which is drawn there and not here: every observation, the value of
+    every experiment, and the means with their intervals (``publication_figure.screen_figure``). Those of the saved figure, which can have
+    more in it."""
+    from .experiment_comparison_text import test_annotations
+
+    order, paired = canonical["spec"]["conditions"], canonical["spec"]["design"]["kind"] == "paired"
+    noun, nouns = observation_noun(canonical)
+    summaries, scale = pooled_summaries(canonical, order), metric_scale(canonical["metric"])
+    summary = [{"condition": group, "mean": own[0], "ci_low": own[1], "ci_high": own[2]} for group, own in summaries.items()]
+    description = {"observation": noun, "observations": nouns, "paired": paired, "by_run": resolve_presentation(canonical, canonical["spec"]["plot"])["color_by"] == "run",
+                   "interval_cut": any(own[1:3] != (drawn_interval(own, scale) or (None, None)) for own in summaries.values())}
+    return [f"{_title(canonical, order)}.", *_comparison_lines(canonical, order, description, summary, test_annotations(canonical, order, "value").legend)]
+
+
+def _comparison_lines(canonical, order, description, summary, tests, panels=None) -> list[str]:
     spec = canonical["spec"]
-    description = drawn.description
     title = _outcome_title(canonical)
     pooled = over_units(canonical)
     counts = {row["condition"]: row for row in (numbers(canonical) if pooled else canonical.get("counts") or [])}
     nouns = description.get("observations", "observations")
     paired = description.get("paired")
     unit_word = words(canonical)[1] if pooled else "runs" if paired else "experimental units"
-    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected"))]
+    lines = [_opening(title, str(canonical.get("metric", "")).endswith("_corrected") or above_background(canonical))]
     lines.extend(panels or [])
     # What the figure draws: the observations (unless a summary of dense data leaves them out), each run, and
     # the summary the chosen form adds.
@@ -238,7 +277,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     if shape and not description.get("shape_in_every_group", True):
         # A box or an outline needs at least three values (an outline, values that differ); a histogram, a value.
         parts[-1] += " (where a group has enough values to summarise)"
-    if not drawn.summary or any(row.get("mean") is not None for row in drawn.summary):
+    if not summary or any(row.get("mean") is not None for row in summary):
         parts.append(("bars" if description.get("bars") else "horizontal lines") + f" show the mean of {unit_word}")
     sentence = "; ".join(parts)
     if lines[-1] == "b,":
@@ -248,17 +287,21 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
     n = _counts(counts, order, nouns, unit_word, one=pooled)
     if n:
         lines.append(n)
-    lines.extend(_selection_sentence(canonical))
-    lines.extend(saturation_lines(canonical.get("selection")))
-    groups = drawn.summary
-    if groups and any(g.get("ci_low") is not None for g in groups):
+    lines.extend(_nuclear_stains(canonical))
+    lines.extend([*_selection_sentence(canonical), *brightness_sentences(canonical, said=above_background(canonical)), *positive_sentences(canonical)])
+    if not words_of_now():
+        lines.extend(saturation_lines(canonical.get("selection")))
+    if any(g.get("ci_low") is not None for g in summary):
         # Bars that overlap widely beside a small P value are no contradiction where the comparison is one within experiments.
-        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{error_bars(canonical) if pooled else ''}.")
-    lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in drawn.annotations.legend)
+        cut = ", drawn from 0% to 100%" if description.get("interval_cut") else ""
+        lines.append(f"Error bars show the 95% confidence interval of the mean of {unit_word}{cut}{error_bars(canonical) if pooled else ''}.")
+    lines.extend(sentence if sentence.endswith(".") else sentence + "." for sentence in tests)
     if pooled:
         lines.extend(acquisition_sentences(canonical))
     elif any((source.get("acquisition") or {}).get("scales_may_differ") for source in (canonical, canonical.get("x_source") or {}, canonical.get("y_source") or {})):
         lines.append(SCALES_MAY_DIFFER)
+    if words_of_now():
+        lines.extend(saturation_lines(canonical.get("selection"), order, nouns))
     excluded = sum(row.get("explicitly_excluded_units", 0) for row in canonical.get("counts") or [])
     missing = len(canonical.get("missingness") or [])
     left_out = cut_by_edge(canonical, nouns) if pooled else []
@@ -269,7 +312,7 @@ def comparison_legend(canonical, order, drawn, presentation, panels=None) -> tup
         left_out.append(f"{excluded:,} excluded {unit_word[:-1] if excluded == 1 else unit_word}")
     if left_out:
         lines.append(f"Not shown: {_join(left_out)} (listed in the source tables).")
-    return f"**{_title(canonical, order)}.**\n\n" + " ".join(lines) + "\n", list(GAPS)
+    return lines
 
 
 def association_legend(canonical, order, drawn) -> tuple[str, list[str]]:
@@ -281,12 +324,16 @@ def association_legend(canonical, order, drawn) -> tuple[str, list[str]]:
     method = "" if method == "none" else method
     method_name = {"pearson": "Pearson", "spearman": "Spearman"}.get(method, method)
     scope = "across the explicitly pooled conditions" if (canonical.get("spec") or {}).get("scope") == "pooled" else "within each condition"
+    def saturated(groups=()):
+        return [line for axis in ("x_source", "y_source") for line in saturation_lines(canonical[axis].get("selection"), groups, observation_noun(canonical[axis])[1] if groups else "regions")]
+
     body = [_opening(f"{y_title} against {x_title}"),
             f"Each point is one {'independent' if runs_independent(canonical) else 'recorded'} experimental unit (the mean of its samples, each sample the mean of its "
             f"fields, each field summarised by its median); n = {n}.",
             *([f"{method_name} correlation was calculated {scope}."] if method_name else []),
-            *[line for axis in ("x_source", "y_source") for line in saturation_lines(canonical[axis].get("selection"))],
+            *([] if words_of_now() else saturated()),
             *[line + "." for line in drawn.annotations.legend],
             *([] if method else [f"No correlation coefficient or test was calculated because {untested_reason(canonical)}."]),
+            *(saturated(order) if words_of_now() else []),
             "No line is fitted and no confidence band is shown; an association does not establish causation."]
     return f"**{y_title} against {x_title}.**\n\n" + " ".join(body) + "\n", list(GAPS)

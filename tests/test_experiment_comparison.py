@@ -40,7 +40,7 @@ from statsmodels.stats.oneway import anova_oneway
 from test_compartment_observations import compartment_fixture
 from test_region_comparison import comparison_fixture, comparison_request
 
-SELECTION = comparison_request().model_dump(mode="json")["selection"]
+SELECTION = comparison_request(metric="mean").model_dump(mode="json")["selection"]
 GATE = {"version": "1.1.0", "gate_protocol": "gfp-gate/3.0.0", "gfp_channel_id": "actin", "method": "manual", "threshold": 10.0, "keep": "positive"}
 
 
@@ -422,7 +422,7 @@ def test_two_experiments_say_what_is_missing_and_answer_when_asked():
     report, config, asked = measured({"DMSO": [1, 2], "drug": [4, 6]}, control="DMSO")
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"] == {"shown": False, "reason": "units_needed", "from_two": True}
-    assert result["notes"][0] == {"code": "units_needed", "conditions": ["DMSO", "drug"], "units": [], "needed": 1, "fields": None}
+    assert result["notes"][0] == {"code": "units_needed", "conditions": ["DMSO", "drug"], "units": [], "needed": 1, "fields": None, "limit_from": None}
     assert len(result["unit_summary"]) == 4 and result["comparisons"] == []
     now = analyze_region_comparison(report, config, {**asked, "p_from": 2})
     assert now["p_value"]["shown"] and now["comparisons"][0]["method"] == "paired t-test"
@@ -491,14 +491,21 @@ def test_groups_taken_differently_are_named_and_not_taken_out():
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["shown"] and [(note["code"], note["units"]) for note in result["notes"]] == [("settings_differ_in_units", ["p1"])]
     assert result["counts"][1]["experimental_units"] == 3
+    # Both values of the experiment are drawn hollow, and the difference is said that a comparison without it gives.
+    assert [row["experimental_unit"] for row in result["unit_summary"] if row["other_settings"]] == ["p1", "p1"] and result["without_other_settings"]["units"] == ["p1"]
+    fewer, short, _ = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
+    fewer["exclusions"] = short["exclusions"] = [{"field_id": fid, "region_id": None, "reason": "other settings"} for fid in ("DMSO1", "drug1")]
+    assert result["without_other_settings"]["changes"] == analyze_region_comparison(fewer, short, asked)["changes"]
+    assert "The values of p1 are drawn hollow; without them the difference would be 3.5 times as high." in " ".join(experiment_comparison_text.acquisition_sentences(result))
     # Without one experiment in which the groups were taken alike, the difference may be that of the settings: it has no size either.
     gains(config, lambda fid: 200.0 if fid.startswith("drug") else 100.0)
     result = analyze_region_comparison(report, config, asked)
     assert result["p_value"]["reason"] == "settings_differ" and result["comparisons"] == [] and len(result["unit_summary"]) == 6
     assert result["changes"][0]["change"] is None and result["changes"][0]["mean_a"] == pytest.approx(6)
+    assert result["without_other_settings"] is None and not any(row["other_settings"] for row in result["unit_summary"])
     # What does not depend on brightness is compared all the same.
     size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
-    assert size["notes"] == [{"code": "no_variation", "conditions": [], "units": [], "needed": None, "fields": None}]
+    assert size["notes"] == [{"code": "no_variation", "conditions": [], "units": [], "needed": None, "fields": None, "limit_from": None}]
 
 
 def test_settings_are_judged_by_the_images_that_are_compared():
@@ -588,7 +595,9 @@ def test_files_with_different_bits_are_compared_only_within_an_experiment_that_h
             for channel in own["field_tables"][fid]["channel_provenance"]:
                 channel["dtype"] = "uint8"
         result = analyze_region_comparison(own, config, asked)
-        assert result["comparisons"] == (whole["comparisons"] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
+        # The ratios are the same; of values on two scales there is no mean.
+        means = {"mean_a": None, "mean_b": None, "mean_missing_reason": "values_on_different_scales"}
+        assert result["comparisons"] == ([{**row, **means} for row in whole["comparisons"]] if shown else []) and [note["code"] for note in result["notes"]] == ([] if shown else ["storage_differs"])
         for mode in ("value", "stars"):
             legend = " ".join(experiment_comparison_text.test_annotations(result, ["DMSO", "drug"], mode).legend)
             assert shown or not re.search(r"%|times|\*", legend)
@@ -617,6 +626,66 @@ def test_only_a_brightness_needs_files_with_the_same_bits_in_all_experiments():
     eight_bits(report, "B0", "B1", "B2")
     result = analyze_region_comparison(report, config, asked)
     assert (result["comparisons"], result["p_value"]["reason"]) == ([], "storage_differs")
+
+
+def nuclei_stained_with(stains, report, config):
+    """The outlines are those of the nuclei, shown by the channel "dna", which these images have in another stain than Hoechst."""
+    report["recipe"] = config["recipe"] = {**config["recipe"], "source": "stardist_nuclear", "defining_channel_id": "dna", "nuclear_role_source": "recorded_stain", "version": "1.2.0",
+                                           "detector": {"model": "Versatile (fluorescent nuclei)"}}
+    for fid, table in report["field_tables"].items():
+        table["region_set"].update(source="stardist_nuclear", defining_channel_id="dna")
+        for channel in (table["channel_provenance"][1]["channel"], config["field_snapshot"][fid]["image_info"]["channels"][1]):
+            assert channel["channel_id"] == "dna"
+            channel.update(stain=stains.get(fid, "Hoechst"), label=stains.get(fid, "Hoechst") or "dna")
+
+
+@pytest.mark.parametrize("version", ["2.1.0", "3.0.0"])
+def test_the_brightness_of_different_nuclear_stains_has_no_common_unit(version, tmp_path):
+    """DAPI and Hoechst show the same nuclei, but not equally bright. Everything else of these images is compared as ever."""
+    def result(stains, metric="mean", channel="dna", shared=True):
+        report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO", shared=shared)
+        nuclei_stained_with(stains, report, config)
+        asked = {**asked, "selection": {**SELECTION, "metric": metric, "channel_id": channel}}
+        if version == "2.1.0":
+            asked = {"mode": asked["mode"], "version": version, "selection": asked["selection"], "conditions": ["DMSO", "drug"], "acquisition_review": {"basis": "file-records", "version": "acquisition-record/1.0.0"},
+                     "design": {"kind": "paired" if shared else "independent", "runs": "separate", "unit_definition": "culture", "pairing_basis": "p" if shared else None}, "comparison_family": {"family_id": "f", "kind": "planned", "contrasts": [["drug", "DMSO"]]}, "test": "paired-t" if shared else "welch-t"}
+        return analyze_region_comparison(report, config, asked)
+    drug = dict.fromkeys(("drug0", "drug1", "drug2"), "DAPI")
+    withheld = result(drug)
+    assert withheld["comparisons"] == [] and withheld["acquisition"]["test_withheld"] == ["acquisition_nuclear_stains_differ"] and len(withheld["unit_summary"]) == 6
+    assert withheld["channel"]["stain"] == "DAPI or Hoechst"
+    # The brightness of another stain, another way to write the same one, and one that nobody named.
+    for other in (result(drug, channel="actin"), result(dict.fromkeys(drug, "Hoechst 33342")), result(dict.fromkeys(drug, None))):
+        assert other["acquisition"]["test_withheld"] == [] and len(other["comparisons"]) == 1
+    run = result({"DMSO2": "DAPI", "drug2": "DAPI"})
+    if version == "2.1.0":
+        assert run["comparisons"] == []
+        return
+    # (All areas are equal here, and that is the reason why nothing is tested.)
+    assert result(drug, "area_px", None)["p_value"]["reason"] == "no_variation"
+    assert withheld["p_value"]["reason"] == "nuclear_stains_differ" and [note["code"] for note in withheld["notes"]] == ["nuclear_stains_differ"]
+    assert "not all nuclei of drug were stained with the same dye as those of DMSO, so that their brightness cannot be compared" in pictured(withheld, tmp_path)[0]
+    # An experiment that has one dye throughout is compared within itself, by the ratio; as independent values it is not.
+    # (Its groups have no mean of their own: that would be one over two dyes.)
+    def tested(own):
+        return [{key: value for key, value in row.items() if not key.startswith("mean")} for row in own["comparisons"]]
+    assert tested(run) == tested(result({})) != [] and [row["mean"] for row in run["means"]] == [None, None] and run["acquisition"]["nuclear_stains_differ_between_units"] is True
+    assert "types_differ_between_units" not in run["acquisition"]
+    assert any("not stained with the same dye" in sentence and "no mean is drawn" in sentence for sentence in experiment_comparison_text.acquisition_sentences(run))
+    assert result({"DMSO2": "DAPI", "drug2": "DAPI"}, shared=False)["p_value"]["reason"] == "nuclear_stains_differ"
+
+
+def test_a_comparison_holds_the_images_that_have_its_stain():
+    """One image of the drug has NPM1 where the others have phalloidin."""
+    report, config, asked = measured({"DMSO": [1, 2, 3.5, 3], "drug": [4, 5, 9, 7]}, control="DMSO")
+    for fid, stain in (("drug3", "NPM1"),):
+        for channel in (report["field_tables"][fid]["channel_provenance"][0]["channel"], config["field_snapshot"][fid]["image_info"]["channels"][0]):
+            channel.update(stain=stain, label=stain or channel["channel_id"])
+    result = analyze_region_comparison(report, config, asked)
+    assert result["other_stains"] == [{"channel_id": "actin", "stain": "NPM1", "field_ids": ["drug3"]}] and result["channel"]["stain"] == "phalloidin"
+    assert {row["field_id"] for row in result["plot_data"]} == {*report["field_tables"]} - {"drug3"} == {row["field_id"] for row in result["source_field_ledger"]}
+    assert result["source_fingerprint"] == analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})["source_fingerprint"]
+    assert "other_stains" not in analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": "area_px", "channel_id": None}})
 
 
 @pytest.mark.parametrize("raw,mixed,why", [(False, False, None), (False, True, STORAGE), (True, False, STORAGE)])
@@ -682,7 +751,7 @@ def test_a_proportion_changes_in_percentage_points(tmp_path):
     base = np.arcsin(np.sqrt(np.mean(values["A"])))
     assert (row["change"]["kind"], row["change"]["value"]) == ("points", pytest.approx(100 * (np.sin(base + b.mean() - a.mean()) ** 2 - np.mean(values["A"]))))
     legend, methods, _ = pictured(result, tmp_path)
-    assert "percentage points" in legend and "the arcsines of the square roots of the values" in legend and "carried back" in methods
+    assert "percentage points" in legend and "transformed proportions" in legend and "the arcsines of the square roots of the values" in methods and "carried back" in methods
 
 
 def empty(report, *fields):
@@ -701,8 +770,8 @@ def test_cells_cut_by_the_edge_count_for_brightness_and_not_for_size():
     cut_and_saturate(report, "DMSO0", 7, touches_border=True)
     bright = analyze_region_comparison(report, config, asked)
     assert bright["counts"][0]["observations"] == 6 and "cut_by_image_edge" not in bright["selection"]
-    # The brightness added up over a cell is too small when a part of the cell is missing, with the background subtracted as well.
-    for metric, channel in (("area_px", None), ("integrated", SELECTION["channel_id"]), ("integrated_corrected", SELECTION["channel_id"])):
+    # The brightness added up over a cell is too small when a part of the cell is missing.
+    for metric, channel in (("area_px", None), ("integrated", SELECTION["channel_id"])):
         size = analyze_region_comparison(report, config, {**asked, "selection": {**SELECTION, "metric": metric, "channel_id": channel}})
         assert (size["counts"][0]["observations"], size["counts"][0]["cut_observations"], size["selection"]["cut_by_image_edge"]) == (5, 1, 1)
         assert [row["selection_status"] for row in size["observation_ledger"] if row["field_id"] == "DMSO0"] == ["cut_by_image_edge", "selected"]
@@ -845,7 +914,7 @@ def test_a_group_taken_differently_is_in_no_test_and_changes_none(tmp_path, shar
         asked_for = "control" in choice
         assert [(note["code"], note["conditions"]) for note in result["notes"]] == [("settings_differ", ["a"])] * asked_for
         legend, methods, _ = pictured(result, tmp_path / next(iter(choice)))
-        assert all((f"Without a P value, because {'in p0, p1, p2 and p3 ' if shared else ''}not all images of a were taken with the same settings of the microscope as those of DMSO, "
+        assert all((f"Without a P value: a versus DMSO, because {'in p0, p1, p2 and p3 ' if shared else ''}not all images of a were taken with the same settings of the microscope as those of DMSO, "
                     "so that a difference may come from the settings" in text) == asked_for for text in (legend, methods))
 
 
@@ -865,7 +934,7 @@ def test_two_sets_of_groups_are_compared_each_within_itself(tmp_path):
     # A difference between the lines is not given.
     result = analyze_region_comparison(report, config, {**asked, "contrasts": [*contrasts, ["line2 control", "line1 control"]]})
     assert change_of(result, "line2 control") is None and len(result["comparisons"]) == 2
-    assert "Without a P value, because not all images of line2 control were taken with the same settings of the microscope as those of line1 control" in pictured(result, tmp_path)[0]
+    assert "Without a P value: line2 control versus line1 control, because not all images of line2 control were taken with the same settings of the microscope as those of line1 control" in pictured(result, tmp_path)[0]
 
 
 def test_a_group_with_too_few_that_was_taken_differently_is_named(tmp_path):
@@ -920,7 +989,7 @@ def test_a_group_without_a_test_is_described_in_its_own_experiments(tmp_path):
     assert (means["DMSO"], means["C"]) == pytest.approx((38.5, 10)) and change_of(result, "C") == {"kind": "percent", "value": 0, "low": None, "high": None}
     # It has no part in the tests of the others.
     assert p_values(result) == p_values(analyze_region_comparison(*measured({key: values[key] for key in "DMSO A B".split()}, control="DMSO")))
-    assert "Without a P value, because C has 1 experiment, and a P value needs 3" in pictured(result, tmp_path)[0]
+    assert "Without a P value: C versus DMSO (0%), because C has 1 experiment, and a P value needs 3" in pictured(result, tmp_path)[0]
 
 
 @pytest.mark.parametrize("contrasts", [[["drug", "DMSO"]], []])
@@ -1015,13 +1084,22 @@ def test_settings_matter_beyond_a_tenth_of_the_exposure_or_a_quarter_of_the_imag
     assert traded[0] == [] and traded[1][0]["code"] == SETTINGS
 
 
-def test_what_differs_on_average_is_said_where_it_withholds_nothing(tmp_path):
+def without_background(monkeypatch):
+    """As if no table held a background: the brightness is compared as recorded, and no exposure is made up for."""
+    monkeypatch.setattr("cytellect_analysis.experiment_comparison_brightness.recorded_background", lambda provenance: None)
+
+
+def test_what_differs_on_average_is_said_where_it_withholds_nothing(tmp_path, monkeypatch):
     """The drug was exposed 4% longer in every experiment: too little to withhold the P value, and in the direction of the difference."""
     for percent, said in ((4, "On average the exposure time of drug was 4% longer than that of DMSO."), (-3, "On average the exposure time of drug was 3% shorter than that of DMSO."), (1, None)):
         report, config, asked = measured({"DMSO": [10, 12, 9], "drug": [20, 25, 17]}, control="DMSO")
         for fid, field in config["field_snapshot"].items():
             field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"exposure_ms": 100.0 + percent * fid.startswith("drug")}}}
-        result = analyze_region_comparison(report, config, asked)
+        # Above a known background the values are divided by the exposure: nothing is left of it.
+        assert analyze_region_comparison(report, config, asked)["acquisition"]["shifts"] == []
+        with monkeypatch.context() as patched:
+            without_background(patched)
+            result = analyze_region_comparison(report, config, asked)
         legend, methods, _ = pictured(result, tmp_path / str(percent))
         # The screen has no further line.
         assert result["comparisons"] and result["notes"] == []
@@ -1059,7 +1137,7 @@ def test_settings_that_differ_by_chance_make_values_spread_and_no_difference():
         assert bool(rows) == other_way and [(item["code"], len(item["units"])) for item in said] == [("settings_differ_in_units" if other_way else SETTINGS, 4)]
 
 
-def test_the_exposure_does_not_count_for_a_ratio_of_two_brightnesses():
+def test_the_exposure_does_not_count_for_a_ratio_of_two_brightnesses(monkeypatch):
     report, config, summaries = compartment_fixture()
     asked = {"mode": "region-experimental-unit", "version": "3.0.0", "conditions": ["A", "B"], "control": "A",
              "selection": {"source": "compartment-summary", "version": "1.0.0", "region_set_id": "nucleoplasm", "metric": "log2_nucleoplasm_over_nucleolus", "channel_id": "ncl"}}
@@ -1067,6 +1145,7 @@ def test_the_exposure_does_not_count_for_a_ratio_of_two_brightnesses():
         field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"ncl": {"exposure_ms": 300.0 if fid.startswith("b") else 100.0}}}
     assert analyze_region_comparison(report, config, asked, summaries=summaries)["comparisons"]
     report, config, asked = measured({"DMSO": [1, 2, 3.5], "drug": [4, 5, 9]}, control="DMSO")
+    without_background(monkeypatch)
     for longer, shown in ((1.05, True), (3.0, False)):
         for fid, field in config["field_snapshot"].items():
             field["image_info"]["acquisition"] = {"version": "acquisition-record/1.0.0", "channels": {"actin": {"exposure_ms": 100.0 * (longer if fid.startswith("drug") else 1)}}}
@@ -1162,10 +1241,9 @@ def test_a_p_value_of_chance_in_counting_says_so(tmp_path):
     for own in (result["comparisons"][0], result["omnibus"]):
         own["method_settings"]["chance_in_counting"] = "gives the P value"
     legend, methods, _ = pictured(result, tmp_path)
-    for text in (legend,):
-        assert "chance in counting the cells on the logarithms of the values (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in text
+    assert "random error of the cell counts (a versus DMSO); paired t test on the logarithms of the values (b versus DMSO)" in legend
     assert "paired t test on the logarithms of the values, but with the P value of chance in counting the cells, which is larger (a versus DMSO)" in methods.split("## Protocol")[0]
-    assert "(chance in counting the cells)" in legend and "together were compared by the chance" not in methods
+    assert "(random error of the cell counts)" in legend and "together were compared by the chance" not in methods
 
 
 def test_error_bars_are_explained_for_the_pairs_within_the_experiments(tmp_path):
@@ -1486,7 +1564,7 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
         if fid in ("drug0", "drug2") else [])]} for fid in fields}}
     result = with_record(calculated, report, {**config, "recipe": detected}, provenance)
     assert result["record"] == {
-        "left_out": [{"unit": "p1", "images": 1, "kept": 2}, {"unit": "p2", "images": 2, "kept": 0}, {"unit": "p9", "images": 1, "kept": 0}],
+        "left_out": [{"unit": unit, "images": images, "kept": kept} for unit, images, kept in (("p1", 1, 2), ("p2", 2, 0), ("p9", 1, 0))], "left_out_complete": False,
         "corrected": 1, "images": 6, "detector": {"model": "Versatile (fluorescent nuclei)", "versions": ["0.3.0-scijava"], "stain": "Hoechst", "diameter_px": TARGET_DIAMETER_PX}}
     RegionComparisonResultV3.model_validate(result)
     sentence = ("Two experiments (p2, 2 images; p9, 1 image) were left out by the researcher; one image of p1 was left out by the researcher; "
@@ -1496,13 +1574,37 @@ def test_images_left_out_corrected_outlines_and_the_detector_are_told(tmp_path):
     assert sentence in legend and methods.count(sentence) == 1
     assert (f"Nuclei were outlined with StarDist (version 0.3.0-scijava for Fiji, model “Versatile (fluorescent nuclei)”) in the Hoechst channel, on copies reduced so that a nucleus is about "
             f"{TARGET_DIAMETER_PX} pixels wide; all values were measured in the original pixels.") in methods
+    # Images with DAPI and images with Hoechst belong together: both stains are named.
+    mixed = copy.deepcopy(fields)
+    next(item for item in mixed["drug0"]["image_info"]["channels"] if item["channel_id"] == "dna")["stain"] = "DAPI"
+    assert "in the DAPI or Hoechst channel" in experiment_comparison_text.methods(with_record(calculated, report, {**config, "field_snapshot": mixed, "recipe": detected}, provenance), [])
     # Without anything left out or corrected Methods say so, and the legend is silent. Outlines from another source name no detector.
     report["exclusions"], config["exclusions"], config["left_out"] = [], [], []
     for fid, own in provenance["fields"].items():
         own["history"], report["field_masks"][fid] = [start], {"mask_revision_id": "r1"}
     result = with_record(analyze_region_comparison(report, config, asked), report, config, provenance)
-    assert result["record"] == {"left_out": [], "corrected": 0, "images": 8, "detector": None}
-    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher, and no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    assert result["record"] == {"left_out": [], "left_out_complete": True, "corrected": 0, "images": 8, "detector": None}
+    assert experiment_comparison_text.by_hand(result) == [] and "No image was left out by the researcher; no outline was corrected by hand." in experiment_comparison_text.methods(result, [])
+    # Only what is known is denied: a selection names images that the set does not hold, an outline has no history, or no set tells it.
+    def said(**more):
+        return experiment_comparison_text.by_hand(with_record(analyze_region_comparison(report, config, asked), report, {**config, **more}, provenance), always=True)
+    away = {"version": 1, "entries": [{"id": name, "field_id": name, "exclusion_reason": "out of focus"} for name in ("gone1", "gone2")]}
+    config.pop("left_out")
+    assert said(cohort_sources={}, workspace_selection=away) == ["Two images were left out by the researcher; no outline was corrected by hand"]
+    assert said() == ["No outline was corrected by hand"]
+    assert said(cohort_sources={}, left_out=[{"field_id": "gone1", "condition": "another", "experimental_unit": None, "pair": None}]) == ["No outline was corrected by hand"]
+    # A corrected outline is told in the legend too, also where no image was left out.
+    corrected = with_record(calculated, report, config, provenance)
+    corrected["record"].update(left_out=[], corrected=1)
+    assert experiment_comparison_text.by_hand(corrected) == [f"Outlines were corrected by hand in 1 of {corrected['record']['images']} images"]
+    provenance["fields"]["DMSO0"]["history"] = []
+    assert said(cohort_sources={}) == ["No image was left out by the researcher"]
+    assert said() == []
+    # Without named experiments the images are those of their group, never those of a name that nobody gave.
+    for field in fields.values():
+        field["metadata"] = {"condition": field["metadata"]["condition"]}
+    report["exclusions"] = config["exclusions"] = [{"field_id": fid, "region_id": None, "reason": "out of focus"} for fid in ("DMSO2", "DMSO3")]
+    assert said(cohort_sources={})[0].startswith("Two images of DMSO were left out by the researcher")
 
 
 # ---- Random experiments against the rules, worked out a second time (comparison_rules.py) ----
@@ -1690,6 +1792,9 @@ def test_the_scales_are_said_where_only_the_test_of_all_groups_is_drawn(tmp_path
     for words in (legend, methods):
         assert words.count("The type of the numbers is not the same in all images of a, b and c, so that no mean is drawn for them; the groups are "
                            "compared within the experiments.") == 1
+    # Nor does any table hold such a mean; a representative image is that in the middle.
+    assert [(row["mean"], row["mean_missing_reason"]) for row in result["means"]] == [(None, "values_on_different_scales")] * 3
+    assert {group: picked for group, (picked, _) in representative_fields(result, ["a", "b", "c"]).items()} == {"a": "a0", "b": "b0", "c": "c0"}
     assert "show the mean of" not in legend and [row["mean"] for row in data["graphical_summary"]] == [None] * 3
 
 
@@ -1744,3 +1849,29 @@ def test_a_colour_of_8_bits_is_one_whatever_its_file_holds_beside_it():
                 config["field_snapshot"][fid]["image_info"]["recorded_bits"] = {SELECTION["channel_id"]: 8}
         result = analyze_region_comparison(report, config, asked)
         assert result["p_value"]["shown"] == compared and (result["p_value"]["reason"] == "storage_differs") != compared
+
+
+@pytest.mark.parametrize("values", [{"DMSO": [100, 118, 92], "drug": [142, 161, 131], "KO": [2, -1, 1]}, {"A": [120, 140], "B": [220, 210]}, {f"g{at}": [at + 1, at + 2, at + 2.5] for at in range(5)}],
+                         ids=["tested", "not tested", "five groups"])
+def test_the_screen_is_given_what_the_saved_figure_draws(tmp_path, monkeypatch, values):
+    """The axis, the intervals, the names of the experiments and the texts of the brackets are the ones that stand in the drawing."""
+    from cytellect_analysis import publication_figure
+
+    result, drawings = analyze_region_comparison(*measured(values, control=next(iter(values)))), []
+    given, draw = publication_figure.screen_figure(result), publication_figure.draw_comparison
+
+    def record(fig, ax, *args, **more):
+        drawn = draw(fig, ax, *args, **more)
+        texts = [ax.yaxis.get_major_formatter()(tick) for tick in ax.get_yticks()]
+        drawings.append((drawn, ax.spines["left"].get_bounds(), [*ax.get_yticks()], texts, [text.get_text() for text in ax.get_legend().get_texts()], ax.get_ylabel()))
+        return drawn
+
+    monkeypatch.setattr(publication_figure, "draw_comparison", record)
+    render_common_statistics(result, tmp_path, formats=("svg",))
+    drawn, ends, ticks, texts, runs, title = drawings[-1]
+    assert (given["axis"]["bottom"], given["axis"]["top"]) == pytest.approx(ends)
+    assert [tick["value"] for tick in given["axis"]["ticks"]] == pytest.approx(ticks) and [tick["text"] for tick in given["axis"]["ticks"]] == texts
+    assert given["axis"]["multiplier"] in title
+    assert given["intervals"] == {row["condition"]: None if row["ci_low"] is None else (row["ci_low"], row["ci_high"]) for row in drawn.summary}
+    assert given["runs"] == runs
+    assert sorted((own["left"], own["right"], own["lines"][-1]) for own in given["brackets"]) == sorted((own.left, own.right, own.lines[-1]) for own in drawn.annotations.brackets)

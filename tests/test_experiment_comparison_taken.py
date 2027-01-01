@@ -21,7 +21,7 @@ from cytellect_analysis.experiment_comparison_images import PIXELS, SETTINGS, ST
 from scipy import stats
 from test_region_comparison import comparison_fixture, comparison_request
 
-SELECTION = comparison_request().model_dump(mode="json")["selection"]
+SELECTION = comparison_request(metric="mean").model_dump(mode="json")["selection"]
 
 
 @dataclass(frozen=True)
@@ -117,7 +117,7 @@ def test_every_difference_that_was_taken_differently_in_part_is_named():
     images = [Image(group, f"R{run}", value * (1 + .1 * run) + 5 * index, {1: 400, 2: 50}[run] if run == other else 100) for run in (1, 2, 3)
               for group, value, other in (("DMSO", 200, 0), ("A", 300, 1), ("B", 150, 2)) for index in (0, 1)]
     asked, all_three = compared(images, control="DMSO"), compared(images, contrasts=[["A", "DMSO"], ["B", "DMSO"], ["B", "A"]])
-    apart = "Without a P value, because in R1 and R2 not all images of B were taken with the same settings of the microscope as those of A, so that a difference may come from the settings"
+    apart = "Without a P value: B versus A, because in R1 and R2 not all images of B were taken with the same settings of the microscope as those of A, so that a difference may come from the settings"
     for result in (asked, all_three):
         assert [row["group_a"] for row in result["comparisons"]] == ["A", "B"] and result["omnibus"] is None
         for sentences in told(result):
@@ -138,7 +138,7 @@ def test_no_sentence_denies_a_p_value_that_is_there():
     result = compared([*runs("DMSO", [200, 220, 210]), *runs("A", [280, 300, 295]), *runs("C", [90, 101, 95], bits="uint8")], control="DMSO")
     assert [row["group_a"] for row in result["comparisons"]] == ["A"] and result["omnibus"] is None
     for sentences in told(result):
-        assert "Without a P value, because the type of the numbers is not the same in all images of C and of DMSO, so that their values can lie on different scales" in sentences
+        assert "Without a P value: C versus DMSO, because the type of the numbers is not the same in all images of C and of DMSO, so that their values can lie on different scales" in sentences
 
 
 def test_why_a_value_is_pale_is_true_for_a_test_of_all_groups_alone():
@@ -293,6 +293,7 @@ class Raw:
     held against it."""
 
     def __init__(self, images, result):
+        self.source = images
         self.result, self.least, self.groups = result, result["spec"]["p_from"], result["spec"]["conditions"]
         of = defaultdict(list)
         for image in images:
@@ -422,7 +423,8 @@ class Raw:
 
     def all_together(self, listed, p, test):
         assert (self.groups if listed == "All groups" else self.names(listed)) == self.together.groups
-        assert test == TESTS[self.together.test]
+        # Its name stands before it where nothing else was tested.
+        assert test == (TESTS[self.together.test] if self.given else None)
         if self.result["spec"]["method"] != "rank":
             self.p_value(p, self.together.p)
         self.said["together"].append(p)
@@ -478,7 +480,27 @@ class Raw:
             group: self.count[group] for group in self.groups if self.count[group] < self.least} and int(least) == self.least
         self.said["lacking"].append(listed)
 
+    def subject(self, listed):
+        """What a sentence says to have no P value: differences, each with its size where it has one, and groups that no test holds."""
+        few, self.named = {group for group in self.groups if self.count[group] < self.least}, []
+        for a, b, value, behind in re.findall(rf"({ONE}) versus ({ONE})(?: \({SIZE}\))?", listed):
+            own = self.all[a, b]
+            assert (a, b) not in self.given and bool(value) == (own.why is None), (a, b)
+            if value:
+                kind, (right, *_) = size(own)
+                assert {"percent": "%", "times": " times as high", "plain": " a.u"}[kind] == behind.rstrip(".")
+                self.number(value.rstrip("%"), right)
+            self.named.append((a, b))
+        rest = re.sub(rf"{PAIR}(?: \({SIZE}\))?", "", listed)
+        lone = [group for group in self.groups if re.search(rf"(?:^|, | and ){re.escape(group)}(?:$|, | and )", rest)]
+        assert {*lone} <= few - {group for pair in self.named for group in pair}
+        self.said["without P"] += [*self.named, *lone]
+
     def without(self, listed, right, kind):
+        if listed is None:
+            assert self.named == [*filter({*right}.__contains__, self.all)]
+            self.said[kind].append(listed)
+            return
         assert {*pairs_in(listed)} == {*right} or " others" in listed and {*pairs_in(listed)} <= {*right}
         self.said[kind].append(listed)
 
@@ -488,6 +510,20 @@ class Raw:
 
     def no_spread(self, listed):
         self.without(listed, [pair for pair, own in self.all.items() if own.why is None and own.size >= self.least and own.p is None], "no spread")
+
+    def hollow(self, listed, moved):
+        """The runs whose groups were taken with other settings, and every difference worked out again without them."""
+        out = {(group, run) for *pair, inside in self.to_say()["settings_differ_in_units"] for group in pair for run in inside}
+        assert sorted(re.findall(RUN, listed)) == sorted({run for _, run in out}) and {(row["condition"], row["experimental_unit"]) for row in self.result["unit_summary"] if row["other_settings"]} == out
+        left = [image for image in self.source if (image.group, image.experiment) not in out]
+        right = {pair: own for pair, own in Raw(left, self.result).all.items() if own.why is None} if left else {}
+        found = {}
+        for written, a, b in re.findall(rf"([+−]?[\d.,]*\d)(?:%| times as high| a\.u\.?)(?: \(({ONE}) versus ({ONE})\))?", moved or ""):
+            found[(a, b) if a else next(iter(self.all))] = written
+        assert found.keys() == right.keys()
+        for pair, written in found.items():
+            self.number(written, size(right[pair])[1][0])
+        self.said["hollow"].append(listed)
 
     def nothing_chosen(self):
         assert not self.wanted
@@ -505,16 +541,17 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
     (rf"[Tt]he type of the numbers is not the same in all images of {NAMES} and of {NAMES}, so that their values can lie on different scales", lambda raw, *own: raw.taken(STORAGE, *own)),
     (rf"The type of the numbers is not the same in all images of {NAMES}, so that no mean is drawn for (?:it|them)(; the groups are compared within the experiments)?", Raw.without_mean),
     (rf"[Oo]n average ([\d.]+)% of the images of ({ONE}) were taken with other settings of the microscope than those of ({ONE})", Raw.on_average),
+    (rf"The values of {RUNS} are drawn hollow(?:; without them the differences? would be (.+))?$", Raw.hollow),
     (rf"{NAMES} (?:was|were) imaged on other days than {NAMES}", lambda raw, *own: raw.taken("days_differ", *own)),
     (rf"[Tt]he image files of {NAMES} record no settings of the microscope, those of {NAMES} do", lambda raw, *own: raw.taken("not_recorded", *own)),
     (rf"({ONE}) versus ({ONE}): {SIZE}(?: \(95% CI ([^ ]+) to ([^ ]+)\))?(.*)", Raw.difference),
     (r"Tests?: (.+?)(; P values adjusted for the number of comparisons \(Holm\), confidence intervals not adjusted)?$", Raw.tests),
-    (rf"(All groups|{NAMES[1:-1]}) together: (P [=<] [\d.e-]+) \((.+)\)", Raw.all_together),
+    (rf"(All groups|{NAMES[1:-1]}) together: (P [=<] [\d.e-]+)(?: \((.+)\))?", Raw.all_together),
     (rf"In the figure the means of ({ONE}) and ({ONE}) stand the other way round, because (?:the difference is calculated from (the logarithms of the values), and the lines are plain means|the two also have (values in different experiments))", Raw.other_way),
     (r"Drawn pale and not compared, because (no group that they are compared with has a value in the same experiment|they are compared through \S+ which has no value in the same experiment|(?:the|a) test of all groups uses only the experiments that hold all of them): (.+)", Raw.pale_values),
     (rf"((?:{ONE} has \d experiments?(?:, | and )?)+), and a P value needs (\d)", Raw.lacking),
-    (rf"too few experiments hold both groups \({PAIRS}\)", Raw.few_both),
-    (rf"the values, or the changes, are the same in every experiment \({PAIRS}\)", Raw.no_spread),
+    (rf"too few experiments hold both groups(?: \({PAIRS}\))?", Raw.few_both),
+    (rf"the values, or the changes, are the same in every experiment(?: \({PAIRS}\))?", Raw.no_spread),
     (r"no group holds more than one experiment", lambda raw: max(raw.count.values()) < 2 or pytest.fail("one experiment")),
     (r"there is one group", lambda raw: len(raw.count) == 1 or pytest.fail("one group")),
     (r"no groups were chosen to be compared", Raw.nothing_chosen),
@@ -530,7 +567,9 @@ CLAUSES = [(re.compile(pattern), claim) for pattern, claim in [
 
 def check(raw, sentence):
     """Every clause of a sentence is one that this test knows, and its claim is true."""
-    rest = re.sub(r"^(?:No (?:P value is given|hypothesis test was calculated)|Without a P value,) because ", "", sentence)
+    if about := re.match(r"Without a P value: (.+?), because ", sentence):
+        raw.subject(about[1])
+    rest = re.sub(r"^(?:No (?:P value is given|hypothesis test was calculated)|Without a P value: .+?,) because ", "", sentence)
     if sentence.startswith("No "):
         assert not raw.given and raw.together.groups is None
     while rest:
@@ -549,7 +588,8 @@ def check_saved(raw, result):
     assert rows.keys() == raw.given.keys() and changes.keys() == raw.all.keys()
     for pair, own in raw.all.items():
         change, (kind, right) = changes[pair]["change"], size(own)
-        assert (changes[pair]["mean_a"], changes[pair]["mean_b"]) == pytest.approx([np.mean([unit.value for unit in side]) for side in (own.first, own.second)])
+        means = [None if raw.mixed(side) else pytest.approx(np.mean([unit.value for unit in side])) for side in (own.first, own.second)]
+        assert [changes[pair]["mean_a"], changes[pair]["mean_b"]] == means and ("mean_missing_reason" in changes[pair]) == (None in means)
         assert (change is None) == (own.why is not None) and changes[pair]["through"] == ([own.through] if own.through else [])
         if change is not None:
             right = right if pair in raw.given else [right[0], None, None]
@@ -557,7 +597,7 @@ def check_saved(raw, result):
         if pair in rows:
             assert (rows[pair]["p_value"], rows[pair]["p_holm"], rows[pair]["n_a"], rows[pair]["n_b"]) == (pytest.approx(own.p, rel=1e-6), pytest.approx(own.holm, rel=1e-6), len(own.first), len(own.second))
             assert result["spec"]["method"] == "rank" or change["low"] is None or (rows[pair]["p_value"] < .05) == (not change["low"] <= (kind == "times") <= change["high"])
-    assert {row["condition"]: row["mean"] for row in result["means"]} == pytest.approx(raw.line)
+    assert {row["condition"]: row["mean"] for row in result["means"]} == {group: None if group in raw.apart else pytest.approx(value) for group, value in raw.line.items()}
     assert {(row["condition"], row["experimental_unit"]) for row in result["unit_summary"] if not row["compared"]} == raw.pale
     assert [row["experimental_units"] for row in result["counts"]] == [len(raw.right.full[group]) for group in raw.groups]
 
@@ -575,6 +615,10 @@ def check_all(images, result):
     shifts = {own[:2]: own[3] for own in raw.rules.shifts(raw.all or [(group, raw.groups[0]) for group in raw.groups[1:]])}
     assert {(group, other): value for group, other, value in raw.said["on average"]} == {pair: pytest.approx(value, abs=.51 if value > 9.9 else .051) for pair, value in shifts.items()}
     assert {*raw.said["difference"]} == ({*raw.given} or {pair for pair, own in raw.all.items() if own.why is None and raw.together.groups is None})
+    # Beside P values every other difference is named, and every group that no test holds.
+    untested = {*raw.all} - {*raw.given} if raw.given or raw.together.groups is not None else set()
+    assert {own for own in raw.said["without P"] if isinstance(own, tuple)} == untested
+    assert bool(raw.said["hollow"]) == ("settings_differ_in_units" in raw.to_say()) == (result["without_other_settings"] is not None)
     assert {*raw.said["other way"]} == raw.turned and {*raw.said["pale"]} == raw.pale and bool(raw.said["together"]) == (raw.together.groups is not None)
     # Every group with too few is named, and every wanted difference has its P value or its reason.
     few, codes = {group for group in raw.groups if raw.count[group] < raw.least}, {note["code"] for note in result["notes"]}
@@ -625,5 +669,5 @@ def test_every_sentence_is_true_of_the_raw_images(monkeypatch):
         except (AssertionError, pytest.fail.Exception, KeyError, AttributeError) as error:
             raise AssertionError("\n".join([f"experiment {number} of seed {SEED}: {error!r}", str(asked), *map(str, images), *told(result)[0]])) from error
     # Every kind of sentence was there to be judged.
-    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "pale", "other way", "through", "together", "on average",
+    assert all(seen[code] > 2 for code in (STORAGE, SETTINGS, "settings_differ_in_units", "settings_differ_in_part", "days_differ", "not_recorded", "hollow", "pale", "other way", "through", "together", "on average",
                                            "lacking", "too few hold both", "difference", "first sentence", "none chosen", "by experiments", "by the scale")), seen

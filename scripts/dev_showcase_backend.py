@@ -82,7 +82,7 @@ def install_fake_detection() -> None:
 
     info = {"engine": "dev-threshold-stand-in", "development_only": True}
 
-    def detect_nuclei(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None):
+    def detect_nuclei(image, parameters, output_dir, executable, scratch_root=None, *, detection_max_side=None, in_tiles=False):
         probability = float(getattr(parameters, "probability", 0.5) or 0.5)
         return _threshold_labels(image, 0.6 + 0.8 * probability), dict(info)
 

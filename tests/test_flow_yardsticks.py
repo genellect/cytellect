@@ -76,6 +76,10 @@ def in_field(listed, ident, field):
     (lambda listed: by_id(listed, "F09")["files"][0].update(pixels="?"), "how to make"),
     (lambda listed: by_id(listed, "F09")["files"][0]["of"][0].__setitem__(0, "ほか"), "no source"),
     (lambda listed: listed["sources"]["actd"].update(study="0"), "no registered study"),
+    (lambda listed: by_id(listed, "F13").pop("table"), "or none"),
+    (lambda listed: by_id(listed, "F09").update(table=by_id(listed, "F13")["table"]), "not said to be there"),
+    (lambda listed: by_id(listed, "F18")["table"]["rows"][3].pop(), "several lengths"),
+    (lambda listed: by_id(listed, "F18")["table"].update(study="0"), "a table of no registered study"),
     (lambda listed: next(iter(listed["studies"].values())).update(licence="CC BY-NC 4.0"), "licence CC BY-NC 4.0"),
     (lambda listed: listed["experiments"].remove(by_id(listed, "F12")), "no experiment has the shape twice"),
     # A truth that would call a right figure wrong, or a wrong one right.

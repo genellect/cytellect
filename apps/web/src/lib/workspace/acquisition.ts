@@ -1,7 +1,7 @@
 /** What the image files record about their acquisition, in words (genellect/cytellect#337). The comparison itself is the
  * API's (acquisition-record/1.0.0): the screen only names what it found. "The same settings in the records" is never
  * called comparable. */
-export interface SettingDifference {item: string; channel_id: string | null; values: Array<{value: number | string; field_ids: string[]}>}
+export interface SettingDifference {item: string; channel_id: string | null; values: Array<{value: number | string | boolean; field_ids: string[]}>}
 export interface SettingsComparison {state: "same" | "different" | "partial" | "absent"; field_count: number; recorded_field_ids: string[]; channel_ids?: string[]; differences: SettingDifference[]}
 export interface PixelSizes {state: SettingsComparison["state"]; field_count: number; known_field_ids: string[]}
 /** GET /v1/workspaces/{wid}/acquisition. */
@@ -9,10 +9,12 @@ export interface AcquisitionOverview {settings: SettingsComparison; channels: Re
 /** The acquisition a saved result holds; one calculated before the records were read has no `test_withheld`. */
 export interface ResultAcquisition {settings?: SettingsComparison | null; pixel_sizes?: PixelSizes; test_withheld?: string[]; field_batches?: Record<string, string | null>}
 
-const ITEMS: Record<string, string> = {exposure_ms: "露光", gain: "ゲイン", binning: "ビニング", detector: "カメラ", objective_na: "対物レンズの NA", objective_magnification: "対物レンズの倍率"};
+const ITEMS: Record<string, string> = {exposure_ms: "露光", gain: "ゲイン", digital_gain: "デジタルゲイン", binning: "ビニング", detector: "検出器", light_power: "光の強さ", pinhole_um: "ピンホール", scanned: "顕微鏡の種類", objective_na: "対物レンズの NA", objective_magnification: "対物レンズの倍率"};
 const rounded = (value: number) => Number(value.toPrecision(3));
-const valueText = (item: string, value: number | string) => typeof value === "string" ? value
-  : item === "exposure_ms" ? `${rounded(value)} ms` : item === "objective_magnification" ? `${rounded(value)} 倍` : String(rounded(value));
+const valueText = (item: string, value: number | string | boolean) => typeof value === "string" ? value
+  : typeof value === "boolean" ? (value ? "レーザー走査" : "カメラ")
+    : item === "exposure_ms" ? `${rounded(value)} ms` : item === "pinhole_um" ? `${rounded(value)} µm`
+      : item === "objective_magnification" ? `${rounded(value)} 倍` : String(rounded(value));
 
 /** 「撮影設定：18 視野で同じ」 below the images: one line for the whole workspace, whatever is on screen. `where` names the
  * fields that differ (「ActD の 3 視野」). */
@@ -43,11 +45,14 @@ const WITHHELD: Record<string, string> = {
   acquisition_dates_disjoint: "群の撮影日が 1 日も重なりません。処理の差と日の差を分けられません",
   acquisition_pair_dates_differ: "同じ実験回の中で、群の撮影日が違います。処理の差と日の差を分けられません",
   acquisition_pixel_sizes_differ: "画素の大きさが違う視野があります。µm² で比べてください",
+  acquisition_value_types_differ: "数値の種類が違う画像（16 ビットと小数など）があります。明るさの目盛りが同じとは限りません",
+  acquisition_nuclear_stains_differ: "核の染色が画像によって違います（DAPI と Hoechst など）。明るさは比べられません",
 };
 
 const NO_P: Record<string, string> = {
-  acquisition_settings_differ: "撮影設定が違うため、p 値なし", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
+  acquisition_settings_differ: "差が、撮影の設定によるかもしれない（p 値なし）", acquisition_dates_disjoint: "群の撮影日が重ならないため、p 値なし",
   acquisition_pair_dates_differ: "同じ実験回で群の撮影日が違うため、p 値なし", acquisition_pixel_sizes_differ: "画素の大きさが違うため、p 値なし",
+  acquisition_value_types_differ: "画像の数値の種類が違うため、p 値なし", acquisition_nuclear_stains_differ: "核の染色が違うため、p 値なし",
 };
 /** Said in place of the choice about the runs when no answer to it could give a p value: a question whose answer changes
  * nothing is not asked. */
@@ -67,6 +72,10 @@ export function resultAcquisition(value: ResultAcquisition | null | undefined, w
         : "露光の記録なし。";
   return {alerts, note};
 }
+
+/** Which images a result does not hold because the colour that it reads is another stain there, a line for each. */
+export const otherStainsText = (others: ReadonlyArray<{stain: string | null; unnamed?: boolean; unpaired?: boolean; field_ids: string[]}> | undefined): string[] =>
+  (others ?? []).map(({stain, unnamed, unpaired, field_ids}) => unpaired ? `${field_ids.length} 枚は、同じ実験回の相手の群にこの染色がないので、この図に入らない。` : stain ? `${field_ids.length} 枚は ${stain} なので、この図に入らない。` : unnamed ? `${field_ids.length} 枚は、どの色がこの染色か分からないので、この図に入らない。` : `${field_ids.length} 枚にはこの染色がないので、この図に入らない。`);
 
 /** The fields by their group: 「ActD の 3 視野」, or 「3 視野」 when they belong to several groups or to none. */
 export function fieldsText(fieldIds: string[], groupOf: (fieldId: string) => string | null | undefined): string {

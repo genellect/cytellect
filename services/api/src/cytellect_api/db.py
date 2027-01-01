@@ -1000,6 +1000,10 @@ class Store:
                 .where(revisions.c.id == job["revision_id"])
                 .values(state=state, result_dir=result_dir, outcome=outcome if state == "succeeded" else None)
             )
+            if state == "succeeded" and "adopt" in job["payload"]:
+                from .workspace_selection import adopt_finished
+
+                adopt_finished(c, job, outcome)
         c.execute(
             events.insert().values(
                 id=uid(),

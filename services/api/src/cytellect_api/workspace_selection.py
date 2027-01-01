@@ -5,9 +5,9 @@ from cytellect_analysis.experiment_design import ShortLabel
 from cytellect_analysis.regions import FIELD_EXCLUSION_REASON_MAX, Id, RegionModel
 from fastapi import Depends, HTTPException
 from pydantic import Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from .db import FIELD_ORDER, fields, revisions, rows_by_id, workspace_selections, workspaces
+from .db import FIELD_ORDER, fields, jobs, revisions, rows_by_id, workspace_selections, workspaces
 from .request_body import Checked
 
 Target = Literal["nuclei", "gfp", "ncl", "nucleoli", "nucleoplasm", "cell"]
@@ -202,6 +202,44 @@ def assert_selection(conn, wid, expected):
         raise HTTPException(409, "workspace_selection_changed")
 
 
+def write_selection(conn, wid, updated):
+    if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
+        conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**updated))
+    else:
+        conn.execute(workspace_selections.insert().values(workspace_id=wid, **updated))
+
+
+def adopt_result(conn, wid, fid, rid, over):
+    """Uses this result of an image in the place of one of ``over``: those that whoever wishes it knows of. Where another one is
+    used by now, chosen elsewhere, nothing changes. Returns the selection as it is then."""
+    saved = selection_at(conn, wid)
+    before = next((entry for entry in saved["entries"] if entry["field_id"] == fid), None)
+    if before is None or before["revision_id"] == rid or before["revision_id"] not in over:
+        return saved
+    entry = {**before, "revision_id": rid}
+    update_target_adoption(adopted_revisions(conn, [entry, before]), wid, entry, before)
+    updated = {"version": saved["version"] + 1, "entries": [entry if own is before else own for own in saved["entries"]]}
+    write_selection(conn, wid, updated)
+    return updated
+
+
+def forget_wishes(conn, wid, over):
+    """What is asked for now counts: none of the earlier corrections is used when its measurement ends after it."""
+    waiting = conn.execute(select(jobs.c.id, jobs.c.payload).where(
+        jobs.c.workspace_id == wid, jobs.c.revision_id.in_(over), jobs.c.state.in_(("queued", "running")))).all()
+    for jid, payload in waiting:
+        if "adopt" in payload:
+            conn.execute(update(jobs).where(jobs.c.id == jid).values(payload={key: value for key, value in payload.items() if key != "adopt"}))
+
+
+def adopt_finished(conn, job, outcome):
+    """At the end of an analysis, in the transaction that publishes it: the wish that it be used, unless a later one took its
+    place. An image that could not be measured keeps the result that it has."""
+    wish = conn.execute(select(jobs.c.payload).where(jobs.c.id == job["id"])).scalar_one().get("adopt")
+    if wish and wish["field_id"] in (outcome or {}).get("measured", ()):
+        adopt_result(conn, job["workspace_id"], wish["field_id"], job["revision_id"], wish["over"])
+
+
 def register_workspace_selection_routes(api, store, owner, workspace, touch):
     Owner = Annotated[str, Depends(owner)]
 
@@ -236,8 +274,5 @@ def register_workspace_selection_routes(api, store, owner, workspace, touch):
             for entry, before in changed:
                 update_target_adoption(known, wid, entry, before)
             updated = {"version": body.version + 1, "entries": entries}
-            if conn.execute(select(workspace_selections.c.workspace_id).where(workspace_selections.c.workspace_id == wid)).first():
-                conn.execute(workspace_selections.update().where(workspace_selections.c.workspace_id == wid).values(**updated))
-            else:
-                conn.execute(workspace_selections.insert().values(workspace_id=wid, **updated))
+            write_selection(conn, wid, updated)
             return updated

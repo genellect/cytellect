@@ -79,6 +79,7 @@ from .files import STORAGE_FAULTS
 from .imports import register_import_routes
 from .intake import register_intake_routes
 from .job_results import register_job_result_routes
+from .live_comparison import register_live_comparison_routes
 from .nucleus_tables import register_nucleus_table_routes
 from .openapi import register_contract_schemas
 from .planning import bind_revision_plan, inherit_plan_resolution, register_planning_routes
@@ -94,7 +95,7 @@ from .storage import read_json, write_json
 from .upload_guard import UploadGuardMiddleware
 from .views import FieldView, FileLink, JobView, MasksView, RevisionView, SessionView, WorkspaceView
 from .workspace_runs import register_workspace_run_routes
-from .workspace_selection import register_workspace_selection_routes
+from .workspace_selection import forget_wishes, register_workspace_selection_routes
 
 
 class InviteInput(BaseModel):
@@ -112,6 +113,11 @@ class WorkspaceInput(BaseModel):
         if (self.plan is None) != (self.plan_candidate_id is None):
             raise ValueError("planning_candidate_unavailable")
         return self
+
+
+class WorkspaceTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=100)
 
 
 class RevisionInput(BaseModel):
@@ -373,6 +379,14 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     @api.get("/v1/workspaces/{wid}", response_model=WorkspaceView)
     def get_workspace(wid: str, who: Owner):
         return store.workspace_view(workspace(wid, who))
+
+    @api.patch("/v1/workspaces/{wid}", response_model=WorkspaceView)
+    def rename_workspace(wid: str, body: Checked[WorkspaceTitle], who: Owner):
+        workspace(wid, who)
+        with store.transaction() as c:
+            touch(c, wid)
+            c.execute(update(workspaces).where(workspaces.c.id == wid).values(title=body.title))
+        return store.workspace_view(store.one(workspaces, id=wid))
 
     @api.delete("/v1/workspaces/{wid}")
     def delete_workspace(wid: str, who: Owner):
@@ -850,16 +864,27 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             jid = queue(c, rev["workspace_id"], rid, "export", export_payload(c, rid, include_raw))
         return {"job_id": jid}
 
-    def child_revision(parent, config):
-        rid = uid()
+    def child_revision(parent, config, rid=None, adopt=None):
+        """``rid``: the number that the caller has given it; asked for again, it is the same one. ``adopt``: the image, and the
+        results in whose place this one is used as soon as it is there (workspace_selection.adopt_finished). It says itself what
+        it follows, so another result may have been opened meanwhile."""
         with store.transaction() as conn:
+            made = conn.execute(select(revisions).where(revisions.c.id == rid)).mappings().first() if rid else None
+            if made:
+                if made["parent_id"] != parent["id"] or made["config"].get("region_edit") != config.get("region_edit"):
+                    raise HTTPException(409, "revision_exists")
+                jid = conn.execute(select(jobs.c.id).where(jobs.c.revision_id == rid, jobs.c.kind == "analysis").order_by(jobs.c.created.desc())).scalars().first()
+                return {"revision_id": rid, "job_id": jid}
+            rid = rid or uid()
             w = (
                 conn.execute(select(workspaces).where(workspaces.c.id == parent["workspace_id"]))
                 .mappings()
                 .one()
             )
-            if w["active_revision"] != parent["id"]:
+            if adopt is None and w["active_revision"] != parent["id"]:
                 raise HTTPException(409, "stale_revision")
+            if adopt is not None:
+                forget_wishes(conn, w["id"], adopt["over"])
             touch(conn, w["id"])
             conn.execute(
                 revisions.insert().values(
@@ -872,7 +897,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
                     created=time.time(),
                 )
             )
-            jid = queue(conn, w["id"], rid, "analysis", {}, config)
+            jid = queue(conn, w["id"], rid, "analysis", {} if adopt is None else {"adopt": adopt}, config)
             conn.execute(update(workspaces).where(workspaces.c.id == w["id"]).values(active_revision=rid))
         return {"revision_id": rid, "job_id": jid}
 
@@ -1172,6 +1197,8 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
             "sample-summary.csv": "text/csv",
             "observations.csv": "text/csv",
             "pair-ledger.csv": "text/csv",
+            "positive-limits.csv": "text/csv",
+            "positive-nuclei.csv": "text/csv",
             "unit-ledger.csv": "text/csv",
             "source-fields.csv": "text/csv",
             "excluded-failed-fields.csv": "text/csv",
@@ -1234,6 +1261,7 @@ def create_app(settings: Settings | None = None, *, proposal_credentials=None):
     register_region_partition_routes(api, store, owner, revision, field_record)
     register_channel_gate_routes(api, store, owner, workspace, revision)
     register_common_statistics_routes(api, store, owner, revision, queue, job_record)
+    register_live_comparison_routes(api, store, owner, workspace)
     register_planning_routes(api, owner)
     register_proposal_routes(api, store, settings, owner, workspace, credentials=proposal_credentials)
     register_discussion_routes(api, store, settings, owner, job_record, credentials=proposal_credentials)

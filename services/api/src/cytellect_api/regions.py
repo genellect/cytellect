@@ -21,6 +21,7 @@ from cytellect_analysis.gfp_gate import (
     exploratory_thresholds,
 )
 from cytellect_analysis.images import (
+    LIST_RANGE,
     REDUCED_SIDES,
     beside_pixels,
     open_tiff,
@@ -30,6 +31,7 @@ from cytellect_analysis.images import (
 )
 from cytellect_analysis.import_words import axis_note, reading_lines
 from cytellect_analysis.masks import contours
+from cytellect_analysis.one_colour import known_id
 from cytellect_analysis.pixel_size import field_pixel_size
 from cytellect_analysis.plane_pictures import drawn_as_before, reduction
 from cytellect_analysis.region_contracts import (
@@ -45,6 +47,7 @@ from cytellect_analysis.region_contracts import (
     validate_region_report_policy,
 )
 from cytellect_analysis.region_metadata import region_metadata_child_config
+from cytellect_analysis.regions import Id, RegionModel
 from cytellect_analysis.saved_report import read_report
 from fastapi import Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -71,6 +74,7 @@ from .region_ome import register_region_ome_routes
 from .request_body import Checked
 from .results import require_result, result_file
 from .storage import read_json
+from .workspace_selection import WorkspaceSelection, adopt_result, forget_wishes
 
 
 class RegionFieldView(BaseModel):
@@ -135,8 +139,7 @@ def require_gfp_gate_source(rev, selection):
     snapshot = rev["config"].get("field_snapshot", {})
     if set(gate.control_field_ids) - set(snapshot):
         raise HTTPException(422, "gfp_gate_unknown_control_field")
-    if any(all(channel.get("channel_id") != gate.gfp_channel_id for channel in field["image_info"].get("channels", []))
-           for field in snapshot.values()):
+    if not any(known_id(gate.gfp_channel_id, field["image_info"].get("channels", [])) for field in snapshot.values()):
         raise HTTPException(422, "gfp_gate_channel_unknown")
 
 
@@ -207,6 +210,23 @@ def outlines(store, path):
         labels = np.load(path, allow_pickle=False, mmap_mode="r")
         by = reduction(labels.shape)
         return contours(labels, int(1.4 * by) if by > 1 else 1)
+
+
+KnownResults = Annotated[list[Id], Field(min_length=1, max_length=1000)]
+
+
+class RegionEditRequest(RegionMaskEdit):
+    """A correction of outlines. The page that asks for it may be gone before it is measured: with ``adopt_over`` the result is
+    used as soon as it is there, in the place of any of these results of the image, and with ``revision_id``, a number that the
+    page gives it, the same request sent twice is one correction. Neither is part of its record."""
+    revision_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")] | None = None
+    adopt_over: KnownResults | None = None
+
+
+class RegionAdoption(RegionModel):
+    """An earlier result of an image is used again, in the place of any of ``over``."""
+    field_id: Id
+    over: KnownResults
 
 
 def register_region_routes(api, store, settings, owner, workspace, revision,
@@ -433,6 +453,8 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                     return Response(png, media_type="image/png", headers={
                         PREVIEW_DISPLAY_HEADER: original_display.model_dump_json(),
                     })
+        if size == "small" and (low, high) == (0, 100):
+            low, high = LIST_RANGE
         shown = "outline" if plane == "outline" and channel_id in info.outline_arrays else "channel"
         if not store.files.field_has(f["workspace_id"], fid, f"{shown}-{channel_id}.npy"):
             raise HTTPException(404, "field_not_found")  # read in another way since, and no result was made with it
@@ -571,7 +593,7 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
                                         "confirmed_channel_ids": config.get("confirmed_channel_ids", [])}})
 
     @api.post("/v1/revisions/{rid}/region-edits", status_code=202)
-    def edit(rid: str, body: Checked[RegionMaskEdit], who: Owner):
+    def edit(rid: str, body: Checked[RegionEditRequest], who: Owner):
         parent = region_revision(rid, who)
         require_result(store, parent)
         if body.field_id not in parent["config"]["field_ids"]:
@@ -585,8 +607,17 @@ def register_region_routes(api, store, settings, owner, workspace, revision,
             if metadata.get("mask_revision_id") != body.expected_mask_revision_id:
                 raise HTTPException(409, "stale_region_mask")
         config = {k: v for k, v in parent["config"].items() if k not in ("region_edit", "region_metadata_edit", "channel_annotation_edit", "calibration_edit")}
-        config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json"))
-        return child_revision(parent, config)
+        config.update(reuse_revision=rid, region_edit=body.model_dump(mode="json", exclude={"revision_id", "adopt_over"}))
+        return child_revision(parent, config, body.revision_id,
+                              None if body.adopt_over is None else {"field_id": body.field_id, "over": [*body.adopt_over]})
+
+    @api.post("/v1/revisions/{rid}/adopt", response_model=WorkspaceSelection)
+    def adopt(rid: str, body: Checked[RegionAdoption], who: Owner):
+        rev = region_revision(rid, who)
+        with store.transaction() as conn:
+            touch(conn, rev["workspace_id"])
+            forget_wishes(conn, rev["workspace_id"], body.over)
+            return adopt_result(conn, rev["workspace_id"], body.field_id, rid, body.over)
 
     @api.post("/v1/revisions/{rid}/region-reconfigure", status_code=202)
     def reconfigure(rid: str, body: Checked[RegionAnalysisRequest], who: Owner):

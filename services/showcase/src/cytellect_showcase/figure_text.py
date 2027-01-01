@@ -165,7 +165,7 @@ class PublishedDrawings:
 def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     from cytellect_analysis.common_statistics_figures import PUBLICATION_VERSIONS
 
-    if item["figure"].get("common_statistics_figure_version") not in PUBLICATION_VERSIONS:
+    if (version := item["figure"].get("common_statistics_figure_version")) not in PUBLICATION_VERSIONS:
         return None
     import matplotlib
 
@@ -175,6 +175,7 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     from cytellect_analysis.figure_images import image_channels, recorded_legend_sentence
     from cytellect_analysis.figure_legend import association_legend, comparison_legend
     from cytellect_analysis.figure_style import rc
+    from cytellect_analysis.older_results import as_before, in_the_words_of, latest_time_of
     from cytellect_analysis.publication_figure import draw_association, draw_comparison
     from pydantic import TypeAdapter
 
@@ -182,12 +183,13 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
     canonical.pop("figure", None)
     canonical.pop("source_job_id", None)
     canonical["spec"]["plot"] = item["plot"]
-    canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
+    with as_before(latest_time_of(result)):
+        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     plot: dict = canonical["spec"]["plot"]
     order = plot.get("group_order") or canonical["spec"]["conditions"]
     presentation = item["figure"]["presentation"]
     style = item["figure"]["style"]
-    with plt.rc_context(rc(style["font_size_pt"])):
+    with plt.rc_context(rc(style["font_size_pt"])), in_the_words_of(version):
         figure, axes = plt.subplots(figsize=(style["width_inches"], style["height_inches"]))
         try:
             if canonical["analysis_kind"] == "region-association":
@@ -197,7 +199,7 @@ def legend(result: dict, item: dict) -> tuple[str, list[str]] | None:
             if images := item["figure"].get("images"):
                 _, _, names = image_channels(canonical)
                 panels = ["a, " + recorded_legend_sentence(images, names), "b,"]
-            return comparison_legend(canonical, order, drawn, presentation, panels)
+            return comparison_legend(canonical, order, drawn, panels)
         finally:
             plt.close(figure)
 

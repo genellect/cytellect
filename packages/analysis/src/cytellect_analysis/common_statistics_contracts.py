@@ -13,10 +13,19 @@ from pydantic import (
     model_validator,
 )
 
+from .brightness import BrightnessDecision
 from .contracts import PlotSpec
-from .descriptive_contracts import CompartmentMissingSummary, RegionSelection, _omit_default
+from .descriptive_contracts import (
+    CompartmentMissingSummary,
+    OtherStain,
+    RegionSelection,
+    _omit_default,
+    positive_nuclei_of,
+)
 from .experiment_strata import StratumRecord
 from .group_comparison_contracts import ComparisonEstimates, ComparisonSelection
+from .older_results import brightness_decided
+from .positive_nuclei_contracts import PositiveDecision
 from .region_comparison_contracts import (
     AcquisitionRecords,
     AcquisitionReview,
@@ -46,7 +55,7 @@ class FigurePresentation(RegionModel):
     # Representative images beside the quantification (panel a), one field per condition.
     composition: Literal["quantification", "images-quantification"] = "quantification"
     # The researcher's field for a condition; an omitted condition uses the rule (closest to the mean of runs).
-    image_fields: dict[Annotated[str, Field(min_length=1, max_length=80)],
+    image_fields: dict[Annotated[str, Field(min_length=1, max_length=200)],
                        Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=dict, max_length=30)
     outlines: bool = True
 
@@ -98,6 +107,8 @@ class RegionComparisonRequestV2(RegionComparisonRequest):
         if (self.version == "2.1.0") != (self.acquisition_review.basis == "file-records"):
             raise ValueError("explicit_confirmation_required")
         recorded_request(self, self.test != "none")
+        if positive_nuclei_of(self.selection) is not None:
+            raise ValueError("positive_nuclei_comparison_3_required")
         if self.estimates is not None and (len(self.conditions) != 2 or len(self.comparison_family.contrasts) != 1):
             raise ValueError("comparison_estimates_single_contrast_required")
         if self.test == "none":
@@ -191,6 +202,9 @@ class RegionComparisonRequestV3(RegionModel):
             raise ValueError("region_comparison_condition_scope_mismatch")
         if any(not value.strip() or any(ord(char) < 32 for char in value) for value in self.conditions):
             raise ValueError("region_comparison_invalid_text")
+        if self.selection.metric.endswith("_corrected") and brightness_decided():
+            # Whether the background is subtracted follows from all compared images (brightness.py), not from the request.
+            raise ValueError("comparison_brightness_named_by_its_measure")
         if self.plot.group_order and (set(self.plot.group_order) != groups or len(self.plot.group_order) != len(groups)):
             raise ValueError("group_order_must_match_groups")
         return self
@@ -199,7 +213,7 @@ class RegionComparisonRequestV3(RegionModel):
 class PValueState(RegionModel):
     """Whether the comparison has a p value, and if not why."""
     shown: bool
-    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs",
+    reason: Literal["one_group", "one_unit", "units_needed", "none_chosen", "no_variation", "settings_differ", "storage_differs", "nuclear_stains_differ",
                     "threshold_types_differ", "pixel_sizes_differ"] | None = None
     # Two experiments per group would give a p value that is not shown now; the researcher can ask for it.
     from_two: bool = False
@@ -210,20 +224,26 @@ class ComparisonNote(RegionModel):
 
     ``groups_not_tested``: the ``conditions`` have too few experiments or animals, whatever else withholds their p value.
     ``threshold_types_differ``: images that share the threshold of a gate hold different types of numbers, so that nothing is compared.
-    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
+    ``storage_differs`` (the images hold other types of numbers, such as 8 and 16 bits, or fractions), ``nuclear_stains_differ`` (the brightness of the nuclei is that of
+    different stains), ``settings_differ``, ``pixel_sizes_differ``: the ``conditions`` were taken in another way than
     the control, or than other groups, and no p value compares them with these (``acquisition.differences`` has the pairs).
     ``settings_differ_in_units`` (within the ``units``), ``settings_differ_in_part`` and ``pixel_sizes_differ_in_part``: only a
     part differs, and they are compared.
     ``not_recorded``: the files of the ``conditions`` do not say how they were taken, those of other groups do.
     ``units_not_compared``: these experiments hold no value of a group that they are compared with; n and the mean are without
-    them (``compared`` of their unit is false)."""
+    them (``compared`` of their unit is false).
+    ``one_population``: the nuclei of the ``units`` (without them: of every experiment) do not divide into positive and
+    negative ones, and ``limit_from`` says where their limit is from. ``exported_pictures``: so many ``fields`` are pictures
+    made for looking at, whose brightness may have been changed. ``exposure_differs``: the ``units`` were taken with another
+    exposure than the others; what the brightness does about it is in ``BrightnessDecision``."""
     code: Literal["one_unit", "units_needed", "groups_not_tested", "no_variation", "units_not_compared", "units_without_value", "images_without_unit",
-                  "threshold_types_differ", "storage_differs", "settings_differ", "settings_differ_in_units", "settings_differ_in_part", "pixel_sizes_differ", "pixel_sizes_differ_in_part",
-                  "days_differ", "not_recorded", "without_pixel_size"]
+                  "one_population", "threshold_types_differ", "storage_differs", "nuclear_stains_differ", "settings_differ", "settings_differ_in_units", "settings_differ_in_part",
+                  "exported_pictures", "exposure_differs", "pixel_sizes_differ", "pixel_sizes_differ_in_part", "days_differ", "not_recorded", "without_pixel_size"]
     conditions: list[str] = Field(default_factory=list)
     units: list[str] = Field(default_factory=list)
     needed: int | None = None
     fields: int | None = None
+    limit_from: Literal["other_units", "control", "negatives"] | None = None
 
 
 class ChangeSize(RegionModel):
@@ -237,13 +257,18 @@ class ChangeSize(RegionModel):
     high: FiniteFloat | None = None
 
 
+MeanMissing = Literal["values_on_different_scales"]
+
+
 class ComparedChange(RegionModel):
     """What changes from group b to group a, whether or not it is tested, over the values that are compared: ``mean_a`` and
     ``mean_b`` are their plain means. The figure can show others: a group can have further experiments."""
     group_a: str
     group_b: str
-    mean_a: FiniteFloat
-    mean_b: FiniteFloat
+    mean_a: FiniteFloat | None
+    mean_b: FiniteFloat | None
+    # Why a mean is absent: the images behind its values hold different types of numbers. ``change`` compares them by ratios all the same.
+    mean_missing_reason: MeanMissing | None = Field(default=None, exclude_if=_omit_none)
     # None where the images of the two were taken differently: the values cannot be compared.
     change: ChangeSize | None
     # The third group that joins the two, where too few experiments hold both; else empty.
@@ -251,8 +276,11 @@ class ComparedChange(RegionModel):
 
 
 class LeftOutUnit(RegionModel):
-    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared."""
-    unit: str
+    """An experiment (or animal) of which the researcher left images out, and how many of its images are compared. It can hold
+    several groups, so its group is not named. ``unit`` None: images of a group (``condition``) whose experiment is not known;
+    without either, images of which nothing is known."""
+    unit: str | None
+    condition: str | None = Field(default=None, exclude_if=_omit_none)
     images: int
     kept: int
 
@@ -268,16 +296,34 @@ class NucleusDetector(RegionModel):
 class ComparisonRecord(RegionModel):
     """What the saved analysis knows about how the compared values came about, for the legend and Methods."""
     left_out: list[LeftOutUnit]
-    # Images whose outlines were corrected by hand, among the ``images`` compared.
-    corrected: int
+    # Whether these are all: only a set of results is made of every image of the workspace that was not left out. Not where images
+    # of groups that are not in the figure were left out too. None in results that were saved before this was told.
+    left_out_complete: bool | None = Field(default=None, exclude_if=_omit_none)
+    # Images whose outlines were corrected by hand, among the ``images`` compared; None where the history of one is not known.
+    corrected: int | None
     images: int
     detector: NucleusDetector | None
+
+
+class WithoutOtherSettings(RegionModel):
+    """What the wanted differences would be without the ``units`` in which groups were taken with other settings than others
+    (``other_settings`` of a unit: drawn hollow). A difference that they leave no value for is absent."""
+    units: list[str]
+    changes: list[ComparedChange]
 
 
 class RegionComparisonResultV3(RegionComparisonResultV2):
     region_comparison_version: Literal["3.0.0"] = "3.0.0"  # type: ignore[assignment]
     spec: RegionComparisonRequestV3  # type: ignore[assignment]
+    # How the brightness was compared; None for a measure that reads no stain. The ledger of the observations keeps the
+    # measured value (``measured``) beside the compared one (``value``).
+    brightness: BrightnessDecision | None = None
+    # The limits of the positive nuclei, when these follow from the brightness of all nuclei (positive-nuclei/1.0.0), and every
+    # nucleus with its measured and its compared brightness and on which side of its limit it lies.
+    positive: PositiveDecision | None = None
+    nucleus_ledger: list[dict[str, Any]] = Field(default_factory=list)
     changes: list[ComparedChange]
+    without_other_settings: WithoutOtherSettings | None = None
     record: ComparisonRecord | None = None
     p_value: PValueState
     # In the order in which they matter; the screen shows the first two.
@@ -375,6 +421,8 @@ class RegionAssociationResult(RegionModel):
     counts: list[dict[str, Any]]
     missingness: list[dict[str, Any]]
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Present only for a cohort of one declared stratum (experiment design 1.1.0).
     stratum: StratumRecord | None = Field(default=None, json_schema_extra=_omit_default)
 

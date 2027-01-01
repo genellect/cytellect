@@ -128,6 +128,24 @@ def test_versions_review_statistics_export_and_private_downloads(tmp_path):
     assert not app.state.store.rows(revisions, workspace_id=wid)
 
 
+def test_an_analysis_is_renamed_by_its_owner_alone(tmp_path):
+    client, app, _ = authenticated(tmp_path)
+    made = client.post("/v1/workspaces", json={"title": "20240512"}, headers=HEADERS).json()
+    route = f"/v1/workspaces/{made['id']}"
+    renamed = client.patch(route, json={"title": "  阻害剤、3 回目 "}, headers=HEADERS)
+    assert renamed.status_code == 200 and renamed.json()["title"] == "阻害剤、3 回目"
+    assert client.get("/v1/workspaces").json()[0]["title"] == client.get(route).json()["title"] == "阻害剤、3 回目"
+    for wrong in ({"title": "   "}, {"title": "x" * 101}, {}, {"title": "a", "owner": "somebody"}):
+        assert client.patch(route, json=wrong, headers=HEADERS).status_code == 422
+    second = TestClient(app)
+    assert second.patch(route, json={"title": "theirs"}, headers=HEADERS).status_code == 401
+    second.post("/v1/invitations/redeem", json={"token": app.state.store.invite()}, headers=HEADERS)
+    assert second.patch(route, json={"title": "theirs"}, headers=HEADERS).status_code == 404
+    assert client.get(route).json()["title"] == "阻害剤、3 回目"
+    assert client.delete(route, headers=HEADERS).status_code == 200
+    assert client.patch(route, json={"title": "gone"}, headers=HEADERS).status_code == 404
+
+
 def test_failed_field_cannot_be_silently_omitted_and_exclusion_is_versioned(tmp_path):
     client, app, settings = authenticated(tmp_path)
     wid, fids, rid, config = demo(client, app, settings)

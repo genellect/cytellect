@@ -17,7 +17,7 @@ planes, which their largest values show.
 """
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import median
 from typing import TYPE_CHECKING, Any
@@ -202,12 +202,22 @@ def unknown_among(rows: Iterable[Mapping[str, Any]], key: str) -> dict[str, int]
     return {"saturation_unknown_nuclei": count} if count else {}
 
 
-def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channel_id: str) -> list[dict[str, Any]]:
-    """How many of the regions of a result have saturated pixels in this colour, for each condition. Empty when none has. A nucleus
+def by_condition(selected: Iterable[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Any]], channels: Mapping[str, str]) -> list[dict[str, Any]]:
+    """How many of the regions of a result have saturated pixels in this colour (``channels``: its ID in every field), for each condition. Empty when none has. A nucleus
     without nucleoplasm is in no table and has none."""
+    return counted_by_condition(selected, saturated_regions(tables, channels))
+
+
+def saturated_regions(tables: Mapping[str, Mapping[str, Any]], channels: Mapping[str, str]) -> dict[tuple[str, int], bool | None]:
+    """The regions that have saturated pixels in this colour (True), and those of which nobody can know it (None)."""
+    return {(fid, row["region_id"]): state for fid, table in tables.items() for row in table["rows"]
+            if row["channel_id"] == channels.get(fid) and (state := saturated(row)) is not False}
+
+
+def counted_by_condition(selected: Iterable[Mapping[str, Any]], said: Mapping[tuple[str, int], bool | None]) -> list[dict[str, Any]]:
+    """``by_condition`` from the ``saturated_regions`` of the tables."""
     if not said_now():
         return []
-    said = {(fid, row["region_id"]): saturated(row) for fid, table in tables.items() for row in table["rows"] if row["channel_id"] == channel_id}
     counts: dict[Any, dict[str, Any]] = {}
     for one in selected:
         count = counts.setdefault(one.get("condition"), {"condition": one.get("condition"), "regions": 0, "saturated": 0, "unknown": 0})
@@ -222,18 +232,20 @@ def warnings_of(counts: Collection[Mapping[str, Any]]) -> list[str]:
     return [code for code, key in ((SATURATED, "saturated"), (UNKNOWN, "unknown")) if any(count[key] for count in counts)]
 
 
-def methods_lines(selection: Mapping[str, Any] | None) -> list[str]:
-    """What a figure's Methods and legend say about the saturated regions of a saved result; nothing where it has none."""
-    counts = (selection or {}).get("saturation") or []
+def methods_lines(selection: Mapping[str, Any] | None, order: Sequence[str] = (), nouns: str = "regions") -> list[str]:
+    """What a figure's Methods and legend say about the saturated regions of a saved result; nothing where it has none. ``order``: the
+    groups as they stand in a figure from 2.2.0 on, which names only those that have some; ``nouns``: what its points are."""
+    place = {group: index for index, group in enumerate(order)}
+    counts = sorted((selection or {}).get("saturation") or [], key=lambda count: place.get(count["condition"], len(place)))
 
     def said(key: str) -> str:
-        return ", ".join(f"{count[key]:,} of {count['regions']:,} regions ({count[key] / count['regions']:.1%})"
-                         + (f" of {count['condition']}" if count["condition"] else "") for count in counts if count["regions"])
+        return ", ".join(f"{count[key]:,} of {count['regions']:,} {nouns} ({count[key] / count['regions']:.1%})"
+                         + (f" of {count['condition']}" if count["condition"] else "") for count in counts if count["regions"] and (count[key] or not order))
 
     lines = []
     if any(count["saturated"] for count in counts):
         lines.append(f"Saturated pixels, which hold the largest value that the detector or the file could give, lie in {said('saturated')}. "
-                     "These regions are included; their intensities are too low by an unknown amount.")
+                     f"These {nouns} are included; their intensities are too low by an unknown amount.")
     if any(count["unknown"] for count in counts):
         lines.append(f"Whether pixels are saturated is unknown for {said('unknown')}: their values were calculated after the image was "
                      "taken, which can hide the limit of the detector.")

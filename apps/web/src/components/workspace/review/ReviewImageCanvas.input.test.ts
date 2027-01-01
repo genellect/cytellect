@@ -55,3 +55,30 @@ describe("review image input while its image is redrawn", () => {
     expect(remove().disabled).toBe(true);
   });
 });
+
+describe("the regions as one stop for the Tab key", () => {
+  const contours = [{id: 5, points: square(0)}, {id: 2, points: square(20)}, {id: 9, points: square(40)}];
+  const region = (id: number) => host.querySelector<SVGElement>(`[data-region="${id}"]`)!, inTurn = () => [...host.querySelectorAll('[data-region][tabindex="0"], [tabindex="0"]')].map(own => own.getAttribute("data-region"));
+  const press = (key: string) => act(() => {document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));});
+  it("goes from region to region with the arrow keys, and chooses the one it comes to", () => {
+    let selected: number | undefined;
+    const show = () => draw({contours, selected, oneStop: true, onSelect: id => {selected = id;show();}});
+    show();loadImage();
+    expect(inTurn()).toEqual(["5"]);
+    region(5).focus();press("ArrowRight");
+    expect([selected, document.activeElement]).toEqual([2, region(2)]);
+    press("ArrowRight");press("ArrowRight");press("ArrowDown");
+    expect([selected, document.activeElement]).toEqual([9, region(9)]);expect(inTurn()).toEqual(["9"]);
+  });
+  it("goes on to the region beside the one that is deleted", async () => {
+    let left = contours, selected: number | undefined = 9;
+    const show = () => draw({contours: left, selected, oneStop: true, onSelect: id => {selected = id;show();}, onDelete: async id => {left = left.filter(own => own.id !== id);selected = undefined;show();}});
+    show();loadImage();region(9).focus();
+    await act(async () => {document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {key: "Delete", bubbles: true, cancelable: true}));});
+    expect(document.activeElement).toBe(region(2));expect(inTurn()).toEqual(["2"]);
+  });
+  it("leaves every region a stop where the screen does not ask for it", () => {
+    draw({contours});
+    expect(inTurn()).toEqual([null, "5", "2", "9"]);
+  });
+});

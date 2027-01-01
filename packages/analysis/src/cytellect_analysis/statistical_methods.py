@@ -1,6 +1,7 @@
 """Versioned prose from saved facts; never calculate or change scientific results."""
 from __future__ import annotations
 
+from collections import Counter
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -8,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from .import_words import methods_lines, summed
 from .nuclear_features import SHAPE_METRICS, is_feature, reads_no_stain
 from .nuclear_features import methods_lines as feature_methods_lines
+from .one_colour import of_all, provenance_of
 from .saturation import methods_lines as saturation_lines
 
 
@@ -139,6 +141,15 @@ def _automatic_background(result, metric, fields, channel_id):
     return lines
 
 
+def _raw_background(fields):
+    """What is known of the background of raw values: nothing, or its level since policy 1.3.0."""
+    from .background_level import ALGORITHM, PROTOCOL_VERSION
+
+    found = {(entry.get("background") or {}).get("algorithm") == ALGORITHM for field in fields for entry in field["channel_provenance"]}
+    return (f"The level of the background was recorded for every field and channel ({ALGORITHM} {PROTOCOL_VERSION}) and is not subtracted "
+            "from these values." if found == {True} else "Background was not established; corrected intensities are missing.")
+
+
 def _measurement(result, version="1.0.0"):
     source, metric, fields = result["source_kind"], result["metric"], result["source_fields"]
     if not fields:
@@ -181,17 +192,20 @@ def _measurement(result, version="1.0.0"):
                      "in original image coordinates defined the measured regions; an object ID does not establish a biological cell.")
         channel_id = result["spec"]["selection"].get("channel_id")
         if channel_id is not None:
-            identities = set()
+            identities = list[dict]()
             for field in fields:
-                channels = [entry["channel"] for entry in field["channel_provenance"]
-                            if entry["channel"]["channel_id"] == channel_id]
-                if len(channels) != 1:
+                read = provenance_of(field, channel_id)
+                if read is None:
                     raise ValueError("statistical_methods_source_invalid")
-                identities.add((channels[0]["label"], channels[0].get("stain")))
-            if len(identities) != 1:
-                raise ValueError("statistical_methods_source_invalid")
-            label, stain = next(iter(identities))
-            lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}.")
+                identities.append(read["channel"])
+            named = of_all(identities)
+            label, stain = named["label"], named.get("stain")
+            own = Counter(field["measured_channel_id"] for field in fields if field.get("measured_channel_id"))
+            if len(own) and sum(own.values()) == len(fields):  # asked for by its name
+                channel_id = own.most_common(1)[0][0]
+                del own[channel_id]
+            others = "".join(f", in {count} image{'' if count == 1 else 's'} {cid}" for cid, count in sorted(own.items()))
+            lines.append(f"Measured channel: {label}; stain: {stain or 'not recorded'}; recorded channel ID: {channel_id}{others}.")
         automatic = "automatic_background" in modes
         if automatic:
             lines.extend(_automatic_background(result, metric, fields, channel_id))
@@ -200,14 +214,13 @@ def _measurement(result, version="1.0.0"):
             if input_modes == {"display-rgb"}:
                 lines.append("Raw-intensity protocol 3.0.0 used display-RGB transform 1.0.0: max(R,G,B), "
                              "ignoring alpha, at original resolution. Values are display codes, not acquired raw fluorescence. "
-                             "Acquisition LUTs, clipping and gamma cannot be reversed. "
-                             "Background was not established; corrected intensities are missing.")
+                             "Acquisition LUTs, clipping and gamma cannot be reversed. " + _raw_background(fields))
             elif len(input_modes) > 1 and not reads_no_stain(metric):
                 raise ValueError("statistical_methods_source_invalid")
             else:
                 lines.append("Raw-intensity protocol 3.0.0 measured "
                              + ("the sum along Z of the original pixels" if any(summed(field.get("image_info")) for field in fields) else "original pixels")
-                             + ". Background was not established; corrected intensities are missing.")
+                             + ". " + _raw_background(fields))
         if "area_only" in modes:
             summary_geometry = (result["spec"]["selection"]["source"] in ("field-summary", "compartment-summary")
                                 and metric in ("nucleus_count", "nucleus_density_per_mm2", "nucleolar_area_px",

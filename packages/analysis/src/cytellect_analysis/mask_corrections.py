@@ -1,6 +1,6 @@
 """Manual mask edits of the measured region set, counted from saved provenance only.
 
-Every edit is an immutable child revision whose `RegionMaskEdit` is appended to the
+An immutable child revision holds one edit or several, and every `RegionMaskEdit` is appended to the
 field's provenance history (generic-regions.md). The label operations are fixed:
 add and split create exactly one label, merge keeps the smallest of its labels,
 delete removes its labels and replace redraws one label; empty polygons are
@@ -60,7 +60,7 @@ def _field(fid, table, mask, history, region_set_id):
     if initial_regions < 0:
         raise _mismatch()
     return {**row, "status": "recorded", "initial_source": initial.get("source"),
-            "initial_revision_id": initial["revision_id"], "edit_revision_ids": [rid for rid, _ in edits],
+            "initial_revision_id": initial["revision_id"], "edit_revision_ids": list(dict.fromkeys(rid for rid, _ in edits)),
             "operations": {name: operations[name] for name in OPERATIONS}, "initial_regions": initial_regions,
             "added_regions": operations["add"], "redrawn_regions": operations["replace"],
             "deleted_regions": deleted, "split_regions": operations["split"], "merged_regions": merged}

@@ -12,6 +12,12 @@ from typing import Any
 FOR_A_SCREEN = frozenset({"TIFF", "PNG", "JPEG", "BMP", "GIF", "WEBP"})
 
 
+def for_a_screen(reading: Mapping[str, Any]) -> bool:
+    """Whether an image is a picture that was made for looking at: one of red, green and blue in a format of pictures, or any
+    JPEG. Its values may have been changed when it was written, and differently from image to image."""
+    return reading.get("format") == "JPEG" or bool(reading.get("exported")) and reading.get("format") in FOR_A_SCREEN
+
+
 def _number(value: float) -> str:
     return f"{value:.3g}" if abs(value) < 1000 else f"{value:,.0f}"
 
@@ -91,6 +97,8 @@ def reading_lines(reading: Mapping[str, Any]) -> list[str]:
         lines.append(f"透過光：{'、'.join(told)}" if told else "透過光の画像を含む")
     if not reading.get("bright_ground") and any(one.get("matched") == "shade" for one in colours):
         lines.append("染色の名前ではなく、表示の色（緑など）で、ほかの画像と色をそろえた")
+    if any(one.get("matched") == "nuclear" for one in colours):
+        lines.append("核の染色の名前がほかの画像と違う。同じ核の色として扱う")
     if _by_position(reading):
         lines.append("色の名前の記録がないため、ほかの画像と、色の並びの順でそろえた")
     elif _without_a_name(reading):

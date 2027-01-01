@@ -1,10 +1,14 @@
 """Where a figure puts the dot of every nucleus. The positions are held to their plain definition, bit for bit: a saved
 figure drawn again, or replayed from an export, must be the same drawing. The numbers are made up (合成の数値)."""
+import json
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 from cytellect_analysis.figure_layout import beeswarm
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def by_definition(values, dx, dy):
@@ -51,3 +55,11 @@ def test_a_group_of_fifty_thousand_nuclei_is_placed_in_seconds():
     start = time.process_time()
     offsets = beeswarm(values, dx=.02, dy=86_000 / 170, half_width=.3)
     assert time.process_time() - start < 20 and np.abs(offsets).max() <= .3 + 1e-12
+
+
+def test_the_screen_and_the_saved_figure_share_these_places():
+    """The screen places its points by the same rule in its own language (apps/web/src/lib/flow/beeswarm.ts). Its test reads the same file:
+    whoever changes the rule on one side sees the other."""
+    for case in json.loads((ROOT / "fixtures/beeswarm-places.json").read_text(encoding="utf-8"))["cases"]:
+        places = beeswarm(case["values"], dx=case["dx"], dy=case["dy"], half_width=case["half"])
+        assert np.abs(places - case["offsets"]).max() < 1e-6, case["name"]

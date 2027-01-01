@@ -31,7 +31,7 @@ from .db import (
 from .field_results import field_results
 from .mask_dependencies import can_rebind_compartment
 from .outcomes import ensure_outcomes
-from .region_enqueue import RunContext, enqueue_region
+from .region_enqueue import RunContext, enqueue_region, raw_version_of
 from .request_body import Checked
 from .workspace_selection import adopted_revisions, revision_target, selection_at, update_target_adoption
 
@@ -142,11 +142,15 @@ def same_detection_spec(current, snapshot):
     a measure leaves detection and measurement unchanged, so a run's candidates stay adoptable and reusable after it;
     a difference in any other item refuses them. Content decides, not the version number: a save that changes
     nothing else keeps them too. Neither does the version of the stains: those of a run's own fields are compared
-    themselves (`same_for_fields`)."""
+    themselves (`same_for_fields`). Which version measures raw values follows from what the analysis holds
+    (region_enqueue.raw_version_of), so of the measurement only its kind counts."""
     if not current or not snapshot:
         return False
     apart = {*READING_ONLY, "channel_assignment_version"}
-    return {k: v for k, v in current.items() if k not in apart} == {k: v for k, v in snapshot.items() if k not in apart}
+
+    def content(spec):
+        return {k: v for k, v in spec.items() if k not in apart} | {"measurement": (spec.get("measurement") or {}).get("mode")}
+    return content(current) == content(snapshot)
 
 
 def rows_by_field(selection) -> dict[str, dict]:
@@ -334,6 +338,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
         adopted = rows_by_field(run["selection_snapshot"])
         earlier = cache(lambda: _earlier_steps(conn, run))
         scale = cache(lambda: nuclear_scale_of(conn, wid) or settings.nuclear_scale)
+        raw = cache(lambda: raw_version_of(conn, wid))
         # Settings a step's request does not read are left out: the design and the statistics name every field.
         settings_read = {key: value for key, value in run["spec_snapshot"].items() if key not in READING_ONLY}
         backgrounds = settings_read.pop("backgrounds", None) or {}
@@ -362,7 +367,7 @@ def _advance_run(store, settings, conn, run, queued, per_workspace, in_all) -> b
                 record(step, state="failed", error="analysis_run_image_gone")
                 continue
             specification = {**settings_read, "backgrounds": {fid: backgrounds[fid]} if fid in backgrounds else {}}
-            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, specification, context,
+            _start_step(store, settings, conn, run, step, preceding, adopted.get(fid, {}), earlier, scale, raw, specification, context,
                         position[fid], record, lambda: queued.update({wid: queued.get(wid, 0) + 1}))
     terminal = all(step["state"] in DONE for step in steps)
     state = (
@@ -465,7 +470,7 @@ def _earlier_steps(conn, run) -> Callable[[str, str], Iterator[dict]]:
     return finished
 
 
-def _start_step(store, settings, conn, run, step, preceding, entry, earlier, scale, specification, context, position, record,
+def _start_step(store, settings, conn, run, step, preceding, entry, earlier, scale, raw, specification, context, position, record,
                 entered_queue) -> None:
     """Takes over a result that answers the step's request, or queues its analysis."""
     from .run_recipes import build_run_request
@@ -484,7 +489,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
         )
         if step.get("purpose") == "preview" and pending_background:
             specification = {**specification, "settings": {**specification["settings"], "background": "raw"},
-                             "measurement": {"version": "1.1.0", "mode": "raw_intensity"}, "backgrounds": {},
+                             "measurement": None, "backgrounds": {},
                              "confirmed_channel_ids": []}
             step["background_pending"] = True
         request = build_run_request(
@@ -494,6 +499,7 @@ def _start_step(store, settings, conn, run, step, preceding, entry, earlier, sca
             parents,
             step_assignments(run["assignments_snapshot"], step),
             scale(),
+            raw(),
         )
         existing = parents.get(step["target"])
 

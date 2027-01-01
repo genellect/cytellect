@@ -14,7 +14,7 @@ import {behind, contents, isWanted, measuresIt, reading, truthOf, wrongs} from "
 import {NeverAtRest, checked, together} from "./flow-shape.mjs";
 
 /** The screens that can be measured, by the names that scripts/flow_yardsticks.py gives them. */
-const SCREENS = {workspace: () => import("./flow-screen.mjs")};
+const SCREENS = {workspace: () => import("./flow-screen.mjs"), flow: () => import("./flow-view.mjs")};
 /** No way leads on. */
 export class Stop extends Error {constructor(why, says) {super(says);this.why = why;}}
 const stem = path => path.replaceAll("\\", "/").split("/").at(-1).replace(/\.ome\.tiff?$|\.[^.]+$/i, "");
@@ -77,8 +77,10 @@ export async function research(task, open, {note = () => {}, picture = async () 
     await screen.add();
   }
 
-  /** Puts the images into their groups and runs, by the way with the fewest operations that the side knows. */
+  /** Puts the images into their groups and runs: with the researcher's own table where there is one and the screen takes it; what is
+   * wrong after that by hand, by the way with the fewest operations that the side knows. */
   async function correct(all) {
+    if (experiment.table && screen.paste && first("pasted") && await screen.paste(experiment.table.rows)) return;
     if (!first("corrected")) throw new Stop("groups", "群と実験回を直しても、合わない");
     const own = all.map(image => contents(image, truth)).filter(({holds}) => holds.length), names = groupNames(experiment), runs = reading(experiment, all, truth).runs === "right";
     if (own.some(({holds, joined}) => holds.length > 1 && !joined)) throw new Stop("groups", "1 枚の画像に何匹も入っていて、分ける操作がない");
@@ -107,7 +109,7 @@ export async function research(task, open, {note = () => {}, picture = async () 
     }
     if (experiment.groups.length > 2) throw stop();
     await screen.fresh();await screen.grid(experiment.groups, units);
-    for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);await add(await screen.look());}
+    for (const {row, column, folder} of cells) {await screen.chooseCell(row, column, folder);const now = await screen.look();if (now.now === "list") await add(now);else refuse("left", now.left);}
     await screen.toImages();
   }
 

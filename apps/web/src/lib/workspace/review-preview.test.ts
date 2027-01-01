@@ -4,7 +4,7 @@ vi.mock("../showcase", () => ({showcaseActive: () => calls.demo}));
 vi.mock("../api", () => ({API: "http://localhost:8000", CLOUD_MODE: false, get API_CONFIGURED() {return !calls.demo;}, request: calls.request, post: calls.post,
   fetchBlob: vi.fn(), fetchPrivateResponse: calls.preview, errorCodeMessage: (value: string) => value,
   ApiError: class extends Error {constructor(public code: string, public status: number) {super(code);}}}));
-import {loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
+import {listChannel, loadReviewPreview, readListImage, releaseReviewPreview} from "./review-preview";
 
 const nuclear = {id: "region-2d", version: "1.7.0", source: "stardist_nuclear", defining_channel_id: "c4", region_set_id: "nuclei", label: "Nuclei"};
 const revisions = [
@@ -68,7 +68,7 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
     expect(calls.request.mock.calls.some(([path])=>String(path).includes("/n1/region-"))).toBe(false);
   });
   it("asks for the small image of a list, which the recording does not have", async () => {
-    expect(await readListImage("f 1", "c4")).toBe("blob:test-preview");
+    expect(await readListImage("f 1", "c4")).toEqual({url: "blob:test-preview", blank: false});
     expect(calls.preview.mock.calls).toEqual([[`/v1/region-fields/f%201/preview?channel_id=c4&gain=1${demo ? "" : "&size=small"}`]]);
   });
   it("loads newest live workspace and only adopted biological masks without inferring a cell or c4 stain", async () => {
@@ -89,6 +89,12 @@ describe.each([["the recorded demo", true], ["a workspace", false]])("stage-one 
       channels: [{channel_id: "dapi", label: "dapi", stain: "DAPI", identity_source: "filename"}]}}];
     const data = await loadReviewPreview("latest");
     expect(data.fields[0].channels[0]).toMatchObject({id: "dapi", stain: "DAPI", stainSource: "filename"});
+  });
+  it("calls a channel without a stain as its file calls it once its role is saved, and does not show a stain taken away again", async () => {
+    fixtures["/v1/workspaces/latest/region-fields"] = [{...registered, image_info: {...registered.image_info,
+      channels: [{channel_id: "c1", label: "AF647", stain: null, identity_source: "unresolved"}, {channel_id: "c2", label: "DAPI", stain: "DAPI", identity_source: "ome_metadata"}]}}];
+    fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c1", stain: null, role: "measure"}, {channel_id: "c2", stain: null, role: "measure"}]};
+    expect((await loadReviewPreview("latest")).fields[0].channels.map(({label}) => label)).toEqual(["AF647", "c2"]);
   });
   it("retains the field with explicit failures and applies only persisted channel assignments", async () => {
     fixtures["/v1/workspaces/latest/channel-assignments"] = {version: 2, assignments: [{channel_id: "c4", stain: "GFP", role: "measure"}]};
@@ -146,6 +152,13 @@ describe("a workspace of many fields", () => {
     // However many fields there are, the workspace is read with the same requests.
     expect(calls.request).toHaveBeenCalledTimes(8);
   });
+  it("reads neither pictures nor regions for a screen that loads its pictures itself, but the regions of those in view", async () => {
+    const data = await loadReviewPreview("latest", undefined, {pictures: false});
+    expect(data.fields).toHaveLength(150);expect(read()).toEqual([]);expect(calls.preview).not.toHaveBeenCalled();
+    expect(data.fields[98].results.nuclei).toMatchObject({revision: "n-f99", summary: {regions: 98}});
+    await loadReviewPreview("latest", undefined, {pictures: false, shown: new Set(["f7"])});
+    expect(read()).toEqual(["/v1/revisions/n-f7/region-result?field_id=f7"]);expect(calls.preview).not.toHaveBeenCalled();
+  });
   it("opens on the field the list shows first, by its name", async () => {
     await loadReviewPreview("latest");
     expect(read()).toEqual(["/v1/revisions/n-f150/region-result?field_id=f150"]);
@@ -160,5 +173,20 @@ describe("a workspace of many fields", () => {
     (fixtures["/v1/workspaces/latest/adopted-results"] as Array<{failure: string | null}>)[3].failure = "region_field_analysis_failed";
     const data = await loadReviewPreview("latest", undefined, {shown: new Set(["f7"])});
     expect(data.fields.find(field => field.id === "f4")).toMatchObject({results: {}, error: "採用した領域または測定値を読み込めません。"});
+  });
+});
+
+describe("the channel that a list shows", () => {
+  const channel = (id: string, role: "nuclear" | "measure" | null = null) => ({id, label: id, stain: null, role}), three = ["red", "green", "blue"].map(id => channel(id));
+  const read = (more: object) => ({lines: [], note: null, how: {colours: [], ...more} as never});
+  it("is the nuclei, wherever they are known from", () => {
+    expect(listChannel({channels: three, nuclearChannelId: "blue"})).toBe("blue");
+    expect(listChannel({channels: [channel("edu", "measure"), channel("dapi", "nuclear")]})).toBe("dapi");
+    expect(listChannel({channels: three, read: read({nuclei: "green"})})).toBe("green");
+  });
+  it("is else the first stain that shows anything, and no light through the sample", () => {
+    expect(listChannel({channels: three, blank: ["red", "green"]})).toBe("blue");expect(listChannel({channels: three, blank: ["red", "green", "blue"]})).toBe("red");
+    expect(listChannel({channels: three, read: read({colours: [{channel_id: "red", transmitted: true}]})})).toBe("green");
+    expect(listChannel({channels: [channel("td")], read: read({colours: [{channel_id: "td", transmitted: true}]})})).toBe("td");
   });
 });

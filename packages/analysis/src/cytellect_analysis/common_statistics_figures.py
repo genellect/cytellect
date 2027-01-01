@@ -20,8 +20,14 @@ from .acquisition_record import SCALES_MAY_DIFFER
 from .common_statistics_contracts import CommonStatisticsResult
 from .compartment_observations import DEFINITIONS as COMPARTMENT_DEFINITIONS
 from .compartment_review import compartment_missing_lines, compartment_missing_tables
+from .experiment_comparison_text import (
+    SETTING_NAMES,
+    above_background,
+    brightness_methods,
+    over_units,
+    positive_methods,
+)
 from .experiment_comparison_text import methods as experiment_comparison_methods
-from .experiment_comparison_text import over_units
 from .experiment_strata import stratum_methods_lines
 from .exports_csv import write_csv
 from .figure_sources import attach_svg_sources, bind_points
@@ -40,14 +46,17 @@ from .json_files import write_text_json
 from .nuclear_features import LABELS as NUCLEAR_FEATURE_LABELS
 from .nuclear_features import is_feature
 from .nuclear_features import methods_lines as feature_methods_lines
+from .older_results import as_before, in_the_words_of, latest_time_of, words_of_now
+from .publication_figure import observation_noun
 from .regions import RegionModel
 from .saturation import methods_lines as saturation_lines
 from .untested import runs_independent, untested_reason
 
 # 2.0.0: publication figures (docs/drafts/publication-figures/plan.md). 2.1.0: the scale bar stands under the images, in
-# black, not on them (#347). The earlier versions replay saved figures.
-FIGURE_VERSION = "2.1.0"
-PUBLICATION_VERSIONS = ("2.0.0", "2.1.0")
+# black, not on them (#347). 2.2.0: the legend says what the figure shows and what was tested before it speaks of saturated pixels, and
+# names a test once and what has no P value (older_results.words_of_now). The earlier versions replay saved figures.
+FIGURE_VERSION = "2.2.0"
+PUBLICATION_VERSIONS = ("2.0.0", "2.1.0", "2.2.0")
 FIGURE_VERSIONS = ("1.0.0", "1.0.1", *PUBLICATION_VERSIONS)
 # Every format a saved figure is drawn in, and the one the workspace shows first (SP-08): SVG, PDF and PNG are
 # drawn from one figure, so a format drawn later is the same drawing.
@@ -106,7 +115,7 @@ def _label(source, ja=False):
     label = labels[metric.removesuffix("_corrected")][ja]
     if channel:
         label = f"{channel['label']}: {label}"
-    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") else ""
+    correction = ("背景補正" if ja else "background corrected") if metric.endswith("_corrected") or above_background(source) else ""
     suffix = ", ".join(s for s in (correction, source["unit"]) if s)
     return f"{label}\n({suffix})"
 
@@ -143,9 +152,10 @@ _SETTING_NAMES = {"exposure_ms": "exposure", "gain": "gain", "binning": "binning
                   "objective_na": "objective NA", "objective_magnification": "objective magnification"}
 
 
-def acquisition_line(axis, acquisition, *, scales=True):
+def acquisition_line(axis, acquisition, *, scales=True, decided=False):
     """What the result holds about its acquisition: the files' records, or the researcher's earlier statement. ``scales``: also that the
-    images may lie on different scales, where no other sentence says so."""
+    images may lie on different scales, where no other sentence says so. ``decided``: what
+    was done about them is said on its own (3.0.0)."""
     if "test_withheld" not in acquisition:
         return (f"{axis} acquisition basis: {acquisition['review']['basis']}; "
                 "comparability is researcher-confirmed, not established by the software.")
@@ -155,14 +165,14 @@ def acquisition_line(axis, acquisition, *, scales=True):
         recorded = f"{len(settings['recorded_field_ids'])} of {settings['field_count']} fields"
         found.append({"same": f"the image files of all {settings['field_count']} fields record the same acquisition settings",
                       "different": "the image files record different "
-                                   + ", ".join(dict.fromkeys(_SETTING_NAMES[row["item"]] for row in settings["differences"])),
+                                   + ", ".join(dict.fromkeys(SETTING_NAMES[row["item"]] for row in settings["differences"])),
                       "partial": f"the acquisition settings are recorded for {recorded}",
                       "absent": "the image files record no acquisition settings"}[settings["state"]])
     if sizes["state"] == "different":
         found.append("the pixel size differs between images")
     return (f"{axis} acquisition: " + ("; ".join(found) or "the pixel size is the same in all images"
                                        if found or sizes["state"] == "same" else "the pixel size is not known for every image")
-            + ". The settings were read from the files; no intensity normalization was applied."
+            + ". The settings were read from the files" + ("." if decided else "; no intensity normalization was applied.")
             + (f" {SCALES_MAY_DIFFER}" if scales and acquisition.get("scales_may_differ") else ""))
 
 
@@ -173,7 +183,7 @@ def pixel_area_words(source):
     return words.get(str(next(iter(origins))), "confirmed XY pixel area") if len(origins) == 1 else "the XY pixel area of each field"
 
 
-def common_statistics_methods(result):
+def common_statistics_methods(result, order=()):
     spec = result["spec"]
     association = result["analysis_kind"] == "region-association"
     pooled = over_units(result)
@@ -221,17 +231,19 @@ def common_statistics_methods(result):
         elif source["metric"].startswith("area_"):
             lines.append(f"{axis} counts original mask pixels" +
                          (f" multiplied by {pixel_area_words(source)}." if source["metric"] == "area_um2" else "."))
-        else:
+        elif not (pooled and source["brightness"]):
             lines.append(f"{axis} uses raw original-pixel intensity measurements.")
+        if pooled:
+            lines.extend([*brightness_methods(source), *positive_methods(source)])
         lines.extend(f"{axis}, {line}" for line in methods_lines([(field.get("image_info") or {}).get("reading") for field in source["source_fields"]]))
         said = pooled and any(item["code"] == "threshold_types_differ" for item in source["acquisition"]["differences"])
         lines.extend(recorded_gate_lines(source.get("selection"), types=not said))
-        lines.extend(saturation_lines(source.get("selection")))
+        lines.extend(saturation_lines(source.get("selection"), order, observation_noun(source)[1]) if order else saturation_lines(source.get("selection")))
         if not pooled:
             lines.append(f"{axis} missing outcomes: {len(source['missingness'])}; explicitly excluded failed fields: "
                          f"{len(source['excluded_failed_fields'])}. Full field, observation and unit ledgers are exported.")
         lines.extend(compartment_missing_lines(source))
-        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled))
+        lines.append(acquisition_line(axis, source["acquisition"], scales=not pooled, decided=pooled and source["brightness"] is not None))
     if pooled:
         return experiment_comparison_methods(result, [*stratum_methods_lines(result.get("stratum")), *lines])
     if association:
@@ -295,6 +307,11 @@ def _tables(result):
     if result["analysis_kind"] == "region-association":
         tables["associations"] = result["associations"]
     else:
+        if result.get("positive"):
+            # Every nucleus that was judged, and the limits that it was judged by.
+            tables["positive-nuclei"] = result["nucleus_ledger"]
+            tables["positive-limits"] = [{key: ", ".join(value) if key == "conditions" else value for key, value in own.items() if key not in ("counts", "limit_at")}
+                                         for own in result["positive"]["units"]]
         tables["comparisons"] = result["comparisons"]
         tables["omnibus"] = [result["omnibus"]] if result["omnibus"] else []
         estimates = result.get("estimates")
@@ -402,7 +419,8 @@ def render_common_statistics(result, output: Path, *, methods_template=None, fig
     if validated:
         canonical["spec"] = dict(canonical["spec"])  # The drawing may replace its plot; the caller's stays.
     else:
-        canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
+        with as_before(latest_time_of(result)):
+            canonical = TypeAdapter(CommonStatisticsResult).validate_python(canonical).model_dump(mode="json")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     spec, rows = canonical["spec"], canonical["unit_summary"]
@@ -625,7 +643,8 @@ def _render_publication(canonical, output: Path, template, order, images=None, f
         tries += [(wider, False, only) for wider in (15.0, 30.0, 60.0, 120.0, 240.0, 480.0) if wider > 45.0 * panel for only in (None, "none")]
     for wider, effects, annotation in tries:
         try:
-            return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
+            with in_the_words_of(figure_version):
+                return _publication(canonical, output, template, order, images, formats, figure_version, wider, effects, annotation)
         except ValueError as error:
             if str(error) not in ("figure_text_outside_canvas", "figure_labels_overlap") or (wider, effects, annotation) == tries[-1]:
                 raise
@@ -782,20 +801,20 @@ def _publication(canonical, output: Path, template, order, images, formats, figu
             filename = f"{name}.csv"
             write_csv(output / filename, values)
             csv_files.append(filename)
-    methods = common_statistics_methods(canonical)
+    methods = common_statistics_methods(canonical, order if words_of_now() else ())
     panels = []
     if image_figure is not None:
         from .figure_images import legend_sentence
 
-        panels = ["a, " + (legend_sentence(image_figure, "the mean shown in b") if over_units(canonical) else legend_sentence(image_figure)), "b,"]
+        middle = "the mean shown in b" + (", or where none is shown to the middle one" if canonical["acquisition"].get("without_mean") else "") if over_units(canonical) else ""
+        panels = ["a, " + (legend_sentence(image_figure, middle) if over_units(canonical) else legend_sentence(image_figure)), "b,"]
         arrays: dict[str, Any] = {f"{index}-{cid}": array for index, panel in enumerate(image_figure.panels)
                                   for cid, array in panel.channels.items()}
         arrays.update({f"{index}-labels": panel.labels for index, panel in enumerate(image_figure.panels)})
         import numpy as np
 
         np.savez_compressed(output / "figure-images.npz", allow_pickle=False, **arrays)
-    legend, gaps = (association_legend(canonical, order, drawn) if association
-                    else comparison_legend(canonical, order, drawn, presentation, panels))
+    legend, gaps = (association_legend(canonical, order, drawn) if association else comparison_legend(canonical, order, drawn, panels))
     (output / "methods.md").write_text(methods, encoding="utf-8")
     (output / "figure-legend.md").write_text(legend, encoding="utf-8")
     (output / "figure-caption.md").write_text("# Figure legend\n\n" + legend + "\n" + methods, encoding="utf-8")

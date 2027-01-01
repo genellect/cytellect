@@ -59,6 +59,11 @@ def test_cohort_identity_ignores_only_parent_revision_not_parameters():
     other["defining_channel_id"] = "different"
     assert comparable_region_recipe(recipe) != comparable_region_recipe(other)
     assert recipe["nuclear_revision_id"] == "a"
+    # Cells that were found from their nuclei, from those of another colour, or without any are found in three ways.
+    cell = {"source": "cellpose_cell", "channel_id": "actin", "nuclear_channel_id": "dapi", "nuclear_revision_id": "a"}
+    ways = [comparable_region_recipe(cell | change) for change in (
+        {}, {"nuclear_revision_id": "b"}, {"nuclear_channel_id": "hoechst"}, {"nuclear_channel_id": None, "nuclear_revision_id": None})]
+    assert ways[0] == ways[1] and ways[0] != ways[2] and ways[3] not in ways[:3]
 
 
 # Unresolved-nucleoli policy 1.0.0 (requirements Q-05, genellect/cytellect#109).

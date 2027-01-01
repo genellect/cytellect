@@ -14,6 +14,7 @@ from cytellect_analysis.region_contracts import (
     validate_nuclear_role_evidence,
 )
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content
+from cytellect_analysis.region_policy import RawIntensityPolicy
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
@@ -54,6 +55,39 @@ def enqueue_region_job(conn, settings, wid, rid, run_step=None, config=None):
     if settings.workspace_retention_mode == "ttl":
         conn.execute(update(workspaces).where(workspaces.c.id == wid).values(expires=time.time() + settings.retention_seconds))
     return jid
+
+
+# In which version a revision measures raw values, and in which fields (raw_version_of); None for one that holds no such values of its
+# own. What a revision was asked for never changes, so each is read once.
+RAW_VERSIONS_KEPT = 50_000
+_raw_versions: dict[str, tuple[str, tuple[str, ...]] | None] = {}
+
+
+def raw_version_of(conn, wid):
+    """The version in which this analysis measures raw values (region_policy.RawIntensityPolicy); None while it holds none.
+
+    As for the way in which nuclei are sized (workspace_runs.nuclear_scale_of): images added to an analysis are measured as those
+    that it holds, and a newer version is used from the next analysis on. Where several were used all the same, it is the one of
+    most fields; of equals, the one used last. Comparison sets only repeat the revisions of their fields."""
+    own = conn.execute(select(revisions.c.id, revisions.c.created).where(
+        revisions.c.workspace_id == wid, revisions.c.state.in_(["queued", "running", "succeeded"]))).all()
+    unread = [rid for rid, _ in own if rid not in _raw_versions]
+    if len(_raw_versions) + len(unread) > RAW_VERSIONS_KEPT:
+        _raw_versions.clear()
+        unread = [rid for rid, _ in own]
+    for start in range(0, len(unread), 50):
+        for rid, row in rows_by_id(conn, revisions, unread[start:start + 50], revisions.c.config).items():
+            config, measurement = row["config"], row["config"].get("measurement") or {}
+            raw = config.get("cohort_sources") is None and measurement.get("mode") == "raw_intensity"
+            _raw_versions[rid] = (measurement["version"], tuple(config.get("field_ids") or ())) if raw else None
+    fields_of: dict[str, set] = {}
+    last: dict[str, float] = {}
+    for rid, created in own:
+        if measured := _raw_versions[rid]:
+            version, field_ids = measured
+            fields_of.setdefault(version, set()).update(field_ids)
+            last[version] = max(created, last.get(version, created))
+    return max(fields_of, key=lambda version: (len(fields_of[version]), last[version], version), default=None)
 
 
 def validate_region_request(store, body, selected, reused_masks=()):
@@ -146,6 +180,9 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
     else:
         with store.read() as read_conn:
             assignment_snapshot = assignments_at(read_conn, wid)
+            # The steps of a run have it from build_run_request.
+            if body.measurement is not None and body.measurement.mode == "raw_intensity" and (version := raw_version_of(conn or read_conn, wid)):
+                body = body.model_copy(update={"measurement": RawIntensityPolicy(version=version, mode="raw_intensity")})
     for field in selected:
         # A candidate on a proposed stain (IN-05) is judged with it; what is saved stays the researcher's assignments.
         validate_assigned_roles(body.recipe, with_nuclear(effective_assignments(assignment_snapshot, field["id"]), proposed_nuclear))
@@ -231,6 +268,8 @@ def enqueue_region(store, settings, wid, body, *, conn=None, activate=True, run_
         config["calibration_edit"] = {"version": "1.0.0", "source_revision_id": parent["id"], "fields": calibration_updates}
     if parent is not None and parent["config"].get("nuclear_scales"):
         config["nuclear_scales"] = parent["config"]["nuclear_scales"]  # The way of every field of a mixed set stays named.
+    if parent is not None:
+        config.update({name: parent["config"][name] for name in ("nuclear_channels", "image_order") if parent["config"].get(name)})
     if parent is not None and "plan_resolution" not in body.model_fields_set:
         inherit_plan_resolution(config, parent["config"])
     bind_revision_plan(config, workspace_record.get("analysis_plan"),

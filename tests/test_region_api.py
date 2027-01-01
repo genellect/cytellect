@@ -112,6 +112,108 @@ def test_generic_manual_initialization_needs_no_labels_but_import_does(tmp_path)
     assert manual.status_code == 202
 
 
+def test_several_edits_are_saved_with_one_request(tmp_path):
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "several edits"}).json()["id"]
+    fid = make_field(client, wid).json()["id"]
+    rid = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json=region_request(fid)).json()["revision_id"]
+    assert process_one(app.state.store, settings)
+    edit = {"field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": [[8, 8], [11, 8], [11, 11], [8, 11]],
+            "expected_mask_revision_id": rid, "then": [{"operation": "delete", "ids": [17]}]}
+    refused = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS, json={**edit, "then": [{"operation": "delete", "ids": []}]})
+    assert refused.status_code == 422
+    newer = client.post(f"/v1/revisions/{rid}/region-edits", headers=HEADERS, json=edit)
+    assert newer.status_code == 202, newer.text
+    assert process_one(app.state.store, settings)
+    result = client.get(f"/v1/revisions/{newer.json()['revision_id']}/region-result?field_id={fid}").json()
+    assert result["report"]["field_failures"] == []
+    assert [region["id"] for region in result["masks"]["regions"]] == [18]
+
+
+def corrections(tmp_path):
+    """An image with saved outlines, and what the screen says of its corrections: which result they make, and which it follows."""
+    client, app, settings = authenticated(tmp_path)
+    wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "corrections"}).json()["id"]
+    fid = make_field(client, wid).json()["id"]
+    rid = client.post(f"/v1/workspaces/{wid}/region-analyses", headers=HEADERS, json=region_request(fid)).json()["revision_id"]
+    assert process_one(app.state.store, settings)
+    selection = client.get(f"/v1/workspaces/{wid}/selection").json()
+    chosen = client.post(f"/v1/workspaces/{wid}/selection", headers=HEADERS, json={
+        "version": selection["version"], "entries": [{"id": fid, "field_id": fid, "revision_id": rid, "exclusion_reason": None}]})
+    assert chosen.status_code == 200, chosen.text
+
+    def edit(name, polygon, over=(rid,), start=rid, status=202):
+        response = client.post(f"/v1/revisions/{start}/region-edits", headers=HEADERS, json={
+            "field_id": fid, "region_set_id": "objects", "operation": "add", "polygon": polygon, "revision_id": name, "adopt_over": list(over)})
+        assert response.status_code == status, response.text
+        return response.json()
+
+    def used():
+        (entry,) = client.get(f"/v1/workspaces/{wid}/selection").json()["entries"]
+        return entry["revision_id"]
+
+    def work():
+        while process_one(app.state.store, settings):
+            pass
+    return client, app, wid, fid, rid, edit, used, work
+
+
+CORNER, OTHER = [[8, 8], [11, 8], [11, 11], [8, 11]], [[8, 0], [11, 0], [11, 3], [8, 3]]
+FIRST, SECOND, THIRD = (f"00000000-0000-4000-8000-00000000000{number}" for number in (1, 2, 3))
+
+
+def test_a_correction_is_used_without_the_page_that_asked_for_it(tmp_path):
+    """The page may be closed the moment after: the result takes its place when it is there. Asked for twice, it is one."""
+    client, app, wid, fid, rid, edit, used, work = corrections(tmp_path)
+    # Another image or result was opened meanwhile: that does not matter to it.
+    first = edit(FIRST, CORNER)
+    assert first["revision_id"] == FIRST and edit(FIRST, CORNER) == first and used() == rid
+    work()
+    assert used() == FIRST and edit(FIRST, CORNER) == first
+    before = client.get(f"/v1/workspaces/{wid}/selection").json()
+    work()
+    assert client.get(f"/v1/workspaces/{wid}/selection").json() == before and len(client.get(f"/v1/workspaces/{wid}/revisions").json()) == 2
+    # The number belongs to that correction alone, and the record of the correction is the one that it always was.
+    assert edit(FIRST, OTHER, status=409)["detail"] == "revision_exists"
+    record = next(row for row in client.get(f"/v1/workspaces/{wid}/revisions").json() if row["id"] == FIRST)["config"]
+    assert set(record["region_edit"]) == {"field_id", "region_set_id", "operation", "ids", "polygon", "expected_mask_revision_id"} and "adopt_over" not in record
+
+
+def test_the_last_wish_for_an_image_counts(tmp_path):
+    client, app, wid, fid, rid, edit, used, work = corrections(tmp_path)
+    edit(FIRST, CORNER)
+    edit(SECOND, OTHER, over=(rid, FIRST))
+    # Taken back before it was measured: it does not come back by itself afterwards.
+    back = client.post(f"/v1/revisions/{rid}/adopt", headers=HEADERS, json={"field_id": fid, "over": [FIRST, SECOND]})
+    assert back.status_code == 200 and back.json()["entries"][0]["revision_id"] == rid
+    work()
+    assert used() == rid
+    # An earlier one that ends later does not take the place of the one that followed it.
+    edit(THIRD, CORNER, over=(rid, FIRST, SECOND))
+    work()
+    assert used() == THIRD
+    again = client.post(f"/v1/revisions/{FIRST}/adopt", headers=HEADERS, json={"field_id": fid, "over": [THIRD]})
+    assert again.json()["entries"][0]["revision_id"] == FIRST == used()
+
+
+def test_a_correction_does_not_replace_what_another_window_has_chosen(tmp_path):
+    client, app, wid, fid, rid, edit, used, work = corrections(tmp_path)
+    edit(FIRST, CORNER)
+    work()
+    edit(SECOND, OTHER)  # made on the first outlines, by a page that does not know of the first correction
+    work()
+    assert used() == FIRST
+    refused = client.post(f"/v1/revisions/{SECOND}/adopt", headers=HEADERS, json={"field_id": fid, "over": [rid]})
+    assert refused.status_code == 200 and refused.json()["entries"][0]["revision_id"] == FIRST
+    # One that cannot be saved leaves the outlines that there are.
+    edit(THIRD, [[5, 5], [6, 5], [6, 6], [5, 6]], over=(FIRST,), start=FIRST)
+    work()
+    assert used() == FIRST
+    foreign = TestClient(app)
+    foreign.post("/v1/invitations/redeem", headers=HEADERS, json={"token": app.state.store.invite()})
+    assert foreign.post(f"/v1/revisions/{rid}/adopt", headers=HEADERS, json={"field_id": fid, "over": [FIRST]}).status_code == 404 and used() == FIRST
+
+
 def test_import_measure_edit_background_recovery_and_review(tmp_path):
     client, app, settings = authenticated(tmp_path)
     wid = client.post("/v1/workspaces", headers=HEADERS, json={"title": "region workflow"}).json()["id"]

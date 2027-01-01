@@ -19,7 +19,7 @@ export function readPreviewDisplay(header: string | null, expected: PreviewIdent
   for (const plane of value.planes) {
    if (!plane || typeof plane.channel_id !== "string" || ids.has(plane.channel_id) || (expected.composite && !["ncl","gfp","dapi"].includes(plane.channel_id)) || typeof plane.dtype !== "string" || !["native-grayscale","legacy-imported"].includes(plane.value_basis) || typeof plane.constant_plane !== "boolean") return {status:"invalid"};
    const numbers = [plane.source_min,plane.source_max,plane.percentile_low_value,plane.percentile_high_value,plane.normalization_span,plane.display_black_value,plane.display_white_value];
-   if (!numbers.every(finite) || plane.source_min > plane.source_max || plane.percentile_low_value > plane.percentile_high_value || plane.normalization_span < 1 || plane.display_white_value <= plane.display_black_value || plane.constant_plane !== (plane.source_min === plane.source_max)) return {status:"invalid"};
+   if (!numbers.every(finite) || plane.source_min > plane.source_max || plane.percentile_low_value > plane.percentile_high_value || plane.normalization_span <= 0 || (plane.normalization_span < 1 && !plane.dtype.startsWith("float")) || plane.display_white_value <= plane.display_black_value || plane.constant_plane !== (plane.source_min === plane.source_max)) return {status:"invalid"};
    ids.add(plane.channel_id);
   }
   return {status:"verified",value};

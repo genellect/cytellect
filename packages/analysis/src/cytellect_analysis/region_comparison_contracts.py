@@ -4,11 +4,12 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from .contracts import PlotSpec
-from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, RegionSelection
+from .descriptive_contracts import NUCLEAR_SHAPE_METRICS, OtherStain, RegionSelection
 from .regions import Id, RegionModel
 
 Text = Annotated[str, Field(min_length=1, max_length=200)]
-Condition = Annotated[str, Field(min_length=1, max_length=80)]
+# A group of a design 2.0.0 is called by its level and its own name, each with up to 80 characters.
+Condition = Annotated[str, Field(min_length=1, max_length=200)]
 
 
 class ComparisonDesign(RegionModel):
@@ -189,3 +190,5 @@ class RegionComparisonResult(RegionModel):
     comparisons: list[dict[str, Any]]
     means: list[dict[str, Any]]
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)

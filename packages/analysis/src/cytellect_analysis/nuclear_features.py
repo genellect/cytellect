@@ -35,6 +35,7 @@ import numpy as np
 from .background_candidate import MAD_SCALE, Occupied, search_background
 from .gfp_gate import batch_otsu
 from .masks import region_boxes, validate_label_array
+from .one_colour import ids_of
 from .pixel_values import is_plane, largest_value, numbers
 from .regions import NO_NUMBERS
 from .saturation import saturated as is_saturated
@@ -281,13 +282,16 @@ def compute_features(keys, report: dict[str, Any], field_snapshot: dict[str, Any
         if metric not in SIGNAL_METRICS or channel_id is None:
             raise ValueError("nuclear_features_unavailable")
         signals, backgrounds = {}, {}
+        ids = ids_of(report, channel_id, field_snapshot)
         for fid, field_labels in labels.items():
-            image = np.asarray(channel_of(fid, channel_id))
+            if (own := ids.get(fid)) is None:  # no such colour: the image is in no result that reads it
+                continue
+            image = np.asarray(channel_of(fid, own))
             if image.shape != field_labels.shape or not is_plane(image):
                 raise ValueError("nuclear_features_mismatch")
-            provenance_record = _channel_record(tables[fid], channel_id)
+            provenance_record = _channel_record(tables[fid], own)
             median, spread, reason = background_spread(image, field_labels, provenance_record["background"])
-            cut_off = {row["region_id"] for row in tables[fid]["rows"] if row["channel_id"] == channel_id and is_saturated(row)}
+            cut_off = {row["region_id"] for row in tables[fid]["rows"] if row["channel_id"] == own and is_saturated(row)}
             signals[fid] = nuclear_signal(field_labels, image, background=median, spread=spread,
                                           background_reason=reason, saturated=cut_off,
                                           keep_pixels=metric == "positive_area_fraction")

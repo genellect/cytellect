@@ -32,7 +32,7 @@ LISTED = ROOT / "fixtures/public/flow/experiments.json"
 CATALOG = ROOT / "fixtures/public/variety/catalog.json"
 DRIVER = ROOT / "apps/web/scripts"
 GRACE = 180  # Seconds the researcher has to end by himself, after the time of an experiment is over.
-SCREENS = ("workspace",)  # The screens that can be measured, as flow-researcher.mjs knows them.
+SCREENS = ("workspace", "flow")  # The screens that can be measured, as flow-researcher.mjs knows them.
 UNITS = {"run", "animal", "donor"}  # What one independent n is.
 LICENCES = {"CC0", "CC BY 4.0"}
 # The measures that need no colour: sizes and numbers of nuclei. Every other one is of a stain.
@@ -106,6 +106,15 @@ def problems(listed: dict, catalog: dict | None = None) -> list[str]:
         same = collections.Counter(file["pixels"] for file in experiment["files"] if file["as"] != "copy" and not file.get("body"))
         found += [f"{name}: {file['path']} holds what another file holds" for file in experiment["files"] if same[file["pixels"]] > 1]
         found += [f"{name}: {problem}" for problem in truth_problems(experiment)]
+        # The groups that no name tells stand in a table, which the researcher pastes.
+        table = experiment.get("table")
+        if (table is not None) != ("table" in experiment["has"]):
+            found.append(f"{name}: a table that is not said to be there, or none")
+        elif table is not None:
+            if len(table["rows"]) < 2 or len({len(row) for row in table["rows"]}) > 1 or len(table["rows"][0]) < 2:
+                found.append(f"{name}: a table without rows, or with rows of several lengths")
+            if table["from"] != "made" and not (table["from"] == "study" and table.get("study") in listed["studies"] and table.get("file")):
+                found.append(f"{name}: a table of no registered study")
     for shape in listed["shapes"]:
         if not any(shape in experiment["has"] for experiment in listed["experiments"]):
             found.append(f"no experiment has the shape {shape}")

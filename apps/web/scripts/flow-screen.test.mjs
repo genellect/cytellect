@@ -1,5 +1,5 @@
 /** The side of today's screen (flow-screen.mjs), without a browser: what it makes of the answers of the API and of the sentences that the
- * product writes. The list of the chosen files is tested where the product draws it (src/components/workspace/review/intake-yardsticks.test.ts). */
+ * product writes. The list of the chosen files is tested where the product draws it (src/components/workspace/imports/import-yardsticks.test.ts). */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {resultAcquisition, settingsLine, withheldText} from "../src/lib/workspace/acquisition.ts";
@@ -39,7 +39,7 @@ test("the sentences of the product are known by what they speak of", () => {
   assert.deepEqual(["acquisition_settings_differ", "acquisition_dates_disjoint", "acquisition_pair_dates_differ", "acquisition_pixel_sizes_differ"].map(code => about(withheldText([code]))), ["exposure", "dates", "dates", "pixels"]);
   const alerts = (codes, differences) => resultAcquisition({test_withheld: codes, settings: settings("different", differences)}, where).alerts.map(about);
   assert.deepEqual(alerts(["acquisition_dates_disjoint", "acquisition_pair_dates_differ", "acquisition_pixel_sizes_differ"]), ["dates", "dates", "pixels"]);
-  for (const [item, first, second] of [["exposure_ms", 500, 1000], ["gain", 1, 2], ["binning", 1, 2], ["detector", "A", "B"], ["objective_na", 0.8, 1.4], ["objective_magnification", 20, 63]]) for (const sizes of [[1, 2], [2, 2]]) {
+  for (const [item, first, second] of [["exposure_ms", 500, 1000], ["gain", 1, 2], ["digital_gain", 1, 2], ["binning", 1, 2], ["detector", "A", "B"], ["light_power", 1, 2], ["pinhole_um", 30, 60], ["scanned", true, false], ["objective_na", 0.8, 1.4], ["objective_magnification", 20, 63]]) for (const sizes of [[1, 2], [2, 2]]) {
     assert.deepEqual([item, alerts(["acquisition_settings_differ"], [difference(item, first, second, sizes)])], [item, ["exposure"]]);
     assert.deepEqual([item, about(settingsLine(settings("different", [difference(item, first, second, sizes)]), where))], [item, "exposure"]);
   }

@@ -270,12 +270,15 @@ def test_a_result_says_how_many_regions_are_saturated_and_of_how_many_nobody_kno
               "f2": {"rows": [{**row, "region_id": 1, "storage_limit_fraction": None}]}}
     selected = [{"field_id": "f1", "region_id": 1, "condition": "WT"}, {"field_id": "f1", "region_id": 2, "condition": "WT"},
                 {"field_id": "f2", "region_id": 1, "condition": "KO"}]
-    counts = by_condition(selected, tables, "a")
+    counts = by_condition(selected, tables, dict.fromkeys(tables, "a"))
     assert counts == [{"condition": "WT", "regions": 2, "saturated": 1, "unknown": 0}, {"condition": "KO", "regions": 1, "saturated": 0, "unknown": 1}]
     assert warnings_of(counts) == ["selected_regions_have_saturated_pixels", "saturation_of_selected_regions_unknown"]
     known, unknown = methods_lines({"saturation": counts})
     assert "1 of 2 regions (50.0%) of WT, 0 of 1 regions (0.0%) of KO" in known and "too low by an unknown amount" in known
     assert "unknown for 0 of 2 regions (0.0%) of WT, 1 of 1 regions (100.0%) of KO" in unknown
-    assert by_condition(selected[1:2], tables, "a") == [] and methods_lines({}) == [] and methods_lines(None) == []
+    # In a figure the groups that have some are named alone.
+    known, unknown = methods_lines({"saturation": counts}, ["KO", "WT"], "nuclei")
+    assert "lie in 1 of 2 nuclei (50.0%) of WT. These nuclei are included" in known and "KO" not in known and "unknown for 1 of 1 nuclei (100.0%) of KO:" in unknown
+    assert by_condition(selected[1:2], tables, dict.fromkeys(tables, "a")) == [] and methods_lines({}) == [] and methods_lines(None) == []
     record = {"filter_version": "1.0.0", "by_field": [], "dates": {}, "saturated_gfp_nuclei": 0, "saturation_unknown_nuclei": 3}
     assert "gfp_gate_saturation_unknown" in gate_warnings(record) and "gfp_gate_saturated_gfp_nuclei_present" not in gate_warnings(record)

@@ -1,4 +1,5 @@
 """Explicit common statistics on an owned, reviewed region revision."""
+import json
 import time
 from typing import Annotated, Any, Literal
 
@@ -10,8 +11,9 @@ from cytellect_analysis.common_statistics_contracts import (
     RegionComparisonResultV3,
     result_tag,
 )
+from cytellect_analysis.older_results import as_before, latest_time_of
 from cytellect_analysis.saved_report import read_report
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
 from pydantic import Discriminator, Tag, TypeAdapter
 
 from .analysis_spec import require_source_strata
@@ -103,9 +105,10 @@ def register_common_statistics_routes(api, store, owner, revision, queue, job_re
         )
         if job["kind"] != "statistics" or not supported or job["state"] != "succeeded" or not job["result_dir"]:
             raise HTTPException(404, "artifact_not_found")
-        value: CommonComparisonView | ExperimentComparisonView | AssociationView = TypeAdapter(CommonStatisticsView).validate_json(
-            store.files.get(job["result_dir"], "result.json").read_text(encoding="utf-8")
-        )
+        saved = read_json(store.files.get(job["result_dir"], "result.json"))
+        with as_before(latest_time_of(saved)):
+            value: CommonComparisonView | ExperimentComparisonView | AssociationView = TypeAdapter(CommonStatisticsView).validate_json(json.dumps(saved))
         if value.revision_id != job["revision_id"]:
             raise HTTPException(409, "region_comparison_source_review_mismatch")
-        return value
+        # As it was checked: checking it once more would hold an earlier result against the rules of today.
+        return Response(value.model_dump_json(), media_type="application/json")

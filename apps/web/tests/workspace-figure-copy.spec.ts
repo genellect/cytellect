@@ -2,6 +2,7 @@ import {lightReads} from "./light-reads";
 import {deflateSync,crc32} from "node:zlib";
 import {expect,test,type BrowserContext,type Page} from "@playwright/test";
 import {aiReadFixture} from "./ai-read-fixture";
+import {noImports} from "./import-service";
 import {nucleusTableFixture} from "./nucleus-table-fixture";
 
 /** 「PNG をコピー」 copies the PNG the saved result lists for the figure on screen. Transport and UI contract only: fixed
@@ -20,7 +21,7 @@ async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"
   const read:string[]=[],draws:unknown[]=[],unexpected:string[]=[];
   await lightReads(page);
   await context.route("**/v1/**",async route=>{
-    if(await aiReadFixture(route))return;
+    if(await aiReadFixture(route)||await noImports(route))return;
     const request=route.request(),url=new URL(request.url()),target=url.pathname,method=request.method();
     const headers={"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true","Access-Control-Allow-Headers":"content-type,x-cytellect-request","Access-Control-Allow-Methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS"};
     const json=(body:unknown,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
@@ -29,6 +30,7 @@ async function savedFigure(context:BrowserContext,page:Page,kind:"descriptive"|"
     if(target==="/v1/workspaces")return json([{id:"w",title:"Transport records",created:1,expires:9999999999,deleted:false}]);
     if(target==="/v1/workspaces/w")return json({id:"w",title:"Transport records",active_revision:null});
     if(target.endsWith("/region-fields"))return json([{id:"f1",workspace_id:"w",metadata:{display_name:"視野 1"},image_info:{shape:[32,32],channels:[{channel_id:"c1",label:"DAPI",stain:"DAPI"}]}}]);
+    if(target.endsWith("/colours"))return json([]);
     if(target.endsWith("/channel-assignments"))return json({version:1,assignments:[{channel_id:"c1",stain:"DAPI",role:"nuclear"}],global_field_ids:["f1"],groups:[]});
     if(target.endsWith("/field-links"))return json({version:0,entries:[]});
     if(target.endsWith("/acquisition"))return json({settings:{state:"absent",field_count:1,recorded_field_ids:[],differences:[]},channels:{},pixel_sizes:{state:"absent",field_count:1,known_field_ids:[]},dates:{}});

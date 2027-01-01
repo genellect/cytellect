@@ -82,6 +82,20 @@ def test_edit_requires_explicit_noncontradictory_geometry(operation, ids, polygo
                                       "ids": ids, "polygon": polygon})
 
 
+def test_further_steps_of_an_edit_are_edits_of_their_own_and_absent_ones_change_no_record():
+    where = {"field_id": "f", "region_set_id": "r"}
+    single = RegionMaskEdit.model_validate({**where, "operation": "delete", "ids": [3]})
+    assert "then" not in single.model_dump(mode="json") and single.steps() == [single]
+    several = RegionMaskEdit.model_validate({**where, "operation": "delete", "ids": [3], "expected_mask_revision_id": "m",
+                                             "then": [{"operation": "merge", "ids": [1, 2]}]})
+    first, second = several.steps()
+    assert (first.ids, first.expected_mask_revision_id, first.then) == ([3], "m", [])
+    assert (second.field_id, second.region_set_id, second.operation, second.ids) == ("f", "r", "merge", [1, 2])
+    assert RegionMaskEdit.model_validate(several.model_dump(mode="json")) == several
+    with pytest.raises(ValidationError):
+        RegionMaskEdit.model_validate({**where, "operation": "delete", "ids": [3], "then": [{"operation": "merge", "ids": [1]}]})
+
+
 def test_stored_mapping_cannot_default_to_legacy_channels():
     with pytest.raises(ValidationError):
         RegionImageInfo.model_validate({

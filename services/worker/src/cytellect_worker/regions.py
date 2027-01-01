@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 from cytellect_analysis.cellpose_engine import detect_cellpose
 from cytellect_analysis.compartment_engine import detect_compartments, nucleoplasm_from_adopted_nucleoli
-from cytellect_analysis.compartment_review import comparable_region_recipe
+from cytellect_analysis.compartment_review import comparable_region_recipe, recipe_in
 from cytellect_analysis.compartment_summary import compartment_regions, compartment_summary
 from cytellect_analysis.detector_units import for_the_copy, levels, of_the_image, recorded, sees_the_image
 from cytellect_analysis.engine import ONE_RUN_FIELD_SIDE, detect_nuclei, needs_tiles, stop_kept_engine
@@ -55,7 +55,7 @@ from cytellect_analysis.region_contracts import (
 )
 from cytellect_analysis.region_measurement_v2 import measure_regions_versioned
 from cytellect_analysis.region_metadata import channel_pixel_identity, image_content, validate_region_reuse
-from cytellect_analysis.region_policy import measurement_protocol
+from cytellect_analysis.region_policy import finds_background, measurement_protocol
 from cytellect_analysis.regions import _array_hash, plane_hash
 from cytellect_analysis.saturation import limits_of
 from cytellect_analysis.saved_files import statistics_files
@@ -367,6 +367,7 @@ def run_region_analysis(store, settings, job, output):
     for fid in selected:
         field_exclusion = next((item.reason for item in request.exclusions
                                 if item.field_id == fid and item.region_id is None), None)
+        recipe = recipe_in(request.recipe, (config.get("nuclear_channels") or {}).get(fid))
         detection_started = False
         image: np.ndarray | None = None  # the plane that the detector sees
         labels: np.ndarray | None = None
@@ -407,7 +408,7 @@ def run_region_analysis(store, settings, job, output):
             if snapshot.get("id") != fid or snapshot.get("workspace_id") != revision["workspace_id"]:
                 raise ValueError("region_source_snapshot_mismatch")
             image_info = RegionImageInfo.model_validate(snapshot["image_info"])
-            validate_nuclear_role_evidence(request.recipe, image_info)
+            validate_nuclear_role_evidence(recipe, image_info)
             RegionFieldMetadata.model_validate(snapshot["metadata"])
             original_file = partial(_stored, store.files.field_has, store.files.field, revision["workspace_id"], fid)
             for slot, record in image_info.inputs.items():
@@ -421,9 +422,9 @@ def run_region_analysis(store, settings, job, output):
                                        for name, record in image_info.outline_arrays.items()}}
             if any(list(array.shape) != image_info.shape or not is_plane(array) for array in (*channels.values(), *outlines.values())):
                 raise ValueError("region_source_shape_or_dtype_invalid")
-            if request.recipe.defining_channel_id is not None and request.recipe.defining_channel_id not in channels:
+            if recipe.defining_channel_id is not None and recipe.defining_channel_id not in channels:
                 raise ValueError("region_unknown_defining_channel")
-            nuclear = isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe))
+            nuclear = isinstance(recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe))
             if nuclear and image_info.labels_array is not None:
                 raise ValueError("region_automatic_source_has_imported_labels")
             previously_selected = parent is not None and fid in parent["config"]["field_snapshot"]
@@ -452,9 +453,9 @@ def run_region_analysis(store, settings, job, output):
             # Every source nucleus, including excluded ones, is kept out of an
             # automatic background candidate; it is never used for measurement.
             background_exclusion = None
-            if isinstance(request.recipe, RegionCompartmentRecipe) or (isinstance(request.recipe, RegionCellposeRecipe) and request.recipe.nuclear_revision_id is not None):
-                source_recipe = (type(request.recipe).model_validate(parent["config"]["recipe"])
-                                 if cohort is not None and parent is not None else request.recipe)
+            if isinstance(recipe, RegionCompartmentRecipe) or (isinstance(recipe, RegionCellposeRecipe) and recipe.nuclear_revision_id is not None):
+                source_recipe = (type(recipe).model_validate(parent["config"]["recipe"])
+                                 if cohort is not None and parent is not None else recipe)
                 source_nuclei, background_exclusion, source_identity = _compartment_nuclei(
                     store, source_recipe, revision["workspace_id"], fid, image_info, scratch)
                 provenance_fields[fid]["nuclear_source"] = source_identity
@@ -473,14 +474,14 @@ def run_region_analysis(store, settings, job, output):
                 labels = _load_array(kept[0], RegionStoredFile.model_validate(old_mask["file"]))
                 validate_label_array(labels)
                 if (list(labels.shape) != image_info.shape or old_mask["shape"] != image_info.shape
-                        or old_mask["region_set_id"] != request.recipe.region_set_id
-                        or old_mask["source"] != request.recipe.source
+                        or old_mask["region_set_id"] != recipe.region_set_id
+                        or old_mask["source"] != recipe.source
                         or _array_hash(labels, "<u4") != old_mask["mask_sha256"]):
                     raise ValueError("region_parent_mask_mismatch")
                 mask_revision_id = old_mask["mask_revision_id"]
-                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
+                if isinstance(recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
                     detector = deepcopy(previous_provenance.get("fields", {}).get(fid, {}).get("detector"))
-                    channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
+                    channel = next(c for c in image_info.channels if c.channel_id == recipe.defining_channel_id)
                     image = outlines[channel.channel_id]
                     pixel_hash = plane_hash(image)
                     recorded_channel = detector.get("defining_channel") if isinstance(detector, dict) else None
@@ -500,14 +501,14 @@ def run_region_analysis(store, settings, job, output):
                             or not isinstance(detector.get("engine"), dict)
                             or not same_channel
                             or detector.get("input_sha256") != pixel_hash
-                            or detector.get("parameters") != request.recipe.detector.model_dump(mode="json")):
+                            or detector.get("parameters") != recipe.detector.model_dump(mode="json")):
                         raise ValueError("region_parent_detector_provenance_invalid")
-                    if (isinstance(request.recipe, ScaledNuclearRecipe)
-                            and detector.get("detection_max_side_px") != request.recipe.detection_max_side_px):
+                    if (isinstance(recipe, ScaledNuclearRecipe)
+                            and detector.get("detection_max_side_px") != recipe.detection_max_side_px):
                         raise ValueError("region_parent_detector_provenance_invalid")
-                    if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+                    if isinstance(recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
                         # That of the recipe; a set of nuclei that were sized in different ways names that of every field.
-                        way = (config.get("nuclear_scales") or {}).get(fid, request.recipe.detection_scale)
+                        way = (config.get("nuclear_scales") or {}).get(fid, recipe.detection_scale)
                         if (detector.get("detection_scale") or {}).get("protocol") != way:
                             raise ValueError("region_parent_detector_provenance_invalid")
                     detector["executed_this_attempt"] = False
@@ -515,77 +516,77 @@ def run_region_analysis(store, settings, job, output):
             else:
                 if (edit and edit.field_id == fid) or (previously_selected and fid in previous_report.get("field_tables", {})):
                     raise ValueError("region_parent_mask_missing")
-                if isinstance(request.recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
-                    channel = next(c for c in image_info.channels if c.channel_id == request.recipe.defining_channel_id)
+                if isinstance(recipe, (RegionNuclearRecipe, AdoptedNuclearRecipe, ScaledNuclearRecipe, AutoScaledNuclearRecipe, SizedNuclearRecipe, RegionSignalRecipe, RegionCompartmentRecipe, RegionCellposeRecipe)):
+                    channel = next(c for c in image_info.channels if c.channel_id == recipe.defining_channel_id)
                     detection_started = True
                     detector_attempted = True
                     # A detector takes 8 or 16 bits. It sees any other plane as a 16-bit copy; the measurement never does.
-                    given = request.recipe.detector  # with its brightnesses in values of the image
+                    given = recipe.detector  # with its brightnesses in values of the image
                     looked_at = {channel.channel_id}
-                    if isinstance(request.recipe, RegionCompartmentRecipe):
-                        looked_at = {channel.channel_id, request.recipe.nuclear_channel_id}
-                    if sees_the_image(given) or getattr(request.recipe, "nucleolar_revision_id", None) is not None:
+                    if isinstance(recipe, RegionCompartmentRecipe):
+                        looked_at = {channel.channel_id, recipe.nuclear_channel_id}
+                    if sees_the_image(given) or getattr(recipe, "nucleolar_revision_id", None) is not None:
                         looked_at = set()
                     for cid in sorted(looked_at):
                         seen[cid] = detector_copy(outlines[cid], scratch / f"seen-{cid}.npy", levels(given) if cid == channel.channel_id else ())
                     image, line = seen.setdefault(channel.channel_id, (outlines[channel.channel_id], None))
-                    if (isinstance(request.recipe, RegionCompartmentRecipe)
-                            and request.recipe.nucleolar_revision_id is not None):
+                    if (isinstance(recipe, RegionCompartmentRecipe)
+                            and recipe.nucleolar_revision_id is not None):
                         assert source_nuclei is not None
                         adopted, states, nucleolar_identity = _adopted_nucleoli(
-                            store, request.recipe, revision["workspace_id"], fid, image_info, scratch)
+                            store, recipe, revision["workspace_id"], fid, image_info, scratch)
                         labels, engine_info = nucleoplasm_from_adopted_nucleoli(source_nuclei, adopted, states, scratch)
                         engine_info["nucleolar_revision"] = nucleolar_identity
                         # Written after measurement so an automatic background can be applied.
                         summary_inputs = (source_nuclei, adopted, nucleolar_identity)
                         provenance_fields[fid]["nucleolar_source"] = nucleolar_identity
-                    elif isinstance(request.recipe, RegionCompartmentRecipe):
+                    elif isinstance(recipe, RegionCompartmentRecipe):
                         assert source_nuclei is not None
-                        stained = request.recipe.nuclear_channel_id
+                        stained = recipe.nuclear_channel_id
                         masks, engine_info = detect_compartments(
                             channels={"dapi": seen[stained][0] if stained in seen else outlines[stained], "ncl": image},
-                            nuclei=source_nuclei, parameters=for_the_copy(request.recipe.detector, line),
+                            nuclei=source_nuclei, parameters=for_the_copy(recipe.detector, line),
                             output_dir=destination / "engine", executable=settings.fiji_executable or "",
                             scratch_root=output.parent,
                             # Only marker protocol 2.2.0 reads the calibration (its physical minimum area).
                             **({"pixel_area_um2": image_info.calibration.pixel_size_x_um * image_info.calibration.pixel_size_y_um
                                 if image_info.calibration is not None else None}
-                               if getattr(request.recipe.detector, "protocol_version", None) == "2.2.0" else {}),
+                               if getattr(recipe.detector, "protocol_version", None) == "2.2.0" else {}),
                         )
-                        labels = masks.pop(request.recipe.compartment)
+                        labels = masks.pop(recipe.compartment)
                         masks.clear()  # of a large field: closes the file of the other one
-                    elif isinstance(request.recipe, RegionCellposeRecipe):
-                        labels, engine_info = detect_cellpose(image, request.recipe.detector, destination / "engine")
+                    elif isinstance(recipe, RegionCellposeRecipe):
+                        labels, engine_info = detect_cellpose(image, recipe.detector, destination / "engine")
                         if source_nuclei is not None:
                             engine_info["nuclear_cell_overlap_pixels"] = {
                                 nucleus: dict(sorted(cells.items())) for nucleus, cells in label_pairs(source_nuclei, labels).items()}
                             engine_info["nuclear_association_policy"] = "record_all_overlaps_no_forced_one_to_one"
-                    elif isinstance(request.recipe, RegionSignalRecipe):
+                    elif isinstance(recipe, RegionSignalRecipe):
                         labels, engine_info = detect_positive_regions(
-                            image, for_the_copy(request.recipe.detector, line), destination / "engine",
+                            image, for_the_copy(recipe.detector, line), destination / "engine",
                             settings.fiji_executable or "",
                             scratch_root=output.parent,
                         )
-                    elif isinstance(request.recipe, SizedNuclearRecipe):
+                    elif isinstance(recipe, SizedNuclearRecipe):
                         labels, engine_info, scale_record = _sized_nuclei(
-                            image, request.recipe, destination, settings.fiji_executable or "", output.parent)
-                    elif isinstance(request.recipe, AutoScaledNuclearRecipe):
+                            image, recipe, destination, settings.fiji_executable or "", output.parent)
+                    elif isinstance(recipe, AutoScaledNuclearRecipe):
                         # The detection copy is sized from this field's own nuclear pixels.
-                        scale_record = of_the_image(estimate_nuclear_diameter(image, request.recipe.detection_scale), recorded(given), line)
+                        scale_record = of_the_image(estimate_nuclear_diameter(image, recipe.detection_scale), recorded(given), line)
                         scale_record["detection_max_side_px"] = automatic_detection_max_side(
                             image.shape, scale_record["diameter_px"])
                         labels, engine_info = detect_nuclei(
-                            image, request.recipe.detector, destination / "engine", settings.fiji_executable or "",
+                            image, recipe.detector, destination / "engine", settings.fiji_executable or "",
                             scratch_root=output.parent, detection_max_side=scale_record["detection_max_side_px"],
                         )
-                    elif isinstance(request.recipe, ScaledNuclearRecipe):
+                    elif isinstance(recipe, ScaledNuclearRecipe):
                         labels, engine_info = detect_nuclei(
-                            image, request.recipe.detector, destination / "engine", settings.fiji_executable or "",
-                            scratch_root=output.parent, detection_max_side=request.recipe.detection_max_side_px,
+                            image, recipe.detector, destination / "engine", settings.fiji_executable or "",
+                            scratch_root=output.parent, detection_max_side=recipe.detection_max_side_px,
                         )
                     else:
                         labels, engine_info = detect_nuclei(
-                            image, request.recipe.detector, destination / "engine", settings.fiji_executable or "",
+                            image, recipe.detector, destination / "engine", settings.fiji_executable or "",
                             scratch_root=output.parent,
                         )
                     validate_label_array(labels)
@@ -600,36 +601,39 @@ def run_region_analysis(store, settings, job, output):
                         "protocol_version": "1.0.0", "origin_revision_id": revision["id"],
                         "defining_channel": channel.model_dump(mode="json"),
                         "input_sha256": plane_hash(outlines[channel.channel_id]),
-                        "parameters": request.recipe.detector.model_dump(mode="json"),
+                        "parameters": recipe.detector.model_dump(mode="json"),
                         "engine": engine_info, "executed_this_attempt": True,
                     }
                     if converted := {cid: record for cid, (_, record) in seen.items() if record is not None}:
                         provenance_fields[fid]["detector"]["copies_seen_by_the_detector"] = converted
-                    if isinstance(request.recipe, ScaledNuclearRecipe):
-                        provenance_fields[fid]["detector"]["detection_max_side_px"] = request.recipe.detection_max_side_px
-                    if isinstance(request.recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
+                    if isinstance(recipe, ScaledNuclearRecipe):
+                        provenance_fields[fid]["detector"]["detection_max_side_px"] = recipe.detection_max_side_px
+                    if isinstance(recipe, (AutoScaledNuclearRecipe, SizedNuclearRecipe)):
                         provenance_fields[fid]["detector"]["detection_scale"] = scale_record
                     detection_started = False
-                    if isinstance(request.recipe, RegionSignalRecipe) and engine_info.get("status") == "indeterminate":
+                    if isinstance(recipe, RegionSignalRecipe) and engine_info.get("status") == "indeterminate":
                         raise ValueError("signal_threshold_indeterminate")
                 else:
-                    labels = _initial_labels(original_file, image_info, request.recipe.source)
+                    labels = _initial_labels(original_file, image_info, recipe.source)
                 history.append({"revision_id": revision["id"], "operation": "initialize",
-                                "source": request.recipe.source})
+                                "source": recipe.source})
             if edit and edit.field_id == fid:
                 if (edit.expected_mask_revision_id is not None
                         and edit.expected_mask_revision_id != mask_revision_id):
                     raise ValueError("region_stale_mask_revision")
-                if isinstance(request.recipe, RegionCompartmentRecipe):
-                    assert source_nuclei is not None
-                    labels = apply_compartment_edit(labels, source_nuclei, request.recipe.compartment,
-                                                    edit.operation, edit.ids, edit.polygon, file=scratch / "edited.npy")
-                else:
-                    labels = apply_label_edit(labels, edit.operation, edit.ids, edit.polygon, file=scratch / "edited.npy")
                 kept = None
                 mask_revision_id = revision["id"]
-                history.append({"revision_id": revision["id"], "operation": "edit",
-                                "edit": edit.model_dump(mode="json")})
+                for number, step in enumerate(edit.steps()):
+                    # The plane of a large field is read from the file of the step before while the next one is written.
+                    edited = scratch / f"edited-{number % 2}.npy"
+                    if isinstance(recipe, RegionCompartmentRecipe):
+                        assert source_nuclei is not None
+                        labels = apply_compartment_edit(labels, source_nuclei, recipe.compartment,
+                                                        step.operation, step.ids, step.polygon, file=edited)
+                    else:
+                        labels = apply_label_edit(labels, step.operation, step.ids, step.polygon, file=edited)
+                    history.append({"revision_id": revision["id"], "operation": "edit",
+                                    "edit": step.model_dump(mode="json")})
             label_path = destination / "labels.npy"
             if kept is not None and labels.dtype == np.uint32:
                 keep_file(kept[0], label_path)
@@ -646,7 +650,7 @@ def run_region_analysis(store, settings, job, output):
             # Geometry survives background/measurement errors for recovery and review.
             field_masks[fid] = {
                 "mask_revision_id": mask_revision_id, "mask_sha256": _array_hash(labels, "<u4"),
-                "region_set_id": request.recipe.region_set_id, "source": request.recipe.source,
+                "region_set_id": recipe.region_set_id, "source": recipe.source,
                 "shape": list(labels.shape), "file": label_file,
             }
             _drop_working_files(destination / "engine")
@@ -663,16 +667,15 @@ def run_region_analysis(store, settings, job, output):
             background_masks = {cid: masks_drawn[repr(background.polygon)] for cid, background in backgrounds.items()}
             specification = scientific_specification(
                 field_id=fid, revision_id=revision["id"], mask_revision_id=mask_revision_id,
-                recipe=request.recipe, image_info=image_info,
+                recipe=recipe, image_info=image_info,
                 measurement=request.measurement,
             )
             _make_room(labels, len(channels), settings)
-            automatic = request.measurement is not None and request.measurement.mode == "automatic_background"
             intensities = request.measurement is None or request.measurement.mode != "area_only"
             table = measure_regions_versioned(channels, labels, background_masks, specification,
-                                              background_exclusion=background_exclusion if automatic else None,
+                                              background_exclusion=background_exclusion if finds_background(request.measurement) else None,
                                               limits=limits_of(image_info, channels, outlines) if intensities else None)
-            if (summary_inputs is None and isinstance(request.recipe, RegionCompartmentRecipe)
+            if (summary_inputs is None and isinstance(recipe, RegionCompartmentRecipe)
                     and isinstance(source_recipe, RegionCompartmentRecipe)
                     and source_recipe.nucleolar_revision_id is not None):
                 # Remeasuring an adopted nucleoplasm mask must also regenerate
@@ -725,6 +728,7 @@ def run_region_analysis(store, settings, job, output):
         "field_masks": field_masks, "field_outcomes": outcomes, "field_failures": failures,
         "excluded_failed_fields": excluded_failures,
         "exclusions": [item.model_dump(mode="json") for item in request.exclusions],
+        **{name: config[name] for name in ("nuclear_channels", "image_order") if config.get(name)},
         **policy,
     }
     try:
@@ -743,7 +747,7 @@ def run_region_analysis(store, settings, job, output):
         "measurement_protocol": protocol, "detector_executed": detector_executed,
         "detector_attempted": detector_attempted,
         **({"cohort_sources": cohort, "cohort_version": config["cohort_version"]} if cohort is not None else {}),
-        **({"nuclear_scales": config["nuclear_scales"]} if config.get("nuclear_scales") else {}),
+        **({name: config[name] for name in ("nuclear_scales", "nuclear_channels") if config.get(name)}),
         **policy,
     })
     return output

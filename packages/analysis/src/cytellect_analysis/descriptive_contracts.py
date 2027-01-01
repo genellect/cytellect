@@ -18,6 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from .channel_gate_contracts import ChannelGateFilter
 from .contracts import PlotSpec, StrictModel
 from .experiment_strata import StratumRecord
+from .positive_nuclei_contracts import PositiveNucleiFilter
 from .regions import Id
 from .statistical_methods import StatisticalMethodsTemplate
 
@@ -258,22 +259,29 @@ class FieldSummarySelection(StrictModel):
 
     Positivity reuses the recorded nucleus gates (negative-control gfp-gate/2.0.0
     or exploratory gfp-gate/3.0.0) with keep="positive"; the gate channel is the
-    channel that is judged, whatever its stain.
+    channel that is judged, whatever its stain. In a comparison 3.0.0 the limits can
+    follow from the brightness of the compared nuclei (positive-nuclei/1.0.0).
     """
     source: Literal["field-summary"]
     version: Literal["1.0.0"] = FIELD_SUMMARY_VERSION
     region_set_id: Id
     metric: FieldSummaryMetric
-    positivity: GfpFilter | ChannelGateFilter | None = Field(default=None, json_schema_extra=_omit_default)
+    positivity: GfpFilter | ChannelGateFilter | PositiveNucleiFilter | None = Field(default=None, json_schema_extra=_omit_default)
 
     @model_validator(mode="after")
     def positivity_for_positive_metrics(self):
         positive = self.metric.startswith("positive_")
         if positive != (self.positivity is not None):
             raise ValueError("field_summary_positivity_mismatch")
-        if self.positivity is not None and not isinstance(self.positivity, ChannelGateFilter) and self.positivity.keep != "positive":
+        if getattr(self.positivity, "keep", "positive") != "positive" and not isinstance(self.positivity, ChannelGateFilter):
             raise ValueError("field_summary_positivity_keep_positive_required")
         return self
+
+
+def positive_nuclei_of(selection) -> PositiveNucleiFilter | None:
+    """The nuclei to be judged by the limits of their experiments, when a selection asks for that."""
+    judged = getattr(selection, "positivity", None)
+    return judged if isinstance(judged, PositiveNucleiFilter) else None
 
 
 class CompartmentSummarySelectionV11(_OptionalGate):
@@ -323,6 +331,12 @@ class DescriptiveRequest(StrictModel):
     group_by: Literal["field"] = "field"
     plot: DescriptivePlot = Field(default_factory=DescriptivePlot)
 
+    @model_validator(mode="after")
+    def positive_nuclei_are_compared(self):
+        if positive_nuclei_of(self.selection) is not None:
+            raise ValueError("positive_nuclei_comparison_3_required")
+        return self
+
 
 class DescriptiveFigurePolicy(StrictModel):
     version: Literal["2.0.0"]
@@ -349,6 +363,17 @@ def parse_descriptive_request(value: Any) -> DescriptiveRequestType:
     return model.model_validate(value)
 
 
+class OtherStain(StrictModel):
+    """Images that a result does not hold, because the colour that it reads is another stain there, or missing (None)."""
+    channel_id: Id
+    stain: str | None
+    # They have a colour without a name, which nobody knows to be this one.
+    unnamed: bool = Field(default=False, exclude_if=lambda value: not value)
+    # They have it, but the other groups of their experiment do not, and the values are compared within experiments.
+    unpaired: bool = Field(default=False, exclude_if=lambda value: not value)
+    field_ids: Annotated[list[str], Field(min_length=1)]
+
+
 class DescriptiveResult(StrictModel):
     analysis_kind: Literal["descriptive"] = "descriptive"
     descriptive_version: Literal["1.0.0"] = "1.0.0"
@@ -366,6 +391,8 @@ class DescriptiveResult(StrictModel):
     source_fields: list[dict[str, Any]]
     excluded_failed_fields: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str]
+    # Images that hold another stain under the ID of a colour that was read, or no such colour; the result is that of the others.
+    other_stains: list[OtherStain] = Field(default_factory=list, exclude_if=lambda value: not value)
     independence_status: Literal["not_assessed_in_descriptive_analysis"] = "not_assessed_in_descriptive_analysis"
     source_review: Literal["automatic_unreviewed"] | None = None
     # Present only for a revision reviewed under the unresolved-nucleoli policy (absent from older results).

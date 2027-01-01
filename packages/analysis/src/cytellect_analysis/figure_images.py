@@ -15,6 +15,7 @@ import numpy as np
 from .experiment_comparison_text import over_units
 from .field_bands import label_areas
 from .masks import region_boxes
+from .one_colour import of_all
 from .pixel_values import numbers
 from .plane_pictures import LONGEST_SIDE
 
@@ -60,10 +61,10 @@ def _field_values(canonical) -> dict[str, float]:
             if row.get("value") is not None}
 
 
-def _drawn_means(canonical) -> dict[str, float]:
-    """The mean that the figure draws for every group: that of its runs, or in a comparison 3.0.0 the saved one."""
+def _drawn_means(canonical) -> dict[str, float | None]:
+    """The mean that the figure draws for every group: that of its runs, or in a comparison 3.0.0 the saved one, or none."""
     if over_units(canonical):
-        return {row["condition"]: float(row["mean"]) for row in canonical["means"]}
+        return {row["condition"]: None if row["mean"] is None else float(row["mean"]) for row in canonical["means"]}
     units = canonical.get("unit_summary") or []
     return {group: float(np.mean([u["value"] for u in units if u["condition"] == group])) for group in dict.fromkeys(u["condition"] for u in units)}
 
@@ -86,6 +87,9 @@ def representative_fields(canonical, order, chosen: dict[str, str] | None = None
             result[group] = (chosen[group], "researcher")
             continue
         target = means.get(group, 0.0)
+        if target is None:  # its values lie on different scales: the image in the middle of them
+            held = sorted(values[fid] for fid in candidates if fid in values)
+            target = held[(len(held) - 1) // 2] if held else 0.0
         ranked = [(abs(values[fid] - target), index, fid) for index, fid in enumerate(candidates) if fid in values]
         if ranked:
             result[group] = (min(ranked)[2], "rule")
@@ -104,11 +108,31 @@ def image_channels(canonical) -> tuple[str | None, str | None, dict[str, str]]:
     measured = measured or gate.get("channel_id")
     region = canonical.get("region") or (sources[0].get("region_set") if sources else {}) or {}
     counterstain = region.get("defining_channel_id")
-    if measured == counterstain:
+    if measured is not None and ((sources[0].get("measured_channel_id") if sources else None) or measured) == counterstain:
         counterstain = None
+    elif counterstain is not None and counterstain == measured:  # the ID of the measured stain shows the nuclei in the first image
+        counterstain = f"{counterstain} (nuclei)"
+    if nuclei := _of_the_nuclei(sources):
+        names[counterstain or region["defining_channel_id"]] = nuclei.get("stain") or nuclei.get("label") or nuclei["channel_id"]
+    if read := canonical.get("channel"):
+        names[read["channel_id"]] = read.get("stain") or read.get("label") or read["channel_id"]
     if measured is None:
         measured, counterstain = counterstain, None
     return measured, counterstain, names
+
+
+def _of_the_nuclei(sources) -> dict[str, Any]:
+    """What the images show their nuclei with."""
+    found = [item["channel"] for source in sources if (region := source.get("region_set") or {}).get("source") == "stardist_nuclear"
+             for item in source.get("channel_provenance") or [] if item["channel"]["channel_id"] == region.get("defining_channel_id")]
+    return of_all(found) if found else {}
+
+
+def ids_in(source, measured, counterstain) -> tuple[str | None, str | None]:
+    """The IDs of both stains in one image: that of the nuclei can be another one there (one_colour.py)."""
+    region = source.get("region_set") or {}
+    own = region.get("defining_channel_id") if region.get("source") == "stardist_nuclear" else counterstain
+    return source.get("measured_channel_id") or measured, own if counterstain else None
 
 
 def _regions_of(canonical, field_id) -> list[tuple[int, float]]:
@@ -169,6 +193,8 @@ def build_panels(canonical, order, loaded: dict[str, dict[str, Any]], chosen=Non
         side = side_px if not (first_um and pixel_um) else int(round(side_px * first_um / pixel_um))
         regions = _regions_of(canonical, fid)
         target = group_means.get(group, 0.0)
+        if target is None:  # a group without a mean: the region in the middle of the field
+            target = float(np.median([value for _, value in regions])) if regions else 0.0
         labels = np.asarray(data["labels"])
         # The crop centres on the region closest to the mean drawn, preferring one the
         # crop can show whole (away from the field's edge).

@@ -497,6 +497,19 @@ test("what the product has read wrongly is put right once, and stays in the reco
   assert.deepEqual([again.record.stopped, again.record.says], ["groups", "群と実験回を直しても、合わない"]);
 });
 
+test("a researcher who has a table pastes it before anything is put right by hand", async () => {
+  const lost = ({state}) => {for (const image of state.fields) Object.assign(image, {group: null, run: null});}, placed = asked => asked.filter(what => what.includes(" · ")).length;
+  const pasted = (rows => ({state}, experiment, act) => {lost({state});return {paste: own => act("press", "表を貼る", async () => {rows.push(own.length);for (const image of state.fields) Object.assign(image, imagesOf(experiment).find(({id}) => id === image.id));}).then(() => true)};});
+  for (const id of ["F05", "F13", "F18"]) {
+    const rows = [], {record, asked, found} = await worked(id, pasted(rows));
+    assert.deepEqual([id, record.reached, found.groups_read, placed(asked), rows], [id, "wanted", "none", 0, [BY[id].table.rows.length]]);
+  }
+  // A table in which the screen finds nothing, or a screen that takes none: then by hand, and the table is not pasted again.
+  const count = [], nothing = await worked("F13", (side, experiment, act) => {lost(side);return {paste: () => act("press", "表を貼る", async () => {count.push(1);}).then(() => false)};});
+  assert.deepEqual([nothing.record.reached, placed(nothing.asked), count.length], ["wanted", 27, 1]);
+  assert.equal(placed((await worked("F13", side => {lost(side);return {};})).asked), 27);
+});
+
 test("a colour is known by its values before its place in the file is believed", async () => {
   // The side says that p65 is the first colour. The API keeps the values of the second.
   const {record, found} = await worked("F03", side => {const {fields} = side;return {fields: async () => (await fields()).map(image => ({...image, colours: image.colours.map(colour => ({...colour, at: 0}))}))};});

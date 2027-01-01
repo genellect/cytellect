@@ -229,7 +229,7 @@ def test_every_plane_of_a_run_is_closed_before_it_is_deleted(tmp_path, monkeypat
         report = execute(store, settings, given, current)
         assert bool(report["field_failures"]) == (current == "failed"), (current, report["field_failures"])
     assert deleted == {"failed": ["seen-dna.npy"], "nuclear": ["seen-dna.npy"], "nucleoli": ["nuclei-used.npy", "seen-actin.npy", "seen-dna.npy"],
-                       "plasm": ["nuclei-used.npy", "nucleoli-used.npy", "nucleoli.npy", "nucleoplasm.npy"], "edited": ["edited.npy"]}
+                       "plasm": ["nuclei-used.npy", "nucleoli-used.npy", "nucleoli.npy", "nucleoplasm.npy"], "edited": ["edited-0.npy"]}
 
 
 def nucleus_grid(shape, first=1, step=1):

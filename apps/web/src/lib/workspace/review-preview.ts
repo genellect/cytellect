@@ -16,7 +16,13 @@ export interface ReviewChannel {
   role: "nuclear" | "measure" | "unused" | null;
   /** Where `stain` came from: a saved assignment, or the registered channel's identity source. */
   stainSource?: StainSource | "assignment";
+  /** By what the service knows that it is the colour of this ID in the other images (an import). */
+  matched?: NonNullable<ImportedField["image_info"]["reading"]>["colours"][number]["matched"];
 }
+/** What a colour is called: by its stain, else as its file calls it (AF647, Cy3), else by its ID. */
+export const channelName = ({id, label, stain}: {id: string; label?: string; stain?: string | null}): string => stain || label || id;
+/** The same with the ID, where one of several is chosen and the ID says more than the name: "DNA · c2", and "DAPI" for dapi. */
+export const channelChoice = (channel: Parameters<typeof channelName>[0]): string => {const name = channelName(channel), plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\s_-]/g, "");return plain(name) === plain(channel.id) ? name : `${name} · ${channel.id}`;};
 export interface ReviewField {
   id: string;
   label: string;
@@ -32,11 +38,17 @@ export interface ReviewField {
   pixelSizeSource?: "file" | "entered";
   /** The acquisition date the file records, as it writes it. */
   acquiredOn?: string | null;
+  /** The files that it was read from, with the folders above them; none for an image added before there were imports. */
+  paths?: readonly string[];
+  /** How it was read from them (an import), in words and as it can be changed. ``note``: what of it changes the values. */
+  read?: {lines: readonly string[]; note: string | null; how: NonNullable<ImportedField["image_info"]["reading"]>};
   channels: ReviewChannel[];
   previews: Record<string, string>;
   previewDisplay?: Record<string, DisplayReceipt>;
   /** Small images of its channels, for the lists of fields (`listImage`). */
   listImages?: Record<string, string>;
+  /** Channels whose small image has one brightness everywhere: a colour of a picture that holds nothing. */
+  blank?: readonly string[];
   results: Partial<Record<ReviewTarget, SavedResult>>;
   error?: string;
   exclusionReason?: string;
@@ -79,32 +91,37 @@ export function releaseReviewPreview(data: ReviewData, kept?: ReviewData | null)
   for (const url of new Set(data.fields.flatMap(heldImages))) if (!shown.has(url)) URL.revokeObjectURL(url);
 }
 
-/** The newest workspace that is neither deleted nor expired, or undefined when there is none. The Web service opens an analysis
- * only by its number: without one, a new analysis begins. */
-export async function newestWorkspaceId(): Promise<string | undefined> {
-  if (CLOUD_MODE) return undefined;
+/** The workspaces that are neither deleted nor expired, the newest first. */
+export async function savedWorkspaces(): Promise<Array<Workspace & {created: number}>> {
   await ensureSession();
   // API returns a bare, unsorted list; created is in WorkspaceView's response.
   const saved = await request<Array<Workspace & {created: number; deleted: boolean}>>("/v1/workspaces");
-  return saved.filter(value => !value.deleted && workspaceNotExpired(value.expires))
-    .sort((left, right) => right.created - left.created)[0]?.id;
+  return saved.filter(value => !value.deleted && workspaceNotExpired(value.expires)).sort((left, right) => right.created - left.created);
 }
+export const renameWorkspace = (id: string, title: string) => request<Workspace>(`/v1/workspaces/${encodeURIComponent(id)}`, {method: "PATCH", body: JSON.stringify({title})});
+export const removeWorkspace = (id: string) => request(`/v1/workspaces/${encodeURIComponent(id)}`, {method: "DELETE"});
+/** The newest workspace that is neither deleted nor expired, or undefined when there is none. The Web service opens an analysis
+ * only by its number: without one, a new analysis begins. */
+export const newestWorkspaceId = async (): Promise<string | undefined> => CLOUD_MODE ? undefined : (await savedWorkspaces())[0]?.id;
 
 /** A registered image as the workspace lists it: its name, its channels and its pixel size. Its pixels and its results are
  * read apart. `position`: its place in the order of registration, which names a field without a name. */
 export function reviewField(input: ImportedField, position: number, assignments: ChannelAssignments, link?: FieldLinks["entries"][number]): ReviewField {
   const assigned = new Map(effectiveChannelAssignments(assignments, input.id).map(value => [value.channel_id, value]));
+  const matched = new Map(input.image_info.reading?.colours.map(colour => [colour.channel_id, colour.matched]));
   const channels = input.image_info.channels.map(channel => {
     const assignment = assigned.get(channel.channel_id);
-    return {id: channel.channel_id, label: assignment ? assignment.stain || channel.channel_id : channel.label,
+    // Without a stain a channel is called as its file calls it (AF647, Cy3); a stain that was taken away is not named again.
+    return {id: channel.channel_id, label: assignment ? assignment.stain || (channel.stain ? channel.channel_id : channel.label) : channel.label,
       stain: assignment ? assignment.stain : channel.stain, role: assignment?.role ?? null,
-      stainSource: assignment ? "assignment" as const : channel.identity_source};
+      stainSource: assignment ? "assignment" as const : channel.identity_source, ...(matched.has(channel.channel_id) ? {matched: matched.get(channel.channel_id)} : {})};
   });
   const displayName = input.display_name;
   return {id: input.id, label: typeof displayName === "string" && displayName.trim() ? displayName : `視野 ${position + 1}`,
     metadata: input.metadata, kind: link?.kind ?? "analysis", referenceFor: link?.reference_for_field_id ?? null, width: input.image_info.shape[1], height: input.image_info.shape[0],
     pixelSizeUm: input.image_info.calibration ? {x: input.image_info.calibration.pixel_size_x_um, y: input.image_info.calibration.pixel_size_y_um} : null,
     pixelSizeSource: input.image_info.calibration?.source === "file" ? "file" : "entered", acquiredOn: input.image_info.acquisition?.acquired_on ?? null,
+    ...(input.image_info.reading ? {paths: input.image_info.reading.sources.map(({path}) => path), read: {lines: input.reading_lines ?? [], note: input.axis_note ?? null, how: input.image_info.reading}} : {}),
     channels, previews: {}, previewDisplay: {}, results: {}};
 }
 /** Reads the images of a field's channels that `field` does not hold yet (all of them, or `only` those), into the maps it
@@ -137,10 +154,21 @@ export const unreadRows = (result: SavedResult | undefined, error: string | unde
 /** A field's image in a list: its small one, else the one it is open with. */
 export const listImage = (field: Pick<ReviewField, "previews" | "listImages">, channel: string | undefined) =>
   channel === undefined ? undefined : field.listImages?.[channel] ?? field.previews[channel];
-/** Reads the small image of a channel; the recorded demo has the whole one alone. */
-export async function readListImage(field: string, channel: string): Promise<string> {
+/** The channel that a list shows of a field: the nuclei where they are known, else the first stain that shows anything. */
+export function listChannel(field: Pick<ReviewField, "channels" | "nuclearChannelId" | "read" | "blank">): string | undefined {
+  const known = field.nuclearChannelId || field.channels.find(channel => channel.role === "nuclear")?.id || field.read?.how.nuclei;
+  if (known) return known;
+  const light = throughTheSample(field), order = [...field.channels.filter(({id}) => !light.has(id)), ...field.channels.filter(({id}) => light.has(id))];
+  return (order.find(({id}) => !field.blank?.includes(id)) ?? order[0])?.id;
+}
+/** The channels in light through the sample (bright field, DIC), as the file records them: pictures to look at, and no stain. */
+export const throughTheSample = (field: Pick<ReviewField, "read">): ReadonlySet<string> => new Set(field.read?.how.colours.flatMap(colour => colour.transmitted ? [colour.channel_id] : []));
+/** Reads the small image of a channel, and whether it has one brightness everywhere; the recorded demo has the whole one alone. */
+export async function readListImage(field: string, channel: string): Promise<{url: string; blank: boolean}> {
   const response = await fetchPrivateResponse(`/v1/region-fields/${encodeURIComponent(field)}/preview?channel_id=${encodeURIComponent(channel)}&gain=1${recorded() ? "" : "&size=small"}`);
-  return URL.createObjectURL(await response.blob());
+  let shown: {percentile_low_value?: number; percentile_high_value?: number} | undefined;
+  try {shown = (JSON.parse(response.headers.get(PREVIEW_DISPLAY_HEADER) ?? "{}") as {planes?: Array<typeof shown>}).planes?.[0];} catch {/* An image without its range is shown all the same. */}
+  return {url: URL.createObjectURL(await response.blob()), blank: shown?.percentile_low_value !== undefined && shown.percentile_low_value === shown.percentile_high_value};
 }
 
 /** Reads a saved workspace. Every field is listed at once with what is known of its results; the images and the regions
@@ -149,8 +177,9 @@ export async function readListImage(field: string, channel: string): Promise<str
  * them, or `fieldIds`, or the first `limit`.
  * `reuse`: data already shown for this workspace; the images found there are kept (a field's image never changes).
  * `read`: how a result is read with its regions (the workspace keeps those it has read, #317 A4); by default it is read
- * again. */
-export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
+ * again. `pictures` false: without the channel previews, for a screen that shows all images beside each other, loads its pictures
+ * when they come into view, and says then which are `shown`. */
+export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonly string[], options: {limit?: number; reuse?: ReviewData | null; pictures?: boolean; adapter?: Pick<ReturnType<typeof createApiAdapter>, "restore" | "getChannelAssignments" | "getFieldLinks" | "readResult">;
   shown?: ReadonlySet<string>; design?: ExperimentDesign | null; read?: (revision: string, field: string, recipe?: Recipe) => Promise<SavedResult>} = {}): Promise<ReviewData> {
   await ensureSession();
   if (!workspaceId) {
@@ -174,12 +203,11 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
   const inputs = [...saved.fields.entries()].filter(([, input]) => !!summaries || !fieldIds || fieldIds.includes(input.id)).slice(0, summaries ? undefined : options.limit);
   const listed = inputs.map(([position, input]) => reviewField(input, position, assignments, linkOf.get(input.id)));
   const first = summaries && !options.shown?.size && !fieldIds ? orderedFields(listed, options.design)[0]?.id : undefined;
-  const onScreen = (id: string) => !summaries || (options.shown?.size ? options.shown.has(id) : fieldIds ? fieldIds.includes(id) : id === first);
+  const onScreen = (id: string) => !summaries || (options.pictures === false ? !!options.shown?.has(id) : options.shown?.size ? options.shown.has(id) : fieldIds ? fieldIds.includes(id) : id === first);
   async function loadField(field: ReviewField) {
       const errors: string[] = [];
       const entry = entryOf.get(field.id), previous = reused.get(field.id);
       if (entry?.exclusion_reason) field.exclusionReason = entry.exclusion_reason;
-      if (!entry) errors.push("保存された解析対象への登録が完了していません。");
       const selectedIds = new Set(Object.values(entry?.target_revisions ?? {}));
       if (entry?.revision_id) selectedIds.add(entry.revision_id);
       const recipes: Partial<Record<ReviewTarget, Recipe>> = {};
@@ -201,7 +229,8 @@ export async function loadReviewPreview(workspaceId?: string, fieldIds?: readonl
       // The images already shown are kept, whichever field they are of.
       for (const {id} of previous ? field.channels : []) if (hasPreview(previous!, id)) {field.previews[id] = previous!.previews[id]; field.previewDisplay![id] = previous!.previewDisplay![id];}
       if (previous?.listImages) field.listImages = previous.listImages;
-      const previews = onScreen(field.id) ? readPreviews(field) : Promise.resolve(true);
+      if (previous?.blank) field.blank = previous.blank;
+      const previews = onScreen(field.id) && options.pictures !== false ? readPreviews(field) : Promise.resolve(true);
       data.fields.push(field);
       await Promise.all(results);
       if (!await previews) errors.push(PREVIEW_FAILED);

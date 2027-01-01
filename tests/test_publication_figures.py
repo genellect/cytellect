@@ -57,7 +57,7 @@ def test_publication_figure_from_a_saved_demo_comparison(tmp_path):
     # As the 「グラフ」 view opens a saved comparison: the run hierarchy with the opening presentation.
     result["spec"]["plot"].update(kind="superplot", presentation=OPENING)
     manifest = render_common_statistics(result, tmp_path)
-    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.1.0"
+    assert manifest["common_statistics_figure_version"] == FIGURE_VERSION == "2.2.0"
     assert manifest["font"] == "Liberation Sans"
     # A two-group panel is drawn at its printed size (each group as wide as its longest word), not a column wide.
     assert 36 <= manifest["style"]["width_mm"] <= 70
@@ -193,6 +193,17 @@ def test_value_axis_encloses_every_value_and_checks_the_chosen_range():
         _y_range([3.0, 12.0], "difference", {"y_min": 50})
     with pytest.raises(ValueError, match="figure_tick_count_exceeded"):
         _y_range([3.0, 30000.0], "difference", {"y_tick_step": 0.001})
+
+
+def test_the_axis_of_an_amount_begins_at_zero_when_the_background_leaves_a_little_less():
+    from cytellect_analysis.publication_figure import _reach, _y_range
+
+    def ends(values, scale):
+        return _y_range(_reach(values, scale), scale, {})[:2]
+    assert ends([-0.2, 14000, 52000], "ratio") == (0, 60000)  # one nucleus of thousands that is as dark as the background
+    assert ends([-9000, 14000, 52000], "ratio")[0] < -8000 and ends([-0.2, 3, 5], "difference")[0] < 0
+    # The interval of a mean of 1%, 2% and 6%, and one of a mean near 100%.
+    assert ends([-0.036, 0.01, 0.06, 0.4], "fraction")[0] == 0 and ends([0.7, 0.98, 1.04], "fraction") == (0, 1)
 
 
 def test_percent_ticks_keep_their_decimals():

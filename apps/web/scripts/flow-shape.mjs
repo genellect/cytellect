@@ -45,7 +45,8 @@
  *     "outlines"; calculate(control), what stops it or null, of "statistics"; toStatistics() of "quiet"
  *   tellsApart: the screen shows more of an image than its name. One without it needs fresh(), grid(), chooseCell() and toImages(),
  *     to begin again with a folder for every group and run
- *   and, where the screen lets one: join(ids) (the images of one field, whose colours were saved apart, become one, and so do all
+ *   and, where the screen lets one: paste(rows) (the researcher's own table, `table` of the experiment, as cells copied from Excel:
+ *     two operations, the copy and the paste; false when the screen found no image in it), join(ids) (the images of one field, whose colours were saved apart, become one, and so do all
  *     that are named alike; false when it cannot be done with these), takeOut(ids) (images that are none), nucleiIn(colour) (another
  *     colour for the nuclei) */
 

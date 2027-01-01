@@ -4,6 +4,7 @@ import {Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, u
 import type {Point} from "@/lib/types";
 import type {MaskOperation} from "@/lib/workspace/api-adapter";
 import {compoundOutlines} from "../../../lib/workspace/compound-outlines";
+import {firstRegion, isWay, neighbourOf, nextRegion} from "../../../lib/workspace/next-region";
 import {contextLabel, enclosedRegions, enclosingOutline, outerRings, pickEnclosedRegion, type ContextNames} from "../../../lib/workspace/context-pick";
 import {placeValueLabels, regionAnnotations, regionBoxes, valueLabelCap, valueLabelSize, VALUE_FONT_PX, type ScreenRect} from "../../../lib/workspace/image-viewport";
 import styles from "./review-image.module.css";
@@ -47,8 +48,9 @@ export interface ReviewImageCanvasProps {
   margin?: number;
   backgroundPolygon?: Point[];
   backgroundEdit?: {requestId:string;onSave:(polygon:Point[])=>Promise<void>;onCancel:()=>void};
-  /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. */
-  layers?: Array<{src: string; color: string}>;
+  /** Display-only colour merge of grayscale channel previews (screen blend); `src` stays the measured channel. `slope` and
+   * `offset` show a preview on another scale of brightness than its own (0 to 1). */
+  layers?: Array<{src: string; color: string; slope?: number; offset?: number}>;
   /** Outline colour over colour layers: apart from the nuclear stain ("nuclear") or from the marker ("marker"). */
   outlineTone?: "nuclear" | "marker";
   /** Outlines of an enclosing structure (e.g. nuclei around nucleoli). They are never selected themselves. */
@@ -74,6 +76,10 @@ export interface ReviewImageCanvasProps {
    *  candidates or adopted), when the outlines on screen are another structure or miss some (a nucleus without
    *  nucleoplasm). Display only: never drawn, never selected. The outlines on screen are used when absent. */
   anchors?: Array<{id: number; points: Point[]}>;
+  /** The regions are one stop for the Tab key: the arrow keys go to the nearest region in their direction, and choose it. */
+  oneStop?: boolean;
+  /** The number of the selected region stands on it. Without it nothing covers what is looked at, where no table names regions by number. */
+  numbered?: boolean;
   /** Initial magnification relative to the whole-image fit (display only). */
   initialZoom?: number;
   /** Image point (source pixels) the initial magnification centres on; the image centre when absent. */
@@ -83,9 +89,9 @@ export interface ReviewImageCanvasProps {
 export type RegionClassification = "positive" | "negative" | "unclassified" | "control" | "excluded" | "unknown";
 
 /** feColorMatrix that maps a grayscale preview onto one display colour (#rrggbb). */
-function tint(color: string) {
-  const [r, g, b] = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255);
-  return `${r} 0 0 0 0  ${g} 0 0 0 0  ${b} 0 0 0 0  0 0 0 1 0`;
+function tint({color, slope = 1, offset = 0}: {color: string; slope?: number; offset?: number}) {
+  const rows = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255).map(part => `${part * slope} 0 0 0 ${part * offset}`);
+  return `${rows.join("  ")}  0 0 0 1 0`;
 }
 
 type Camera = {scale: number; x: number; y: number};
@@ -158,7 +164,7 @@ const CONTROL_COLUMN = 44;
  * keeps them on it, so they never lie over the table under it. */
 const VIEW_COLUMN = 206, TOOL_COLUMN = 236, BOTH_IN_ONE = 440;
 
-export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0}: ReviewImageCanvasProps) {
+export function ReviewImageCanvas({src, width, height, contours, selected, classification, colorBy, fills, legend, onSelect, label, showMasks = true, onOpen, className, style, editingKey, loading = false, outlineTone, editDisabled = false, onEdit, onDelete, onUndo, onRedo, canUndo = false, canRedo = false, onEditingChange, viewport: sharedViewport, onViewportChange, backgroundPolygon, backgroundEdit, layers, context, contextSelected, contextNames, onDeselect, active = true, initialZoom, initialFocus, values, anchors, margin = 0, oneStop = false, numbered = true}: ReviewImageCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   // 領域を描画, and whether a drawing that ended has still to give the focus back to it.
   const drawButton = useRef<HTMLButtonElement>(null), drew = useRef(false);
@@ -214,6 +220,24 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
   const canSave = !!draft && !stale && !blocked && (draft.operation === "merge" ? draft.merged.length >= 2 : new Set(draft.polygon.map(point => point.join(","))).size >= 3);
   const outlines = useMemo(() => contours.map(contour => ({outline: {id: String(contour.id), points: contour.points}, state: "included" as const})), [contours]);
   const regions = useMemo(() => compoundOutlines(outlines), [outlines]);
+  const middles = useMemo(() => oneStop ? [...regionBoxes(contours)].map(([id, {left, top, right, bottom}]) => ({id, x: (left + right) / 2, y: (top + bottom) / 2})) : [], [oneStop, contours]);
+  // Where the Tab key stops among the regions: at the selected one, else where the focus was last.
+  const [stop, setStop] = useState<number | null>(null), inMerge = draft?.operation === "merge", stops = oneStop && visible && middles.length > 0 && (!draft || inMerge);
+  const stopAt = [inMerge ? undefined : selected, stop].find(id => middles.some(own => own.id === id)) ?? firstRegion(middles);
+  const toRegion = (id: number) => {setStop(id); viewportRef.current?.querySelector<SVGElement>(`[data-region="${id}"]`)?.focus({preventScroll: true});};
+  // What had the focus goes with the region that is deleted: it goes on to the one beside it.
+  const deleted = useRef<{id: number; beside: number | null} | null>(null);
+  useEffect(() => {
+    const last = deleted.current;
+    if (!last || contours.some(({id}) => id === last.id)) return;
+    deleted.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (last.beside === null) viewportRef.current?.focus({preventScroll: true}); else toRegion(last.beside);
+  });
+  const deleteSelected = () => {
+    if (oneStop) deleted.current = {id: selected!, beside: neighbourOf(middles, selected!)};
+    return onDelete!(selected!);
+  };
   const selectedAnchor = useMemo(() => selected === undefined ? undefined : regionAnnotations(outlines.filter(value => Number(value.outline.id) === selected))[0], [outlines, selected]);
   // The region under the pointer, whose requested value is written beside it as the selected region's is.
   const [hovered, setHovered] = useState<number>();
@@ -410,6 +434,14 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
     if (event.key === "Enter" && event.repeat && event.target instanceof HTMLButtonElement) {event.preventDefault(); return;}
     if (event.key === "Escape" && draft) {event.preventDefault(); cancelEdit(); return;}
     if (interactionBlocked || stale) return;
+    if (oneStop && isWay(event.key)) {
+      // On a button of the image an arrow key does nothing: it belongs to the regions.
+      if (!stops || !(event.target instanceof Element) || !viewportRef.current?.contains(event.target)) return;
+      event.preventDefault();
+      const next = selected === undefined && event.target === viewportRef.current ? stopAt : nextRegion(middles, stopAt!, event.key);
+      if (next !== null) {toRegion(next); if (!draft) onSelect(next);}
+      return;
+    }
     if (draft) {
       // Enter on one of the drawing's own buttons presses it.
       if (event.key === "Enter" && !editToolbarRef.current?.contains(event.target as Node)) {event.preventDefault(); void commitEdit();}
@@ -417,10 +449,10 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       return;
     }
     if (["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(event.key)) {event.preventDefault(); const next = reviewImageSelection(contours.map(value => value.id), selected, event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1); if (next !== undefined) onSelect(next);}
-    if (event.key === "Delete" && selectedExists && onDelete) {event.preventDefault(); void runAction(() => onDelete(selected!));}
+    if (event.key === "Delete" && selectedExists && onDelete) {event.preventDefault(); void runAction(deleteSelected);}
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {event.preventDefault(); if (event.shiftKey ? canRedo : canUndo) void runAction(event.shiftKey ? onRedo : onUndo);}
   }}>
-    <div className={styles.viewport} ref={viewportRef} data-dragging={dragging} data-drawing={!!draft && draft.operation !== "merge"} tabIndex={0} aria-label={`${label}の画像操作`}
+    <div className={styles.viewport} ref={viewportRef} data-dragging={dragging} data-drawing={!!draft && draft.operation !== "merge"} tabIndex={stops ? -1 : 0} aria-label={`${label}の画像操作`}
       onPointerDown={event => {
         if (event.button !== 0) return;
         if (draft) {
@@ -446,7 +478,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       <svg className={styles.image} role="group" aria-roledescription="画像" aria-label={label} width="100%" height="100%">
         <g transform={`translate(${camera.x} ${camera.y}) scale(${camera.scale})`}>
           {layers?.length ? <>
-            <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer.color)}/></filter>)}</defs>
+            <defs>{layers.map((layer, index) => <filter key={layer.src} id={`tint-${index}-${layer.color.slice(1)}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={tint(layer)}/></filter>)}</defs>
             <rect width={width} height={height} fill="#000"/>
             {layers.map((layer, index) => <image key={layer.src} href={layer.src} width={width} height={height} preserveAspectRatio="xMidYMid meet" filter={`url(#tint-${index}-${layer.color.slice(1)})`} style={{mixBlendMode: "screen"}}
               onLoad={() => {setLoadedLayers(previous => new Set(previous).add(layer.src)); if (layer.src === src) {setLoaded({source: src, frame}); setFailedSource(null);}}}
@@ -457,13 +489,13 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
             {...(contextNames && !draft ? {pointerEvents: "all", "data-context-pick": outline.id, onClick: (event: MouseEvent<SVGPolygonElement>) => chooseContext(event, outline.id)} : {pointerEvents: "none"})}/>)}
           {visible && regions.map(region => <path key={region.id} d={region.path} fillRule="evenodd" data-region={region.id} data-classification={classification?.[Number(region.id)]}
             className={(draft?.operation === "merge" ? draft.merged.includes(Number(region.id)) : Number(region.id) === selected) ? styles.selected : styles.outline} vectorEffect="non-scaling-stroke"
-            role="button" tabIndex={0} aria-label={`領域 ${region.id}${valueOf(Number(region.id)) !== undefined ? ` · ${values!.label}：${valueOf(Number(region.id))}` : ""}`} aria-pressed={Number(region.id) === selected}
+            role="button" tabIndex={!oneStop || stops && Number(region.id) === stopAt ? 0 : -1} onFocus={oneStop ? () => setStop(Number(region.id)) : undefined} aria-label={`領域 ${region.id}${valueOf(Number(region.id)) !== undefined ? ` · ${values!.label}：${valueOf(Number(region.id))}` : ""}`} aria-pressed={Number(region.id) === selected}
             onPointerEnter={values ? () => setHovered(Number(region.id)) : undefined} onPointerLeave={values ? () => setHovered(current => current === Number(region.id) ? undefined : current) : undefined}
             onClick={event => {event.stopPropagation(); chooseRegion(Number(region.id));}}
             onKeyDown={event => {if ((!draft && event.key === "Enter") || (event.key === " " && (!draft || draft.operation === "merge"))) {event.preventDefault(); event.stopPropagation(); chooseRegion(Number(region.id));}}}/>) }
           {visible && fills?.map(fill => <polygon key={`fill-${fill.id}-${fill.points.length}-${fill.points[0]?.join(",")}`} points={fill.points.map(point => point.join(",")).join(" ")} className={styles.fill} vectorEffect="non-scaling-stroke" pointerEvents="none"/>)}
           {valuesShown && valuePlacement.placed.map(label => label.id === ownerOf(selected) && valueOf(selected) !== undefined || label.id === ownerOf(hovered) ? null : <text key={`value-${label.id}`} x={label.x} y={label.y} className={label.excluded ? styles.valueExcluded : styles.value} data-value={label.id} fontSize={VALUE_FONT_PX / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{label.text}</text>)}
-          {visible && selectedAnchor && (() => {const text = valueOf(selected) !== undefined ? `${ownerOf(selected)} · ${valueOf(selected)}` : `${selected}`, at = valueOf(selected) !== undefined ? besideRegion(ownerOf(selected), selectedAnchor, text) : selectedAnchor;
+          {visible && selectedAnchor && (numbered || valueOf(selected) !== undefined) && (() => {const text = valueOf(selected) !== undefined ? `${ownerOf(selected)} · ${valueOf(selected)}` : `${selected}`, at = valueOf(selected) !== undefined ? besideRegion(ownerOf(selected), selectedAnchor, text) : selectedAnchor;
             return at && <text x={at.x} y={at.y} className={styles.number} pointerEvents="none" fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" data-selected-value={valueOf(selected) !== undefined ? "" : undefined}>{text}</text>;})()}
           {visible && hoveredAnchor && valueOf(hovered) !== undefined && !(owners && ownerOf(hovered) === ownerOf(selected)) && (() => {const text = `${ownerOf(hovered)} · ${valueOf(hovered)}`, at = besideRegion(ownerOf(hovered), hoveredAnchor, text);
             return at && <text x={at.x} y={at.y} className={styles.number} fontSize={13 / camera.scale} strokeWidth={3 / camera.scale} textAnchor="middle" dominantBaseline="central" pointerEvents="none">{text}</text>;})()}
@@ -503,7 +535,7 @@ export function ReviewImageCanvas({src, width, height, contours, selected, class
       </Fragment> : <Fragment key="tools">
         {onEdit && <button ref={drawButton} type="button" title="領域を描画" aria-label="領域を描画" disabled={blocked} onClick={() => startEdit("add")}><Icon kind="add"/></button>}
         {onEdit && selectedExists && ([{operation: "replace", title: "輪郭を再描画"}, {operation: "split", title: "領域を分割"}, {operation: "merge", title: "領域を結合"}] as const).map(({operation, title}) => <button key={operation} type="button" title={title} aria-label={title} disabled={blocked} onClick={() => startEdit(operation)}><Icon kind={operation}/></button>)}
-        {onDelete && selectedExists && <button type="button" title="選択領域を削除" aria-label="選択領域を削除" disabled={blocked} onClick={() => void runAction(() => onDelete(selected!))}><Icon kind="delete"/></button>}
+        {onDelete && selectedExists && <button type="button" title="選択領域を削除" aria-label="選択領域を削除" disabled={blocked} onClick={() => void runAction(deleteSelected)}><Icon kind="delete"/></button>}
         {onUndo && <button type="button" title="元に戻す" aria-label="元に戻す" disabled={blocked || !canUndo} onClick={() => void runAction(onUndo)}><Icon kind="undo"/></button>}
         {onRedo && <button type="button" title="やり直す" aria-label="やり直す" disabled={blocked || !canRedo} onClick={() => void runAction(onRedo)}><Icon kind="redo"/></button>}
       </Fragment>}

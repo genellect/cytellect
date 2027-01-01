@@ -18,9 +18,27 @@ Both owned PNG endpoints return ASCII-escaped JSON in `X-Cytellect-Preview-Displ
 
 The header is exposed only through the existing restricted CORS policy. PNGs and metadata retain authentication, ownership, expiry and `no-store` behavior. Metadata contains no original filename, filesystem path, experiment condition or credential. Browser state is in memory only.
 
-The picture of a generic channel is also given smaller (`size=reduced`: the longest side is at most 1024 pixels, `size=small`: at most 256). Each of its pixels is the mean of a square of `k` × `k` pixels of the full-size PNG, rounded; at the edge, of those that exist. `k` is the longest side divided by 1024 or 256, rounded up. A smaller picture of `w` × `h` pixels therefore stands for `w·k` × `h·k` pixels from the upper left corner, which can reach up to `k − 1` pixels beyond the right and the lower edge of the image. A screen that lays outlines or masks over it has to draw it at that size, not stretched to the size of the image. The lists of fields show the small one, without outlines ([what the screen reads](web.md#what-the-screen-reads)); no other screen asks for these pictures yet. The black and white points follow from the whole plane as before, so an image has the same brightness in every size. An original RGB picture is always given in full size. Nothing is measured on any of them.
+The picture of a generic channel is also given smaller (`size=reduced`: the longest side is at most 1024 pixels, `size=small`: at most 256). Each of its pixels is the mean of a square of `k` × `k` pixels of the full-size PNG, rounded; at the edge, of those that exist. `k` is the longest side divided by 1024 or 256, rounded up. A smaller picture of `w` × `h` pixels therefore stands for `w·k` × `h·k` pixels from the upper left corner, which can reach up to `k − 1` pixels beyond the right and the lower edge of the image. A screen that lays outlines or masks over it has to draw it at that size, not stretched to the size of the image. The lists of fields show the small one, without outlines ([what the screen reads](web.md#what-the-screen-reads)); no other screen asks for these pictures yet. The black and white points follow from the whole plane. In the reduced picture they are those of the full one. The small one has a range of its own, from the 0.2nd to the 99.8th percentile, so that a scale bar or a few very bright pixels do not leave the picture of a list black. An original RGB picture is always given in full size. Nothing is measured on any of them.
 
 Display protocol 1.0.0 adds no manual image range, saved display recipe or quantitative pipeline; the two-group view's shared range (below) is a separate display-only step. The current gain control retains its behavior across views. Public precomputed samples have a separate display pipeline and are not assigned invented original-value ranges. Use measurement tables, with appropriate acquisition checks, for comparisons between images.
+
+## Shared display range 1.2.0 (all images side by side, 2026-12-25)
+
+The [flow view](web.md#the-flow-view-2026-12-25) shows all images of an analysis at once, by group. There every stain has
+one scale of brightness for all images, so that what is brighter on the screen is brighter in the file and groups can be
+compared by eye (`apps/web/src/lib/flow/brightness.ts`). On a scale of its own, an image without cells would show its noise as
+brightly as others show their nuclei.
+
+The server still draws each picture from the lowest to the highest value of its own plane and names both in the receipt. The
+browser reads from the 256 steps of the small picture between which values the image is seen well (its 0.5th and 99.8th
+percentile), and puts all pictures of the stain on one scale: black is the median of the images' dark values, white the 95th
+percentile (nearest rank) of their bright ones. A few images in a hundred that are far brighter do not make the others dark;
+what lies above white is white. Images whose numbers have another type (a photo of 8 bits beside images of 16) have a scale of
+their own. The scale follows the pictures as they are loaded, and is drawn anew only when an end moves by 2 % or more. A photo
+in its own colours is shown as it is.
+
+The image that is open has the same scale. 「この画像だけを見やすい明るさにする」 shows it between its own two values, to judge the
+outlines of a dim image; no value depends on either.
 
 ## Shared display range 1.1.0 (two groups side by side, 2026-10-26)
 

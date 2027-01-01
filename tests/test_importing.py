@@ -348,6 +348,36 @@ def test_one_file_for_each_colour_in_any_order_gives_the_same_colours_the_same_i
     assert [source.path for source in read.info("Rep1/1").reading.sources] == ["Rep1/1_DAPI.tif", "Rep1/1_GFP.tif"]
 
 
+def test_a_colour_picture_named_after_one_stain_shows_it_in_the_colour_that_holds_nearly_all(root):
+    """As a microscope's software exports DAPI in blue: a scale bar and a little noise in the other two, which are kept."""
+    signal, noise = numbers(60, 60, kind=np.uint8, top=250), numbers(60, 60, kind=np.uint8, top=9)
+    blue, green, spread = np.dstack([noise, noise.T, signal]), np.dstack([noise, signal.T, noise.T]), np.dstack([signal, signal.T, noise])
+    for picture_ in (blue, green, spread):
+        picture_[50:52, 10:50] = 255
+    for name, picture_ in {"1_DAPI.png": blue, "1_EdU.png": green, "2_DAPI.png": spread}.items():
+        Image.fromarray(picture_).save(root / name)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}), ("1_EdU.png", {"colour": "EdU", "stain": "EdU"})),
+                                    planned("2", ("2_DAPI.png", {"colour": "DAPI", "stain": "DAPI"}))]})
+    named = {channel.stain: channel.channel_id for channel in read.info("1").channels if channel.stain}
+    assert set(named) == {"DAPI", "EdU"} and len(read.info("1").channels) == 6
+    assert np.array_equal(read.array(named["DAPI"], "1"), blue[..., 2]) and np.array_equal(read.array(named["EdU"], "1"), green[..., 1])
+    # Nobody knows which of two colours is the stain.
+    assert [channel.stain for channel in read.info("2").channels] == [None, None, None]
+
+
+def test_the_pixels_say_which_colour_shows_the_nuclei_where_no_name_does(root):
+    """The registered picture of BBBC007 A9: actin in the first colour, DNA in the second."""
+    samples = Path(__file__).resolve().parents[1] / "apps/web/public/samples"
+    actin, dna = (np.asarray(Image.open(samples / f"bbbc007-a9-{name}.webp").convert("L")) for name in ("actin", "dna"))
+    tifffile.imwrite(root / "cells.tif", np.stack([actin, dna]), imagej=True, metadata={"axes": "CYX"})
+    for name, plane in {"1_DAPI.tif": dna, "1_Cy5.tif": actin}.items():
+        tifffile.imwrite(root / name, plane, metadata=None)
+    read = Import(root, {"fields": [planned("1", ("1_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), ("1_Cy5.tif", {"colour": "Cy5"}))]})
+    cells = read.info("cells")
+    assert cells.reading.nuclei == cells.channels[1].channel_id and np.array_equal(read.array(cells.reading.nuclei, "cells"), dna)
+    assert read.info("1").reading.nuclei is None
+
+
 def test_the_bits_of_a_detector_and_of_a_smaller_type_are_kept(root):
     """In the plane that is measured nothing shows them any more: 4,095 and 255 are no end of 16 bits (saturation.py)."""
     twelve = numbers(2, 30, 40, top=4000)
@@ -522,6 +552,23 @@ def test_what_shows_the_same_once_more_is_set_aside_and_named(root):
     assert list(Import(root).fields) == ["1_Overlay"]
 
 
+def test_a_stain_that_no_cell_has_does_not_make_two_places_one(root):
+    """The exported picture of it is the same empty one everywhere, byte for byte."""
+    fields = []
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_DAPI.tif", numbers(20, 20), metadata=None)
+        tifffile.imwrite(root / f"{name}_GFP.tif", np.zeros((20, 20), np.uint8), metadata=None)
+        fields.append(planned(name, (f"{name}_DAPI.tif", {"colour": "DAPI", "stain": "DAPI"}), (f"{name}_GFP.tif", {"colour": "GFP", "stain": "GFP"})))
+    read = Import(root, {"fields": fields})
+    assert sorted(read.fields) == ["A", "B", "C"] and not read.aside
+    # What does show something is the same place, also beside another stain.
+    gfp = numbers(20, 20)
+    for name in ("A", "B", "C"):
+        tifffile.imwrite(root / f"{name}_GFP.tif", gfp, metadata=None)
+    again = Import(root, {"fields": fields})
+    assert len(again.fields) == 1 and [one["why"] for one in again.aside] == ["instead", "instead"]
+
+
 def test_the_same_file_twice_is_one_field_also_from_another_import(root):
     write_colours(root / "a", ["x.tif"])
     (root / "b").mkdir()
@@ -535,7 +582,7 @@ def test_the_same_file_twice_is_one_field_also_from_another_import(root):
 def test_files_without_a_picture_say_why(root):
     write_colours(root, ["whole.tif"], shape=(80, 80))
     content = (root / "whole.tif").read_bytes()
-    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"",
+    for name, bytes_ in {"notes.txt": b"stained on Monday", "メモ.txt": "月曜に染色".encode("cp932"), "table.csv": b"a,b\n1,2\n", "paper.pdf": b"%PDF-1.7", "empty.czi": b"", "撮影メモ.txt": b"", "empty.csv": b"", "metadata.txt": b"", "no ending": b"",
                          "part.tif": content[:len(content) // 2], "Image1.oif": "\ufeff[Version Info]".encode("utf-16-le"), ".DS_Store": b"\0\0\0\1Bud1", "._whole.tif": b"\0\5\x16\7",
                          "old.7z": b"7z\xbc\xaf'\x1c", "scan.zarr/0/.zarray": b"{}", "scan.zarr/.zgroup": b"{}", "slides/_Image_01_/stack1/frame_t_0.ets": b"SIS\0" + bytes(40)}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -543,6 +590,7 @@ def test_files_without_a_picture_say_why(root):
     read = Import(root)
     assert list(read.fields) == ["whole"]
     assert read.without == {"notes.txt": "not_an_image", "メモ.txt": "not_an_image", "table.csv": "not_an_image", "paper.pdf": "not_an_image", "empty.czi": "empty",
+                            "撮影メモ.txt": "not_an_image", "empty.csv": "not_an_image", "metadata.txt": "empty", "no ending": "empty",
                             "part.tif": "cut_off", "Image1.oif": "companions_missing", "old.7z": "archive", "scan.zarr": "format_not_read_yet",
                             "slides/_Image_01_/stack1/frame_t_0.ets": "part_of_another"}
     needs = {one["path"]: one["needs"] for event in read.events for one in event.get("without", ()) if one.get("needs")}
@@ -708,6 +756,11 @@ def test_the_files_of_the_makers(root):
         "septin": [("dapi", "DAPI"), ("alexa488", "Alexa Fluor 488"), ("alexa546", "Alexa Fluor 546")]}
     assert read.info("retina Image002").reading.of == 4 and read.info("spleen").reading.reader == "oiffile"
     assert not read.aside and not read.without
+    # What the comparison of the brightness needs of the files is saved with each field.
+    record = read.fields["spleen"]["image_info"]["acquisition"]
+    assert record["channels"] == {name: {"exposure_ms": None, "gain": gain, "binning": None, "detector": None, "digital_gain": 1, "light_power": light,
+                                         "pinhole_um": 80, "scanned": True} for name, gain, light in (("dapi", 521, 10), ("alexa594", 708, 20))}
+    assert record["objective_magnification"] == 20
 
 
 def test_the_methods_say_how_the_images_were_read(root):

@@ -20,6 +20,11 @@ describe("preview display receipt boundary",()=>{
   const value={...receipt,planes:[{...receipt.planes[0],dtype:"float64",value_basis:"legacy-imported",source_min:-1,source_max:1,percentile_low_value:-1,percentile_high_value:1,normalization_span:2,display_black_value:-1,display_white_value:0}]};
   expect(readPreviewDisplay(JSON.stringify(value),identity).status).toBe("verified");
  });
+ it("accepts fractions, whose whole range is below one, and no whole numbers of such a range",()=>{
+  const small={source_min:0,source_max:.4,percentile_low_value:0,percentile_high_value:.09,normalization_span:.09,display_black_value:0,display_white_value:.09};
+  const status=(dtype:string)=>readPreviewDisplay(JSON.stringify({...receipt,planes:[{...receipt.planes[0],...small,dtype}]}),identity).status;
+  expect([status("float32"),status("uint16")]).toEqual(["verified","invalid"]);
+ });
  it("rejects null/nonfinite range and contradictory constant flags",()=>{
   for(const patch of [{display_white_value:null},{display_white_value:Infinity},{constant_plane:true},{normalization_span:0},{channel_id:"other"}]) {
    const value={...receipt,planes:[{...receipt.planes[0],...patch}]};
