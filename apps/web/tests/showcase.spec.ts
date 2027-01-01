@@ -195,7 +195,7 @@ test("demo: image, outline, measurement, statistics and figure features run with
   const fieldList = page.getByRole("complementary", {name: "視野一覧"});
   for (const name of ["画像", "フォルダー"]) {
     await fieldList.getByRole("button", {name, exact: true}).click();
-    const dialog = page.getByRole("dialog", {name: "画像の追加"});
+    const dialog = page.getByRole("dialog", {name: "自分の画像で使う"});
     await expect(dialog.getByRole("link", {name: "ダウンロードの案内"})).toHaveAttribute("href", "/#download");
     await dialog.getByRole("button", {name: "閉じる"}).click();
     await expect(dialog).toHaveCount(0);
@@ -203,7 +203,7 @@ test("demo: image, outline, measurement, statistics and figure features run with
   const transfer = await page.evaluateHandle(() => {const value = new DataTransfer(); value.items.add(new File(["x"], "synthetic.tif", {type: "image/tiff"})); return value;});
   await page.locator("main").dispatchEvent("dragover", {dataTransfer: transfer});
   await page.locator("main").dispatchEvent("drop", {dataTransfer: transfer});
-  await page.getByRole("dialog", {name: "画像の追加"}).getByRole("button", {name: "閉じる"}).click();
+  await page.getByRole("dialog", {name: "自分の画像で使う"}).getByRole("button", {name: "閉じる"}).click();
 
   // Channels, zoom, fit, pan and outlines.
   const channelBar = page.getByRole("toolbar", {name: "画像の表示"});

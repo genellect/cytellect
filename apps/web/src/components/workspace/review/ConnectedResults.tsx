@@ -112,6 +112,8 @@ export interface ConnectedResultsProps {
   onEditExperiment?:()=>void;
   /** What the names tell and the groups do not use, in one line; empty when nothing is left. */
   unused?:string;
+  /** The images are of 「見本の画像で試す」: what its replicates are, and whether there are no others. */
+  sample?:{replicates:string;only:boolean};
   /** Saves how the runs' cells were prepared, chosen beside the p value (E-05, genellect/cytellect#337). */
   onRunPreparation?:(value:RunPreparation)=>Promise<unknown>;
   /** Opens 画像, where the fields a result waits for are measured and adopted (genellect/cytellect#257 decision 11). */
@@ -202,7 +204,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onTakeBack,leavingOff=false,leavingWaits=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",sample,nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onTakeBack,leavingOff=false,leavingWaits=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -867,7 +869,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
        switch to the AI leaves them too: it hides this column (#347). */
     <div key="settings" className={styles.settings} data-result-settings role="group" aria-label={mode==="figure"?"グラフの設定":"統計の設定"} tabIndex={-1} onBlur={event=>{const next=event.relatedTarget as HTMLElement|null;if(event.currentTarget.contains(next)&&!next?.closest("[data-side-switch]")||(event.relatedTarget as HTMLElement|null)?.dataset?.calculate)return;if(!busy&&!disabled&&!held?.historical)void persist().catch(cause=>setError(fail(cause)));}}>
       {sideSwitch}
-      <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sources.length} 視野{excludedCount&&(demo||!onTakeBack)?` · 除外 ${excludedCount}`:""}</span></header>
+      <header><h2>{mode==="figure"?"グラフ":"統計解析"}</h2><span>{sample?.only&&"見本 · "}{sources.length} 視野{excludedCount&&(demo||!onTakeBack)?` · 除外 ${excludedCount}`:""}</span></header>
       {!narrow&&leftOutNames}
       {stratifiedDesign&&<div className={styles.stratumPick}>
         <label>比べる層<select aria-label="比べる層" value={stratumChoice} disabled={!!busy} onChange={event=>setStratumChoice(event.target.value)}>
@@ -902,7 +904,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
           {paired&&operation==="comparison"&&<label>対応の根拠（任意）<input value={pairing} maxLength={200} placeholder="例：同じ実験回の対照と処理" onChange={event=>setPairing(event.target.value)}/></label>}</>}
           {operation==="comparison"&&<fieldset><legend>比較する群</legend>{pairs.length?pairs.map(pair=><label className={styles.check} key={JSON.stringify(pair)}><input type="checkbox" disabled={demo} checked={contrasts.some(value=>JSON.stringify(value)===JSON.stringify(pair))} onChange={event=>setContrasts(previous=>event.target.checked?[...previous,pair]:previous.filter(value=>JSON.stringify(value)!==JSON.stringify(pair)))}/>{declared&&JSON.stringify(pair)===JSON.stringify(declared.contrasts[0])?`${pair[0]} − ${pair[1]}${demo||experiment?.control_group_id?"（処理 − 対照）":""}`:pair.join(" / ")}</label>):<p>{experiment&&unmeasured.length>0?"測定のあとに選べます。":"実験情報に群名を入力してください。"}</p>}</fieldset>}
           {/* The one question left (E-05): only the researcher knows it, and only the p value depends on it. */}
-          {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
+          {noTest?<p role="status" className={styles.figureHint} data-no-test="">{noTest}</p>:!demo&&!exploratory&&(conditions.length>0)&&<RunChoice name={runsName(runNames)} note={sample&&`見本：${sample.replicates}`} value={chosenRuns} disabled={!!busy||disabled} onChange={chooseRuns}
             dates={runDatesText(runNames.map(label=>({label,dates:sources.filter(source=>runOf(source.field)===label).map(source=>source.metadata.acquisition_date||byField.get(source.field)?.acquiredOn)})))}
             outcome={runs!=="separate"?(operation==="association"?"「別々に用意した」で相関係数と p 値を計算":"「別々に用意した」で p 値を計算")
               :`p 値：あり（n = ${runCount} 回）`}/>}

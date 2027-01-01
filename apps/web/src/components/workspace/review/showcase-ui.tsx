@@ -67,7 +67,7 @@ export function UploadDialog({kind, onClose}: {kind: "image" | "csv" | null; onC
   if (!kind) return null;
   return <div className={styles.backdrop} onClick={event => {if (event.target === event.currentTarget) onClose();}}>
     <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="showcase-upload-title">
-      <h2 id="showcase-upload-title">{kind === "csv" ? "数値表の追加" : "画像の追加"}</h2>
+      <h2 id="showcase-upload-title">{kind === "csv" ? "数値表の追加" : "自分の画像で使う"}</h2>
       <p>公開デモで解析できるのは、登録済みの公開画像だけです。手元の{kind === "csv" ? "数値表" : "画像"}は、PC で動く Windows 版・Docker 版で解析できます。画像は PC の外へ送信されません。</p>
       <div className={styles.actions}>
         <a className={styles.primary} href={DOWNLOAD_HREF} data-lp-event="demo_download">ダウンロードの案内</a>

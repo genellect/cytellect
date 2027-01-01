@@ -163,10 +163,10 @@ def test_current_public_assets_fit_the_local_release_boundary(tmp_path):
         shutil.copyfile(root / name, target)
     files = bundle.collect_files(tmp_path, names, web)
     # The public serverless showcase (seed, recorded responses, runtime) is excluded below.
-    assert len(files) >= len([name for name in public if not name.startswith("apps/web/public/showcase/")])
+    assert len(files) >= len([name for name in public if not name.startswith(("apps/web/public/showcase/", "apps/web/public/samples/try/"))])
     assert "apps/web/out/marketing/figure-caption.md" in files
-    # The public serverless showcase is not part of the local release.
-    assert not any(name.startswith("apps/web/out/showcase/") for name in files)
+    # The public serverless showcase is not part of the local release, nor are the images to try the Web service with.
+    assert not any(name.startswith(("apps/web/out/showcase/", "apps/web/out/samples/try/")) for name in files)
 
 
 def test_generated_license_is_hashed_but_arbitrary_generated_files_are_rejected(tmp_path):

@@ -2,6 +2,7 @@
  * What the 取込 list says of the imports of a workspace: which did not come to their end, which files gave no image and why, which
  * pictures lie aside, and which files are none. A line belongs to files of one import: what another import brought says nothing of them.
  */
+import {sampleOf} from "@/lib/sample-images";
 import {CLOUD_MODE, errorCodeMessage} from "../api";
 import type {ImportItem, ImportView} from "./imports";
 
@@ -101,7 +102,7 @@ const readOn = ({stage, error, view, holds, missing}: ImportItem) => CLOUD_MODE 
 export function importsReport(items: readonly ImportItem[], told: Told = {}, stains: Stains = new Map()): ImportsReport {
   const shown = items.filter(item => (told[item.key] ?? -1) < saidOf(item, stains));
   const halted = items.filter(item => item.stage === "waiting" || item.stage === "stopped" && !readOn(item) || item.stage === "stopping" && !!item.error).map(item => ({item, says: item.stage === "stopping" ? "中止を、まだ伝えられていない。つながると中止する。"
-    : item.stage === "waiting" ? "前の取り込みが、途中で止まっている。同じファイルをもう一度選ぶと、続きから始まる。" : says(item)}));
+    : item.stage === "waiting" ? `前の取り込みが、途中で止まっている。${sampleOf(item.missing) ? "見本の画像をもう一度取ると" : "同じファイルをもう一度選ぶと"}、続きから始まる。` : says(item)}));
   const broken = items.filter(({stage, view}) => stage === "done" && view?.problem);
   // What did not arrive of an import that is halted is said with it.
   const lines = shown.flatMap(item => linesOf(item).filter(({why}) => why !== "not_received" || item.stage === "done")), aside = shown.flatMap(asideOf);

@@ -233,6 +233,8 @@ wheel を作る道具（auditwheel）は、ライブラリの名前に、元の�
 
 ワークスペースの開始画面は、BBBC007v1 A9 の 1 つの領域を 264 px の絵 2 点で示す（DNA とアクチン。CC0 1.0。画像は David Sabatini 研究室）。元のファイル、ハッシュ、加工、出典の表示は `apps/web/public/samples/NOTICE.json` にあり、Web のビルド成果物（Windows 版を含む）に同梱する。解析の入力や正解としては使わない。
 
+Web サービスの「見本の画像で試す」は、公開の実画像 3 組を ZIP で配る（`apps/web/public/samples/try`）：Zenodo 6643470（Schmidt、Rohatgi、Brandman、CC BY 4.0）、BBBC013v1（Ilya Ravkin、CC BY 3.0）、S-BIAD1013（Barr、Weston、Holt ほか、CC0）。画素の値は元のままで、一部を切り出し、色を 1 つの OME-TIFF にまとめた。元のファイル、切り出した場所、ハッシュは、同じ場所の `sets.json` にある。Windows 版には入れない。公開サイトと Docker 版の画面のイメージにはファイルとして入るが、画面からは使わない。
+
 Web サービスのログインの画面は、下に 4 つの色素の蛍光（395〜770 nm）を示す。GFP と mCherry は、精製した EGFP と mCherry の実測値（Mastop、Bindels、Gadella、Goedhart、2017、[10.5281/zenodo.580169](https://doi.org/10.5281/zenodo.580169)、CC BY 4.0）をならして、4 nm ごとに取り、最大値にそろえて描いた。DAPI と Cy5 は、極大の波長（461 と 670 nm）に合わせて描いた形で、実測ではない。見つけた実測値のうち、使えるライセンスのものは、どちらも励起光を除くフィルターで短い波長の側が切れていた。加工とハッシュは `apps/web/public/samples/NOTICE-entry.json` にある。「Google でログイン」のボタンの G の印は Google の商標で、Google の決まり（[Sign in with Google Branding Guidelines](https://developers.google.com/identity/branding-guidelines)）のまま、色と形を変えずに使う。
 
 ## English
@@ -467,5 +469,7 @@ The following COMPASS components were adapted for Cytellect with the copyright o
 | `product.module.css` | `founder/founder.module.css` | Header, navigation and editorial typography adapted to Cytellect |
 
 The workspace's start screen shows two 264 px pictures of one region of BBBC007v1 A9 (DNA and actin; CC0 1.0, David Sabatini laboratory images). Their source members, hashes, processing and attribution are in `apps/web/public/samples/NOTICE.json`, shipped with the built Web assets (the Windows version included). They are not analysis inputs or ground truth.
+
+「見本の画像で試す」 of the Web service hands out three sets of public images as ZIPs (`apps/web/public/samples/try`): Zenodo 6643470 (Schmidt, Rohatgi and Brandman, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), BBBC013v1 (Ilya Ravkin, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)) and S-BIAD1013 (Barr, Weston, Holt and others, [CC0](https://creativecommons.org/publicdomain/zero/1.0/)). Each image is a part of the public one with its colours in one OME-TIFF; the pixel values are unchanged. `sets.json` beside them names the original files, the windows and the hashes. The Windows edition leaves them out. The public site and the image of the Docker edition's screens hold them as files that no screen uses.
 
 The sign-in of the Web service shows the emission of four dyes (395-770 nm). GFP and mCherry are measurements of purified EGFP and mCherry (Mastop, Bindels, Gadella and Goedhart, 2017, [10.5281/zenodo.580169](https://doi.org/10.5281/zenodo.580169), CC BY 4.0), smoothed, taken every 4 nm and scaled to their highest value. DAPI and Cy5 are drawn around their peaks (461 and 670 nm) and are not measurements: in the measured spectra found under a usable license, a filter against the excitation light cuts off the short wavelengths. Processing and hashes are in `apps/web/public/samples/NOTICE-entry.json`. The G on the button "Google でログイン" is a trademark of Google, used unchanged in colour and form under Google's [branding guidelines](https://developers.google.com/identity/branding-guidelines).

@@ -447,7 +447,7 @@ test("a drop of image files adds them as the 画像 button does",async({page,con
   await expect(cards).toHaveCount(3);
   // The added image's nuclei are detected by themselves, as candidates: nothing after this can still raise an error.
   await expect(cards.filter({hasText:"核 2（候補）"})).toHaveCount(1);
-  await expect(page.getByRole("dialog",{name:"画像の追加"})).toHaveCount(0);
+  await expect(page.getByRole("dialog",{name:"自分の画像で使う"})).toHaveCount(0);
   await expect(appAlerts(page).filter({hasText:/./})).toHaveCount(0);
   expect(fixture.unexpected).toEqual([]);
 });

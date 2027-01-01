@@ -30,6 +30,8 @@ build/
 # Small published files of microscope makers, for the tests of open_images.py.
 !fixtures/public/formats/*
 *.zip
+# The public images of 「見本の画像で試す」 (scripts/sample_images.py).
+!apps/web/public/samples/try/*.zip
 *.pdf
 *.png
 *.jpg

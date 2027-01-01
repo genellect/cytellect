@@ -105,6 +105,13 @@
 .empty p{color:var(--quiet);font-size:15px;line-height:25px}
 .actions{display:flex;gap:12px;margin:28px 0 26px}
 .empty .actions+p{font-size:13px;line-height:22px}
+.samples{position:relative;margin-top:10px}
+.page .samples>button{min-height:44px;padding:0 8px;border:0;background:none;color:var(--deep);text-decoration:underline;text-underline-offset:3px}
+.samples .menu{top:auto;right:auto;bottom:calc(100% + 2px);left:50%;width:min(400px,calc(100vw - 48px));transform:translateX(-50%)}
+.samples .menu button{display:block}
+.samples .menu :is(b,span){display:block}
+.samples .menu p{margin:6px 12px 8px;padding-top:9px;border-top:1px solid var(--line);font-size:13px;line-height:19px;text-align:left}
+.samples .problem{max-width:36em;font-size:14px}
 
 /* The sign-in: the button above, the light below. The light never comes under the text: a low window (a phone on its side, a zoom of
    200 %) scrolls instead. */

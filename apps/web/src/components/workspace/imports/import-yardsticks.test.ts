@@ -40,3 +40,16 @@ it("counts a picture that the researcher took from the list no more among those 
   expect(refused(false)).toEqual(["a_mask.tif", "b_mask.tif", "copy.tif"]);expect(refused(true)).toEqual(["copy.tif"]);
   expect(text).toContain("使わなかった画像 1 枚");expect(text).toContain("一覧から選んで使った画像 2 枚");
 });
+
+it("asks nobody to choose files of 「見本の画像で試す」 that did not arrive: it fetches them again", () => {
+  const without = (path: string) => ({why: "not_received", reason: "送り終わっていないファイル", next: "同じファイルを選ぶと、続きから送る。", files: [path], numbers: [0], kept: false}), did = vi.fn();
+  const buttons = (path: string) => {
+    const view = {fields: [], aside: [], without_picture: [without(path)], progress: {files: 6, received: 5, read: 5}} as unknown as ImportView;
+    const item = {key: "k", stage: "done", view, missing: [], failed: [], left: [], error: ""} as unknown as ImportItem;
+    const main = Object.assign(document.createElement("main"), {innerHTML: renderToStaticMarkup(createElement(ImportReport, {state: {items: [item], error: ""}, onComplete: did, onResume: did, onUse: did, onTakeOut: did}))});
+    return {buttons: [...main.querySelectorAll("button")].map(button => button.textContent), text: main.textContent};
+  };
+  const sample = buttons("見本：EdU と Palbociclib/PBS_Rep1.ome.tif"), own = buttons("EdU/PBS_Rep1.ome.tif");
+  expect(sample.buttons).toEqual(["見本の画像をもう一度取る", "取り込みから外す"]); expect(sample.text).not.toContain("同じファイルを選ぶ");
+  expect(own.buttons).toEqual(["フォルダーを選ぶ", "ファイルを選ぶ", "取り込みから外す"]); expect(own.text).toContain("同じファイルを選ぶ");
+});
