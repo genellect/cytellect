@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from fake_s3 import FakeS3  # noqa: E402
 
-# Each analysis that waits here holds a place, and never leaves it: of images that are detected nowhere, there is one for each. When all are
+# Nobody does the analyses here, one for each image: each is handed a place, holds it for some minutes and is handed one again. When all are
 # taken, a chosen image is not read before somebody asks for something else.
 PLACES = 10_000
 STORAGE = "https://objects.example.com"  # in the headers of the screens, until the address of the one here is known
