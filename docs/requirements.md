@@ -50,7 +50,7 @@ Common metadata application must change only explicitly populated columns. Blank
 | Strata of an experiment | 24, from up to 3 factors of 12 levels | One table of estimates that can be read | Compares fewer strata at a time |
 | Pages of a figure by field | 999 (4 to 8 fields each) | The page number in the file names has three digits | Compares by group, or takes part of the fields |
 | One correction of outlines | 1,000 regions, an outline of 10,000 points | One request is read and applied whole | Corrects in parts |
-| One analysis, comparison, figure or export | 1 hour in which no step of it was finished, and 4 GiB of memory | A job that hangs or grows must not hold the PC | Takes part of the fields. Each field is analysed by a job of its own; a comparison took 1.8 GB and an export 2.1 GB for 110,000 nuclei (968 fields, 2026-12-25), so about 200,000 nuclei in one comparison reach it |
+| One analysis, comparison, figure or export | 1 hour in which no step of it was finished, and 4 GiB of memory | A job that hangs or grows must not hold the PC | Takes part of the fields. Each field is analysed by a job of its own; a comparison took 1.8 GB and an export 2.1 GB for 110,000 nuclei (968 fields, 2026-12-25), so about 200,000 nuclei in one comparison reach it. A correction of outlines on the screen is no job since 2027-01-01: the API calculates it, without this limit |
 
 ## Segmentation, editing and metrics
 

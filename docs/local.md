@@ -182,7 +182,8 @@ the automatic background, the start of Fiji, and the numbers after a corrected o
 The start of Fiji changes in the EXE and Docker editions only: the Store package already ships the prepared parts.
 
 - A correction of an outline is one request. The next outline can be drawn while one is saved, and undo and redo can be
-  pressed several times in a row. A correction that is refused stands at its drawing, with the reason; nothing of it is saved.
+  pressed several times in a row. When a correction is refused, the drawing stays and the reason stands at the foot of
+  the image; nothing of it is saved.
 - The numbers of a correction are calculated in the program that serves the screen, not in a job of the worker. So the memory limit of a
   job (4 GiB) does not hold for it. What a correction on a large image needs on a PC with 8 GB was not measured.
 - In the EXE edition the first start of Fiji prepares its parts in `engine-cache/` in the data folder (79 MB on Windows). If that is
