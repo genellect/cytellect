@@ -260,6 +260,71 @@ for(const outcome of ["succeeds","fails"] as const)test(`a preview queued before
   expect(fixture.unexpected).toEqual([]);
 });
 
+for(const began of ["before the press","while the button is held down"])
+  test(`images are left out and taken back once by one press, also where the page's own calculation began ${began}`,async({page,context})=>{
+    const fixture=await savedWorkspace(context,page,"unmeasured");await page.goto("/workspace?id=w");
+    await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+    const panel=page.getByRole("region",{name:"測定結果の統計解析"}),measure=page.getByRole("complementary",{name:"解析対象"}).getByRole("combobox",{name:"指標",exact:true});
+    const reasons=()=>fixture.selection().entries.map(entry=>entry.exclusion_reason),why="測定がないため、利用者が除外",saves=()=>fixture.writes.filter(({path})=>path.endsWith("/selection")).length;
+    await panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();await expect.poll(reasons).toEqual([null,null,why,why]);
+    await panel.getByRole("combobox",{name:"解析",exact:true}).selectOption("comparison");await measure.selectOption("area_px");
+    for(let i=0;i<2;i++)for(const key of ["condition","experimental_unit"])await panel.locator(`input[aria-label$=" ${key}"]`).nth(i).fill(`${key}-${i}`);
+    await panel.getByLabel("condition-0 / condition-1",{exact:true}).check();
+    await expect.poll(()=>fixture.statistics()?.test).toBe("none");await expect(panel.getByText("解析中…").first()).toBeHidden();
+    await panel.getByText("除外 2",{exact:true}).click();const back=panel.getByRole("button",{name:"この 2 視野を戻す",exact:true});await back.scrollIntoViewIfNeeded();
+    // Another measure: the page calculates by itself, and its answer waits.
+    let free=()=>{},asked=0;const held=new Promise<void>(done=>{free=done;});
+    await page.route(/\/common-statistics(\?|$)/,async route=>{if(route.request().method()!=="POST")return route.fallback();
+      const first=!asked++;await held;if(!first||began!=="before the press")return route.fallback();
+      // As the service refuses it, for images that are others now.
+      return route.fulfill({status:409,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:'{"detail":"workspace_selection_changed"}'});});
+    const before=saves(),press=async()=>{const box=(await back.boundingBox())!;await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();};
+    if(began==="while the button is held down")await press();
+    await measure.selectOption("mean");await expect.poll(()=>asked).toBe(1);
+    if(began==="before the press")await press();
+    await page.mouse.up();await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});
+    await expect.poll(reasons).toEqual([null,null,null,null]);free();
+    await expect(panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).or(panel.getByText("測定のない視野 2",{exact:true})).first()).toBeVisible();
+    await page.waitForTimeout(600);expect(saves()).toBe(before+1);expect(reasons()).toEqual([null,null,null,null]);
+    // Left out again, what was calculated for is there as before: it is calculated without another press, and no error is left.
+    if(!await panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).isVisible())await panel.getByText("測定のない視野 2",{exact:true}).click();
+    await panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).click();await expect.poll(reasons).toEqual([null,null,why,why]);
+    await expect.poll(()=>(fixture.statistics() as {selection?:{metric?:string}}|null)?.selection?.metric).toBe("mean");await expect(panel.getByText("解析中…").first()).toBeHidden();await expect(panel.getByRole("alert")).toHaveCount(0);
+  });
+
+test("what stopped a press stays on screen while the calculation that it stopped as well is made again",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page,"unmeasured"),entries=()=>fixture.selection().entries;
+  for(const entry of entries().slice(2))entry.exclusion_reason="測定がないため、利用者が除外";
+  let free=()=>{},asked=0,pressed=false;const held=new Promise<void>(done=>{free=done;}),refused=()=>({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:'{"detail":"internal_error"}'});
+  await page.route(/\/selection$/,route=>{if(route.request().method()!=="POST")return route.fallback();pressed=true;return route.fulfill(refused());});
+  // The distribution that the page calculates by itself is stopped the first time.
+  await page.route(/\/descriptive(\?|$)/,async route=>{if(route.request().method()!=="POST")return route.fallback();if(!asked++){await held;return route.fulfill(refused());}});
+  await page.goto("/workspace?id=w");await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  const panel=page.getByRole("region",{name:"測定結果の統計解析"});await expect.poll(()=>asked).toBe(1);
+  await panel.getByText("除外 2",{exact:true}).click();await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+  const why=panel.getByRole("alert").filter({hasText:/./});await expect.poll(()=>pressed).toBe(true);await expect(why).toHaveCount(1);
+  free();await expect.poll(()=>asked).toBe(2);await page.waitForTimeout(300);await expect(why).toHaveCount(1);
+});
+
+// Nucleoli were adopted last: before a calculation of the nuclei the page saves, image by image, that it is the nuclei.
+for(const ends of ["is answered","fails"])
+  test(`images are taken back by one press while the calculation saves which regions it is of, also where that ${ends}`,async({page,context})=>{
+    const fixture=await savedWorkspace(context,page,"unmeasured"),entries=()=>fixture.selection().entries;
+    for(const entry of entries().slice(0,2)){entry.target_revisions={...entry.target_revisions,nucleoli:"nucleoli"};entry.revision_id="nucleoli";}
+    for(const entry of entries().slice(2))entry.exclusion_reason="測定がないため、利用者が除外";
+    let free=()=>{},saved=0;const held=new Promise<void>(done=>{free=done;}),headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"});
+    await page.route(/\/selection$/,async route=>{if(route.request().method()!=="POST"||saved++)return route.fallback();
+      if(ends==="is answered")Object.assign(fixture.selection(),{...route.request().postDataJSON(),version:fixture.selection().version+1});
+      await held;return route.fulfill({status:ends==="fails"?500:200,contentType:"application/json",headers:headers(),body:JSON.stringify(ends==="fails"?{detail:"internal_error"}:fixture.selection())});});
+    await page.goto("/workspace?id=w");await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+    const panel=page.getByRole("region",{name:"測定結果の統計解析"});await expect.poll(()=>saved).toBe(1);
+    await panel.getByText("除外 2",{exact:true}).click();await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+    await page.waitForTimeout(300);free();
+    await expect.poll(()=>entries().map(entry=>entry.exclusion_reason??null)).toEqual([null,null,null,null]);
+    await expect(page.getByText(/採用した輪郭か除外が、画面に出ているものから/)).toHaveCount(0);
+    await expect(panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).or(panel.getByText("測定のない視野 2",{exact:true})).first()).toBeVisible();
+  });
+
 test("an image whose saved measurement could not be read is read again, and cannot be left out as one without any",async({page,context})=>{
   const fixture=await savedWorkspace(context,page,"unmeasured");let broken=true,asked=0;
   // What the service says of a result whose file it cannot read at this moment.
