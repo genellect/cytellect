@@ -185,11 +185,13 @@ The start of Fiji changes in the EXE and Docker editions only: the Store package
   pressed several times in a row. A correction that is refused stands at its drawing, with the reason; nothing of it is saved.
 - The numbers of a correction are calculated in the program that serves the screen, not in a job of the worker. So the memory limit of a
   job (4 GiB) does not hold for it. What a correction on a large image needs on a PC with 8 GB was not measured.
-- In the EXE and Docker editions the first start of Fiji prepares its parts in `engine-cache/` in the data folder (79 MB on
-  Windows, 189 MB on Linux). If that is not possible, Fiji starts as before, and the engine record of the result says `"prepared_engine": "not-used"`.
+- In the EXE edition the first start of Fiji prepares its parts in `engine-cache/` in the data folder (79 MB on Windows). If that is
+  not possible, Fiji starts as before, and the engine record of the result says `"prepared_engine": "not-used"`. The image of the
+  Docker edition ships these parts. If one of them was changed, a detection stops with `fiji_artifact_hash_mismatch`.
 - If a difference is suspected, one installed EXE edition can go back to the earlier ways: set the environment variable
   `CYTELLECT_FAST_PATHS` to `,` (a comma; Windows treats an empty value as unset) and start Cytellect again. The Store edition
   ignores such variables and keeps its two faster ways until a new version.
+  For the Docker edition the variable has to stand in `compose.yaml`, under `environment` of both `api` and `worker`.
 
 ## Local security and retention
 
