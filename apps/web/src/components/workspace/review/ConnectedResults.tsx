@@ -263,7 +263,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   const [selectedSeries,setSelectedSeries]=useState("");
   const [pointSource,setPointSource]=useState<{job:string;source:FigureSource}|null>(null);
   const [held,setSaved]=useState<Saved|null>(null),[said,setError]=useState("");
-  const {lock,busy,setBusy,beside,begin}=useSteps();
+  const {lock,busy:step,setBusy,working,beside,begin}=useSteps();
+  // Images are left out and taken back beside a calculation: it is for inputs that are about to change, and its answer is then kept, not shown.
+  const [changing,setChanging]=useState(""),changes=useRef({now:false,times:0}),busy=changing||step;
   // What stopped a calculation speaks of the images, groups and settings it was given (`of`): with others it is over.
   const [stopped,setStopped]=useState<{of:string;text:string}|null>(null);
   // Images that never became a field, from the selection saved with this comparison (#284 W1): counted in the n
@@ -366,10 +368,14 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // The button that was pressed goes: the keyboard goes on at the one that takes back what it did.
   const narrow=useNarrow(850);
   const leaveButton=useRef<HTMLButtonElement>(null),leftOutSummary=useRef<HTMLElement>(null),pressed=useRef(false);
-  useEffect(()=>{if(!pressed.current||busy)return;pressed.current=false;if(document.activeElement!==document.body)return;
+  useEffect(()=>{if(!pressed.current||changing)return;pressed.current=false;if(document.activeElement!==document.body)return;
     // In a list that is folded the button cannot be reached: its line is.
-    const next=leaveButton.current??leftOutSummary.current;(next?.closest("details:not([open])")?.querySelector("summary")??next)?.focus();},[busy]);
-  const change=(doing:string,action:()=>Promise<unknown>|undefined)=>{pressed.current=true;setBusy(doing);void Promise.resolve(action()).catch(cause=>setError(fail(cause))).finally(()=>setBusy(""));};
+    const next=leaveButton.current??leftOutSummary.current;(next?.closest("details:not([open])")?.querySelector("summary")??next)?.focus();},[changing]);
+  const change=(doing:string,action:()=>Promise<unknown>|undefined)=>{if(changes.current.now)return;changes.current={now:true,times:changes.current.times+1};pressed.current=true;setChanging(doing);
+    void Promise.resolve(action()).catch(cause=>setError(fail(cause))).finally(()=>{changes.current.now=false;setChanging("");});};
+  // A press counts whatever the page does by itself: a calculation that began under it would else take the button away, and the press with it.
+  // (What it saves first makes the workspace busy as well, and the change waits for that.)
+  const changeOff=!!changing||!working&&(!!step||!!leavingOff);
   // 統計 asks for no confirmation (genellect/cytellect#257 decision 11, #337): what a request states comes from 画像, the
   // files and the choice about the runs.
   const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedRuns});
@@ -537,7 +543,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     runPendingReclassify();
   },[reclassifyRequest,currentGate,channelGate,busy,disabled,sources.length,missing,ledgerReady,mode,metric]);
   async function calculate(automatic=false){
-    if(lock.current||!ready)return;const step=begin(inputsKey,"解析中…");setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
+    if(lock.current||!ready)return;const step=begin(inputsKey,"解析中…"),changed=changes.current.times;setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
     try{
       // The public demo calculates with the default figure (recorded for every result); a width the
       // visitor chose beforehand is drawn right after (below).
@@ -583,7 +589,9 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       if(current){openedLatest.current=created.job;setSaved(created);}setHistory(previous=>[created,...previous.filter(value=>value.job!==created.job)]);
     // In the demo, a choice the recording cannot answer (after an AI example changed the detection, say) is told as
     // the demo's limit on the condition's card, not as an error.
-    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);else setStopped({of:given,text:fail(cause)});}finally{step.end();}
+    }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);
+      // Stopped by images that were left out or taken back meanwhile: where the inputs are the same again, it is calculated again.
+      else if(changes.current.times!==changed)autoDescribed.current="";else setStopped({of:given,text:fail(cause)});}finally{step.end();}
   }
   const shownJob=useRef<string|undefined>(undefined);
   useLayoutEffect(()=>{shownJob.current=saved?.job;});
@@ -839,10 +847,10 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // same way. The images that hold it up, or are left out, are named above it.
   const inOrder=(parts:ReactNode[])=>narrow?parts.toReversed():parts;
   // An image that cannot be measured does not hold up the others: it is left out by name, by the researcher.
-  const unmeasuredNames=onLeaveOut&&sources.length>0&&nothing.length>0&&<div>{nothing.length<rest.length&&<p>うち、どの領域の測定もない {nothing.length} 視野</p>}<NamedImages label="測定のない視野" fields={nothing} action={`この ${nothing.length} 視野を除外`} disabled={!!busy||leavingOff} buttonRef={leaveButton} onAction={()=>change("解析対象を更新中…",()=>onLeaveOut(nothing.map(item=>item.fieldId)))}/></div>;
+  const unmeasuredNames=onLeaveOut&&sources.length>0&&nothing.length>0&&<div>{nothing.length<rest.length&&<p>うち、どの領域の測定もない {nothing.length} 視野</p>}<NamedImages label="測定のない視野" fields={nothing} action={`この ${nothing.length} 視野を除外`} disabled={changeOff} buttonRef={leaveButton} onAction={()=>change("解析対象を更新中…",()=>onLeaveOut(nothing.map(item=>item.fieldId)))}/></div>;
   const leftOutNames=!demo&&onTakeBack&&leftOut.length>0&&<details className={styles.leftOut}><summary ref={leftOutSummary}>除外 {leftOut.length}</summary>
         {[...new Set(leftOut.map(item=>item.reason??""))].map(reason=>{const own=leftOut.filter(item=>(item.reason??"")===reason);
-          return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={!!busy||leavingOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>;
+          return <div key={reason}>{reason&&<p>{reason}</p>}<NamedImages label={`除外した視野：${reason}`} fields={own} action={`この ${own.length} 視野を戻す`} disabled={changeOff} onAction={()=>change("解析対象を更新中…",()=>onTakeBack(own.map(item=>item.fieldId)))}/></div>;})}</details>;
   const numeric=csvOpened&&<ConnectedCsvResults key={workspace} hidden={!csv} workspace={workspace} mode={mode} aiOpen={aiOpen} sideSwitch={csv?sideSwitch:null} onImages={()=>setCsv(false)}/>;
   if(csv)return <>{numeric}{null}</>;
   return <>{numeric}<section className={styles.root} data-ai={aiOpen||undefined} aria-label={mode==="figure"?"図の作成・保存":"測定結果の統計解析"}>
