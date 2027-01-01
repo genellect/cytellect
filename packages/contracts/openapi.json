@@ -2818,7 +2818,7 @@
     "/v1/revisions/{rid}/nucleus-table": {
       "get": {
         "summary": "Get Nucleus Table",
-        "description": "One row per nucleus of a nuclear revision; with `nucleolar_revision_id`, the\nnucleolar revision built on it adds each nucleus's confirmed nucleoli.",
+        "description": "One row per nucleus of a nuclear revision; with `nucleolar_revision_id`, the\nnucleolar revision built on it adds each nucleus's confirmed nucleoli. The screen asks for it in columns (columns.py).",
         "operationId": "get_nucleus_table_v1_revisions__rid__nucleus_table_get",
         "parameters": [
           {

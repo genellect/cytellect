@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from types import SimpleNamespace
 from typing import Annotated, Final, Literal
 
 import numpy as np
@@ -257,7 +258,8 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
                   nuclear_adopted: bool, nucleoli: np.ndarray | None = None, nucleolar_states: Mapping | None = None,
                   nucleolar_exclusions: Sequence[Mapping] = (), nucleolar_source: Mapping | None = None,
                   nucleolar_calibration_matches: bool = True,
-                  nucleolar_missing_reason: str = "nucleolar_revision_not_selected") -> NucleusTable:
+                  nucleolar_missing_reason: str = "nucleolar_revision_not_selected",
+                  parts: Iterable | None = None, take: Callable[[list[NucleusRow]], None] | None = None) -> NucleusTable:
     """Join the nuclear revision's saved rows with the nucleolar revision of one field.
 
     `nuclear_table` is the field's saved measurement table (any region protocol);
@@ -267,6 +269,9 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
     `nucleolar_source` records its identity and whether it is the adopted one. Nucleolar µm²
     needs the nucleolar revision's calibration to equal the nuclear one; without a nucleolar
     revision, `nucleolar_missing_reason` says why (not selected, or unavailable for this field).
+
+    The rows of a large field take a gigabyte of memory. `parts` are the table as several ones, each with all rows of some of the
+    nuclei, in their order (`saved_report.table_parts`); `take` gets the rows of each part, and the answer then has none.
     """
     validate_label_array(nuclear_labels)
     if tuple(nuclear_labels.shape) != tuple(nuclear_table.shape_yx):
@@ -300,38 +305,52 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
                                           dropped_by_parent,
                                           "calibration_unknown" if pixel_area is None else "calibration_mismatch")
     present = set(label_areas(nuclear_labels))
-    grouped: dict[int, list] = {}
-    for row in nuclear_table.rows:
-        grouped.setdefault(row.region_id, []).append(row)
-    if set(grouped) != present:
-        raise ValueError("nucleus_table_region_mismatch")
     order = [item.channel.channel_id for item in nuclear_table.channel_provenance]
-    rows = []
-    for nucleus_id in sorted(grouped):
-        by_channel = {row.channel_id: row for row in grouped[nucleus_id]}
-        if not order or set(by_channel) != set(order):
-            raise ValueError("nucleus_table_region_mismatch")  # every nucleus needs one row per channel
-        first = by_channel[order[0]]
-        # An exclusion (of this nucleus or of the whole field) comes before every nucleolar reason.
-        scope: Literal["field", "nucleus"] | None = (
-            "nucleus" if nucleus_id in excluded else "field" if field_excluded else None)
-        nucleus_excluded = scope is not None
-        if nucleus_excluded:
-            nucleolar = _unconfirmed("not_measured", "nucleus_excluded")
-        elif nucleoli is None:
-            nucleolar = _unconfirmed("not_measured", nucleolar_missing_reason)
-        elif nucleolar_field_excluded:
-            nucleolar = _unconfirmed("missing", "nucleolar_field_excluded")
-        else:  # of an adopted revision or of candidates: nucleolar_source says which
-            nucleolar = morphology[nucleus_id]
-        rows.append(NucleusRow(
-            nucleus_id=nucleus_id, excluded=nucleus_excluded, exclusion_scope=scope,
-            exclusion_reason=excluded.get(nucleus_id, field_reason),
-            touches_border=first.touches_border, nucleus_area_px=first.area_px, nucleus_area_um2=first.area_um2,
-            area_missing_reason=first.area_missing_reason,
-            channels=tuple(_channel_values(by_channel[cid], "nuclear_stain" if cid == nuclear_channel_id else "measure")
-                           for cid in order),
-            nucleoli=nucleolar))
+
+    def joined(part) -> Iterator[NucleusRow]:
+        grouped: dict[int, list] = {}
+        for row in part.rows:
+            grouped.setdefault(row.region_id, []).append(row)
+        if not present.issuperset(grouped):
+            raise ValueError("nucleus_table_region_mismatch")
+        present.difference_update(grouped)
+        for nucleus_id in sorted(grouped):
+            by_channel = {row.channel_id: row for row in grouped[nucleus_id]}
+            if not order or set(by_channel) != set(order):
+                raise ValueError("nucleus_table_region_mismatch")  # every nucleus needs one row per channel
+            first = by_channel[order[0]]
+            # An exclusion (of this nucleus or of the whole field) comes before every nucleolar reason.
+            scope: Literal["field", "nucleus"] | None = (
+                "nucleus" if nucleus_id in excluded else "field" if field_excluded else None)
+            nucleus_excluded = scope is not None
+            if nucleus_excluded:
+                nucleolar = _unconfirmed("not_measured", "nucleus_excluded")
+            elif nucleoli is None:
+                nucleolar = _unconfirmed("not_measured", nucleolar_missing_reason)
+            elif nucleolar_field_excluded:
+                nucleolar = _unconfirmed("missing", "nucleolar_field_excluded")
+            else:  # of an adopted revision or of candidates: nucleolar_source says which
+                nucleolar = morphology[nucleus_id]
+            yield NucleusRow(
+                nucleus_id=nucleus_id, excluded=nucleus_excluded, exclusion_scope=scope,
+                exclusion_reason=excluded.get(nucleus_id, field_reason),
+                touches_border=first.touches_border, nucleus_area_px=first.area_px, nucleus_area_um2=first.area_um2,
+                area_missing_reason=first.area_missing_reason,
+                channels=tuple(_channel_values(by_channel[cid], "nuclear_stain" if cid == nuclear_channel_id else "measure")
+                               for cid in order),
+                nucleoli=nucleolar)
+
+    rows: list[NucleusRow] = []
+    sized: list[SimpleNamespace] = []
+    for part in [nuclear_table] if parts is None else parts:
+        made = list(joined(part))
+        sized += [SimpleNamespace(excluded=row.excluded, nucleoli=row.nucleoli) for row in made if nucleoli is not None]
+        if take is None:
+            rows += made
+        else:
+            take(made)
+    if present:
+        raise ValueError("nucleus_table_region_mismatch")
     return NucleusTable(
         field_id=field_id, nuclear_revision_id=nuclear_revision_id,
         nuclear_mask_revision_id=nuclear_mask["mask_revision_id"], nuclear_mask_sha256=nuclear_mask["mask_sha256"],
@@ -346,7 +365,7 @@ def nucleus_table(*, field_id: str, nuclear_revision_id: str, nuclear_mask: Mapp
                        for item in nuclear_table.channel_provenance),
         backgrounds=tuple(_channel_background(item) for item in nuclear_table.channel_provenance),
         rows=tuple(rows),
-        nucleolar_sizes=nucleolar_sizes(rows, pixel_area if nucleoli is not None and nucleolar_calibration_matches
+        nucleolar_sizes=nucleolar_sizes(sized, pixel_area if nucleoli is not None and nucleolar_calibration_matches
                                         else None) if nucleoli is not None else None)
 
 

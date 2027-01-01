@@ -32,6 +32,12 @@ export function withRows<Report extends {field_tables: Record<string, object>}>(
     return [field, {...rest, rows: rowsOf(columns as Columns)}];
   }))};
 }
+/** The nucleus table with its rows: of each nucleus its own values, those of every colour and those of its nucleoli. */
+export function withNuclei<Table extends {rows: unknown}>(answer: Table | Omit<Table, "rows"> & {columns: Columns & {channels: Columns[]; nucleoli: Columns}}): Table {
+  if (!("columns" in answer)) return answer as Table;
+  const {columns, ...rest} = answer, channels = columns.channels.map(one => rowsOf<Cells>(one)), nucleoli = rowsOf<Cells>(columns.nucleoli);
+  return {...rest, rows: rowsOf<Cells>(columns).map((row, index) => Object.assign(row, {channels: channels.map(one => one[index]), nucleoli: nucleoli[index]}))} as unknown as Table;
+}
 /** The outlines of an answer; null where there are none. */
 export function withOutlines<Masks extends {regions: unknown}>(masks: Masks | null): Masks | null {
   const regions = masks?.regions as Steps | undefined;
