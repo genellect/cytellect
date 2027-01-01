@@ -292,6 +292,39 @@ for(const began of ["before the press","while the button is held down"])
     await expect.poll(()=>(fixture.statistics() as {selection?:{metric?:string}}|null)?.selection?.metric).toBe("mean");await expect(panel.getByText("解析中…").first()).toBeHidden();await expect(panel.getByRole("alert")).toHaveCount(0);
   });
 
+test("what stopped a press stays on screen while the calculation that it stopped as well is made again",async({page,context})=>{
+  const fixture=await savedWorkspace(context,page,"unmeasured"),entries=()=>fixture.selection().entries;
+  for(const entry of entries().slice(2))entry.exclusion_reason="測定がないため、利用者が除外";
+  let free=()=>{},asked=0,pressed=false;const held=new Promise<void>(done=>{free=done;}),refused=()=>({status:500,contentType:"application/json",headers:{"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"},body:'{"detail":"internal_error"}'});
+  await page.route(/\/selection$/,route=>{if(route.request().method()!=="POST")return route.fallback();pressed=true;return route.fulfill(refused());});
+  // The distribution that the page calculates by itself is stopped the first time.
+  await page.route(/\/descriptive(\?|$)/,async route=>{if(route.request().method()!=="POST")return route.fallback();if(!asked++){await held;return route.fulfill(refused());}});
+  await page.goto("/workspace?id=w");await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+  const panel=page.getByRole("region",{name:"測定結果の統計解析"});await expect.poll(()=>asked).toBe(1);
+  await panel.getByText("除外 2",{exact:true}).click();await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+  const why=panel.getByRole("alert").filter({hasText:/./});await expect.poll(()=>pressed).toBe(true);await expect(why).toHaveCount(1);
+  free();await expect.poll(()=>asked).toBe(2);await page.waitForTimeout(300);await expect(why).toHaveCount(1);
+});
+
+// Nucleoli were adopted last: before a calculation of the nuclei the page saves, image by image, that it is the nuclei.
+for(const ends of ["is answered","fails"])
+  test(`images are taken back by one press while the calculation saves which regions it is of, also where that ${ends}`,async({page,context})=>{
+    const fixture=await savedWorkspace(context,page,"unmeasured"),entries=()=>fixture.selection().entries;
+    for(const entry of entries().slice(0,2)){entry.target_revisions={...entry.target_revisions,nucleoli:"nucleoli"};entry.revision_id="nucleoli";}
+    for(const entry of entries().slice(2))entry.exclusion_reason="測定がないため、利用者が除外";
+    let free=()=>{},saved=0;const held=new Promise<void>(done=>{free=done;}),headers=()=>({"Access-Control-Allow-Origin":new URL(page.url()).origin,"Access-Control-Allow-Credentials":"true"});
+    await page.route(/\/selection$/,async route=>{if(route.request().method()!=="POST"||saved++)return route.fallback();
+      if(ends==="is answered")Object.assign(fixture.selection(),{...route.request().postDataJSON(),version:fixture.selection().version+1});
+      await held;return route.fulfill({status:ends==="fails"?500:200,contentType:"application/json",headers:headers(),body:JSON.stringify(ends==="fails"?{detail:"internal_error"}:fixture.selection())});});
+    await page.goto("/workspace?id=w");await page.getByRole("navigation",{name:"作業の切替"}).getByRole("button",{name:"統計",exact:true}).click();
+    const panel=page.getByRole("region",{name:"測定結果の統計解析"});await expect.poll(()=>saved).toBe(1);
+    await panel.getByText("除外 2",{exact:true}).click();await panel.getByRole("button",{name:"この 2 視野を戻す",exact:true}).click();
+    await page.waitForTimeout(300);free();
+    await expect.poll(()=>entries().map(entry=>entry.exclusion_reason??null)).toEqual([null,null,null,null]);
+    await expect(page.getByText(/採用した輪郭か除外が、画面に出ているものから/)).toHaveCount(0);
+    await expect(panel.getByRole("button",{name:"この 2 視野を除外",exact:true}).or(panel.getByText("測定のない視野 2",{exact:true})).first()).toBeVisible();
+  });
+
 test("an image whose saved measurement could not be read is read again, and cannot be left out as one without any",async({page,context})=>{
   const fixture=await savedWorkspace(context,page,"unmeasured");let broken=true,asked=0;
   // What the service says of a result whose file it cannot read at this moment.

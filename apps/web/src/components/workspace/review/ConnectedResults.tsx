@@ -97,8 +97,9 @@ export interface ConnectedResultsProps {
   onPrepareMissing?:(fieldIds:string[])=>Promise<unknown>;
   /** The images without a measurement of any region. Only they can be left out here: an exclusion holds for all regions. */
   leavable?:readonly string[];/** Those whose outlines are being looked for, or wait for it. */awaited?:readonly string[];onLeaveOut?:(fieldIds:string[])=>Promise<unknown>;onTakeBack?:(fieldIds:string[])=>Promise<unknown>;
-  /** Both wait for a detection that is under way, and are off only while another action runs. */
-  leavingOff?:boolean;
+  /** Both wait for a detection that is under way, and are off while another action of the workspace runs (`leavingWaits`; not where that is a
+   * calculation from here), and always while `leavingOff`. */
+  leavingOff?:boolean;leavingWaits?:boolean;
   /** Reads the saved results again, where some could not be read. */
   onReadAgain?:()=>Promise<unknown>;
   /** The fields with candidates not adopted yet (#326 D4), apart from 未測定: `adoptable` while their adoption is offered
@@ -201,7 +202,7 @@ export function ConnectedResults(props:ConnectedResultsProps) {
   return <WorkspaceResults key={props.workspace} {...props}/>;
 }
 
-function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onTakeBack,leavingOff=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
+function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selection,items:allItems,target,metric,channel,mode,shown=true,loading=false,reread=0,measured=0,compareRequest=0,onCompared,onOpening,onOpeningTarget,onSource,beforePrepare,disabled=false,gfp=null,channelGate=null,initialSpec,onSaveDraft,onMetricChange,onAnalysisTargetChange,onPrepareMissing,leavable=NONE,awaited=NONE,onLeaveOut,onTakeBack,leavingOff=false,leavingWaits=false,onReadAgain,candidates=null,experiment=null,experimentSha256=null,onEditExperiment,onRunPreparation,onImages,onStatistics,reclassifyRequest=0,stainName=(id:string)=>id,stains,channelIn,reading,recorded:recordedStatistics=null,primary=null,aiOpen=false,sideSwitch=null,goal=""}:ConnectedResultsProps) {
   const showcaseUi=useShowcaseUi(),demo=showcaseUi.enabled,showcaseDataset=showcaseUi.dataset,openedSaved=useRef(false);
   const derived=useMemo(()=>experiment?fieldMetadata(experiment):{},[experiment]);
   // A stratified design (1.1.0) is read one declared stratum at a time: only that stratum's fields enter,
@@ -371,11 +372,14 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   useEffect(()=>{if(!pressed.current||changing)return;pressed.current=false;if(document.activeElement!==document.body)return;
     // In a list that is folded the button cannot be reached: its line is.
     const next=leaveButton.current??leftOutSummary.current;(next?.closest("details:not([open])")?.querySelector("summary")??next)?.focus();},[changing]);
+  // What a press and a calculation save of the selection follows one another: at the same time one of them would be refused, as if another tab had saved.
+  const selecting=useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn=<T,>(save:()=>Promise<T>):Promise<T>=>{const own=selecting.current.then(save);selecting.current=own.catch(()=>undefined);return own;};
   const change=(doing:string,action:()=>Promise<unknown>|undefined)=>{if(changes.current.now)return;changes.current={now:true,times:changes.current.times+1};pressed.current=true;setChanging(doing);
-    void Promise.resolve(action()).catch(cause=>setError(fail(cause))).finally(()=>{changes.current.now=false;setChanging("");});};
+    void inTurn(async()=>action()).catch(cause=>setError(fail(cause))).finally(()=>{changes.current.now=false;setChanging("");});};
   // A press counts whatever the page does by itself: a calculation that began under it would else take the button away, and the press with it.
   // (What it saves first makes the workspace busy as well, and the change waits for that.)
-  const changeOff=!!changing||!working&&(!!step||!!leavingOff);
+  const changeOff=!!changing||!!leavingOff||!working&&(!!step||!!leavingWaits);
   // 統計 asks for no confirmation (genellect/cytellect#257 decision 11, #337): what a request states comes from 画像, the
   // files and the choice about the runs.
   const stated=statisticsDeclarations({demo,experiment,unmeasured:missing,typedRuns});
@@ -511,7 +515,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     try{
       await persist();
       let adopted=beforePrepare?await beforePrepare():selection;
-      if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
+      if(!beforePrepare){adopted=await inTurn(()=>adapter.selectRevisions(workspace,sources));}
       const revision=await comparison.cohort(workspace,sources,fields,adopted,compartment&&unresolved?MISSING_POLICY:null,true,stratumRequest,step.telling("分類記録を確認中…"));
       const result=await adapter.channelGate(workspace,channelGateRequest({...channelGate,reference_sha256:null},sources.map(source=>({fieldId:source.field,label:source.label,revisionId:revision}))));
       if(gateCurrent.current!==requested)return;
@@ -543,7 +547,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     runPendingReclassify();
   },[reclassifyRequest,currentGate,channelGate,busy,disabled,sources.length,missing,ledgerReady,mode,metric]);
   async function calculate(automatic=false){
-    if(lock.current||!ready)return;const step=begin(inputsKey,"解析中…"),changed=changes.current.times;setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
+    if(lock.current||!ready)return;const step=begin(inputsKey,"解析中…"),changed=changes.current.times,described=autoDescribed.current;if(again.current)again.current=false;else setError("");setStopped(null);setUnrecorded("");const startedFor=choiceNow.current,given=inputsKey;
     try{
       // The public demo calculates with the default figure (recorded for every result); a width the
       // visitor chose beforehand is drawn right after (below).
@@ -563,7 +567,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
       await persist();
       if(sources.some(source=>(source.result.regionSet||target)!==regionSet))throw new Error("同じ領域の測定結果を選択してください。");
       let adopted=beforePrepare?await beforePrepare():selection;
-      if(!beforePrepare){adopted=await adapter.selectRevisions(workspace,sources);}
+      if(!beforePrepare){adopted=await inTurn(()=>adapter.selectRevisions(workspace,sources));}
       const keepMissing=compartment&&unresolved;
       // A stratified design always reads a stratum cohort, one field included, so the stratum, the design
       // hash and the exclusion ledger reach the result; an undivided design keeps the single-field path.
@@ -591,7 +595,7 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
     // the demo's limit on the condition's card, not as an error.
     }catch(cause){if(automatic&&demo)setUnrecorded(startedFor);
       // Stopped by images that were left out or taken back meanwhile: where the inputs are the same again, it is calculated again.
-      else if(changes.current.times!==changed)autoDescribed.current="";else setStopped({of:given,text:fail(cause)});}finally{step.end();}
+      else if(changes.current.times!==changed){if(autoDescribed.current===described){autoDescribed.current="";again.current=true;}}else setStopped({of:given,text:fail(cause)});}finally{step.end();}
   }
   const shownJob=useRef<string|undefined>(undefined);
   useLayoutEffect(()=>{shownJob.current=saved?.job;});
@@ -778,6 +782,8 @@ function WorkspaceResults({unused="",nucleolarBasis="",adapter,workspace,selecti
   // from its recording, elsewhere once 画像 and 実験 hold what it needs. A comparison is tested when the declared design
   // determines its test, and described (test "none") otherwise (#317 A5, S09); an association waits for 計算.
   const autoDescribed=useRef("");
+  /** The next calculation only repeats one that a press stopped: what is said of that press stays. */
+  const again=useRef(false);
   const autoEligible=resultMode&&shown&&!busy&&historyLoaded&&ready&&unanswered&&!available.current&&!!choiceKey&&recordedChoice(condition)
     &&(demo||operation==="distribution"||operation==="comparison"&&contrasts.length>0);
   // Once per choice and per set of measurements and settings: measuring again describes the choice again. The request
