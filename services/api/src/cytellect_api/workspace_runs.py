@@ -113,13 +113,18 @@ def run_view(row, conn=None, since=None):
     if conn is None or not queued:
         return view
     found = conn.execute(
-        select(jobs.c.id, jobs.c.state, jobs.c.waiting, attempts.c.created)
+        select(jobs.c.id, jobs.c.state, jobs.c.waiting, attempts.c.created, jobs.c.kind, jobs.c.run_seconds)
         .outerjoin(attempts, attempts.c.id == jobs.c.lease)
         .where(jobs.c.id.in_(list(queued)))
     ).all()
-    for job_id, state, waiting, started in found:
+    for job_id, state, waiting, started, kind, seconds in found:
         if state == "running" and started is not None:
             queued[job_id].update(state="running", started=started)
+            if seconds:  # In the Web service: the search for the nuclei of a large image, for which the screen prepares the researcher.
+                from .cloud.job_queue import is_large
+
+                if is_large({"kind": kind, "run_seconds": seconds}):
+                    queued[job_id]["long"] = True
         elif state == "queued" and waiting is not None:  # In the Web service: why it waits for more than its turn (cloud/job_queue.py).
             queued[job_id]["waiting"] = waiting
     return view

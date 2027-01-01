@@ -2,7 +2,7 @@
  * fields, so each field has one state, shown the same way in the header, the field list and beside the image. The
  * header counts the finished steps of each stage and names the step a worker is executing. Every value comes from
  * the run's own steps; nothing is estimated. */
-import {WAITING_MESSAGES} from "../cloud-messages";
+import {waitingInFull,WAITING_MESSAGES} from "../cloud-messages";
 import type {WorkspaceRun} from "./api-adapter";
 
 /** 準備中: requested, the run not yet accepted by the API. 待機: accepted, no step of the field running or done.
@@ -34,6 +34,16 @@ function heldBack(steps: readonly Step[]): string | undefined {
 }
 /** The parts of the header line with that reason: it opens the line while nothing runs, and closes it beside a step that does. */
 const withReason = (parts: string[], held: string | undefined, running: boolean) => !held ? parts : running ? [...parts, held] : [held, ...parts];
+
+/** How long a step has run, as a part of the line: nothing before 3 seconds, and minutes from the first one on. */
+const spent = (seconds: number): string[] => seconds < 3 ? [] : [seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`];
+/** A line in two: what is done, and why the service holds the rest back, in full ("" where it does not). */
+export function apart(line: string): {doing: string; why: string} {
+  const parts = line.split(" · "), why = parts.find(part => Object.values(WAITING_MESSAGES).includes(part));
+  return {doing: parts.filter(part => part !== why).join(" · "), why: why ? waitingInFull(why) : ""};
+}
+/** Whether a worker searches the nuclei of a large image, which the service says. */
+export const longRun = (run: Pick<WorkspaceRun, "steps">) => run.steps.some(step => step.state === "running" && !!step.long);
 
 /** The state of each field in the run (fields outside the run are absent). */
 export function fieldProgress(run: Pick<WorkspaceRun, "state" | "steps">): Record<string, FieldProgress> {
@@ -82,7 +92,7 @@ export function progressLine(run: Pick<WorkspaceRun, "state" | "steps">, label: 
   const running = run.steps.filter(step => step.state === "running").sort((a, b) => (a.started ?? Infinity) - (b.started ?? Infinity));
   if (running.length) {
     const elapsed = now !== undefined && running[0].started !== undefined ? Math.floor(now - running[0].started) : 0;
-    parts.push(`${label(running[0].field_id)}：${targetLabel(running[0].target)}${running.length > 1 ? `（ほか ${running.length - 1}）` : ""}${elapsed >= 3 ? ` · ${elapsed} 秒` : ""}`);
+    parts.push(`${label(running[0].field_id)}：${targetLabel(running[0].target)}${running.length > 1 ? `（ほか ${running.length - 1}）` : ""}`, ...spent(elapsed));
   }
   else if (pending && !held) parts.push(run.steps.some(step => DONE.has(step.state)) ? "開始待ち" : "検出を開始中");
   const failed = Object.values(fieldProgress(run)).filter(state => state === "失敗").length;
@@ -98,7 +108,7 @@ function singleStage(run: Pick<WorkspaceRun, "state" | "steps">, target: string,
   const started = run.steps.flatMap(step => step.state === "running" && step.started !== undefined ? [step.started] : []);
   const elapsed = now !== undefined && started.length ? Math.floor(now - Math.min(...started)) : 0;
   return withReason([!active || held && !running ? target : done || running ? `${target}を検出中` : `${target}の検出を開始中`, `${done}/${run.steps.length} 視野`,
-    ...(elapsed >= 3 ? [`${elapsed} 秒`] : []), ...(failed ? [`失敗：${failed} 視野`] : [])], held, running).join(" · ");
+    ...spent(elapsed), ...(failed ? [`失敗：${failed} 視野`] : [])], held, running).join(" · ");
 }
 
 /** The header line while an action chosen during the detection of the nuclei waits for it (#347): that it follows and how

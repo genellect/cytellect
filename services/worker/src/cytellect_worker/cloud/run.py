@@ -81,6 +81,9 @@ def _answers(root: Path, job: Mapping[str, Any]) -> dict[str, str] | None:
     return {"folder": str(folder / "gpu"), "mode": mode, "url": os.environ.get("CYTELLECT_CELLPOSE_REMOTE_URL") or GPU_SERVER}
 
 
+WITHOUT_A_STEP = 540  # seconds in which no step of a job was finished, such as a tile of a large image: it stands still, and ends
+
+
 def settings_of(root: Path, seconds: int, memory_mb: int) -> Settings:
     return Settings(root, fiji_executable=os.environ.get("CYTELLECT_FIJI_EXECUTABLE", ""), job_timeout_seconds=seconds, worker_memory_mb=memory_mb)
 
@@ -88,7 +91,7 @@ def settings_of(root: Path, seconds: int, memory_mb: int) -> Settings:
 def run_bundle(root: Path, work: Mapping[str, Any], session: Any = None, cancel: threading.Event | None = None, memory_mb: int = 4096) -> Ended:
     """`work`: the number of the `job`, its `rows`, `files`, `absent_rows` and `absent_files` (cytellect_api.cloud.bundle), each file with the
     `url` where it is and with `codec`, `bytes` and `sha256`, and `run_seconds`. `cancel`: once it is set, the job is stopped."""
-    settings = settings_of(root, work["run_seconds"], memory_mb)
+    settings = settings_of(root, min(work["run_seconds"], WITHOUT_A_STEP), memory_mb)
     store = Store(root, database_url=settings.database_url)  # None in a container: a file of its own.
     _keep_only(root, work)
     job = _begin(store, work)

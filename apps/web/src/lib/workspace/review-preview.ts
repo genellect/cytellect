@@ -164,7 +164,7 @@ export const PREVIEW_FAILED = "画像プレビューを読み込めません。"
 export function withReason(error: string | undefined, reason: string, holds: boolean): string | undefined {
   if (!!error?.includes(reason) === holds) return error;
   if (holds) return [reason, error].filter(Boolean).join("\n");
-  // Several reasons may share a line; each step of a run that failed has a line of its own.
+  // Several reasons may share a line; what failed in a run has lines of its own, one for each reason.
   return error!.split("\n").map(line => line.split(reason).map(part => part.trim()).filter(Boolean).join(" ")).filter(Boolean).join("\n") || undefined;
 }
 /** What stands in place of the rows of a field's result that is not read whole; nothing for one that is. */

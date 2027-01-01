@@ -82,7 +82,7 @@ class RevisionView(BaseModel):
     created: float
 
 
-Waiting = Literal["budget", "paused", "lab_images", "workers", "storage"]
+Waiting = Literal["budget", "paused", "lab_images", "large", "workers", "storage"]
 
 
 class JobView(BaseModel):

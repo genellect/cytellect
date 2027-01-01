@@ -316,7 +316,7 @@ class Objects:                                            # boto3 は作る時�
   - 登録の間に解析が消されたかは、フォルダーの有無では分からない（ほかの台が消しても、手元のフォルダーは残る）。失敗して抜ける時に `workspaces` の行を読み、行がないか、`store.workspace_is_live` が偽なら、404 `workspace_not_found` に替える。`CancelledError` は替えない。
   - `tests/test_files.py` の `test_a_draft_stays_when_nobody_knows_whether_its_row_was_saved` と `test_what_fails_because_the_workspace_was_deleted_says_so`（K4-3）を、両方の窓口で動かす。開いたまま持つ `draft` は、`with held:` の中で取引する（K4-3）。
 - `CloudFiles.delete_workspace(wid, runs)`：`labs/<研究室>/<解析>/` の下のすべてと、その解析の行の `storage` が指す、この外の `key`（圧縮の前の `incoming/`）を消し、消した数を返す。`storage` の列を持つ表は、すべて見る（取り込みの `replaced_fields` と `imports` も入る）。手元の控えの分も消す。消せなかった名前があれば `ValueError("objects_left")`（`purges.state` は `objects` のまま残り、次の夜に続ける）。行を消す前に呼ぶ（K16-1）。
-- 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると 20 MB の基準を超えるため。期限が過ぎたかは、窓口 `store.files.expired(result_dir)` が答える（`local` ではいつも偽）。過ぎたら、`GET /v1/jobs/{jid}/result`、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ。それまでは、誰も呼ばないので、解析を消すまで残る）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
+- 書き出し、論文用のまとめ、まとめてのダウンロードは 14 日で期限切れにする（`EXPORT_KINDS`、`EXPORT_DAYS = 14`。試行の `created` から数える）。1 回の書き出しと論文用のまとめで、元画像を含めると 1 枚あたり 19 MB 増え、残し続けると保存量の基準を超えるため。期限が過ぎたかは、窓口 `store.files.expired(result_dir)` が答える（`local` ではいつも偽）。過ぎたら、`GET /v1/jobs/{jid}/result`、`job_file` と下の窓口は 410 `export_expired`、`POST /v1/jobs/{jid}/publication-package` は 409 `publication_source_unavailable` を返す。PC 版では期限を付けない。オブジェクトは、`expire_exports(store, objects, now)` が、15 日を過ぎた試行の分を消し、`outputs` を空にする（夜間に K19-1 が呼ぶ。それまでは、誰も呼ばないので、解析を消すまで残る）。画面の文：「書き出したファイルの保存期間（14 日）が過ぎました。もう一度書き出してください。」
 - `GET /v1/jobs/{jid}/files/{name}/link`（`cloud` だけ、`.zip` だけ）：いまの `job_file` と同じ確認の後に、`{"url", "expires"}` を返す。住所は 15 分で切れる GET。画面は、`.zip` の保存の時だけこれを呼び、返った住所を開く。保存した時の名前は、送る時に付けた `Cytellect-<ファイルの名前>`（`outputs.object_headers`。研究室や解析の名前は入れない）。元画像を含む ZIP が、API のメモリーと、東京から外への通信に載らないようにするため。`local` と公開デモは、いまの窓口のまま。
 - 保管先につながらない時に、「結果がない」「結果が正しくない」「画像が読めない」と答えない。読み取りの失敗をまとめて別の答えに替える所は、その前で `STORAGE_FAULTS`（`StorageError`、`StoredFileDamaged`、`ReaderChanged`）を通す。答えは、503 `busy_try_again` と、500 の 2 つ（K5-1）。行にあるのに保管先にないファイルは、行を読み直してもう一度探し、それでもなければ `StoredFileDamaged` にする（解析が消されている時だけは「ない」）。当てはまるのは、`api/region_partitions.py`、`api/region_cohorts.py`、`api/common_statistics.py`、`api/descriptive.py`、`api/app.py`（`job_file`、欠けた区画の一覧、もう 1 つの版との比較）、`api/discussions.py` の `discussion_history`（飛ばすと、前の前の考察を「前の考察」と見せる）と、画像の登録の 2 か所（`api/regions.py`、`api/region_ome.py`）。W13-1 の `register_field` も同じにする。解析の部品も通す：1 枚の失敗や、画像のない図として残さず、仕事を終わらせる（`worker/child.py` の `error_code`。`storage_unavailable` は待ち行列へ戻り、`stored_file_damaged` と `image_reader_changed` は失敗）。
 - 取り込み（R2）を `cloud` につなぐ時：選ばれたファイルは、ブラウザーが `incoming/<研究室>/<取り込み>/<番号>` へ直接送り（W13 と同じ一時的な住所）、置き場所を `imports.storage` に入れる。PC 版の置き場所 `work("workspaces", <解析>, "imports", …)` は使わない。`cloud` のそこは手元の控えで、使わないものから消えるので、`CloudFiles.work` が断る。測る面、輪郭を探す面、`ome.tif` は解析の台が作り、ほかの結果と同じ `declare`、PUT、`finish` で、`field_key` の名前に置く。つなぐまでは、取り込みを始める窓口を `cloud` の API から外しておく（`REMOVED_ROUTES`。K7）。取り込みがなければ、ほかの窓口は 404 を返し、何も書かない。取り込んだ画像を読む側（解析、表示、書き出し、削除）は、もう動く（`tests/test_cloud_imported.py`）。空きの確認（`free()`）は、`cloud` では行わない。
@@ -365,15 +365,16 @@ class Objects:                                            # boto3 は作る時�
 - 圧縮の間も、台は 1 つ使われている。DB はその場所を空いたと数えるので、ほかの台がすべて動いている時に渡した仕事は、圧縮が終わるまで（長くて 180 秒）始まるのを待つことがある。
 - 圧縮の間に解析を完全に消すと、台がその後に送ったものは、どの行も指さないまま `labs/` に残る。14 日間は消せず、その後に K16-2 の掃除が消す。
 - スイッチを変える命令（`cytellect cloud flag`）は、まだない（[K20-1](units-operations.md#k20-1-停止のスイッチ) が作る）。API は、表 `service_flags` の行だけを読む。
-- 選ばれたファイルの圧縮だけでは、取り込みの画像は CO-08 の基準（25 MB の画像で 20 MB 以下）に届かない。同じ画素を、選ばれたファイル、測る面、`ome.tif` の 3 か所に持つため。登録済みの公開画像 12 点（選ばれた大きさの合計 234 MB、2026-12-31、手元の `cloud_stack.py`。解析、統計、図を含む）で、合計 335 MB、25 MB あたり 36 MB だった。点ごとには、25 MB あたり 3 から 65 MB（元が 0.3 MB の圧縮された写真 1 点を除く）。`ome.tif` を除いて数えると、25 MB あたり 26 MB。基準と、`ome.tif` を持ち続けるかは、オーナーが決める。
+- 保存量の基準（CO-08）は、公開画像の合計で、25 MB あたり 40 MB 以下（2027-01-01、オーナーの判断）。初めの基準の 20 MB には、選ばれたファイルの圧縮だけでは届かなかった。同じ画素を、選ばれたファイル、測る面、`ome.tif` の 3 か所に持つため。登録済みの公開画像 12 点（選ばれた大きさの合計 234 MB、2026-12-31、手元の `cloud_stack.py`。解析、統計、図を含む）で、合計 335 MB、25 MB あたり 36 MB だった。点ごとには、25 MB あたり 3 から 65 MB（元が 0.3 MB の圧縮された写真 1 点を除く）。`ome.tif` を除いて数えると、25 MB あたり 26 MB。`ome.tif` を持ち続けるかは、オーナーが決める。
 
 **試験**（CI。`uv run --extra cloud pytest tests/test_cloud_originals.py`。SQLite と PostgreSQL）
 - 圧縮が始まる時に、仕事は終わり、画像は出ている。圧縮したものを戻すと、選ばれたファイルと 1 バイトも違わない。次に読む時は、圧縮したファイルから同じ値の画像ができる。
 - 窓口が答えない、送れない、読み返せない、中身が違う、空きか時間が足りない：どれでも取り込みは成功し、元のファイルが残る。1 つの失敗は、ほかのファイルを止めない。
 - 答えが失われて 2 回伝えても、結果は同じ。圧縮の間に、外す、送り直す、別の台が読む、解析を消す、スイッチを切る、のどれが起きても、行の指すファイルはなくならない。
 - 正しくない知らせ（別の SHA-256、大きさ、番号）では替えない。
+- リポジトリにある公開ファイル 6 つ（画像は 7 点。Fiji がなければ 6 点）を取り込んで残る量（25 MB あたり 26 MB）が、CO-08 の基準に収まる（解析の結果は含まない。それは毎月の測定で見る）。
 
-**完了の条件** 上の試験に合格し、CO-08 の測り方と基準が決まる。テスト環境で、取り込んだファイルが `cyz` になり、Cloud Run から外への通信が、画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
+**完了の条件** 上の試験に合格し、CO-08 の基準に収まる。テスト環境で、取り込んだファイルが `cyz` になり、Cloud Run から外への通信が、画像の大きさに応じて増えていない（Google Cloud の画面の値で確かめる）。
 
 **戻し方** RB-2。`service_flags` の `originals_compress` を偽にすると、圧縮を始めない。圧縮の前のファイルも、後のファイルも、そのまま読める。
 

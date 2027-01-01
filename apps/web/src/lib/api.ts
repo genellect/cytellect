@@ -423,7 +423,7 @@ export const messages:Record<string,string> = {
  analysis_run_nuclear_stain_unconfirmed:"核の色を決める前の検出結果のため、この輪郭は使えません。「核の色」を選ぶと、検出し直します。",
  analysis_run_nuclear_proposal_invalid:"核の色が決まっていません。「核の色」を選んでください。",
  job_memory_limit:"この画像の解析に、メモリーが足りませんでした。ほかのアプリを閉じて、もう一度実行してください。",
- job_time_limit:"解析が時間内に終わりませんでした。もう一度実行してください。",
+ job_time_limit:"解析が時間内に終わりませんでした。もう一度実行しても終わらない時は、画像の必要な部分を切り出して使ってください。",
  region_rows_exceed_memory:"領域と色が多く、この視野の表がメモリーに入らないため、測っていません。輪郭は残っています。この視野を外すと、残りの視野で進めます。測るには、画像を分けて入れ直してください。",
  analysis_run_image_gone:"この画像は、解析の途中で外れました。ほかの画像は、もう一度検出すると続けられます。",
  analysis_run_settings_invalid:"検出条件の値と範囲を確認してください。",

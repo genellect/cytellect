@@ -35,7 +35,7 @@ export const CLOUD_MESSAGES: Readonly<Record<string, string>> = !WEB_SERVICE ? {
   upload_storage_unreachable: "画像の保管先に接続できません。通信の状態を確認してください。",
 
   worker_interrupted: "解析が途中で止まりました。もう一度実行してください。",
-  job_time_limit: "解析が制限時間を超えました。",
+  job_time_limit: "解析が制限時間内に終わりませんでした。大きい画像は、必要な部分を切り出して使ってください。",
   stored_file_damaged: "保存した画像か結果を読めませんでした。お問い合わせください。",
   image_reader_changed: "この画像は、いまの版では開けません。画像は保存されています。お問い合わせください。",
   bundle_incomplete: ANALYSIS_INTERRUPTED,
@@ -122,12 +122,16 @@ const WAITING: Readonly<Record<string, {line: string} & Record<Waits, string>>> 
     screen: "（全利用者の合計）を使い切りました。枠が戻ると、この画面で続けます（遅くとも {日付}）。",
     correction: "今月の計算枠（全利用者の合計）を使い切ったため、枠が戻ると自動で測定します（遅くとも {日付}）。"},
   paused: {line: "待機中：点検", service: "中です。終わると、自動で始まります。", screen: "中です。終わると、この画面で続けます。", correction: "点検中のため、終わると自動で測定します。"},
+  large: {line: "待機中：ほかの大きい画像の解析", service: "が終わると、自動で始まります。", screen: "が終わると、この画面で続けます。", correction: "ほかの大きい画像の解析が終わると、自動で測定します。"},
   workers: {line: "待機中：解析の計算機に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
     correction: "解析の計算機に接続できないため、つながると自動で測定します。"},
   storage: {line: "待機中：画像の保管先に接続できません", service: "。つながると、自動で始まります。", screen: "。つながると、この画面で続けます。",
     correction: "画像の保管先に接続できないため、つながると自動で測定します。"},
 };
 export const WAITING_MESSAGES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(WAITING).map(([reason, {line}]) => [reason, line]));
+/** What is said while the nuclei of a large image are searched (`long`, which the service puts beside the step). It does that without the page, which has to be open only for what was chosen meanwhile. "" in the other editions. */
+export const LONG_WAIT = WEB_SERVICE ? "大きい画像では、数十分かかることがあります。" : "";
+export const GOES_ON = WEB_SERVICE ? "画面を閉じても続きます。" : "";
 /** The whole of the reason that a line names; the line itself where it names none. */
 export function waitingInFull(line: string, what: Waits = "service", now = new Date()): string {
   const reason = Object.values(WAITING).find(({line: start}) => line.includes(start));

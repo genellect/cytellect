@@ -1,6 +1,7 @@
 """The files that were chosen for an import are packed by the container that has read it, after its end (cytellect_api/cloud/originals.py,
 cytellect_worker/cloud/originals.py). The files are the registered public ones of the makers, and synthetic (合成) planes."""
 import hashlib
+import os
 import threading
 import time
 
@@ -418,3 +419,12 @@ def test_what_is_kept_is_counted_once_and_without_exports(lab):
             conn.execute(attempts.insert().values(id=lease, workspace_id=lab.wid, job_id="j", created=1.0, outputs=outputs))
     assert named.stored_bytes(lab.store, lab.wid) == everything + 7 and named.stored_bytes(lab.store, uid()) == 0
 
+
+def test_public_images_take_no_more_than_40_mb_for_25_mb_that_were_chosen(lab):
+    """CO-08 (docs/drafts/cloud-migration/tests.md), for what an import keeps: the packed files, the planes and the pictures. The results of
+    analyses are in the value that is measured each month, and not here. Six files hold seven images; that of the ND2 needs the reader of Fiji."""
+    files = [(path.name, path.read_bytes()) for path in sorted(FORMATS.glob("*.*")) if path.suffix != ".json"]
+    view = lab.choose(files)
+    lab.read(view["id"])
+    assert len(files) == 6 and len(lab.store.rows(fields)) == (7 if os.environ.get("CYTELLECT_FIJI_EXECUTABLE") else 6) and not sent(lab)
+    assert named.stored_bytes(lab.store) <= 40 / 25 * sum(len(content) for _, content in files)
