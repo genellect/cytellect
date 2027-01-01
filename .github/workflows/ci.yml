@@ -53,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [0, 1]
-        # The suite as distributed (a comma: none of the new ways to calculate), and with all of them:
+        # The suite on the earlier ways to calculate (a comma: none of the new ones), and as distributed, with all of them:
         # cytellect_analysis/options.py. The python job below counts the first and requires both.
         paths: [",", "measurement,engine-start,corrections"]
     env:
@@ -565,9 +565,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/fiji-downloads
           key: fiji-downloads-linux-x64-${{ hashFiles('engines/fiji/runtime.lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-      - run: uv run pytest -m fiji
-      # Again on the new ways to calculate (cytellect_analysis/options.py), started from the parts of the engine that
-      # an image ships in its Fiji directory.
+      - name: The Fiji tests on the earlier ways to calculate (cytellect_analysis/options.py)
+        env:
+          CYTELLECT_FAST_PATHS: ","
+        run: uv run pytest -m fiji
+      # Again as distributed, started from the parts of the engine that an image ships in its Fiji directory.
       - name: The same Fiji tests with a prepared engine
         env:
           CYTELLECT_FAST_PATHS: measurement,engine-start,corrections
@@ -601,7 +603,7 @@ jobs:
         # The files `Install pinned Fiji` verified above; the build checks each one again.
         run: docker build --target worker -f infra/Dockerfile.python --build-context "fiji-downloads=$RUNNER_TEMP/fiji-downloads" -t cytellect-worker-ci .
       - name: Actual Fiji in non-root offline read-only container
-        # As distributed, and started from the prepared engine that the image ships.
+        # On the earlier way, and started from the prepared engine that the image ships.
         run: |
           sudo install -d -m 0700 -o 10001 -g 10001 /tmp/cytellect-container-smoke
           for paths in , engine-start; do

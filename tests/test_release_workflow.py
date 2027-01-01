@@ -252,10 +252,10 @@ def test_main_ci_is_never_cancelled_by_a_later_merge():
 
 
 def test_the_fiji_job_that_a_release_requires_covers_both_ways_to_start_the_engine():
-    """The distributed way first, before the job prepares an engine in the same Fiji directory."""
+    """The earlier way first, before the job prepares an engine in the same Fiji directory."""
     steps = job(CI, "fiji-browser").split("\n      - ")
     (earlier,), (prepared,) = ([index for index, step in enumerate(steps) if "uv run pytest -m fiji" in step and
-                                ("CYTELLECT_FAST_PATHS" in step) is new] for new in (False, True))
+                                ('CYTELLECT_FAST_PATHS: ","' in step) is old] for old in (True, False))
     assert earlier < prepared and "prepare_engine.py" not in "".join(steps[:prepared])
     paths = re.search(r"CYTELLECT_FAST_PATHS: (\S+)", steps[prepared])
     assert paths and paths[1] in job(CI, "python-tests")  # all of the new ways, as in the Linux suite
