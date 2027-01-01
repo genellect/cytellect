@@ -1065,8 +1065,8 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const unstained=(field:string)=>{if(target!=="nuclei")return false;try{nuclearChannel(field);return false;}catch{return true;}};
       // Images that failed for the same reason share one line.
       const failure=()=>{const lines=new Map<string,Set<string>>();
-        for(const step of run.steps)if(step.error){const why=unstained(step.field_id)?NUCLEAR_STAIN_MISSING:errorCodeMessage(step.error);lines.set(why,(lines.get(why)??new Set()).add(fieldName(step.field_id)));}
-        return [...lines].map(([why,names])=>`${[...names].join("、")}：${why}`).join("\n");};
+        for(const step of run.steps)if(step.error){const why=unstained(step.field_id)?NUCLEAR_STAIN_MISSING:errorCodeMessage(step.error);lines.set(why,(lines.get(why)??new Set()).add(step.field_id));}
+        return [...lines].map(([why,ids])=>`${[...ids].map(fieldName).join("、")}：${why}`).join("\n");};
       if(run.state==="failed"){runRequests.delete(key);
         // One field's failure does not hold the others back (#284 W8): the same run without the failed fields reuses
         // their finished steps, and its fields are adopted. The failed fields keep 「失敗」 and their reason.
@@ -1320,14 +1320,14 @@ export function createWorkspaceRuntime(dependencies:Dependencies={}) {
       const own=++loads,left=()=>closed||own!==loads;
       // Another workspace: the answers held for the previous one are neither applied nor continued here.
       if(id!==state.data?.workspaceId){answers.clear();lastApplicable=null;requestedChoice=undefined;savingMeasure=null;known.clear();behind=false;}
-      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],drawings:[],looked:null}:{})});
+      publish({busy:true,loading:true,error:"",operation:"画像と保存結果を読み込み中",long:false,...(id!==state.data?.workspaceId?{assignmentSuggestions:[],edits:[],drawings:[],looked:null}:{})});
       if(savingMeasure)await measureSaved();
       // What is shown first loads first: a two-group design opens side by side on the first run's field
       // of each group (V-01), both together; any other design on its first field. The others follow.
-      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",error:message(error)});throw error;}
+      try{const design=await openingDesign(id),pair=openingPair(design),opening=pair.length>1?pair:undefined;await refresh(id,true,opening?undefined:1,opening,design);if(state.data?.workspaceId)publish({messages:await readMessages(state.data.workspaceId)});}catch(error){if(left())return;publish({busy:false,loading:false,operation:"",long:false,error:message(error)});throw error;}
       if(left())return;
       try{
-        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();void followEdits();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:""});saveDeferredRequest();}}},
+        if(registered.size>(state.data?.fields.length??0)){publish({operation:"残りの視野を読み込み中"});await painted();await refresh(workspace());if(left())return;}definitionOpen=!specification.spec&&definitionUntouched();proposeDefinition();void followEdits();await recoverRun(left);}catch(error){if(left())return;publish({error:message(error)});throw error;}finally{if(!left()){publish({busy:false,loading:false,operation:"",long:false});saveDeferredRequest();}}},
     /** Reads the saved state again; if the first reading failed, that one. */
     reload(){return state.data?exclusive("保存結果を再読み込み中",reloadSaved):runtime.load(opened);},
     /** Reads the workspace again when another tab changed its images, stains or settings since; says whether it did. It never

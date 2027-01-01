@@ -638,6 +638,26 @@ describe("functional workspace runtime",()=>{
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^View 1、View 3：解析が時間内に/);expect(lines[1]).toMatch(/^View 2：/);
   });
+  it("counts images of one name, each of them, in the line that they share",async()=>{
+    const {runtime,adapter,loadPreview}=fixture();
+    const preview=loadPreview.getMockImplementation()!;
+    loadPreview.mockImplementation(async(...args:Parameters<typeof preview>)=>{const value=await preview(...args);return {...value,fields:["f1","f2"].map(id=>({...value.fields[0],id,label:"View"}))};});
+    const restore=adapter.restore.getMockImplementation()!;
+    adapter.restore.mockImplementation(async(...args:Parameters<typeof restore>)=>{const value=await restore(...args);return {...value,fields:["f1","f2"].map(id=>({...value.fields[0],id}))} as unknown as typeof value;});
+    const run=(state:"running"|"failed")=>({id:"r",workspace_id:"w",spec_version:1,target:"nuclei",state,created:1,updated:1,steps:["f1","f2"].map(field_id=>({field_id,target:"nuclei",state:"failed",revision_id:null,job_id:null,recipe:null,error:"job_time_limit"}))});
+    Object.assign(adapter,{startWorkspaceRun:vi.fn(async()=>run("running")),currentRun:vi.fn(async()=>undefined),waitWorkspaceRun:vi.fn(async()=>run("failed"))});
+    await runtime.load("w");
+    await expect(runtime.run("nuclei")).rejects.toThrow(/^View、View：/);
+  });
+  it("does not say so any more once the opening that followed such a search has ended",async()=>{
+    const {runtime,adapter}=fixture();
+    const steps=[{field_id:"f1",target:"nuclei",state:"running",started:1,long:true,revision_id:null,job_id:null,recipe:null,error:null}];
+    const run={id:"r",workspace_id:"w",spec_version:1,spec_current:true,target:"nuclei",state:"running",created:1,updated:1,steps};
+    let seen:boolean|undefined;
+    Object.assign(adapter,{currentRun:vi.fn(async()=>run),waitWorkspaceRun:vi.fn(async(_w:string,_id:string,onState?:(value:unknown)=>void)=>{onState?.(run);seen=runtime.getSnapshot().long;throw new TypeError("Failed to fetch");})});
+    await runtime.load("w").catch(()=>undefined);
+    expect([seen,runtime.getSnapshot().busy,runtime.getSnapshot().long]).toEqual([true,false,false]);
+  });
   it("shows each field's result as its step finishes, the field on screen first, and reads nothing twice (#317 A2, A4)",async()=>{
     const {runtime,adapter,recipe,loadPreview}=fixture(false);
     const preview=loadPreview.getMockImplementation()!;

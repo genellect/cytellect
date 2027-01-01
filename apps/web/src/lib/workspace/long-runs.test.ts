@@ -22,6 +22,12 @@ describe("a detection that takes many minutes", () => {
     expect([large({}), large({long: true}), large({long: true, state: "succeeded"})]).toEqual([false, true, false]);
     expect(LONG_WAIT + GOES_ON).toBe("大きい画像では、数十分かかることがあります。画面を閉じても続きます。");
   });
+  it("says what runs and what the others wait for apart, so that the strip can hold both", async () => {
+    const {progressLine, apart} = await screens("cloud");
+    const some = {state: "running", steps: [{...run.steps[0], long: true}, {...run.steps[0], field_id: "b", state: "queued", waiting: "large"}]} as unknown as WorkspaceRun;
+    expect(apart(progressLine(some, () => "A01", () => "核", 412))).toEqual({doing: "核を検出中 · 0/2 視野 · 5 分 12 秒", why: "待機中：ほかの大きい画像の解析が終わると、自動で始まります。"});
+    expect(apart("核を検出中 · 0/1 視野")).toEqual({doing: "核を検出中 · 0/1 視野", why: ""});
+  });
   it("says the time alone in the other editions", async () => {
     const {progressLine, LONG_WAIT, GOES_ON} = await screens("");
     const line = progressLine(run, () => "A01", () => "核", 412);

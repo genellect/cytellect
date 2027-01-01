@@ -2,7 +2,7 @@
  * fields, so each field has one state, shown the same way in the header, the field list and beside the image. The
  * header counts the finished steps of each stage and names the step a worker is executing. Every value comes from
  * the run's own steps; nothing is estimated. */
-import {WAITING_MESSAGES} from "../cloud-messages";
+import {waitingInFull,WAITING_MESSAGES} from "../cloud-messages";
 import type {WorkspaceRun} from "./api-adapter";
 
 /** 準備中: requested, the run not yet accepted by the API. 待機: accepted, no step of the field running or done.
@@ -37,6 +37,11 @@ const withReason = (parts: string[], held: string | undefined, running: boolean)
 
 /** How long a step has run, as a part of the line: nothing before 3 seconds, and minutes from the first one on. */
 const spent = (seconds: number): string[] => seconds < 3 ? [] : [seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`];
+/** A line in two: what is done, and why the service holds the rest back, in full ("" where it does not). */
+export function apart(line: string): {doing: string; why: string} {
+  const parts = line.split(" · "), why = parts.find(part => Object.values(WAITING_MESSAGES).includes(part));
+  return {doing: parts.filter(part => part !== why).join(" · "), why: why ? waitingInFull(why) : ""};
+}
 /** Whether a worker searches the nuclei of a large image, which the service says. */
 export const longRun = (run: Pick<WorkspaceRun, "steps">) => run.steps.some(step => step.state === "running" && !!step.long);
 
