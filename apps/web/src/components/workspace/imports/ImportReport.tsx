@@ -85,10 +85,10 @@ export function ImportReport({state, told = {}, stains, onComplete, onResume, on
     {halted.map(({item, says}) => <div key={item.key} role="status" className={styles.stopped}><p>{says}</p>{item.missing.length > 0 && <small>届いていないファイル：{names(item.missing)}</small>}{goOn(item)}</div>)}
     {broken.map(({key, view}) => <div key={key} role="alert" className={styles.stopped}><p>{view!.problem!.reason}。{view!.problem!.next}</p><span><button type="button" onClick={() => onResume(key)}>もう一度読む</button></span></div>)}
     {count > 0 && <details open={open}><summary>読めなかったファイル {count} 個</summary><ul>
-      {lines.map(({key, reason, next, files, help, numbers}, index) => <li key={`${key} ${index}`}><p>{reason}</p>{next && <p>{next}</p>}
+      {lines.map(({key, reason, next, files, help, numbers}, index) => {const chosen = help === "file" || help === "folder", sample = chosen && sampleOf(files);return <li key={`${key} ${index}`}><p>{reason}</p>{next && !sample && <p>{next}</p>}
         <small>{names(files)}</small>
-        {(help || onTakeOut && numbers.length > 0) && <span>{help === "file" || help === "folder" ? <Choose folders={help === "folder"} onChoose={chosen => onComplete(key, chosen)}/> : help && <button type="button" onClick={() => onResume(key)}>{help === "send" ? "もう一度送る" : "もう一度読む"}</button>}
-          {onTakeOut && numbers.length > 0 && <TakeOut files={files} onPress={() => onTakeOut(key, numbers)}/>}</span>}</li>)}</ul></details>}
+        {(help || onTakeOut && numbers.length > 0) && <span>{sample ? <FetchSample set={sample} onFiles={files => onComplete(key, files)}/> : chosen ? <Choose folders={help === "folder"} onChoose={files => onComplete(key, files)}/> : help && <button type="button" onClick={() => onResume(key)}>{help === "send" ? "もう一度送る" : "もう一度読む"}</button>}
+          {onTakeOut && numbers.length > 0 && <TakeOut files={files} onPress={() => onTakeOut(key, numbers)}/>}</span>}</li>;})}</ul></details>}
     {[{title: "使わなかった画像", lines: unusedAside}, {title: "一覧から選んで使った画像", lines: usedAside}].map(({title, lines: own}) => own.length > 0 && <details key={title} open={open}><summary>{title} {total(own)} 枚</summary><ul>
       {own.map(({key, reason, pictures}) => {
         const used = pictures.every(picture => picture.used);
