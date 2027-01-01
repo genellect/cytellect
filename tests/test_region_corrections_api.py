@@ -679,3 +679,62 @@ def test_a_storage_that_does_not_answer_costs_nothing_but_time(web, monkeypatch)
         assert (answer.status_code, answer.json()) == (503, {"detail": "busy_try_again"}) and there.saved() == before
     there.shows(there.send("nucleoli", body).json())
     assert not [*there.store.files.work("runs").glob("*")]
+
+
+# In columns (cytellect_api/columns.py)
+
+IN_COLUMNS = {"accept": "application/vnd.cytellect.columns+json, application/json"}
+
+
+def plain(result):
+    """What the screen makes of it (apps/web/src/lib/workspace/columns.ts)."""
+    for table in result["report"]["field_tables"].values():
+        said = table.pop("columns")
+        table["rows"] = [{**said["same"], **{name: values[row] for name, values in said["each"].items()
+                                             if values[row] is not None or name not in said["optional"]}} for row in range(said["count"])]
+    if "steps" in result["masks"].get("regions", ()):
+        said = result["masks"]["regions"]
+        result["masks"]["regions"] = [{"id": region, "points": (np.cumsum(np.reshape(line, (-1, 2)), axis=0) / 2).tolist()}
+                                      for region, line in zip(said["ids"], said["steps"], strict=True)]
+    return result
+
+
+def read(page, target, columns):
+    answer = page.space.client.get(f"/v1/revisions/{page.at[target]}/region-result", params={"field_id": page.fid}, headers=IN_COLUMNS if columns else {})
+    assert answer.status_code == 200 and "Accept" in answer.headers["vary"].split(", "), answer.text
+    assert ("content-length" not in answer.headers) is columns and answer.headers["content-type"] == "application/json"
+    return answer
+
+
+@pytest.mark.parametrize("measurement", [name for name, policy in POLICIES.items() if policy])
+def test_a_result_in_columns_says_the_same_to_the_last_digit(measurement, image, tmp_path):
+    page = Page(Workspace(tmp_path), image, measurement)
+    for target in page.at:
+        whole, columns = read(page, target, False), read(page, target, True)
+        assert plain(columns.json()) == whole.json()
+        assert len(columns.content) < len(whole.content) / 3
+    # A pixel size that is entered later gives other areas, in both.
+    page.space.client.put(f"/v1/workspaces/{page.space.id}/calibration", headers=HEADERS, json={
+        "field_ids": [page.fid], "pixel_size_x_um": .31, "pixel_size_y_um": .32}).raise_for_status()
+    found = plain(read(page, "nuclei", True).json())
+    assert found == read(page, "nuclei", False).json()
+    assert found["report"]["field_tables"][page.fid]["rows"][0]["area_um2"] is not None
+
+
+def test_a_correction_in_columns_says_the_same_also_when_it_is_sent_again(page):
+    body, at = page.request("nucleoli", *replacing(page, "nucleoli")), dict(page.at)
+    answers = [page.space.client.post(f"/v1/revisions/{at['nucleoli']}/region-corrections", json=body, headers={**HEADERS, **head})
+               for head in (IN_COLUMNS, {}, IN_COLUMNS)]
+    first, whole, again = (answer.json() for answer in answers)
+    assert first == again and len(first["results"]) == 2
+    assert {**first, "results": [plain(result) for result in first["results"]]} == whole
+
+
+def test_the_rows_of_a_result_in_columns_are_read_as_strictly(nuclei):
+    path = nuclei.store.files.get(nuclei.store.one(revisions, id=nuclei.at["nuclei"])["result_dir"], "measurements.json")
+    text = path.read_text("utf-8")
+    at = text.rindex('"area_px": ')
+    path.write_text(text[:at] + '"area_px": -' + text[at + 11:], "utf-8")
+    for head in ({}, IN_COLUMNS):
+        answer = nuclei.space.client.get(f"/v1/revisions/{nuclei.at['nuclei']}/region-result", params={"field_id": nuclei.fid}, headers=head)
+        assert (answer.status_code, answer.json()) == (422, {"detail": "invalid_analysis_input"})

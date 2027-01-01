@@ -31,11 +31,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .capacity import DATABASE_BYTES, disk_is_full
 from .channel_assignments import assignments_at
+from .columns import VARY, InColumns, in_pieces
 from .db import add_job, attempts, events, jobs, revisions, rows_by_id, uid, workspaces
 from .files import delete_folder, unanswered
 from .outcomes import analysis_outcome, outcome_of
 from .planning import bind_revision_plan
-from .regions import field_result, is_region, outlines
+from .regions import field_columns, field_result, is_region, outlines
 from .request_body import Checked
 from .views import ContourView
 from .workspace_selection import (
@@ -291,8 +292,8 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
         bind_revision_plan(config, store.one(workspaces, id=before["workspace_id"])["analysis_plan"], parent_config=before["config"])
         return config
 
-    def shown(of, before, row, fid: str) -> dict[str, Any]:
-        result = field_result(of, row, fid)
+    def shown(of, before, row, fid: str, compact: bool) -> dict[str, Any]:
+        result = (field_columns if compact else field_result)(of, row, fid)
         changed, removed = _outlines_since(of, before, row, fid)
         return {"target": revision_target(row), "revision_id": row["id"], **result,
                 "masks": {"changed": changed, "removed_ids": removed, "metadata": result["report"]["field_masks"][fid]}}
@@ -341,7 +342,7 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
             conn.execute(update(workspaces).where(workspaces.c.id == wid).values(active_revision=made[0].row["id"]))
         return updated, dropped
 
-    def saved_before(rev, body: RegionCorrection) -> dict[str, Any] | None:
+    def saved_before(rev, body: RegionCorrection, compact: bool) -> dict[str, Any] | None:
         """The answer to this very request, where it was saved and the answer was lost. Anything saved after it is another tab's."""
         fid = body.field_id
         with store.read() as conn:
@@ -361,9 +362,9 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
                 pairs += [(before, plasm) for before in rows_by_id(conn, revisions, [plasm["parent_id"]]).values()]
         if not payload.get("correction"):
             return None
-        return answer([shown(store, before, row, fid) for before, row in pairs], selection, payload["dropped"])
+        return answer([shown(store, before, row, fid, compact) for before, row in pairs], selection, payload["dropped"])
 
-    def correct_now(rev, body: RegionCorrection) -> dict[str, Any]:
+    def correct_now(rev, body: RegionCorrection, compact: bool) -> dict[str, Any]:
         from cytellect_worker.regions import Correction
 
         wid, fid, made = rev["workspace_id"], body.field_id, list[_Made]()
@@ -386,7 +387,7 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
                 if measured(second, of, fid, Correction(replaced=dict(plasm)) if quick else None):
                     forget([made.pop()])  # The nucleoli are right all the same.
             of = _Unsaved(store, made)
-            results = [shown(of, one.before, one.row, fid) for one in made]
+            results = [shown(of, one.before, one.row, fid, compact) for one in made]
             sent = [{"id": one.job, "kind": "analysis", "workspace_id": wid, "lease": one.attempt} for one in made]
             with ThreadPoolExecutor(len(made)) as threads:
                 places = list(threads.map(store.files.publish_run, sent, [one.output for one in made]))
@@ -417,9 +418,10 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
                     delete_folder(one.output.parent)
 
     @api.post("/v1/revisions/{rid}/region-corrections", response_model=RegionCorrectionView)
-    def correct_regions(rid: str, body: Checked[RegionCorrection], who: Owner):
+    def correct_regions(rid: str, body: Checked[RegionCorrection], who: Owner, compact: InColumns):
         """Correct the adopted regions of one image, measure what that touches and adopt the result, all in this request. The same
-        request sent again, as when the answer was lost, changes nothing more and is answered as the first one was."""
+        request sent again, as when the answer was lost, changes nothing more and is answered as the first one was. The screen asks for
+        the tables in columns (columns.py)."""
         rev = revision(rid, who)
         if not is_region(rev):
             raise HTTPException(409, "region_analysis_required")
@@ -430,9 +432,9 @@ def register_region_correction_routes(api, store, settings, owner, revision, tou
             raise HTTPException(413, "disk_full")
         try:
             with turns.turn(pixels):
-                done = correct_now(rev, body)
+                done = correct_now(rev, body, compact)
         except HTTPException as refused:
-            if refused.detail != "workspace_selection_changed" or (before := saved_before(rev, body)) is None:
+            if refused.detail != "workspace_selection_changed" or (before := saved_before(rev, body, compact)) is None:
                 raise
             done = before
-        return JSONResponse(done)  # plain JSON already, as that of region-result
+        return in_pieces(done) if compact else JSONResponse(done, headers=VARY)  # plain JSON already, as that of region-result
