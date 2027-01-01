@@ -6,6 +6,7 @@ import { descriptiveFigureView, type DescriptiveResult } from "../descriptive-vi
 import type { components } from "../generated";
 import type { Job, Point, Workspace } from "../types";
 import {WAITING_MESSAGES} from "../cloud-messages";
+import {IN_COLUMNS, withOutlines, withRows} from "./columns";
 import {correctedMasks, type CorrectionAnswer, type CorrectionChange} from "./corrections";
 import {editOutcome, FieldFailure, sendEdit} from "./region-edit-refusal";
 import { includePreviews } from "./ai-settings";
@@ -270,7 +271,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   const check = () => {if (typeof window !== "undefined") assertWorkspaceConnection(window.location.hostname, API);};
   const client: Transport = {...transport,
     request: (path, options) => {check(); return transport.request(path, options);},
-    post: (path, body) => {check(); return transport.post(path, body);},
+    post: (path, ...sent) => {check(); return transport.post(path, ...sent);},
     blob: (path, signal) => {check(); return transport.blob(path, signal);},
   };
   let selection: WorkspaceSelection | null = null;
@@ -321,21 +322,21 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
   /** One field of a saved result as the workspace holds it, from what the API answers. */
   function savedResult(saved: RegionResult, revision: string, field: string, recipe?: Recipe): SavedResult {
     if (recipe) revisionRecipes.set(revision, recipe);
-    const report = saved.report;
+    const report = withRows(saved.report), masks = withOutlines(saved.masks);
     if (report.revision_id !== revision) throw new Error("保存された測定値と解析版が一致しません。");
     const failure = report.field_failures.find(item => item.field_id === field);
     if (failure) throw new FieldFailure(failure.reason);
     const table = report.field_tables[field];
-    if (!table || !saved.masks) throw new Error("この視野の測定値がありません。");
+    if (!table || !masks) throw new Error("この視野の測定値がありません。");
     if (!revisionRecipes.has(revision) && saved.config.recipe) revisionRecipes.set(revision, saved.config.recipe);
     const config = saved.config;
-    return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks: saved.masks, exclusions: report.exclusions, protocol: report.protocol_version,
+    return {regionSet: revisionRecipes.get(revision)?.region_set_id || "nuclei", revision, field, rows: table.rows, masks, exclusions: report.exclusions, protocol: report.protocol_version,
       ...(table.channel_provenance ? {channelProvenance: table.channel_provenance} : {}),
       measurement: config.measurement ?? null, backgrounds: config.backgrounds ?? {}, confirmedChannelIds: config.confirmed_channel_ids ?? []};
   }
   async function readResult(revision: string, field: string, recipe?: Recipe): Promise<SavedResult> {
     if (recipe) revisionRecipes.set(revision, recipe);
-    return savedResult(await client.request<RegionResult>(`/v1/revisions/${revision}/region-result?field_id=${encodeURIComponent(field)}`), revision, field, recipe);
+    return savedResult(await client.request<RegionResult>(`/v1/revisions/${revision}/region-result?field_id=${encodeURIComponent(field)}`, {headers: IN_COLUMNS}), revision, field, recipe);
   }
   return {
     async create(title?: string) {const record = await client.post<Workspace>("/v1/workspaces", {title: title || "画像解析"}); await loadSelection(record.id); return record;},
@@ -495,7 +496,7 @@ export function createApiAdapter(overrides: Partial<Transport> = {}) {
       if (!selection) throw new Error("保存状態を再読み込みしてください。");
       const body: components["schemas"]["RegionCorrection"] = {field_id: result.field, region_set_id: recipe.region_set_id, ...change,
         expected_mask_revision_id: result.masks.metadata.mask_revision_id, selection_version: selection.version, channel_assignment_version: assignments};
-      const send = () => client.post<CorrectionAnswer>(`/v1/revisions/${result.revision}/region-corrections`, body);
+      const send = () => client.post<CorrectionAnswer>(`/v1/revisions/${result.revision}/region-corrections`, body, IN_COLUMNS);
       const answer = await sendEdit(() => send().catch(async error => {
         if (!connectionLost(error) && !(error instanceof ApiError && error.status >= 500)) throw error;
         await client.wait();

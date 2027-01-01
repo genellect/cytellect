@@ -618,6 +618,7 @@
 
    - `results` は、作った版の順。1 つ目が直した領域。核小体を直した時は、採用中の核質を同じ依頼で作り直し、2 つ目に入れる。
    - `report` と `config` は、いまの `region-result` と同じ値。`region_result` から `field_result(store, rev, field_id)` を分け、2 つの窓口で使う。画素の大きさを後から変えた時の、面積の直し（`current_report`）も同じになる。
+   - 画面は、`region-result` とこの応答を、`Accept: application/vnd.cytellect.columns+json` で頼む。その時は、表を列ごとに、`region-result` の輪郭を角から角への歩みで返し（`api/columns.py`、`web/lib/workspace/columns.ts`）、長さのヘッダーを付けずに流す。値は最後の桁まで同じ。ヘッダーがなければ上の形で返すので、反映の途中で画面と API の版が違っても動く。
    - `masks.changed` は、変わった番号の輪郭だけ。1 つの番号に輪郭が 2 つ以上あることがある。`removed_ids` は、なくなった番号。`metadata` は `field_masks` の値。前の輪郭の一覧から `changed` と `removed_ids` の番号を除き、`changed` を足して番号順に並べると、`region-result` の `masks.regions` と同じになる（試作の 15 通りで、すべて一致した）。
    - `selection` は、いまの `GET …/selection` と同じ形。`dropped` は、採用から外れた領域。
    - 応答が届かず、同じ依頼がもう一度来た時は、何も増やさず、1 回目と同じ応答を返す。採用中の版の親が `{rid}` で、設定が同じ修正の設定と一致し、採用の版がちょうど 1 つ進んだだけの時に限る。その後に別の画面が何かを保存していれば、409 `workspace_selection_changed`（画面が知らない変更を、応答の `selection` で上書きしないため）。
