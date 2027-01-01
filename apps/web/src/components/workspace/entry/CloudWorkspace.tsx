@@ -3,7 +3,7 @@
  * What the Web service opens for someone who is signed in. `/` and `/workspace/`: the analyses of the laboratory, and a new one.
  * `/workspace/?id=…`: that analysis.
  */
-import {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent} from "react";
+import {useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent} from "react";
 import {listAnalyses, newTitle, readFirstCards, type Analysis, type Progress} from "@/lib/analyses";
 import {errorMessage} from "@/lib/api";
 import {lookAt} from "@/lib/seen-figures";
@@ -120,10 +120,14 @@ export default function CloudWorkspace({dropped, onFiles, unknown, failures, onR
     setOpened(items => [...items, opening(added, id)]);
     setShown(added);
   }, [opened]);
+  // It is listened for all the time. Exchanged after each change of the analyses, the listener was taken away while the browser told of
+  // 「戻る」, which was then lost: the address changed, and the list stayed.
+  const moved = useEffectEvent(follow);
   useEffect(() => {
-    window.addEventListener("popstate", follow);
-    return () => window.removeEventListener("popstate", follow);
-  }, [follow]);
+    const listen = () => moved();
+    window.addEventListener("popstate", listen);
+    return () => window.removeEventListener("popstate", listen);
+  }, []);
   // While one of them works, a step to the list or to an analysis does not leave the page.
   const works = opened.some(item => item.works);
   const go = useCallback((address: string) => {
