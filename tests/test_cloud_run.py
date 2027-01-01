@@ -102,6 +102,20 @@ def test_a_long_fetch_is_not_taken_for_a_hang(tmp_path, monkeypatch):
     assert signs == [True] and json.loads((tmp_path / "status.json").read_text(encoding="utf-8")) == {"error": "bundle_file_damaged"}
 
 
+@pytest.mark.parametrize(("whole", "without_a_step"), [(180, 180), (540, 540), (7200, 540)])
+def test_a_job_that_stands_still_ends_long_before_the_time_of_a_large_image(tmp_path, analysed, monkeypatch, whole, without_a_step):
+    """What supervises a job looks for how long no step of it was finished. The container itself looks for the whole time (runner.py)."""
+    seen = []
+
+    def stands_still(store, settings, job, *_given, **_named):
+        seen.append(settings.job_timeout_seconds)
+
+    monkeypatch.setattr("cytellect_worker.cloud.run.execute", stands_still)
+    store, job = analysed
+    run_bundle(tmp_path / "container", {**work_of(store, job), "run_seconds": whole})
+    assert seen == [without_a_step]
+
+
 def test_a_storage_that_does_not_answer_lets_the_job_wait_again(tmp_path, analysed):
     work = work_of(*analysed)
     work["files"][0]["url"] = (tmp_path / "nowhere").as_uri()

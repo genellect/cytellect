@@ -402,6 +402,57 @@ def test_the_gpu_and_the_cpu_have_two_runs_each(store):
     assert row(store, jid, "state", "error") == ("succeeded", None)
 
 
+# The search for nuclei in large images
+
+def nuclei(*millions, engine="fiji-stardist-2d", **more):
+    """An analysis that searches the nuclei of images of so many million pixels."""
+    shapes = {f"i{at}": {"image_info": {"shape": [1000, round(1000 * size)]}} for at, size in enumerate(millions)}
+    return {"field_ids": [*shapes], "field_snapshot": shapes, "recipe": {"source": "stardist_nuclear", "detector": {"engine": engine}}, **more}
+
+
+@pytest.mark.parametrize(("config", "seconds"), [
+    (nuclei(1), 180), (nuclei(2.5), 180), (nuclei(4), 240), (nuclei(37.0), 1725), (nuclei(43.4), 2013), (nuclei(168.5), 7200), (nuclei(900), 7200),
+    (nuclei(1, 1), 540), (nuclei(20, 20), 1860),  # several images in one job: their pixels together
+    (nuclei(43.4, recipe=MANUAL["recipe"]), 180), (nuclei(43.4, engine="fiji-nucleolar-compartments"), 180),  # another measurement, other outlines
+    (nuclei(43.4, field_snapshot={}), 180),  # a size that nobody kept
+])
+def test_the_search_for_nuclei_gets_time_for_the_pixels(store, config, seconds):
+    jid = job(store, workspace(store, "lab"), kind="analysis", rid=analysis(store, workspace(store, "lab"), config))
+    one, = claim(store)
+    assert (one.job, one.pool, one.run_seconds) == (jid, "cpu", seconds)
+    assert start(store, one) is not None
+    for now in range(30, seconds + 60, 30):
+        assert do(store, job_queue.heartbeat, jid, one.attempt, NOW + now)
+    assert not do(store, job_queue.heartbeat, jid, one.attempt, NOW + seconds + 61)
+
+
+def test_outlines_that_are_kept_need_no_more_time_in_a_large_image(store):
+    wid = workspace(store, "lab")
+    saved = analysis(store, wid, nuclei(43.4), "succeeded", {"masks": {"i0": {}}})
+    job(store, wid, kind="analysis", rid=analysis(store, wid, nuclei(43.4, reuse_revision=saved)))
+    assert [one.run_seconds for one in claim(store)] == [180]
+
+
+def test_large_images_take_a_third_of_the_containers_and_leave_the_others(store):
+    large, other = workspace(store, "a"), workspace(store, "b")
+    long = [step(store, large, field, config=nuclei(40)) for field in range(5)]
+    first = claim(store)
+    assert taken(first) == long[:3] and claim(store) == []
+    # The other six containers are there for everything else, also for other work of the same laboratory; an import is no such job.
+    usual = [step(store, large, 9, run=2.0), *(step(store, other, field) for field in range(4))]
+    assert {*taken(claim(store))} == {*usual}
+    assert {row(store, jid, "state", "waiting") for jid in long[3:]} == {("queued", None)}
+    start(store, first[0])
+    assert finish(store, first[0]) and taken(claim(store)) == [long[3]]
+
+
+def test_where_there_are_few_containers_one_large_image_is_still_done(store):
+    wid = workspace(store, "a")
+    long = [step(store, wid, field, config=nuclei(40)) for field in range(2)]
+    assert taken(claim(store, containers={"cpu": 2})) == long[:1] and claim(store, containers={"cpu": 2}) == []
+    assert do(store, job_queue.wanted, NOW, containers={"cpu": 9}) == {"cpu": 1}
+
+
 @pytest.mark.parametrize(("fields", "config", "seconds"), [(1, MANUAL, 180), (2, MANUAL, 540), (2, CELLS, 180)])
 def test_a_container_that_hangs_does_not_keep_its_job(store, fields, config, seconds):
     """It still reports. A run gets no longer than its time and a minute."""

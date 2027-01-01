@@ -290,7 +290,7 @@
    5. 渡す順に 1 件ずつ選び、選ぶたびに空きと研究室の数を直す。解析の実行に属さない仕事は `(0, created, id)`、実行の工程は `(1, その研究室が使っている台の数, run_created, run_field, run_step, id)`の小さい順。使っている台の数は 4 と同じ数え方で、仕事の種類と `pool` を問わない。直接の仕事で 8 台を使っている研究室が、工程でも先に選ばれることのないようにするため。PC 版にある「1 台を直接の仕事に空けておく」決まりは使わない。直接の仕事は次に空いた台に入り、1 工程は 10 秒ほどで終わる。
    6. 行を[契約 §6.1](contracts.md#61-状態と期限) の「渡す」の値にし、解析なら版も `running` にする。
 4. `give_back` は、`lease` がその試行で `started` が空の行だけを `queued` に戻し、`attempts` と `dispatches` を 1 ずつ減らし、`waiting = "workers"` を付ける。時間切れで数えた台が先に始めていたら、何もしない。その間に取り消された仕事は、`lease_until = 0` にして台を空ける。
-5. `run_seconds(stage, images)`：GPU の工程と、画像 1 枚の解析は 180、ほかは 540。
+5. `run_seconds(stage, images)`：GPU の工程と、画像 1 枚の解析は 180、ほかは 540。大きい画像で核を探す解析は、画素から決めた秒を `jobs.run_seconds` に入れる（[契約 §6.1](contracts.md#61-状態と期限)）。
 6. 期限切れ（`lease_until < now`）は契約の表のとおり。`waiting` が `workers` か `storage` の仕事は、`probe` が真の時（定期処理）だけ、`pool` ごとに 1 件を候補に入れる。選ぶのは、渡した時刻 `handed` がいちばん古いもの（同じなら 3 の順）。印を外す時は、[契約 §6.2](contracts.md#62-渡す順番と台数)のとおり、`start` と `finish` の取引の中で行う。加えて、`cancelled` は `lease_until = 0` にして台を空ける。失敗にした解析は、版も `failed` にする。
 7. `finish`：行は、関数の中で読む（呼ぶ側が読んだ行は、古いことがある）。
    - GPU の工程が成功したら、`stage = main`、`pool = cpu`、`state = queued`、`attempts = 0`、`started`、`lease`、`call_id` は空、`lease_until = 0` にし、結果の場所を `payload.gpu_result_dir` に書く。

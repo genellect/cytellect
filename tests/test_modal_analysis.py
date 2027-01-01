@@ -83,7 +83,7 @@ def test_the_times_of_a_container_are_longer_than_those_of_a_job(load):
 
     usual = max(job_queue.run_seconds(stage, images) for stage in ("main", "gpu") for images in (1, 100, None))
     pushed, pulled = load(**GIVEN), load(**{**GIVEN, "CYTELLECT_DISPATCH_MODE": "pull"})
-    for name, longest in (("asked", job_queue.LONGEST_IMPORT), ("asked_gpu", usual)):  # imports are read without a GPU
+    for name, longest in (("asked", job_queue.LONGEST_IMPORT), ("asked", job_queue.LONGEST_SEARCH), ("asked_gpu", usual)):  # imports are read without a GPU
         assert getattr(pushed, name)["timeout"] >= longest + runner.OVER_SECONDS
         assert getattr(pulled, name)["timeout"] >= runner.PULL_SECONDS + longest
 

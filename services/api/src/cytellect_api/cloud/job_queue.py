@@ -52,6 +52,11 @@ LONGEST_IMPORT = 4 * 3600
 # And for any of them, however small: a file gets as long without a word as on a PC (cytellect_worker.imports, Limits), 1,200 seconds the
 # second time, beside what the container needs for its start and its last words.
 IMPORT_SECONDS = 1500
+# How long the search for the nuclei may take in large images: it goes with their pixels. One core needed 8 seconds for a million of them where
+# the nuclei are large, and 30 where they are small and are searched on an enlarged copy, which nobody knows before (docs/varied-images.md).
+SEARCH_SECONDS, SEARCH_SECONDS_PER_MILLION = 60, 45
+LONGEST_SEARCH = 2 * 3600
+LARGE_SHARE = 3  # Such searches have one of so many containers at most: they leave room for everything that is done in minutes.
 UNSTARTED = 5  # hand-overs without a start, after which the job waits for a sign that containers start at all
 # Why a job waits for more than its turn: no container started, or none reached the storage. Only a probe hands one over.
 WORKERS, STORAGE = "workers", "storage"
@@ -76,15 +81,16 @@ def facts(conn: Connection, workspace_id: str, kind: str, payload: Mapping[str, 
     """What the queue has to know of a new job, for the columns of its row (db.add_job). An analysis has the `config` of its revision, and
     an import its own number in the place of one."""
     step = run_step(payload) or {}
-    stage, images = "main", None
+    stage, images, seconds = "main", None, import_seconds(conn, revision_id) if kind == "import" else None
     if kind == "analysis":
         assert config is not None
         if not config.get("cohort_sources"):  # What puts saved results together for a comparison is a part of the statistics.
             images = len(config["field_ids"])
             stage = "gpu" if _detects_on_gpu(conn, config) else "main"
+            seconds = _search_seconds(conn, config, run_seconds(stage, images))
     return {"lab_id": conn.execute(select(workspaces.c.lab_id).where(workspaces.c.id == workspace_id)).scalar(),
             "stage": stage, "pool": "gpu" if stage == "gpu" else "cpu", "images": images,
-            "run_seconds": import_seconds(conn, revision_id) if kind == "import" else None,
+            "run_seconds": seconds,
             "run_created": step.get("created"), "run_field": step.get("field"), "run_step": step.get("step")}
 
 
@@ -92,14 +98,32 @@ def _detects_on_gpu(conn: Connection, config: Mapping[str, Any]) -> bool:
     """Whether an analysis has to detect with Cellpose. A correction and another measurement keep the outlines that are there, and
     nucleoplasm is what the nucleoli leave of the nuclei."""
     recipe = config.get("recipe") or {}
-    if not str((recipe.get("detector") or {}).get("engine")).startswith("cellpose-sam") or recipe.get("nucleolar_revision_id"):
-        return False
+    return (str((recipe.get("detector") or {}).get("engine")).startswith("cellpose-sam") and not recipe.get("nucleolar_revision_id")
+            and _searches(conn, config))
+
+
+def _searches(conn: Connection, config: Mapping[str, Any]) -> bool:
+    """Whether outlines have to be found: those of a former analysis are kept where it has them for every image."""
     outcome = conn.execute(select(revisions.c.outcome).where(revisions.c.id == config.get("reuse_revision"))).scalar() or {}
     return not set(config["field_ids"]) <= set(outcome.get("masks") or ())
 
 
+def _search_seconds(conn: Connection, config: Mapping[str, Any], usual: int) -> int | None:
+    """How long one run may take that searches the nuclei of large images. None for every other: `usual` is enough."""
+    if ((config.get("recipe") or {}).get("detector") or {}).get("engine") != "fiji-stardist-2d" or not _searches(conn, config):
+        return None
+    shapes = [(image.get("image_info") or {}).get("shape") or (0, 0) for image in (config.get("field_snapshot") or {}).values()]
+    seconds = SEARCH_SECONDS + round(SEARCH_SECONDS_PER_MILLION * sum(height * width for height, width in shapes) / 1e6)
+    return min(LONGEST_SEARCH, seconds) if seconds > usual else None
+
+
+def _large(job: Any) -> bool:
+    """Whether a job searches the nuclei of images so large that it can keep its container for longer than any other analysis."""
+    return job["kind"] == "analysis" and (job["run_seconds"] or 0) > run_seconds("main", None)
+
+
 def run_seconds(stage: str, images: int | None) -> int:
-    """How long one run of a stage may take."""
+    """How long one run of a stage may take, if its job does not say so itself."""
     return 180 if stage == "gpu" or images == 1 else 540
 
 
@@ -153,13 +177,14 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
     queued = waiting = _queued(conn, now)
     if conn.execute(select(service_flags.c.value).where(service_flags.c.key == "accept_analysis")).scalar() is False:
         queued = [job for job in queued if job["images"] is None]
-    used = conn.execute(select(jobs.c.pool, jobs.c.lab_id, jobs.c.kind, jobs.c.workspace_id).where(HAS_CONTAINER).order_by(jobs.c.id)).all()
+    used = conn.execute(select(jobs.c.pool, jobs.c.lab_id, jobs.c.kind, jobs.c.workspace_id, jobs.c.run_seconds).where(HAS_CONTAINER).order_by(jobs.c.id)).all()
     # One import at a time in a workspace: the colours of a new image are named by those of the images before it (Store.claim_import).
     reading = {row.workspace_id for row in used if row.kind == "import"}
     queued = [job for job in queued if job["kind"] != "import" or job["workspace_id"] not in reading]
     free = Counter(containers)
     free.subtract(row.pool for row in used)
     busy = Counter(row.lab_id for row in used)
+    large = max(1, containers.get("cpu", 0) // LARGE_SHARE) - sum(_large(row._mapping) for row in used)
 
     def order(job):
         """What someone asked for by itself comes first, as it was made. Then the runs: the laboratory that uses the fewest containers
@@ -181,7 +206,7 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
         queued += [next(job for job in payable if job["pool"] == pool) for pool in {job["pool"] for job in payable}]
     chosen: list[Mapping[Any, Any]] = []
     while limit is None or len(chosen) < limit:
-        able = [job for job in queued if free[job["pool"]] > 0 and most(job) <= left]
+        able = [job for job in queued if free[job["pool"]] > 0 and most(job) <= left and (large > 0 or not _large(job))]
         if not able:
             break
         job = min(able, key=order)
@@ -191,6 +216,7 @@ def _next(conn: Connection, now: float, containers: Mapping[str, int], limit: in
         left -= most(job)
         chosen.append(job)
         free[job["pool"]] -= 1
+        large -= _large(job)
         busy[job["lab_id"]] += 1
     # The jobs that the budget keeps back now, and no others, say so. (What else keeps one back stays: only a probe may try that one.)
     held = {job["id"] for job in queued if job["waiting"] in (None, BUDGET) and free[job["pool"]] > 0 and most(job) > left}
