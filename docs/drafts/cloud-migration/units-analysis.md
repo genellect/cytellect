@@ -844,7 +844,7 @@ arrivalRuns({save, run, show}): {add(field: string): void; stop(): void; done():
    - PC 版と、まだ縮小画像のない視野では、`url` は `/v1/region-fields/{fid}/preview?channel_id=…&size=reduced`。`display` は `null` にし、画面は `preview` の応答のヘッダーから読む。`preview` に `size=reduced|full`（既定 `full`）を足し、`size=reduced` の控えの鍵には `reduced` を足す（原寸の鍵は変えない）。
    - `input_mode` が `display-rgb` の画像は、いつも原寸を使う（表示の記録の形が違うため）。
 5. 画面。一覧、染色の選択、2 つ並べる画面は、縮小画像を使う。大きく見せる画像は、縮小画像を先に出し、原寸（`size=full`）が届いたら替える。拡大していなくても替える。縮小画像は、幅 `size[1] × reduction`、高さ `size[0] × reduction` に広げて描く。輪郭の座標は、原寸のまま。`display` の確かめ方は、いまと同じ。
-6. 原寸は保管しない。1 視野で最大 6.4 MB 増え、1 枚 20 MB の基準（CO-08）を超えるため。API が作り、手元の控えに置く。縮小画像は、2304 × 2304 画素の 3 染色で 0.46 MB。
+6. 原寸は保管しない。1 視野で最大 6.4 MB 増え、保存量の基準（CO-08）を圧迫するため。API が作り、手元の控えに置く。縮小画像は、2304 × 2304 画素の 3 染色で 0.46 MB。
 
 **手順** (1) 描き方を替え、いまの PNG と比べる試験（済み）。(2) `reduced_picture` と `size`（済み）。(3) 登録の時の作成。(4) 一覧の窓口。(5) 画面。
 

@@ -418,3 +418,12 @@ def test_what_is_kept_is_counted_once_and_without_exports(lab):
             conn.execute(attempts.insert().values(id=lease, workspace_id=lab.wid, job_id="j", created=1.0, outputs=outputs))
     assert named.stored_bytes(lab.store, lab.wid) == everything + 7 and named.stored_bytes(lab.store, uid()) == 0
 
+
+def test_public_images_take_no_more_than_40_mb_for_25_mb_that_were_chosen(lab):
+    """CO-08 (docs/drafts/cloud-migration/tests.md), for what an import keeps: the packed files, the planes and the pictures. The results of
+    analyses are in the value that is measured each month, and not here."""
+    files = [(path.name, path.read_bytes()) for path in sorted(FORMATS.glob("*.*")) if path.suffix != ".json"]
+    view = lab.choose(files)
+    lab.read(view["id"])
+    assert len(lab.store.rows(fields)) == len(files) == 6
+    assert named.stored_bytes(lab.store) <= 40 / 25 * sum(len(content) for _, content in files)
