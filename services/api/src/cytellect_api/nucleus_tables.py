@@ -140,8 +140,8 @@ def register_nucleus_table_routes(api, store, owner, revision):
                 pass  # Its rows are not used, but all of them have to be right.
             return child, saved
 
-        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is
-        # wrong with the nuclei is told first all the same, then what is wrong with the nucleoli, and at last with their record.
+        # All files are asked for before the labels are read, for which the Web service waits until so much memory is free. What is wrong
+        # with the first rows of the nuclei is told first all the same, then with the nucleoli and with their record, then with later rows.
         if nucleolar_revision_id is not None:
             found, failed = _outcome(nucleolar)
             if found and found[1]:
