@@ -51,9 +51,9 @@ PAUSE_TIMEOUT = 30  # the same container for an empty job, which has no reason t
 # What the container of K12-4 (`Gpu` there) has instead. The type of its GPU comes with the command. One at a time: how many
 # the product gets is what the measurement decides.
 GPU = {"cpu": (2.0, 2.0), "memory": (8192, 10240), "max_containers": 1}
-# K8-1 to K8-3 and K10 write "measurement,engine-start,corrections" here together with the preparation K10 adds to the
-# image. The settings are decided from containers with all three only.
-FAST_PATHS = ""
+# The earlier ways: this image has no prepared engine yet. "measurement,engine-start,corrections" comes here together with the
+# preparation of K10. Empty would mean all three, too. The settings are decided from containers with all three only.
+FAST_PATHS = ","
 
 # What K12-3 hands to the analysis process, and nothing of the provider.
 ANALYSIS = {

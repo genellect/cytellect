@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from cytellect_analysis.options import DEFAULT
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -249,6 +250,15 @@ def test_main_ci_is_never_cancelled_by_a_later_merge():
         " || format('verify-{0}', github.ref) }}",
         "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}",
     ]
+
+
+def test_the_scientific_receipt_counts_the_suite_on_the_ways_that_are_distributed():
+    """It once counted the shards of the earlier ways, which no edition uses any more."""
+    suite, receipt = job(CI, "python-tests"), job(CI, "python")
+    distributed = next(iter(re.findall(r'paths: \[",", "([^"]+)"\]', suite)))
+    assert set(distributed.split(",")) == set(DEFAULT.split(","))
+    assert suite.count("${{ matrix.paths == ',' && 'python-tests' || 'fast-path-tests' }}") == 2  # the job's name and its artifact
+    assert re.findall(r"pattern: (\S+)", receipt) == ["fast-path-tests-*"]
 
 
 def test_the_fiji_job_that_a_release_requires_covers_both_ways_to_start_the_engine():

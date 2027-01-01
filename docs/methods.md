@@ -51,7 +51,8 @@ References:
 
 ## Faster ways to calculate the same (2027-01-01)
 
-Three parts of a calculation take a shorter way since this date, in every edition. Nothing that is saved depends on it: outlines,
+Three parts of a calculation take a shorter way since this date. The Microsoft Store edition has only `measurement` and
+`corrections` of them: its package already ships the prepared parts of Fiji, and starts from them as before. Nothing that is saved depends on it: outlines,
 areas, measured values, statistics, protocol numbers and recipes are the same, and no earlier result has to be calculated again.
 
 | Name | What is done in another way | What shows that the result is the same |

@@ -1718,7 +1718,7 @@ def test_the_analysis_gets_what_the_plan_lists_and_nothing_of_the_provider(app):
         "PATH", "HOME", "TMPDIR", "MPLCONFIGDIR", "TF_NUM_INTRAOP_THREADS", "TF_NUM_INTEROP_THREADS", "CYTELLECT_DATA_DIR",
         "CYTELLECT_FIJI_EXECUTABLE", "CYTELLECT_ENGINE_ASSETS", "CYTELLECT_FAST_PATHS"}
     assert app.ANALYSIS["CYTELLECT_DATA_DIR"] == "/work/data"
-    assert app.ANALYSIS["CYTELLECT_FAST_PATHS"] == ""  # until K8 and K10 are in: then all three, with their preparation
+    assert app.ANALYSIS["CYTELLECT_FAST_PATHS"] == ","  # none, until the image has the preparation of K10: then all three
 
 
 BOOT = '{"python": 1.0, "fiji": 2.0, "answer": 3.0, "cpu": "Intel test", "fast_paths": ""}'
@@ -2009,20 +2009,22 @@ def test_a_wait_that_ends_early_by_the_clock_is_a_time_limit_all_the_same(monkey
     assert tool.detections([("A01", b"")], lambda until: {}, 10.01) == {"code": code}
 
 
-def analysis(folder, fiji):
+def analysis(folder, fiji, paths=","):
     """The real analysis process of a container, on this machine."""
     return subprocess.Popen(
         [sys.executable, "-W", "ignore", str(ROOT / "scripts/cloud_measure.py"), "inside", str(time.time())], text=True,
         encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={**os.environ, "TMPDIR": str(folder / "tmp"), "MPLCONFIGDIR": str(folder / "matplotlib"),
-             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_FIJI_EXECUTABLE": fiji, "CYTELLECT_FAST_PATHS": ""})
+             "CYTELLECT_DATA_DIR": str(folder / "data"), "CYTELLECT_FIJI_EXECUTABLE": fiji, "CYTELLECT_FAST_PATHS": paths})
 
 
-def test_the_analysis_process_says_that_its_engine_did_not_start(tmp_path):
-    process = analysis(tmp_path, str(tmp_path / "no-fiji"))
+@pytest.mark.parametrize("paths, used", [(",", ""), ("", tool.FAST_PATHS), ("engine-start", "engine-start")])
+def test_the_analysis_process_says_that_its_engine_did_not_start(tmp_path, paths, used):
+    """And which ways it uses, not what the variable holds: an empty one means all of them."""
+    process = analysis(tmp_path, str(tmp_path / "no-fiji"), paths)
     out, _ = process.communicate(timeout=120)
     answer, = [json.loads(line) for line in out.splitlines()]
-    assert answer["code"] == "engine_not_started" and answer["fast_paths"] == "" and process.returncode == 0
+    assert answer["code"] == "engine_not_started" and answer["fast_paths"] == used and process.returncode == 0
 
 
 @pytest.mark.fiji

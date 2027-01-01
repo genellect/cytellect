@@ -1,4 +1,4 @@
-"""Real public-image Fiji check while its actual JNI DLL remains locked >30 s.
+"""Real public-image Fiji check while its actual JNI DLL remains locked >30 s, then one detection from a prepared engine.
 
 Run with the installed interpreter. This is technical runtime acceptance, not
 Edge/GUI installation or biological accuracy acceptance. Receipts contain only
@@ -16,7 +16,22 @@ import time
 from pathlib import Path
 from typing import Any, BinaryIO
 
+import tifffile
 from cytellect_analysis import engine, engine_diagnostics, install_check, temporary_storage
+from cytellect_analysis.region_contracts import NuclearDetectorSpec
+
+
+def prepared_engine_used(fiji: str, scratch: Path) -> bool:
+    """Whether a detection starts Fiji from the engine that the worker prepares in its cache. The check above has no cache,
+    and where the engine cannot be used, a detection goes on without it and only the engine record says so."""
+    cache = scratch / "engine-cache"
+    engine.configure_bridge_cache(cache)
+    try:
+        _, info = engine.detect_nuclei(tifffile.imread(install_check.FIXTURE), NuclearDetectorSpec(), scratch / "prepared",
+                                       fiji, scratch_root=scratch)
+    finally:
+        engine.configure_bridge_cache(None)
+    return any(cache.glob("engine-*")) and not {"prepared_engine", "class_path"} & info.keys()
 
 
 def verify(fiji: str, scratch: Path, output: Path, source_commit: str | None) -> bool:
@@ -70,10 +85,12 @@ def verify(fiji: str, scratch: Path, output: Path, source_commit: str | None) ->
         recovered = temporary_storage.reap_owned_temporaries(scratch, recursive=True)
         receipt.update(recovered=recovered["recovered"], remaining_journals=len(list(scratch.rglob(".cytellect-scratch-*.json"))),
                        unrelated_preserved=preserved.read_text() == "preserve this unrelated test file")
+        receipt["prepared_engine_used"] = prepared_engine_used(fiji, scratch)
         receipt["passed"] = bool(receipt["check_passed"] and 1 <= receipt["attempts"] <= 2
                                  and "fiji_temporary_cleanup_failed" not in receipt["failed_attempt_codes"]
                                  and receipt["deferred_events"] >= 1 and receipt.get("held_seconds", 0) >= 30
-                                 and receipt["remaining_journals"] == 0 and receipt["unrelated_preserved"])
+                                 and receipt["remaining_journals"] == 0 and receipt["unrelated_preserved"]
+                                 and receipt["prepared_engine_used"])
     except (OSError, RuntimeError, StopIteration):
         receipt["error_code"] = "windows_cleanup_recovery_check_failed"
     finally:

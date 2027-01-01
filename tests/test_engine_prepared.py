@@ -247,6 +247,26 @@ def test_an_engine_is_prepared_once_and_starts_every_jvm(fiji):
         fiji.detect()
 
 
+def test_the_check_of_an_installed_edition_sees_an_engine_that_was_not_used(fiji, tmp_path, monkeypatch):
+    """The detection itself succeeds all the same, so only its record tells (job windows-installed)."""
+    check = script("verify_windows_recovery")
+    tifffile.imwrite(tmp_path / "fixture.tif", IMAGE, photometric="minisblack")
+    monkeypatch.setattr(check.install_check, "FIXTURE", tmp_path / "fixture.tif")
+
+    def used(name):
+        (fiji.work / name).mkdir()
+        return check.prepared_engine_used(str(fiji.path), fiji.work / name)
+
+    assert used("first")
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", ",")
+    assert not used("switched-off")
+    monkeypatch.setenv("CYTELLECT_FAST_PATHS", "engine-start")
+    monkeypatch.setattr(engine, "_listed_classpath", lambda *_: None)
+    assert not used("whole-distribution")
+    monkeypatch.setattr(engine, "_make_engine", lambda *_: (_ for _ in ()).throw(OSError()))
+    assert not used("not-prepared")
+
+
 def test_an_image_ships_its_engine(fiji):
     shipped = fiji.ship()
     before = listing(fiji.path)
