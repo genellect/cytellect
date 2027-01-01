@@ -100,7 +100,7 @@ export default function HomeScreen({steps = 0, analyses, error, failures, onRetr
     {inputs}
     <main ref={main} tabIndex={-1} aria-label="解析の一覧" className={styles.home}>
       <Problem text={problem}/>
-      {none ? <FirstAnalysis choose={choose} focused={inBar && !tools}/> : <>
+      {none ? <FirstAnalysis choose={choose} onFiles={onFiles} focused={inBar && !tools}/> : <>
         <h1 className={styles.unseen}>解析</h1>
         {error && waits ? <div className={styles.sheet}><Unread error={error} failures={failures} onRetry={() => {again.current = true; onRetry?.();}}/></div>
           : <p role="status" className={waits && long ? styles.silence : waits || found.length ? styles.unseen : styles.none}>{status}</p>}

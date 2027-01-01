@@ -1,0 +1,778 @@
+{
+ "schema": "cytellect-sample-images/1",
+ "script": "scripts/sample_images.py",
+ "side": 640,
+ "step": 64,
+ "changes": "A window of each public image, its colours in one OME-TIFF with a new name. Pixel values are those of the public file.",
+ "sets": [
+  {
+   "id": "nucleoli",
+   "folder": "見本：核小体と ActD",
+   "title": "DS6a_5EU_Pulse_RawData",
+   "page": "https://zenodo.org/records/6643470",
+   "licence": "CC BY 4.0",
+   "citation": "Schmidt HB, Rohatgi R, Brandman O (2022). DS6a_5EU_Pulse_RawData. Zenodo. https://doi.org/10.5281/zenodo.6643470",
+   "colours": [
+    "Hoechst",
+    "NPM1",
+    "5-EU"
+   ],
+   "um": 0.1625,
+   "files": [
+    {
+     "file": "ActD 1uM_Rep1.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_ActD1_20211201_01_51",
+        "at": 31886140
+       },
+       [
+        704,
+        640,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_ActD1_20211201_01_51",
+        "at": 10648236
+       },
+       [
+        704,
+        640,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_ActD1_20211201_01_51",
+        "at": 21267188
+       },
+       [
+        704,
+        640,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0757,
+     "pixels": "871106bdf2e183c0"
+    },
+    {
+     "file": "Untreated_Rep1.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_Untreated_20211201_01_01",
+        "at": 31886164
+       },
+       [
+        896,
+        704,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_Untreated_20211201_01_01",
+        "at": 10648260
+       },
+       [
+        896,
+        704,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep1_Untreated_20211201_01_01",
+        "at": 21267212
+       },
+       [
+        896,
+        704,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.1094,
+     "pixels": "ac2492f69093bf3e"
+    },
+    {
+     "file": "ActD 1uM_Rep2.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_ActD1_20211201_01_111",
+        "at": 31886140
+       },
+       [
+        640,
+        1088,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_ActD1_20211201_01_111",
+        "at": 10648236
+       },
+       [
+        640,
+        1088,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_ActD1_20211201_01_111",
+        "at": 21267188
+       },
+       [
+        640,
+        1088,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0866,
+     "pixels": "61016428209e4cda"
+    },
+    {
+     "file": "Untreated_Rep2.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_Untreated_20211201_01_61",
+        "at": 31886164
+       },
+       [
+        768,
+        640,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_Untreated_20211201_01_61",
+        "at": 10648260
+       },
+       [
+        768,
+        640,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep2_Untreated_20211201_01_61",
+        "at": 21267212
+       },
+       [
+        768,
+        640,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0762,
+     "pixels": "a762d4e8044ccfaa"
+    },
+    {
+     "file": "ActD 1uM_Rep3.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_ActD1_20211201_01_171",
+        "at": 31886140
+       },
+       [
+        768,
+        832,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_ActD1_20211201_01_171",
+        "at": 10648236
+       },
+       [
+        768,
+        832,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_ActD1_20211201_01_171",
+        "at": 21267188
+       },
+       [
+        768,
+        832,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0932,
+     "pixels": "e9fe4ada74528fd4"
+    },
+    {
+     "file": "Untreated_Rep3.ome.tif",
+     "of": [
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_Untreated_20211201_01_121",
+        "at": 31886164
+       },
+       [
+        960,
+        1280,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_Untreated_20211201_01_121",
+        "at": 10648260
+       },
+       [
+        960,
+        1280,
+        640,
+        640
+       ]
+      ],
+      [
+       "actd",
+       {
+        "name": "40x_1.4_Rep3_Untreated_20211201_01_121",
+        "at": 21267212
+       },
+       [
+        960,
+        1280,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0659,
+     "pixels": "a23bc46b8dbc2907"
+    }
+   ],
+   "sha256": "e60c45e00976f0e284fc3908b7cc74fe0ffcb59d15a2f76b9f1859ffd39edd76"
+  },
+  {
+   "id": "fkhr",
+   "folder": "見本：FKHR と Wortmannin",
+   "title": "Human U2OS cells cytoplasm–nucleus translocation",
+   "page": "https://bbbc.broadinstitute.org/BBBC013",
+   "licence": "CC BY 3.0",
+   "citation": "Image set BBBC013v1 provided by Ilya Ravkin, available from the Broad Bioimage Benchmark Collection (Ljosa et al., Nature Methods, 2012).",
+   "colours": [
+    "DRAQ",
+    "FKHR-EGFP"
+   ],
+   "um": null,
+   "files": [
+    {
+     "file": "Plate1/Control_1.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "01",
+        "row": "A",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "01",
+        "row": "A",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.1317,
+     "pixels": "b900fe92c8825f55"
+    },
+    {
+     "file": "Plate1/Control_2.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "13",
+        "row": "B",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "13",
+        "row": "B",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0687,
+     "pixels": "7e8bb8fdcaa8caa5"
+    },
+    {
+     "file": "Plate1/Control_3.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "25",
+        "row": "C",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "25",
+        "row": "C",
+        "column": "01"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0678,
+     "pixels": "95b4afed8737d13b"
+    },
+    {
+     "file": "Plate1/Wortmannin_1.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "12",
+        "row": "A",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "12",
+        "row": "A",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.071,
+     "pixels": "0514fd2bd3154dc0"
+    },
+    {
+     "file": "Plate1/Wortmannin_2.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "24",
+        "row": "B",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "24",
+        "row": "B",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0544,
+     "pixels": "44f2a3a5051c1148"
+    },
+    {
+     "file": "Plate1/Wortmannin_3.ome.tif",
+     "of": [
+      [
+       "fkhr",
+       {
+        "colour": "2",
+        "number": "36",
+        "row": "C",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ],
+      [
+       "fkhr",
+       {
+        "colour": "1",
+        "number": "36",
+        "row": "C",
+        "column": "12"
+       },
+       [
+        0,
+        0,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0763,
+     "pixels": "39fad236093235a9"
+    }
+   ],
+   "sha256": "3ffbd9540532f1278b9287f48e5e1cfe86fdceffa6f9a8e6efc3d95c2a39f3bb"
+  },
+  {
+   "id": "edu",
+   "folder": "見本：EdU と Palbociclib",
+   "title": "An image-based screen for secreted proteins involved in breast cancer G0 cell cycle arrest",
+   "page": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
+   "licence": "CC0",
+   "citation": "Alexis R. Barr, William A. Weston, Jordan A. Holt, et al. (2024). An image-based screen for secreted proteins involved in breast cancer G0 cell cycle arrest. BioImage Archive S-BIAD1013. https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
+   "colours": [
+    "Hoechst",
+    "EdU"
+   ],
+   "um": null,
+   "files": [
+    {
+     "file": "PBS_Rep1.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684368",
+        "well": "B04",
+        "field": "2",
+        "colour": "A01Z01C01"
+       },
+       [
+        256,
+        512,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684368",
+        "well": "B04",
+        "field": "2",
+        "colour": "A02Z01C04"
+       },
+       [
+        256,
+        512,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.1012,
+     "pixels": "de9528229b1f7715"
+    },
+    {
+     "file": "Palbociclib_Rep1.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684368",
+        "well": "B02",
+        "field": "1",
+        "colour": "A01Z01C01"
+       },
+       [
+        0,
+        320,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684368",
+        "well": "B02",
+        "field": "1",
+        "colour": "A02Z01C04"
+       },
+       [
+        0,
+        320,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0206,
+     "pixels": "3bd181207dc17203"
+    },
+    {
+     "file": "PBS_Rep2.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684382",
+        "well": "B04",
+        "field": "1",
+        "colour": "A01Z01C01"
+       },
+       [
+        320,
+        512,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684382",
+        "well": "B04",
+        "field": "1",
+        "colour": "A02Z01C04"
+       },
+       [
+        320,
+        512,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.1627,
+     "pixels": "cac699b091ac19c5"
+    },
+    {
+     "file": "Palbociclib_Rep2.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684382",
+        "well": "B02",
+        "field": "1",
+        "colour": "A01Z01C01"
+       },
+       [
+        384,
+        192,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684382",
+        "well": "B02",
+        "field": "1",
+        "colour": "A02Z01C04"
+       },
+       [
+        384,
+        192,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0127,
+     "pixels": "a2f8228bd0e0a799"
+    },
+    {
+     "file": "PBS_Rep3.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684412",
+        "well": "B04",
+        "field": "1",
+        "colour": "A01Z01C01"
+       },
+       [
+        192,
+        448,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684412",
+        "well": "B04",
+        "field": "1",
+        "colour": "A02Z01C04"
+       },
+       [
+        192,
+        448,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.0595,
+     "pixels": "d1bdabee450f41b7"
+    },
+    {
+     "file": "Palbociclib_Rep3.ome.tif",
+     "of": [
+      [
+       "edu",
+       {
+        "plate": "1093684412",
+        "well": "B02",
+        "field": "1",
+        "colour": "A01Z01C01"
+       },
+       [
+        128,
+        576,
+        640,
+        640
+       ]
+      ],
+      [
+       "edu",
+       {
+        "plate": "1093684412",
+        "well": "B02",
+        "field": "1",
+        "colour": "A02Z01C04"
+       },
+       [
+        128,
+        576,
+        640,
+        640
+       ]
+      ]
+     ],
+     "stained": 0.001,
+     "pixels": "35ae633008f0c523"
+    }
+   ],
+   "sha256": "2f12871a4682b781aedaa650f24c1cc705e15be2699a6713222ce741da6c822a"
+  }
+ ]
+}
