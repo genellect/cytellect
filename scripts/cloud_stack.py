@@ -56,6 +56,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from fake_s3 import FakeS3  # noqa: E402
 
+# Each analysis that waits here holds a place, and never leaves it: of images that are detected nowhere, there is one for each. When all are
+# taken, a chosen image is not read before somebody asks for something else.
+PLACES = 10_000
 STORAGE = "https://objects.example.com"  # in the headers of the screens, until the address of the one here is known
 ENTRY, RELAY, SCREENS = ROOT / "services/app-worker", ROOT / "services/proposal-worker", ROOT / "apps/web/out"
 LABS = {
@@ -249,7 +252,7 @@ def main() -> None:
         api = create_app(Settings(
             folder / "data", app_origin=address, retention_seconds=30 * 86400, runtime="cloud", environment="staging",
             code_revision=json.loads((SCREENS / "version.json").read_text())["commit"], identity_keys=(folder / "keys/identity-public.json").read_text(),
-            ticket_key=key, cpu_containers=given.analyses or 100, **storage.settings))  # Those that wait hold a place each, and never leave it.
+            ticket_key=key, cpu_containers=given.analyses or PLACES, **storage.settings))
         api.state.spawner = ReadsImages(api.state.store, key, address, folder / "containers", given.analyses)
         with api.state.store.engine.begin() as conn:
             prepare_database(conn, "ttl")  # As a release does with `cytellect cloud migrate`; /v1/ready asks for it.
