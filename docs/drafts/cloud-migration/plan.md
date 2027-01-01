@@ -20,6 +20,12 @@ Cytellect を、PC に入れて使う形から、ブラウザーだけで使え�
 | ログイン、AI の中継 | いまの中継サービス | `services/proposal-worker` に、研究室と Web のログインを足す |
 | バックアップ | Google Cloud Storage（東京） | 新しく作る |
 
+いま動いている構成の詳しい図（2027-01-01 時点。元のファイルは [SVG](../../images/cloud-architecture.svg)）：
+
+![Cytellect のクラウド構成：テスト環境の Web サービス、新しい版を置く経路、一般に使われている本番のクラウド](../../images/cloud-architecture.png)
+
+計画の全体：
+
 ```mermaid
 flowchart LR
   B[ブラウザー] -->|画面と /v1| E[入口<br>Workers]

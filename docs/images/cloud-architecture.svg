@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2800 2420" width="2800" height="2420" font-family="'Noto Sans CJK JP','Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif" role="img" aria-label="Cytellect のクラウド構成（2027-01-01）"><defs><marker id="e1F7557" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 6L0 12z" fill="#1F7557"/></marker><marker id="s1F7557" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M12 0L0 6L12 12z" fill="#1F7557"/></marker><marker id="eB95A17" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 6L0 12z" fill="#B95A17"/></marker><marker id="sB95A17" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M12 0L0 6L12 12z" fill="#B95A17"/></marker><marker id="e5E49C4" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 6L0 12z" fill="#5E49C4"/></marker><marker id="s5E49C4" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M12 0L0 6L12 12z" fill="#5E49C4"/></marker><marker id="e7C8782" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 6L0 12z" fill="#7C8782"/></marker><marker id="s7C8782" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M12 0L0 6L12 12z" fill="#7C8782"/></marker><marker id="e1F62B5" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 6L0 12z" fill="#1F62B5"/></marker><marker id="s1F62B5" viewBox="0 0 12 12" refX="2" refY="6" markerWidth="20" markerHeight="20" markerUnits="userSpaceOnUse" orient="auto"><path d="M12 0L0 6L12 12z" fill="#1F62B5"/></marker></defs><rect width="2800" height="2420" fill="#EEF1F0"/>
+<text x="48" y="84" font-size="48" fill="#16201C" font-weight="700" text-anchor="start">Cytellect のクラウド構成</text>
+<text x="50" y="128" font-size="25" fill="#56625D" font-weight="400" text-anchor="start">2027-01-01 時点。A はテスト環境で、一般には公開していない。B は版を置く経路、C は一般に使われている本番</text>
+<path d="M1930 78 L2020 78" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)"/>
+<text x="2036" y="87" font-size="24" fill="#16201C" font-weight="400" text-anchor="start">動いている</text>
+<path d="M2230 78 L2320 78" fill="none" stroke="#7C8782" stroke-width="4" stroke-linejoin="round" stroke-dasharray="12 9" marker-end="url(#e7C8782)"/>
+<text x="2336" y="87" font-size="24" fill="#16201C" font-weight="400" text-anchor="start">止めている、まだ使っていない</text>
+<rect x="40" y="160" width="2720" height="1330" rx="40" fill="#FFFFFF" stroke="#1F7557" stroke-width="2.5"/>
+<text x="84" y="222" font-size="32" fill="#1F7557" font-weight="700" text-anchor="start">A　Web サービス（テスト環境）</text>
+<text x="590" y="221" font-size="24" fill="#56625D" font-weight="400" text-anchor="start">ブラウザーだけで、画像の追加から論文の図まで。解析・統計・作図のコードは PC 版と同じ</text>
+<rect x="600" y="260" width="660" height="1090" rx="32" fill="#FDF9F5" stroke="#B95A17" stroke-width="2"/>
+<circle cx="634" cy="302" r="8" fill="#B95A17"/>
+<text x="656" y="312" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">Cloudflare</text>
+<text x="825.671875" y="311" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">入口、ログイン、画像の保管</text>
+<rect x="1440" y="260" width="660" height="1090" rx="32" fill="#F6F9FD" stroke="#1F62B5" stroke-width="2"/>
+<circle cx="1474" cy="302" r="8" fill="#1F62B5"/>
+<text x="1496" y="312" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">Google Cloud</text>
+<text x="1706.453125" y="311" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">東京（asia-northeast1）</text>
+<rect x="2240" y="260" width="480" height="300" rx="32" fill="#F7F9F8" stroke="#1F7557" stroke-width="2"/>
+<circle cx="2274" cy="302" r="8" fill="#1F7557"/>
+<text x="2296" y="312" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">Supabase</text>
+<text x="2454.578125" y="311" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">東京</text>
+<rect x="2240" y="620" width="480" height="730" rx="32" fill="#F9F8FE" stroke="#5E49C4" stroke-width="2"/>
+<circle cx="2274" cy="662" r="8" fill="#5E49C4"/>
+<text x="2296" y="672" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">Modal</text>
+<text x="2403.84375" y="671" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">解析の計算機</text>
+<rect x="84" y="340" width="340" height="150" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="108" y="386" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">Google ログイン</text>
+<text x="108" y="420" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">OpenID Connect</text>
+<text x="108" y="463" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">本人の確認だけに使う</text>
+<rect x="84" y="650" width="340" height="235" rx="24" fill="#FFFFFF" stroke="#1F7557" stroke-width="2.5"/>
+<text x="108" y="696" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">研究者のブラウザー</text>
+<text x="108" y="730" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Next.js の画面</text>
+<text x="108" y="773" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">画面と /v1 は、同じ 1 つの</text>
+<text x="108" y="804" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">住所だけと話す。画像は、</text>
+<text x="108" y="835" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">保管先へ直接送る</text>
+<rect x="640" y="340" width="580" height="190" rx="24" fill="#FFFFFF" stroke="#B95A17" stroke-width="2.5"/>
+<text x="664" y="386" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">中継サービス</text>
+<text x="664" y="420" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Workers「cytellect-proposal-staging」と D1</text>
+<text x="664" y="463" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">利用者、研究室、ログインの状態を持つ</text>
+<text x="664" y="494" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">5 分で切れる身元の書類に署名する</text>
+<rect x="640" y="690" width="580" height="220" rx="24" fill="#FFFFFF" stroke="#B95A17" stroke-width="2.5"/>
+<text x="664" y="736" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">入口と画面</text>
+<text x="664" y="770" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Workers「cytellect-app-staging」</text>
+<text x="664" y="813" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">ログインを確かめ、書類を付けて API へ渡す</text>
+<text x="664" y="844" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">画面のファイルを配る（ログイン前は入口の画面）</text>
+<text x="664" y="875" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">台から来る 6 つの道は、票がある時だけ通す</text>
+<rect x="640" y="1090" width="580" height="220" rx="24" fill="#FFFFFF" stroke="#B95A17" stroke-width="2.5"/>
+<text x="664" y="1136" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">画像と結果の保管先</text>
+<text x="664" y="1170" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">R2（S3 互換、アジア太平洋）</text>
+<text x="664" y="1213" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">選んだファイル、画像、輪郭、測定値、図</text>
+<text x="664" y="1244" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">可逆の圧縮をして、研究室と解析ごとに置く</text>
+<text x="664" y="1275" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">読む時は SHA-256 で中身を確かめる</text>
+<rect x="1740" y="340" width="320" height="170" rx="24" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2.5"/>
+<text x="1764" y="386" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">10 分ごとの処理</text>
+<text x="1764" y="420" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cloud Scheduler</text>
+<text x="1764" y="463" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">止まった仕事を待ち行列へ</text>
+<text x="1764" y="494" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">待つ仕事を、空いた台へ</text>
+<rect x="1480" y="640" width="580" height="270" rx="24" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2.5"/>
+<text x="1504" y="686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">API</text>
+<text x="1504" y="720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cloud Run「cytellect-api」、FastAPI</text>
+<text x="1504" y="763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">1 vCPU、2 GiB、0〜3 台（使わない時は 0）</text>
+<text x="1504" y="794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">研究室ごとに持ち主を確かめ、ほかは 404</text>
+<text x="1504" y="825" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">仕事の順番、月の枠、費用の台帳を決める</text>
+<text x="1504" y="856" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">15 分で切れる署名付きの住所を作る</text>
+<rect x="1480" y="1012" width="280" height="150" rx="24" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2.5"/>
+<text x="1504" y="1058" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">DB の移行</text>
+<text x="1504" y="1092" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cloud Run のジョブ</text>
+<text x="1504" y="1135" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">版を置く時に 1 回</text>
+<rect x="1780" y="1012" width="280" height="150" rx="24" fill="#FFFFFF" stroke="#7C8782" stroke-width="2.5" stroke-dasharray="10 8"/>
+<text x="1804" y="1058" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">夜間の処理</text>
+<text x="1804" y="1092" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cloud Run のジョブ</text>
+<text x="1804" y="1135" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">段階 2 で使い始める</text>
+<rect x="1480" y="1178" width="280" height="150" rx="24" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2.5"/>
+<text x="1504" y="1224" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">鍵</text>
+<text x="1504" y="1258" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Secret Manager</text>
+<text x="1504" y="1301" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">API とジョブで別々</text>
+<rect x="1780" y="1178" width="280" height="150" rx="24" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2.5"/>
+<text x="1804" y="1224" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">記録</text>
+<text x="1804" y="1258" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cloud Logging</text>
+<text x="1804" y="1301" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">名前と値は残さない</text>
+<rect x="2270" y="336" width="420" height="200" rx="24" fill="#FFFFFF" stroke="#1F7557" stroke-width="2.5"/>
+<text x="2294" y="382" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">データベース</text>
+<text x="2294" y="416" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">PostgreSQL 17</text>
+<text x="2294" y="459" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">解析、画像の情報、実験の設計</text>
+<text x="2294" y="490" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">仕事の待ち行列、費用の台帳</text>
+<text x="2294" y="521" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">30 日使わない解析は消す</text>
+<rect x="2270" y="700" width="420" height="300" rx="24" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2.5"/>
+<text x="2294" y="746" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">CPU の台</text>
+<text x="2294" y="780" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">最大 9 台、1 コア、4 GiB</text>
+<text x="2294" y="823" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">画像の読み取り（Bio-Formats）</text>
+<text x="2294" y="854" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">核の検出（Fiji、StarDist）</text>
+<text x="2294" y="885" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">測定、統計、図、書き出し</text>
+<text x="2294" y="916" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">仕事が来ると起き、</text>
+<text x="2294" y="947" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">10 秒空くと消える</text>
+<rect x="2270" y="1030" width="420" height="290" rx="24" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2.5"/>
+<text x="2294" y="1076" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">GPU の台</text>
+<text x="2294" y="1110" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">最大 4 台、L40S、2 コア、8 GiB</text>
+<text x="2294" y="1153" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">Cellpose の検出だけを行い、</text>
+<text x="2294" y="1184" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">輪郭を残して CPU の台へ渡す</text>
+<text x="2294" y="1215" font-size="23" fill="#16201C" font-weight="400" text-anchor="start"></text>
+<text x="2294" y="1246" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">台には DB と保管先の鍵が</text>
+<text x="2294" y="1277" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">ない。受け取るのは票だけ</text>
+<path d="M254 646 L254 494" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)" marker-start="url(#s1F7557)"/>
+<path d="M428 425 L636 425" fill="none" stroke="#B95A17" stroke-width="4" stroke-linejoin="round" marker-end="url(#eB95A17)" marker-start="url(#sB95A17)"/>
+<rect x="444" y="350" width="172" height="50" rx="18" fill="#FFFFFF" stroke="#B95A17" stroke-width="2"/>
+<circle cx="478.0" cy="375" r="16" fill="#B95A17"/>
+<text x="478.0" y="383" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">1</text>
+<text x="506" y="382" font-size="22" fill="#B95A17" font-weight="700" text-anchor="start">ログイン</text>
+<path d="M428 775 L636 775" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)" marker-start="url(#s1F7557)"/>
+<rect x="437" y="700" width="189" height="50" rx="18" fill="#FFFFFF" stroke="#1F7557" stroke-width="2"/>
+<circle cx="471.4140625" cy="725" r="16" fill="#1F7557"/>
+<text x="471.4140625" y="733" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">2</text>
+<text x="499" y="732" font-size="22" fill="#1F7557" font-weight="700" text-anchor="start">画面と /v1</text>
+<path d="M930 534 L930 686" fill="none" stroke="#B95A17" stroke-width="4" stroke-linejoin="round" marker-end="url(#eB95A17)" marker-start="url(#sB95A17)"/>
+<rect x="683" y="585" width="494" height="50" rx="18" fill="#FFFFFF" stroke="#B95A17" stroke-width="2"/>
+<circle cx="717.140625" cy="610" r="16" fill="#B95A17"/>
+<text x="717.140625" y="618" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">3</text>
+<text x="745" y="617" font-size="22" fill="#B95A17" font-weight="700" text-anchor="start">Cookie を確かめ、身元の書類を受け取る</text>
+<path d="M1224 750 L1476 750" fill="none" stroke="#1F62B5" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F62B5)" marker-start="url(#s1F62B5)"/>
+<rect x="1250" y="640" width="200" height="80" rx="18" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2"/>
+<circle cx="1284.015625" cy="680" r="16" fill="#1F62B5"/>
+<text x="1284.015625" y="688" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">4</text>
+<text x="1312" y="672" font-size="22" fill="#1F62B5" font-weight="700" text-anchor="start">書類と</text>
+<text x="1312" y="702" font-size="22" fill="#1F62B5" font-weight="700" text-anchor="start">ID トークン</text>
+<path d="M254 889 L254 1200 L636 1200" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)" marker-start="url(#s1F7557)"/>
+<rect x="99" y="995" width="325" height="110" rx="18" fill="#FFFFFF" stroke="#1F7557" stroke-width="2"/>
+<circle cx="133.4375" cy="1050" r="16" fill="#1F7557"/>
+<text x="133.4375" y="1058" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">5</text>
+<text x="161" y="1027" font-size="22" fill="#1F7557" font-weight="700" text-anchor="start">画像を直接送る</text>
+<text x="161" y="1057" font-size="22" fill="#1F7557" font-weight="700" text-anchor="start">（署名付きの住所、</text>
+<text x="161" y="1087" font-size="22" fill="#1F7557" font-weight="700" text-anchor="start">分けて送り、続きから）</text>
+<path d="M2064 690 L2150 690 L2150 430 L2266 430" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)" marker-start="url(#s1F7557)"/>
+<rect x="2053" y="563" width="194" height="50" rx="18" fill="#FFFFFF" stroke="#1F7557" stroke-width="2"/>
+<circle cx="2087.0" cy="588" r="16" fill="#1F7557"/>
+<text x="2087.0" y="596" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">6</text>
+<text x="2115" y="595" font-size="22" fill="#1F7557" font-weight="700" text-anchor="start">仕事と状態</text>
+<path d="M2064 790 L2266 790" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)"/>
+<rect x="2069" y="808" width="194" height="80" rx="18" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2"/>
+<circle cx="2103.0" cy="848" r="16" fill="#5E49C4"/>
+<text x="2103.0" y="856" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">7</text>
+<text x="2131" y="840" font-size="22" fill="#5E49C4" font-weight="700" text-anchor="start">台を起こす</text>
+<text x="2131" y="870" font-size="22" fill="#5E49C4" font-weight="700" text-anchor="start">（票だけ）</text>
+<path d="M2266 965 L1320 965 L1320 850 L1224 850" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)" marker-start="url(#s5E49C4)"/>
+<rect x="1428" y="940" width="663" height="50" rx="18" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2"/>
+<circle cx="1462.5" cy="965" r="16" fill="#5E49C4"/>
+<text x="1462.5" y="973" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">8</text>
+<text x="1490" y="972" font-size="22" fill="#5E49C4" font-weight="700" text-anchor="start">仕事の束を受け取り、30 秒ごとに知らせ、終わりを伝える</text>
+<path d="M2480 1324 L2480 1420 L930 1420 L930 1314" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)" marker-start="url(#s5E49C4)"/>
+<rect x="1038" y="1395" width="1323" height="50" rx="18" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2"/>
+<circle cx="1072.28125" cy="1420" r="16" fill="#5E49C4"/>
+<text x="1072.28125" y="1428" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">9</text>
+<text x="1100" y="1427" font-size="22" fill="#5E49C4" font-weight="700" text-anchor="start">どちらの台も、画像を受け取り、結果を置く（15 分で切れる署名付きの住所）。全部届いたと確かめてから、結果を公開する</text>
+<path d="M1476 880 L1380 880 L1380 1200 L1224 1200" fill="none" stroke="#1F62B5" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F62B5)" marker-start="url(#s1F62B5)"/>
+<rect x="1270" y="1080" width="150" height="80" rx="18" fill="#FFFFFF" stroke="#1F62B5" stroke-width="2"/>
+<circle cx="1304.0" cy="1120" r="16" fill="#1F62B5"/>
+<text x="1304.0" y="1128" font-size="21" fill="#FFFFFF" font-weight="700" text-anchor="middle">10</text>
+<text x="1332" y="1112" font-size="22" fill="#1F62B5" font-weight="700" text-anchor="start">結果を</text>
+<text x="1332" y="1142" font-size="22" fill="#1F62B5" font-weight="700" text-anchor="start">読む</text>
+<path d="M1900 514 L1900 636" fill="none" stroke="#1F62B5" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F62B5)"/>
+<path d="M1650 636 L1650 435 L1224 435" fill="none" stroke="#7C8782" stroke-width="4" stroke-linejoin="round" stroke-dasharray="12 9" marker-end="url(#e7C8782)"/>
+<rect x="1269" y="395" width="334" height="80" rx="18" fill="#FFFFFF" stroke="#7C8782" stroke-width="2"/>
+<text x="1291" y="427" font-size="22" fill="#7C8782" font-weight="700" text-anchor="start">AI の依頼は、テスト環境では</text>
+<text x="1291" y="457" font-size="22" fill="#7C8782" font-weight="700" text-anchor="start">止めている（上限 0）</text>
+<rect x="40" y="1530" width="2720" height="370" rx="40" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="84" y="1592" font-size="32" fill="#16201C" font-weight="700" text-anchor="start">B　新しい版を置く経路</text>
+<text x="470" y="1591" font-size="24" fill="#56625D" font-weight="400" text-anchor="start">main へのマージから、テスト環境まで自動（GitHub Actions）。Google へは、置いておく鍵なしで入る</text>
+<rect x="84" y="1640" width="330" height="210" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="108" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">マージ</text>
+<text x="108" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">main</text>
+<text x="108" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">オーナーの許可が要る</text>
+<rect x="464" y="1640" width="380" height="210" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="488" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">検査</text>
+<text x="488" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Verify</text>
+<text x="488" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">Python、画面、PostgreSQL、</text>
+<text x="488" y="1794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">束だけで動く解析、</text>
+<text x="488" y="1825" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">ブラウザー、実際の Fiji</text>
+<path d="M418 1745 L458 1745" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)"/>
+<rect x="894" y="1640" width="430" height="210" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="918" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">作る</text>
+<text x="918" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">イメージは GHCR、画面は Actions</text>
+<text x="918" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">API、DB の試験、解析の台、画面</text>
+<text x="918" y="1794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">1 つのコミットから 1 回だけ作り、</text>
+<text x="918" y="1825" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">同じものを使い回す</text>
+<path d="M848 1745 L888 1745" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)"/>
+<rect x="1374" y="1640" width="500" height="210" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="1398" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">順に置く</text>
+<text x="1398" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">途中の失敗で止まる</text>
+<text x="1398" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">DB の移行 → API → 解析の台</text>
+<text x="1398" y="1794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">→ 中継サービス → 入口と画面</text>
+<text x="1398" y="1825" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">イメージは digest で指定する</text>
+<path d="M1328 1745 L1368 1745" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)"/>
+<rect x="1924" y="1640" width="350" height="210" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="1948" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">外から確かめる</text>
+<text x="1948" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">動いている版と答え</text>
+<text x="1948" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">記録に残した版だけが、</text>
+<text x="1948" y="1794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">次の環境へ進める</text>
+<path d="M1878 1745 L1918 1745" fill="none" stroke="#1F7557" stroke-width="4" stroke-linejoin="round" marker-end="url(#e1F7557)"/>
+<rect x="2324" y="1640" width="396" height="210" rx="24" fill="#FFFFFF" stroke="#7C8782" stroke-width="2.5"/>
+<text x="2348" y="1686" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">だめなら戻す</text>
+<text x="2348" y="1720" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">前の版</text>
+<text x="2348" y="1763" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">API、台、入口を自動で戻す</text>
+<text x="2348" y="1794" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">DB の表は前の版でも読める</text>
+<path d="M2278 1745 L2318 1745" fill="none" stroke="#7C8782" stroke-width="4" stroke-linejoin="round" marker-end="url(#e7C8782)"/>
+<rect x="40" y="1940" width="1640" height="430" rx="40" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="84" y="2002" font-size="32" fill="#16201C" font-weight="700" text-anchor="start">C　いま一般に使われているクラウド（本番）</text>
+<rect x="84" y="2050" width="400" height="280" rx="24" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="108" y="2096" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">PC 版</text>
+<text x="108" y="2130" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Windows、Docker</text>
+<text x="108" y="2173" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">画像と解析は、研究室の</text>
+<text x="108" y="2204" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">PC の中に置く（SQLite）</text>
+<text x="108" y="2235" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">配布は Microsoft Store と</text>
+<text x="108" y="2266" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">GitHub Releases</text>
+<rect x="700" y="2050" width="420" height="280" rx="24" fill="#FFFFFF" stroke="#B95A17" stroke-width="2.5"/>
+<text x="724" y="2096" font-size="29" fill="#16201C" font-weight="700" text-anchor="start">中継サービス</text>
+<text x="724" y="2130" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Workers「cytellect-proposal」</text>
+<text x="724" y="2173" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">api.cytellect.app、記録は D1</text>
+<text x="724" y="2204" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">利用者の承認とログイン</text>
+<text x="724" y="2235" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">利用者ごとと全体の月の上限</text>
+<text x="724" y="2266" font-size="23" fill="#16201C" font-weight="400" text-anchor="start">上限に届けば呼ばない</text>
+<rect x="1200" y="2050" width="450" height="84" rx="24" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2.5"/>
+<text x="1222" y="2086" font-size="26" fill="#16201C" font-weight="700" text-anchor="start">Claude</text>
+<text x="1222" y="2117" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">解析の案と考察（古い版は OpenAI）</text>
+<rect x="1200" y="2150" width="450" height="84" rx="24" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2.5"/>
+<text x="1222" y="2186" font-size="26" fill="#16201C" font-weight="700" text-anchor="start">Modal</text>
+<text x="1222" y="2217" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">Cellpose の GPU、L4 か A10、1 台</text>
+<rect x="1200" y="2250" width="450" height="84" rx="24" fill="#FFFFFF" stroke="#5E49C4" stroke-width="2.5"/>
+<text x="1222" y="2286" font-size="26" fill="#16201C" font-weight="700" text-anchor="start">Resend</text>
+<text x="1222" y="2317" font-size="22" fill="#56625D" font-weight="400" text-anchor="start">ログインの番号と通知のメール</text>
+<path d="M488 2230 L696 2230" fill="none" stroke="#B95A17" stroke-width="4" stroke-linejoin="round" marker-end="url(#eB95A17)" marker-start="url(#sB95A17)"/>
+<rect x="493" y="2125" width="198" height="80" rx="18" fill="#FFFFFF" stroke="#B95A17" stroke-width="2"/>
+<text x="515" y="2157" font-size="22" fill="#B95A17" font-weight="700" text-anchor="start">縮小した画像、</text>
+<text x="515" y="2187" font-size="22" fill="#B95A17" font-weight="700" text-anchor="start">1 色の画像</text>
+<path d="M1124 2192 L1196 2192" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)" marker-start="url(#s5E49C4)"/>
+<path d="M1124 2192 L1160 2192 L1160 2092 L1196 2092" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)"/>
+<path d="M1124 2192 L1160 2192 L1160 2292 L1196 2292" fill="none" stroke="#5E49C4" stroke-width="4" stroke-linejoin="round" marker-end="url(#e5E49C4)"/>
+<rect x="1720" y="1940" width="1040" height="430" rx="40" fill="#FFFFFF" stroke="#D3D9D6" stroke-width="2.5"/>
+<text x="1764" y="2002" font-size="32" fill="#16201C" font-weight="700" text-anchor="start">D　公開サイトと、これから作るもの</text>
+<circle cx="1776" cy="2053" r="9" fill="#1F7557" stroke="#1F7557" stroke-width="3"/>
+<text x="1800" y="2062" font-size="25" fill="#16201C" font-weight="700" text-anchor="start">公開サイトと公開デモ</text>
+<text x="2172" y="2062" font-size="23" fill="#56625D" font-weight="400" text-anchor="start">Vercel。解析のサーバーは使わない</text>
+<circle cx="1776" cy="2115" r="9" fill="#FFFFFF" stroke="#7C8782" stroke-width="3"/>
+<text x="1800" y="2124" font-size="25" fill="#16201C" font-weight="700" text-anchor="start">本番の Web サービス</text>
+<text x="2172" y="2124" font-size="23" fill="#56625D" font-weight="400" text-anchor="start">段階 2。同じ形で、別の鍵と別の置き場所</text>
+<circle cx="1776" cy="2177" r="9" fill="#FFFFFF" stroke="#7C8782" stroke-width="3"/>
+<text x="1800" y="2186" font-size="25" fill="#16201C" font-weight="700" text-anchor="start">毎晩のバックアップと復元</text>
+<text x="2172" y="2186" font-size="23" fill="#56625D" font-weight="400" text-anchor="start">段階 2。別の場所の Cloud Storage へ</text>
+<circle cx="1776" cy="2239" r="9" fill="#FFFFFF" stroke="#7C8782" stroke-width="3"/>
+<text x="1800" y="2248" font-size="25" fill="#16201C" font-weight="700" text-anchor="start">PlanetScale のデータベース</text>
+<text x="2172" y="2248" font-size="23" fill="#56625D" font-weight="400" text-anchor="start">段階 2。Supabase から替える</text>
+<circle cx="1776" cy="2301" r="9" fill="#FFFFFF" stroke="#7C8782" stroke-width="3"/>
+<text x="1800" y="2310" font-size="25" fill="#16201C" font-weight="700" text-anchor="start">チーム、枠の管理、決済</text>
+<text x="2172" y="2310" font-size="23" fill="#56625D" font-weight="400" text-anchor="start">段階 4 と 5</text>
+</svg>
