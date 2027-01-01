@@ -802,7 +802,8 @@ export interface paths {
          * Region Result
          * @description One field of a revision in one request (#317 A4): its validated report, as `region-measurements`
          *     returns it, the field's contours, as `region-masks` returns them, and the measurement settings the
-         *     revision recorded. A failed field has its failure in the report and no contours.
+         *     revision recorded. A failed field has its failure in the report and no contours. The screen asks for it in
+         *     columns (columns.py), with the table and the mask of this field alone.
          */
         get: operations["region_result_v1_revisions__rid__region_result_get"];
         put?: never;
@@ -903,7 +904,8 @@ export interface paths {
         /**
          * Correct Regions
          * @description Correct the adopted regions of one image, measure what that touches and adopt the result, all in this request. The same
-         *     request sent again, as when the answer was lost, changes nothing more and is answered as the first one was.
+         *     request sent again, as when the answer was lost, changes nothing more and is answered as the first one was. The screen asks for
+         *     the tables in columns (columns.py).
          */
         post: operations["correct_regions_v1_revisions__rid__region_corrections_post"];
         delete?: never;

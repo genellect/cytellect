@@ -55,7 +55,10 @@ test("a correction is one request: the drawing is an outline at once, and its nu
   expect(await asked(page, () => button(page, "元に戻す").click())).toEqual(["POST /v1/workspaces/*/selection"]); await expect(outlines(page)).toHaveCount(1);
   expect(await asked(page, () => button(page, "やり直す").click())).toEqual(["POST /v1/workspaces/*/selection"]); await expect(outlines(page)).toHaveCount(2);
   const places = () => outlines(page).evaluateAll(paths => paths.map(path => path.getAttribute("d"))), before = await places();
-  await page.reload(); await expect(outlines(page)).toHaveCount(2); expect(await places()).toEqual(before);
+  // What is read then comes in the small form, and draws the same.
+  const read = page.waitForResponse(/\/region-result\?/);
+  await page.reload(); expect(Object.keys((await (await read).json()).masks.regions)).toEqual(["ids", "steps"]);
+  await expect(outlines(page)).toHaveCount(2); expect(await places()).toEqual(before);
 });
 
 test("the drawing is seen within 0.1 seconds and its outline within one", async ({ page }) => {
