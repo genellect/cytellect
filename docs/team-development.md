@@ -42,6 +42,7 @@ Cytellect の開発に参加するメンバーのためのルール。開発の�
 - レビューで最も重視するのは次の 2 点である。
   1. 変更が目的に合い、合理的で、無関係な修正を含まないか
   2. 本番への影響（公開サイト、Windows 版、Docker 版、AI サービス）と、画素値・マスク・測定値・統計・図への影響が検証されているか
+- 課題、設計、PR は、いつもユーザー起点の UX と、保守性の高い SaaS インフラの 2 つから見る（2027-01-01、オーナーの指示。[レビューの 2 つの観点](development-principles.md#レビューの-2-つの観点)）。
 - あわせて次の点を確認する。
   - 原因が証拠で特定され、個別の対症ではなく一般則や構造で対処しているか（[問題への対処](development-principles.md#問題への対処)）
   - 非公開データや認証情報が含まれていないか
@@ -154,6 +155,7 @@ These rules apply to everyone contributing to Cytellect. They define how we work
 - Review focuses first on two points:
   1. the change matches its purpose, is reasonable and contains no unrelated edits;
   2. its effects on production (public site, Windows release, Docker release, AI services) and on pixel values, masks, measurements, statistics and figures are tested.
+- Problems, designs and PRs are always reviewed from two starting points: a user-first UX and a maintainable SaaS infrastructure (owner's instruction, 2027-01-01; [the two points of view](development-principles.md#レビューの-2-つの観点), Japanese).
 - Reviewers also check that:
   - causes are identified from evidence and fixed through general rules or structure rather than case-specific patches ([Development principles](development-principles.md#問題への対処), Japanese);
   - no private data or credentials are included;

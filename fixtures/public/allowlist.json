@@ -1975,5 +1975,80 @@
     "sha256": "d4aa798b7939814ecd373e5dc55cbc2c4a65cbe9817bf10f93be5465fb47b8c6",
     "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
     "license": "CC0-1.0"
+  },
+  "docs/images/usable-saas/analysis-figure.webp": {
+    "sha256": "2c0d357da67a84922d5f7258a934d094b466888ed485eac4d31fdbda1dc86702",
+    "source": "https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O)",
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/analysis-point.webp": {
+    "sha256": "7d712f5867e8e952c2c4a8e4960b5c4d97be1c1e3e76eec36c87bd466079aeea",
+    "source": "https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O)",
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/analysis.webp": {
+    "sha256": "75f5de4c1eeaab6a05fb69635d15024242008e38849b52b47416a1a29416351e",
+    "source": "https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O)",
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/map.webp": {
+    "sha256": "7b5cb7dbe9192b24e9f995e10c3babfee53e7c077613fd0bebf621c243fab02a",
+    "source": "https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O) ; https://bbbc.broadinstitute.org/BBBC013 (Ilya Ravkin) ; https://bbbc.broadinstitute.org/BBBC007",
+    "license": "CC-BY-4.0, CC-BY-3.0 and CC0-1.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-entry.webp": {
+    "sha256": "249f74790fc6476027a2fbebf0a094cbff1b6d92415438551c4af72146019efb",
+    "source": "https://bbbc.broadinstitute.org/BBBC013 (Ilya Ravkin)",
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-lab.webp": {
+    "sha256": "982def05195dc8b8c494660fb1f90696f7acc00a659f105dc7c373345699663c",
+    "source": "https://github.com/genellect/cytellect",
+    "license": "AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-list.webp": {
+    "sha256": "5176dec9f99887a381208d8c8fa095829503a617a52afe33fb5935652b05b10c",
+    "source": "https://bbbc.broadinstitute.org/BBBC013 (Ilya Ravkin) ; https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O) ; https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013",
+    "license": "CC-BY-3.0, CC-BY-4.0 and CC0-1.0 (derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-load.webp": {
+    "sha256": "b3cc66ef1e3919fde828d9d16845112c8b04c9fb5a150f1ac3ee210b60dd6404",
+    "source": "https://bbbc.broadinstitute.org/BBBC013 (Ilya Ravkin)",
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-phone.webp": {
+    "sha256": "fc5cb576b00c3d6d4a7f119bc21a661bb7c1ba74446c43e8798841423cb27224",
+    "source": "https://bbbc.broadinstitute.org/BBBC013 (Ilya Ravkin)",
+    "license": "CC-BY-3.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/new-proliferation.webp": {
+    "sha256": "d87565e5864dc5e5f3e0fb7d313f233999d94c7fbfed2d4353bc1d6af68474c4",
+    "source": "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD1013 (Barr AR et al.)",
+    "license": "CC0-1.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/now-account.webp": {
+    "sha256": "f0e02bd4f6c8cdabfa250002d4db60deda2b736e663715be3cecfbed05cb8f5c",
+    "source": "https://github.com/genellect/cytellect",
+    "license": "AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/now-demo.webp": {
+    "sha256": "f95bf3b96265ef63fd351bc45806603ca7218d4028d7c31fe84f0c54f177a976",
+    "source": "https://bbbc.broadinstitute.org/BBBC007 (BBBC007v1 A9)",
+    "license": "CC0-1.0 (public images); AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/now-entry.webp": {
+    "sha256": "598269814b9e135802515935a048f785c7e36b3bb74a48fad5f667471a4584f6",
+    "source": "https://github.com/genellect/cytellect",
+    "license": "AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/now-list.webp": {
+    "sha256": "c64cba55c5a89b57667ed875d7288150f234cfc598e1aec581ac627fa3f1bfdf",
+    "source": "https://github.com/genellect/cytellect",
+    "license": "AGPL-3.0 (Cytellect UI and drawings)"
+  },
+  "docs/images/usable-saas/now-statistics.webp": {
+    "sha256": "82b6b434b452eb89d5f5b6a7c631d7937bc4b41d33f967665a3434f77a2019ba",
+    "source": "https://zenodo.org/records/6643470 (Schmidt HB, Rohatgi R, Brandman O)",
+    "license": "CC-BY-4.0 (public images/derived measurements); AGPL-3.0 (Cytellect UI and drawings)"
   }
 }
